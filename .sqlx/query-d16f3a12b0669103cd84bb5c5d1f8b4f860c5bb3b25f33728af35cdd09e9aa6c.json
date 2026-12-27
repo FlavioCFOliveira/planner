@@ -1,0 +1,184 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`code_hash`, t.`user_id` AS `user_id: u32`, t.`kind`, t.`deviceid`, t.`code_challenge`, t.`redirect_port`, t.`createddt`, t.`expiresdt`, t.`used`, t.`token_id` AS `token_id: u32` FROM `planner`.`auth_codes` AS t WHERE (? IS NULL OR t.`user_id` = ?) ORDER BY t.`code_hash` ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "code_hash",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | PRIMARY_KEY | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 32
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.auth_codes",
+            "name": "code_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | MULTIPLE_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.auth_codes",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | BINARY | ENUM | NO_DEFAULT_VALUE",
+          "collation": 224,
+          "max_size": 44
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.auth_codes",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "deviceid",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | BINARY | NO_DEFAULT_VALUE",
+          "collation": 224,
+          "max_size": 96
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.auth_codes",
+            "name": "deviceid"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "code_challenge",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | BINARY | NO_DEFAULT_VALUE",
+          "collation": 224,
+          "max_size": 172
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.auth_codes",
+            "name": "code_challenge"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "redirect_port",
+        "type_info": {
+          "type": "Short",
+          "flags": "UNSIGNED",
+          "collation": 63,
+          "max_size": 5
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.auth_codes",
+            "name": "redirect_port"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "createddt",
+        "type_info": {
+          "type": "Datetime",
+          "flags": "NOT_NULL | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 19
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.auth_codes",
+            "name": "createddt"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "expiresdt",
+        "type_info": {
+          "type": "Datetime",
+          "flags": "NOT_NULL | MULTIPLE_KEY | BINARY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 19
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.auth_codes",
+            "name": "expiresdt"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "used",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL | UNSIGNED",
+          "collation": 63,
+          "max_size": 3
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.auth_codes",
+            "name": "used"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "token_id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "MULTIPLE_KEY | UNSIGNED",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.auth_codes",
+            "name": "token_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "d16f3a12b0669103cd84bb5c5d1f8b4f860c5bb3b25f33728af35cdd09e9aa6c"
+}

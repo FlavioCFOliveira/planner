@@ -7,7 +7,7 @@ use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
 };
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::repositories::{IReleaseRepository, ReleaseFilter};
 use planner_domain::entities::{NewRelease, Release};
 use planner_domain::ids::ReleaseId;
@@ -104,11 +104,23 @@ impl IReadRepository<MariaDb> for ReleaseRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         _filter: &ReleaseFilter,
-        page: &PageRequest<ReleaseId>,
-    ) -> Result<Page<Release, ReleaseId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(ReleaseId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<Release>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        _filter: &ReleaseFilter,
+    ) -> Result<Vec<Release>, DataError> {
+        base::list_all(tx, &self.pool, scope, &base::Filter)
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(
@@ -175,30 +187,4 @@ impl IDeleteRepository<MariaDb> for ReleaseRepository {
     }
 }
 
-impl IReleaseRepository<MariaDb> for ReleaseRepository {
-    async fn list_all(
-        &self,
-        mut tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-    ) -> Result<Vec<Release>, DataError> {
-        // Pages of the largest `limit` until a short one: one page for any real project
-        // (`releases.id` is `SMALLINT UNSIGNED`).
-        let mut items = Vec::new();
-        let mut page = PageRequest {
-            after: None,
-            limit: u16::MAX,
-            order: Order::Asc,
-        };
-        loop {
-            let rows =
-                base::list(tx.as_deref_mut(), &self.pool, project, &base::Filter, &page).await?;
-            for row in &rows.items {
-                items.push(entity(row)?);
-            }
-            match rows.next {
-                Some(next) => page.after = Some(next),
-                None => return Ok(items),
-            }
-        }
-    }
-}
+impl IReleaseRepository<MariaDb> for ReleaseRepository {}

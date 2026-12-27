@@ -183,16 +183,23 @@ impl IReadRepository<MariaDb> for CentralAuditLogRepository {
         tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         _filter: &CentralAuditLogFilter,
-        page: &PageRequest<AuditEntryId>,
-    ) -> Result<Page<AuditEntry<PlatformAuditEntity>, AuditEntryId>, DataError> {
-        let after = page.after.map(key).transpose()?;
-        let request = PageRequest {
-            after,
-            limit: page.limit,
-            order: page.order,
-        };
-        let rows = base::list(tx, &self.pool, &base::Filter, &request).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(AuditEntryId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<AuditEntry<PlatformAuditEntity>>, DataError> {
+        let rows = base::list(tx, &self.pool, &base::Filter, page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        _filter: &CentralAuditLogFilter,
+    ) -> Result<Vec<AuditEntry<PlatformAuditEntity>>, DataError> {
+        base::list_all(tx, &self.pool, &base::Filter)
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

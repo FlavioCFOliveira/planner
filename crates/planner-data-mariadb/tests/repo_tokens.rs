@@ -51,9 +51,9 @@ fn ids(tokens: &[Token]) -> Vec<TokenId> {
     tokens.iter().map(|t| t.id).collect()
 }
 
-fn page(after: Option<TokenId>, limit: u16, order: Order) -> PageRequest<TokenId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -128,29 +128,29 @@ async fn read_create_update_and_specific_methods() {
     // The active tokens of a user at an instant (FR-AUTH-044): t1 and the setup token t3.
     let now = dt(2026, 12, 21, 0, 0, 0);
     let active = repo
-        .list_active_of_user(None, u1, now, &page(None, 10, Order::Asc))
+        .list_active_of_user(None, u1, now, &page(0, 10, Order::Asc))
         .await
         .expect("active");
-    assert_eq!((ids(&active.items), active.next), (vec![t1, t3], None));
+    assert_eq!((ids(&active.items), active.total), (vec![t1, t3], 2));
     let first = repo
-        .list_active_of_user(None, u1, now, &page(None, 1, Order::Desc))
+        .list_active_of_user(None, u1, now, &page(0, 1, Order::Desc))
         .await
         .expect("active desc");
-    assert_eq!((ids(&first.items), first.next), (vec![t3], Some(t3)));
+    assert_eq!((ids(&first.items), first.total), (vec![t3], 2));
     let rest = repo
-        .list_active_of_user(None, u1, now, &page(Some(t3), 1, Order::Desc))
+        .list_active_of_user(None, u1, now, &page(1, 1, Order::Desc))
         .await
         .expect("active desc after");
     assert_eq!(ids(&rest.items), [t1]);
     // Past the 30 days after the refresh, only the setup token is active.
     let much_later = dt(2027, 1, 19, 9, 15, 0);
     let active = repo
-        .list_active_of_user(None, u1, much_later, &page(None, 10, Order::Asc))
+        .list_active_of_user(None, u1, much_later, &page(0, 10, Order::Asc))
         .await
         .expect("active");
     assert_eq!(ids(&active.items), [t3]);
     assert_invalid(
-        repo.list_active_of_user(None, u1, now, &page(None, 0, Order::Asc))
+        repo.list_active_of_user(None, u1, now, &page(0, 0, Order::Asc))
             .await,
         "tokens",
         "limit",
@@ -162,7 +162,7 @@ async fn read_create_update_and_specific_methods() {
     revoked.revoke().expect("revoke");
     assert!(repo.update(None, &S, &revoked).await.expect("update"));
     let active = repo
-        .list_active_of_user(None, u1, now, &page(None, 10, Order::Asc))
+        .list_active_of_user(None, u1, now, &page(0, 10, Order::Asc))
         .await
         .expect("active");
     assert_eq!(ids(&active.items), [t3]);
@@ -173,7 +173,7 @@ async fn read_create_update_and_specific_methods() {
             None,
             &S,
             &TokenFilter { user: Some(u1) },
-            &page(None, 5, Order::Asc),
+            &page(0, 5, Order::Asc),
         )
         .await
         .expect("page");
@@ -333,7 +333,7 @@ async fn mediumint_ids_above_255_round_trip() {
     );
     let now = dt(2026, 12, 1, 0, 0, 0);
     let active = repo
-        .list_active_of_user(None, u, now, &page(None, 5, Order::Asc))
+        .list_active_of_user(None, u, now, &page(0, 5, Order::Asc))
         .await
         .expect("active");
     assert_eq!(ids(&active.items), [t1, t2]);
@@ -421,7 +421,7 @@ async fn refresh_credentials_are_found_replaced_and_purged() {
             &S,
             &RefreshCredentialFilter { token: Some(token) },
             &PageRequest {
-                after: None,
+                offset: 0,
                 limit: 10,
                 order: Order::Asc,
             },
@@ -531,7 +531,7 @@ async fn login_codes_are_created_redeemed_and_purged() {
             &S,
             &AuthCodeFilter { user: Some(u) },
             &PageRequest {
-                after: None,
+                offset: 0,
                 limit: 10,
                 order: Order::Asc,
             },

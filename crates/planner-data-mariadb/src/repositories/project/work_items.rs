@@ -23,7 +23,7 @@ use super::work_item_query::{self, bind_all};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::work_items as base;
-use crate::repositories::base::project_database;
+use crate::repositories::base::{in_snapshot, known_total, project_database};
 use crate::validation::{self, Value};
 
 const TABLE: &str = "work_items";
@@ -247,11 +247,23 @@ impl IReadRepository<MariaDb> for WorkItemRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         filter: &WorkItemFilter,
-        page: &PageRequest<WorkItemId>,
-    ) -> Result<Page<WorkItem, WorkItemId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| work_item_id(k.id))
+        page: &PageRequest,
+    ) -> Result<Page<WorkItem>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        filter: &WorkItemFilter,
+    ) -> Result<Vec<WorkItem>, DataError> {
+        base::list_all(tx, &self.pool, scope, &self::filter(filter))
+            .await?
+            .into_iter()
+            .map(|row| entity(&row))
+            .collect()
     }
 
     async fn get_locked(
@@ -367,33 +379,6 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
         .await
     }
 
-    async fn list_all(
-        &self,
-        mut tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-        filter: &WorkItemFilter,
-    ) -> Result<Vec<WorkItem>, DataError> {
-        // The generated keyset `list` carries the filter SQL; pages of the largest `limit` are
-        // read until a short one. A project holds about 10,000 Work Items (NFR), one page.
-        let filter = self::filter(filter);
-        let mut items = Vec::new();
-        let mut page = PageRequest {
-            after: None,
-            limit: u16::MAX,
-            order: planner_data::page::Order::Asc,
-        };
-        loop {
-            let rows = base::list(tx.as_deref_mut(), &self.pool, project, &filter, &page).await?;
-            for row in rows.items {
-                items.push(entity(&row)?);
-            }
-            match rows.next {
-                Some(next) => page.after = Some(next),
-                None => return Ok(items),
-            }
-        }
-    }
-
     async fn list_outline(
         &self,
         tx: Option<&mut Tx<'_>>,
@@ -420,39 +405,53 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
         query: &WorkItemQuery,
-        page: &PageRequest<WorkItemId>,
-    ) -> Result<Page<WorkItem, WorkItemId>, DataError> {
+        page: &PageRequest,
+    ) -> Result<Page<WorkItem>, DataError> {
         validation::check_limit(&validation::project::WORK_ITEMS, page.limit)?;
         let db = project_database(project);
         let conditions = work_item_query::render(query, &db)?;
-        let (cursor, order) = match (page.after, page.order) {
-            (None, Order::Asc) => ("", "ASC"),
-            (None, Order::Desc) => ("", "DESC"),
-            (Some(_), Order::Asc) => (" AND w.`id` > ?", "ASC"),
-            (Some(_), Order::Desc) => (" AND w.`id` < ?", "DESC"),
+        let order = match page.order {
+            Order::Asc => "ASC",
+            Order::Desc => "DESC",
         };
-        // The primary key, or the index the optimiser picks for the conditions, then the order
-        // by id (web-api.md Index coverage).
-        let sql = format!(
-            "SELECT {COLUMNS} FROM {db}.`work_items` AS w WHERE TRUE{}{cursor} \
-             ORDER BY w.`id` {order} LIMIT ?",
-            conditions.sql
-        );
-        let mut statement = bind_all!(
-            sqlx::query_as::<_, base::Row>(AssertSqlSafe(sql)),
-            &conditions.binds
-        );
-        if let Some(after) = page.after {
-            statement = statement.bind(after.get());
-        }
-        let rows = run!(statement.bind(page.limit), fetch_all, tx, self.pool)?;
-        let items = rows.iter().map(entity).collect::<Result<Vec<_>, _>>()?;
-        let next = if items.len() == usize::from(page.limit) {
-            items.last().map(|item: &WorkItem| item.id)
-        } else {
-            None
-        };
-        Ok(Page { items, next })
+        in_snapshot!(tx, self.pool, |tx| {
+            // The primary key, or the index the optimiser picks for the conditions, then the
+            // order by id (web-api.md Index coverage).
+            let sql = format!(
+                "SELECT {COLUMNS} FROM {db}.`work_items` AS w WHERE TRUE{} \
+                 ORDER BY w.`id` {order} LIMIT ? OFFSET ?",
+                conditions.sql
+            );
+            let statement = bind_all!(
+                sqlx::query_as::<_, base::Row>(AssertSqlSafe(sql)),
+                &conditions.binds
+            );
+            let rows = statement
+                .bind(page.limit)
+                .bind(page.offset)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(crate::error_map::map_error)?;
+            let total = if let Some(total) = known_total(page, rows.len()) {
+                total
+            } else {
+                let sql = format!(
+                    "SELECT CAST(COUNT(*) AS UNSIGNED) FROM {db}.`work_items` AS w WHERE TRUE{}",
+                    conditions.sql
+                );
+                bind_all!(
+                    sqlx::query_scalar::<_, u64>(AssertSqlSafe(sql)),
+                    &conditions.binds
+                )
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(crate::error_map::map_error)?
+            };
+            Ok(Page {
+                items: rows.iter().map(entity).collect::<Result<_, _>>()?,
+                total: count(total)?,
+            })
+        })
     }
 
     async fn child_progress(

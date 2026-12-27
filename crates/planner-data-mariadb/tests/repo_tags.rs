@@ -31,9 +31,9 @@ fn ids(tags: &[Tag]) -> Vec<TagId> {
     tags.iter().map(|t| t.id).collect()
 }
 
-fn page(after: Option<TagId>, limit: u16, order: Order) -> PageRequest<TagId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -186,27 +186,24 @@ async fn read_create_update_delete_and_find() {
 
     // Pages.
     let first = repo
-        .list(None, &p, &TagFilter {}, &page(None, 3, Order::Asc))
+        .list(None, &p, &TagFilter {}, &page(0, 3, Order::Asc))
         .await
         .expect("page");
-    assert_eq!(
-        (ids(&first.items), first.next),
-        (vec![bug, prio, wide], Some(wide))
-    );
+    assert_eq!((ids(&first.items), first.total), (vec![bug, prio, wide], 4));
     let rest = repo
-        .list(None, &p, &TagFilter {}, &page(Some(wide), 3, Order::Asc))
+        .list(None, &p, &TagFilter {}, &page(3, 3, Order::Asc))
         .await
         .expect("page");
-    assert_eq!((ids(&rest.items), rest.next), (vec![bug_major], None));
+    assert_eq!((ids(&rest.items), rest.total), (vec![bug_major], 4));
     let desc = repo
-        .list(None, &p, &TagFilter {}, &page(Some(prio), 3, Order::Desc))
+        .list(None, &p, &TagFilter {}, &page(3, 3, Order::Desc))
         .await
         .expect("page");
     assert_eq!(ids(&desc.items), [bug]);
     let closed = TagRepository::new(env.closed_pool().await);
     for r in [&repo, &closed] {
         assert_invalid(
-            r.list(None, &p, &TagFilter {}, &page(None, 0, Order::Asc))
+            r.list(None, &p, &TagFilter {}, &page(0, 0, Order::Asc))
                 .await,
             "tags",
             "limit",

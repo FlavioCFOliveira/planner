@@ -117,11 +117,23 @@ impl IReadRepository<MariaDb> for BoardColumnRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         filter: &BoardColumnFilter,
-        page: &PageRequest<BoardColumnId>,
-    ) -> Result<Page<BoardColumn, BoardColumnId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(BoardColumnId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<BoardColumn>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        filter: &BoardColumnFilter,
+    ) -> Result<Vec<BoardColumn>, DataError> {
+        base::list_all(tx, &self.pool, scope, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

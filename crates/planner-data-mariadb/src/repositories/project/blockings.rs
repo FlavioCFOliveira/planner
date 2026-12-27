@@ -49,13 +49,6 @@ const fn key(key: BlockingKey) -> base::Key {
     }
 }
 
-fn domain_key(key: base::Key) -> Result<BlockingKey, DataError> {
-    Ok(BlockingKey {
-        blocker: work_item_id(key.blocker_id)?,
-        blocked: work_item_id(key.blocked_id)?,
-    })
-}
-
 fn filter(filter: &BlockingFilter) -> base::Filter {
     base::Filter {
         involving: filter.involving.map(WorkItemId::get),
@@ -105,11 +98,23 @@ impl IReadRepository<MariaDb> for BlockingRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         filter: &BlockingFilter,
-        page: &PageRequest<BlockingKey>,
-    ) -> Result<Page<Blocking, BlockingKey>, DataError> {
-        let page = mapping::page_request(page, |k| key(*k));
-        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), &page).await?;
-        mapping::page(rows, |row| entity(&row), domain_key)
+        page: &PageRequest,
+    ) -> Result<Page<Blocking>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        filter: &BlockingFilter,
+    ) -> Result<Vec<Blocking>, DataError> {
+        base::list_all(tx, &self.pool, scope, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

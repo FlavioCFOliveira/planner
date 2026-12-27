@@ -23,7 +23,7 @@ use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::board_columns as columns;
 use crate::repositories::base::project::boards as base;
-use crate::repositories::base::project_database;
+use crate::repositories::base::{in_snapshot, project_database};
 
 const TABLE: &str = "board_columns";
 
@@ -131,12 +131,11 @@ impl BoardRepository {
         &self,
         tx: &mut Tx<'_>,
         scope: &ProjectName,
-        page: &PageRequest<BoardId>,
-    ) -> Result<Page<Board, BoardId>, DataError> {
-        let request = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(Some(&mut *tx), &self.pool, scope, &base::Filter, &request).await?;
-        // Without a filter, a keyset page holds every board between its first and last id, so
-        // one range read gives the columns of the whole page.
+        page: &PageRequest,
+    ) -> Result<Page<Board>, DataError> {
+        let rows = base::list(Some(&mut *tx), &self.pool, scope, &base::Filter, page).await?;
+        // Without a filter, a page in id order holds every board between its lowest and highest
+        // id, so one range read gives the columns of the whole page.
         let ids = rows.items.iter().map(|r| r.id);
         let columns = match (ids.clone().min(), ids.max()) {
             (Some(first), Some(last)) => {
@@ -144,11 +143,7 @@ impl BoardRepository {
             }
             _ => Vec::new(),
         };
-        mapping::page(
-            rows,
-            |row| entity(&row, &columns),
-            |k| Ok(BoardId::new(k.id)),
-        )
+        mapping::page(rows, |row| entity(&row, &columns))
     }
 }
 
@@ -192,8 +187,8 @@ impl IReadRepository<MariaDb> for BoardRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         _filter: &BoardFilter,
-        page: &PageRequest<BoardId>,
-    ) -> Result<Page<Board, BoardId>, DataError> {
+        page: &PageRequest,
+    ) -> Result<Page<Board>, DataError> {
         // As `get`: one read-only transaction when the caller has none. The page is checked
         // first, so a refused `limit` issues no statement (LA19, R1).
         crate::validation::check_limit(&crate::validation::project::BOARDS, page.limit)?;
@@ -205,6 +200,28 @@ impl IReadRepository<MariaDb> for BoardRepository {
             ro.commit().await.map_err(crate::error_map::map_error)?;
             Ok(boards)
         }
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        _filter: &BoardFilter,
+    ) -> Result<Vec<Board>, DataError> {
+        // One statement for the boards and one for their columns, in one snapshot.
+        in_snapshot!(tx, self.pool, |tx| {
+            let rows = base::list_all(Some(&mut *tx), &self.pool, scope, &base::Filter).await?;
+            let columns = columns::list_all(
+                Some(tx),
+                &self.pool,
+                scope,
+                &columns::Filter { board: None },
+            )
+            .await?;
+            rows.iter()
+                .map(|row| entity(row, &columns))
+                .collect::<Result<Vec<_>, _>>()
+        })
     }
 
     async fn get_locked(

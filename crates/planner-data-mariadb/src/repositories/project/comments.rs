@@ -116,11 +116,23 @@ impl IReadRepository<MariaDb> for CommentRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         filter: &CommentFilter,
-        page: &PageRequest<CommentId>,
-    ) -> Result<Page<Comment, CommentId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(CommentId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<Comment>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        filter: &CommentFilter,
+    ) -> Result<Vec<Comment>, DataError> {
+        base::list_all(tx, &self.pool, scope, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

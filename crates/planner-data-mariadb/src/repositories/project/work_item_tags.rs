@@ -49,13 +49,6 @@ const fn key(key: WorkItemTagKey) -> base::Key {
     }
 }
 
-fn domain_key(key: base::Key) -> Result<WorkItemTagKey, DataError> {
-    Ok(WorkItemTagKey {
-        wiid: work_item_id(key.work_item_id)?,
-        tag: TagId::new(key.tag_id),
-    })
-}
-
 fn filter(filter: &WorkItemTagFilter) -> base::Filter {
     base::Filter {
         wiid: filter.wiid.map(WorkItemId::get),
@@ -106,11 +99,23 @@ impl IReadRepository<MariaDb> for WorkItemTagRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         filter: &WorkItemTagFilter,
-        page: &PageRequest<WorkItemTagKey>,
-    ) -> Result<Page<WorkItemTag, WorkItemTagKey>, DataError> {
-        let page = mapping::page_request(page, |k| key(*k));
-        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), &page).await?;
-        mapping::page(rows, |row| entity(&row), domain_key)
+        page: &PageRequest,
+    ) -> Result<Page<WorkItemTag>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        filter: &WorkItemTagFilter,
+    ) -> Result<Vec<WorkItemTag>, DataError> {
+        base::list_all(tx, &self.pool, scope, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

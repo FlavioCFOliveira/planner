@@ -79,11 +79,23 @@ impl IReadRepository<MariaDb> for ProjectSettingsRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         _filter: &ProjectSettingsFilter,
-        page: &PageRequest<()>,
-    ) -> Result<Page<ProjectSettings, ()>, DataError> {
-        let page = mapping::page_request(page, |()| KEY);
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, &page).await?;
-        mapping::page(rows, |row| entity(&row), |_| Ok(()))
+        page: &PageRequest,
+    ) -> Result<Page<ProjectSettings>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        _filter: &ProjectSettingsFilter,
+    ) -> Result<Vec<ProjectSettings>, DataError> {
+        base::list_all(tx, &self.pool, scope, &base::Filter)
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

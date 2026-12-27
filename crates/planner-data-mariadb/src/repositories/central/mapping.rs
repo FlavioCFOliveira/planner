@@ -1,11 +1,11 @@
 //! Conversions shared by the central repositories: stored values to domain values (LA8), and
-//! page requests and pages between domain keys and row keys (R1).
+//! pages of rows to pages of entities (R1).
 
 use std::error::Error;
 use std::fmt;
 
 use planner_data::error::DataError;
-use planner_data::page::{Page, PageRequest};
+use planner_data::page::Page;
 use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
 use sqlx::types::time::PrimitiveDateTime;
 
@@ -117,31 +117,20 @@ pub(super) fn bytes<const N: usize>(
     stored(table, column, <[u8; N]>::try_from(value))
 }
 
-/// `page` with its cursor converted to a row key by `key`.
-pub(super) fn request<I, K>(page: &PageRequest<I>, key: impl Fn(&I) -> K) -> PageRequest<K> {
-    PageRequest {
-        after: page.after.as_ref().map(key),
-        limit: page.limit,
-        order: page.order,
-    }
-}
-
-/// A page of rows as a page of entities: each row through `item`, the `next` key through `key`.
-pub(super) fn page<R, K, T, I>(
-    rows: Page<R, K>,
+/// A page of rows as a page of entities: each row through `item`, the total unchanged.
+pub(super) fn page<R, T>(
+    rows: Page<R>,
     item: impl FnMut(R) -> Result<T, DataError>,
-    key: impl FnOnce(K) -> Result<I, DataError>,
-) -> Result<Page<T, I>, DataError> {
+) -> Result<Page<T>, DataError> {
     Ok(Page {
         items: rows.items.into_iter().map(item).collect::<Result<_, _>>()?,
-        next: rows.next.map(key).transpose()?,
+        total: rows.total,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use planner_data::page::Order;
 
     #[test]
     fn flag_accepts_only_zero_and_one() {
@@ -163,23 +152,12 @@ mod tests {
     }
 
     #[test]
-    fn page_maps_items_and_next() {
+    fn page_maps_items_and_keeps_the_total() {
         let rows = Page {
             items: vec![1_u32, 2],
-            next: Some(2_u32),
+            total: 7,
         };
-        let mapped = page(rows, |r| Ok(r * 10), |k| Ok(k + 1));
-        assert!(matches!(mapped, Ok(Page { ref items, next: Some(3) }) if items == &[10, 20]));
-        let request = request(
-            &PageRequest {
-                after: Some(5_u32),
-                limit: 7,
-                order: Order::Desc,
-            },
-            |k| u64::from(*k),
-        );
-        assert_eq!(request.after, Some(5));
-        assert_eq!(request.limit, 7);
-        assert_eq!(request.order, Order::Desc);
+        let mapped = page(rows, |r| Ok(r * 10));
+        assert!(matches!(mapped, Ok(Page { ref items, total: 7 }) if items == &[10, 20]));
     }
 }

@@ -1,9 +1,5 @@
 //! `BoardCardRepository` on the real storage (task #45; DA3, T2, LA16, LA19; FR-KBN-015,
 //! FR-KBN-021; web-api.md Board column pages).
-//!
-//! A stale cursor of `page_after` (the card of `after` is not in the column) is
-//! `DataError::NotFound`, as the trait states; the task text of #45 says `None` (superseded by
-//! #148/#190).
 
 #![allow(
     clippy::too_many_lines,
@@ -87,7 +83,7 @@ fn wiids(cards: &[(BoardCard, WorkItem)]) -> Vec<WorkItemId> {
 }
 
 #[tokio::test]
-async fn append_max_position_renumber_and_page_after() {
+async fn append_max_position_renumber_and_card_pages() {
     let (env, p) = Env::project().await;
     let repo = BoardCardRepository::new(env.pool.clone());
     let (open, closed_col) = columns(&env, &p).await;
@@ -133,73 +129,49 @@ async fn append_max_position_renumber_and_page_after() {
         Some(BoardCard::restore(open, w[0], 2))
     );
 
-    // Pages in (position, work_item_id) order, after a card.
-    let page = |after: Option<WorkItemId>, limit: u16, query: WorkItemQuery| {
+    // Pages in (position, work_item_id) order, by offset.
+    let page = |offset: u64, limit: u16, query: WorkItemQuery| {
         let repo = repo.clone();
         let p = p.clone();
-        async move { repo.page_after(None, &p, open, &query, after, limit).await }
+        async move { repo.page(None, &p, open, &query, offset, limit).await }
     };
     let all = WorkItemQuery::default();
-    let first = page(None, 2, all.clone()).await.expect("page");
-    assert_eq!(
-        (wiids(&first.items), first.next),
-        (vec![w[2], w[0]], Some(w[0]))
-    );
-    let second = page(first.next, 2, all.clone()).await.expect("page");
-    assert_eq!(
-        (wiids(&second.items), second.next),
-        (vec![w[1], w[3]], Some(w[3]))
-    );
-    let last = page(second.next, 2, all.clone()).await.expect("page");
-    assert_eq!((wiids(&last.items), last.next), (vec![w[4]], None));
-    let exact = page(Some(w[1]), 2, all.clone()).await.expect("page");
-    assert_eq!(
-        (wiids(&exact.items), exact.next),
-        (vec![w[3], w[4]], Some(w[4]))
-    );
+    for (offset, expected) in [
+        (0, vec![w[2], w[0]]),
+        (2, vec![w[1], w[3]]),
+        (4, vec![w[4]]),
+        (5, vec![]),
+        (u64::MAX, vec![]),
+    ] {
+        let cards = page(offset, 2, all.clone()).await.expect("page");
+        assert_eq!(wiids(&cards), expected, "offset {offset}");
+    }
 
-    // Sprint / release conditions; the cursor card is read without the query.
+    // Sprint / release conditions: the offset counts the cards the query keeps.
     let in_sprint = WorkItemQuery {
         conditions: vec![Condition::SprintIs(sprint)],
         search: None,
     };
-    assert_eq!(
-        wiids(&page(None, 10, in_sprint.clone()).await.expect("page").items),
-        [w[2], w[0], w[4]]
-    );
-    assert_eq!(
-        wiids(&page(Some(w[1]), 10, in_sprint).await.expect("page").items),
-        [w[4]],
-        "after a card outside the filter"
-    );
+    for (offset, expected) in [(0, vec![w[2], w[0]]), (2, vec![w[4]]), (3, vec![])] {
+        let cards = page(offset, 2, in_sprint.clone()).await.expect("page");
+        assert_eq!(wiids(&cards), expected, "offset {offset} under a query");
+    }
     let in_release = WorkItemQuery {
         conditions: vec![Condition::ReleaseIs(release)],
         search: None,
     };
     assert_eq!(
-        wiids(&page(None, 10, in_release).await.expect("page").items),
+        wiids(&page(0, 10, in_release).await.expect("page")),
         [w[0], w[1]]
     );
-
-    // Stale cursor: the card of `after` is not in the column → NotFound (trait contract).
-    match page(
-        Some(WorkItemId::new(9_999).expect("in range")),
-        2,
-        all.clone(),
-    )
-    .await
-    {
-        Err(DataError::NotFound) => {}
-        other => panic!("expected NotFound for a stale cursor, got {other:?}"),
-    }
     assert_invalid(
-        page(None, 0, all.clone()).await,
+        page(0, 0, all.clone()).await,
         "board_cards",
         "limit",
         RULE_LIMIT,
     );
 
-    // Ties on position are broken by work_item_id, also after a cursor.
+    // Ties on position are broken by work_item_id, also across pages.
     let mut tie = repo
         .get(None, &p, &key(open, w[3]))
         .await
@@ -208,22 +180,23 @@ async fn append_max_position_renumber_and_page_after() {
     tie.set_position(2);
     assert!(repo.update(None, &p, &tie).await.expect("update"));
     // Positions now: w2=1, w0=2, w3=2, w1=3, w4=5.
-    let tied = page(None, 3, all.clone()).await.expect("page");
-    assert_eq!(wiids(&tied.items), [w[2], w[0], w[3]]);
     assert_eq!(
-        wiids(&page(Some(w[0]), 1, all.clone()).await.expect("page").items),
-        [w[3]]
+        wiids(&page(0, 2, all.clone()).await.expect("page")),
+        [w[2], w[0]]
+    );
+    assert_eq!(
+        wiids(&page(2, 2, all.clone()).await.expect("page")),
+        [w[3], w[1]]
     );
 
     // Renumber to 1…n in the given order.
     repo.renumber(None, &p, open, &[w[4], w[3], w[2], w[1], w[0]])
         .await
         .expect("renumber");
-    let renumbered = page(None, 10, all.clone()).await.expect("page");
-    assert_eq!(wiids(&renumbered.items), [w[4], w[3], w[2], w[1], w[0]]);
+    let renumbered = page(0, 10, all.clone()).await.expect("page");
+    assert_eq!(wiids(&renumbered), [w[4], w[3], w[2], w[1], w[0]]);
     assert_eq!(
         renumbered
-            .items
             .iter()
             .map(|(card, _)| card.position())
             .collect::<Vec<_>>(),
@@ -317,26 +290,23 @@ async fn read_create_update_delete_constraints_and_rules() {
             .expect("update missing")
     );
 
-    // Keyset list, filters, locking reads.
-    let list_page = |after: Option<BoardCardKey>, limit: u16, order: Order| PageRequest {
-        after,
+    // Paged list, filters, locking reads.
+    let list_page = |offset: u64, limit: u16, order: Order| PageRequest {
+        offset,
         limit,
         order,
     };
     let all = BoardCardFilter::default();
     let first = repo
-        .list(None, &p, &all, &list_page(None, 1, Order::Asc))
+        .list(None, &p, &all, &list_page(0, 1, Order::Asc))
         .await
         .expect("page");
-    assert_eq!(
-        (card_wiids(&first.items), first.next),
-        (vec![w1], Some(key(open, w1)))
-    );
+    assert_eq!((card_wiids(&first.items), first.total), (vec![w1], 2));
     let rest = repo
-        .list(None, &p, &all, &list_page(first.next, 5, Order::Asc))
+        .list(None, &p, &all, &list_page(1, 5, Order::Asc))
         .await
         .expect("page");
-    assert_eq!((card_wiids(&rest.items), rest.next), (vec![w2], None));
+    assert_eq!((card_wiids(&rest.items), rest.total), (vec![w2], 2));
     let of_w2 = repo
         .list(
             None,
@@ -345,7 +315,7 @@ async fn read_create_update_delete_constraints_and_rules() {
                 wiid: Some(w2),
                 ..BoardCardFilter::default()
             },
-            &list_page(None, 5, Order::Desc),
+            &list_page(0, 5, Order::Desc),
         )
         .await
         .expect("page");
@@ -396,15 +366,14 @@ async fn read_create_update_delete_constraints_and_rules() {
             RULE_RANGE,
         );
         assert_invalid(
-            r.page_after(None, &p, open, &WorkItemQuery::default(), None, 0)
+            r.page(None, &p, open, &WorkItemQuery::default(), 0, 0)
                 .await,
             "board_cards",
             "limit",
             RULE_LIMIT,
         );
         assert_invalid(
-            r.list(None, &p, &all, &list_page(None, 0, Order::Asc))
-                .await,
+            r.list(None, &p, &all, &list_page(0, 0, Order::Asc)).await,
             "board_cards",
             "limit",
             RULE_LIMIT,
@@ -461,11 +430,10 @@ async fn work_item_ids_above_255_and_large_appends() {
     env.commit(tx).await;
     assert_eq!(max(&env, &repo, &p, open).await, Some(1_500));
     let first = repo
-        .page_after(None, &p, open, &WorkItemQuery::default(), None, 2)
+        .page(None, &p, open, &WorkItemQuery::default(), 0, 2)
         .await
         .expect("page");
-    assert_eq!(wiids(&first.items), [w[1_499], w[1_498]]);
-    assert_eq!(first.next, Some(w[1_498]));
+    assert_eq!(wiids(&first), [w[1_499], w[1_498]]);
     assert_eq!(
         repo.get(None, &p, &key(open, w[0])).await.expect("get"),
         Some(BoardCard::restore(open, w[0], 1_500))
