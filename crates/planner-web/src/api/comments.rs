@@ -16,7 +16,7 @@ use planner_business_contracts::services::comments::ICommentService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -33,13 +33,13 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/workitems/{id}/comments` (`after`, `limit`, `order`) (FR-CMT-002).
+/// `GET /projects/{p}/workitems/{id}/comments` (`limit`, `offset`, `order`) (FR-CMT-002).
 async fn list_comments<S: IServices>(
     api: Api<S>,
     ApiPath((project, work_item_id)): ApiPath<(String, u32)>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<CommentListResponse>> {
-    let page = api.page_input::<u32>(query)?;
+    let page = page_input(query);
     let comments = api
         .services
         .comments()

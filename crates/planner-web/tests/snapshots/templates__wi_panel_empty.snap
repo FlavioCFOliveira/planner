@@ -1,6 +1,5 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <section class="card mb-3 wi-summary" id="wi-summary">
@@ -42,9 +41,9 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </section><p class="mb-3"><a href="/projects/demo/workitems?parent=1"><span class="icon ti ti-subtask me-1" aria-hidden="true"></span>Children of #1</a> · <a href="/projects/demo/workitems/1">Open the item page</a></p>
-<section class="card mb-3 comments" id="comments">
+<section class="card mb-3 comments" id="comments" hx-get="/projects/demo/workitems/1/comments" hx-trigger="load" hx-swap="outerHTML">
 <div class="card-header">
-<h2 class="card-title">Comments</h2></div>
-<ol class="list-group list-group-flush comments" id="comment-list" hx-get="/projects/demo/workitems/1/comments" hx-trigger="load" hx-swap="innerHTML">
-<li class="list-group-item text-secondary">Loading comments…</li>
-</ol></section>
+<h2 class="card-title">Comments</h2>
+</div>
+<div class="card-body text-secondary">Loading comments…</div>
+</section>

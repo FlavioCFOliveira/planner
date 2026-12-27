@@ -16,7 +16,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
 use super::convert;
-use super::extract::{Api, ApiPath, ApiQuery, ApiResult};
+use super::extract::{Api, ApiPath, ApiQuery, ApiResult, page_input};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -45,13 +45,13 @@ async fn gantt<S: IServices>(
     Ok(Json(convert::gantt(&view)))
 }
 
-/// `GET /projects/{p}/audit` (`after`, `limit`, `order`) (FR-AUD-010, FR-AUD-012).
+/// `GET /projects/{p}/audit` (`limit`, `offset`, `order`) (FR-AUD-010, FR-AUD-012).
 async fn project_audit<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<AuditListResponse>> {
-    let page = api.page_input::<u32>(query)?;
+    let page = page_input(query);
     let entries = api
         .services
         .audit()

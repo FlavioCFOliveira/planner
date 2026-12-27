@@ -95,7 +95,10 @@
  });
  d.addEventListener("htmx:before:request", function (e) {
   var c = e.detail && e.detail.ctx, m = c && c.request && c.request.method;
-  if (m && m.toUpperCase() !== "GET") clear(formOf(c.sourceElement));
+  if (!m || m.toUpperCase() === "GET") return;
+  clear(formOf(c.sourceElement));
+  // a write of the drawer can change the columns that hold its Work Item
+  if (act && panel().contains(c.sourceElement)) unsure(act.dataset.wiid);
  });
  function edited(e) {
   var c = e.target, k = marks.get(c);
@@ -172,6 +175,51 @@
   if (h) h.hidden = !o;
   c.classList.toggle("is-wip-exceeded", o);
  }
+ // Offset of a column load (architecture.md, Board page; FR-KBN-050, FR-PLT-033): the cards of a
+ // list change after its pager item was rendered, so the offset sent is the number of cards the
+ // server is known to have at the top of the column. A card marked data-unsure is not counted:
+ // the page cannot know that the server still has it at that place. Too low an offset only
+ // repeats cards, which merge() drops; too high a one would skip some
+ function unsure(w) {
+  d.querySelectorAll(CARD + '[data-wiid="' + CSS.escape(w) + '"]').forEach(function (c) { c.setAttribute("data-unsure", ""); });
+ }
+ function pagerOf(s) { return s && s.closest ? s.closest(".board-cards > .pager") : null; }
+ function counted(l) {
+  return [].filter.call(l.children, function (c) {
+   return c.matches("[data-wiid]:not([data-unsure], .sortable-fallback)") && !(drag && drag.item === c);
+  }).length;
+ }
+ // Leaves out of the loaded fragment r the cards that the list l already holds, which the server
+ // thereby confirms. A load that neither adds nor confirms a card marks its new pager item
+ // data-static: that one keeps the offset the server gave, so a column always advances
+ function merge(l, r) {
+  var has = new Map(), news = false, i = drag && drag.item, p;
+  [].forEach.call(l.children, function (c) {
+   if (c !== i && c.matches("[data-wiid]:not(.sortable-fallback)")) has.set(c.dataset.wiid, c);
+  });
+  // a card held in a drag belongs to the list it came from until it is dropped
+  if (i && drag.from === l) has.set(i.dataset.wiid, i);
+  [].slice.call(r.children).forEach(function (n) {
+   var c;
+   if (!n.matches("[data-wiid]")) return;
+   c = has.get(n.dataset.wiid);
+   if (!c) { news = true; return; }
+   n.remove();
+   if (c.hasAttribute("data-unsure")) { c.removeAttribute("data-unsure"); news = true; }
+  });
+  p = r.querySelector(".pager");
+  if (!news && p) p.setAttribute("data-static", "");
+ }
+ d.addEventListener("htmx:config:request", function (e) {
+  var c = e.detail && e.detail.ctx, p = pagerOf(c && c.sourceElement);
+  if (p && !p.hasAttribute("data-static")) c.request.body.set("offset", String(counted(p.parentElement)));
+ });
+ d.addEventListener("htmx:before:swap", function (e) {
+  var c = e.detail && e.detail.ctx, p = pagerOf(c && c.sourceElement), k;
+  if (!p || !c.response || c.response.status >= 400) return;
+  k = [].find.call(e.detail.tasks || [], function (i) { return i.type === "main"; });
+  if (k) merge(p.parentElement, k.fragment);
+ });
  function end(e) {
   var s = drag, f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST", w, l, i, had;
   if (dragDone() || !s) return; // FR-KBN-051: a drag cancelled by Esc sends nothing
@@ -195,6 +243,7 @@
    if (l[i + 1]) { b.append("anchor", l[i + 1].dataset.wiid); b.append("place", "before"); }
    else if (i > 0) { b.append("anchor", l[i - 1].dataset.wiid); b.append("place", "after"); }
    u = t.dataset.moveUrl;
+   unsure(w);
   }
   send(u, m, b).then(function (r) {
    if (r.status === 204) {

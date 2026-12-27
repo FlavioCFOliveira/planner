@@ -702,6 +702,10 @@ body.is-drag-cancelled .sortable-fallback {
   mask-image: url("vendor/tabler-icons/icon-chevron-down.svg");
 }
 
+.ti-chevron-left {
+  mask-image: url("vendor/tabler-icons/icon-chevron-left.svg");
+}
+
 .ti-chevron-right {
   mask-image: url("vendor/tabler-icons/icon-chevron-right.svg");
 }

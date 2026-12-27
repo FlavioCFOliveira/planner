@@ -1,6 +1,5 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -210,7 +209,7 @@ expression: "html::normalise(&out)"
 </div>
 </section></div>
 </div>
-<section class="card mb-3 wi-children">
+<section class="card mb-3 wi-children" id="children">
 <div class="card-header">
 <h2 class="card-title">Children</h2>
 </div>
@@ -231,8 +230,12 @@ expression: "html::normalise(&out)"
 <td class="text-secondary"></td>
 </tr></tbody>
 </table>
-</div>
-</section><section class="card mb-3 comments" id="comments">
+</div><div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">1 record, 1 page</p>
+<nav class="ms-auto" aria-label="Children pagination">
+<ul class="pagination flex-wrap"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item active"><a class="page-link" href="/projects/demo/workitems/10#children" aria-label="Page 1" aria-current="page">1</a></li><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+</div></section><section class="card mb-3 comments" id="comments">
 <div class="card-header">
 <h2 class="card-title">Comments</h2><div class="card-actions">
 <button type="button" class="btn btn-sm btn-primary" hx-get="/projects/demo/workitems/10/comments/new" hx-target="#comment-form-slot" hx-swap="innerHTML"><span class="icon ti ti-message-plus" aria-hidden="true"></span>New comment</button>
@@ -251,7 +254,7 @@ expression: "html::normalise(&out)"
 <div class="w-100">
 <div class="row">
 <div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/demo/comments/1" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/demo/comments/1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
 </div>
 </div>
 </div>
@@ -262,7 +265,12 @@ expression: "html::normalise(&out)"
 </li><li class="list-group-item comment" id="comment-2">
 <div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">TEST</span> <strong><span class="user">Rui Costa</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-01 08:00:00 UTC)</span></div>
 <div class="comment-text">All tests pass.</div>
-</li><li class="list-group-item pager"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/comments" hx-vals='{"after": "2"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li></ol><div class="card-body" id="comment-form-slot" data-form-slot></div></section></div>
+</li></ol><div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">120 records, 3 pages</p>
+<nav class="ms-auto" aria-label="Comments pagination">
+<ul class="pagination flex-wrap"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item active"><a class="page-link" href="/projects/demo/workitems/10#comments" aria-label="Page 1" aria-current="page">1</a></li><li class="page-item"><a class="page-link" href="/projects/demo/workitems/10?comments_page=2#comments" aria-label="Page 2">2</a></li><li class="page-item"><a class="page-link" href="/projects/demo/workitems/10?comments_page=3#comments" aria-label="Page 3">3</a></li><li class="page-item"><a class="page-link" href="/projects/demo/workitems/10?comments_page=2#comments" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+</div><div class="card-body" id="comment-form-slot" data-form-slot></div></section></div>
 </div>
 </main>
 </div>

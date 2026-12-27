@@ -59,6 +59,7 @@ use crate::templates::layout::{
     ErrorFragment, ErrorPage, FieldError, Login, PageCaller, SwitcherView,
 };
 use crate::templates::messages;
+use crate::templates::pagination::{self, ListAddress, ListAt, ListOrder};
 
 /// `HX-Request` (htmx request header, S86).
 pub static HX_REQUEST: HeaderName = HeaderName::from_static("hx-request");
@@ -384,7 +385,7 @@ impl<S: IServices> Web<S> {
     /// rendered (web-api.md Project switcher targets): `remembered` is the page's project on
     /// a project page, otherwise the raw remembered-project cookie (security.md,
     /// Remembered-project cookie, Read). Does nothing for a request that renders no full page,
-    /// such as an htmx rows request.
+    /// such as a fragment.
     ///
     /// # Errors
     ///
@@ -409,8 +410,7 @@ impl<S: IServices> Web<S> {
     }
 
     /// The caller's project list and current project, after [`Web::load_switcher`] (`/` and
-    /// `/projects` are always full pages unless they are htmx rows requests, which they never
-    /// are).
+    /// `/projects` are always full pages).
     ///
     /// # Errors
     ///
@@ -473,30 +473,139 @@ impl<S: IServices> Web<S> {
         }
     }
 
-    /// The page parameters `after`, `limit`, `order` of a query string (web-api.md W3): `after`
-    /// must fit the list's id type and `limit` must be a number (P6); `order` and the bounds
-    /// are the business layer's.
-    pub fn page<K: FromStr>(&self, query: &Fields) -> Result<PageInput<K>, WebError> {
-        Ok(PageInput {
-            after: self.number("after", query.get("after"))?,
-            limit: self.number("limit", query.get("limit"))?,
-            order: query.get("order").map(str::to_owned),
+    /// The value of the parameter `name` of `query`, given at most once.
+    ///
+    /// # Errors
+    ///
+    /// 400 `INVALID_REQUEST` when it is given more than once (P6).
+    fn once<'q>(&self, query: &'q Fields, name: &'q str) -> Result<Option<&'q str>, WebError> {
+        let mut values = query.all(name);
+        let value = values.next();
+        if values.next().is_some() {
+            return Err(self.invalid(format!("The parameter `{name}` is given more than once.")));
+        }
+        Ok(value)
+    }
+
+    /// The page number of the parameter `name` whose value is `value`: 1 when absent or empty
+    /// (web-api.md List pages, Value).
+    ///
+    /// # Errors
+    ///
+    /// 400 `INVALID_REQUEST` naming the parameter for `0` or a non-digit (Malformed).
+    pub fn page_number(&self, name: &str, value: Option<&str>) -> Result<u32, WebError> {
+        parse_page(value.unwrap_or_default()).ok_or_else(|| {
+            self.invalid(format!(
+                "The parameter `{name}` is not a whole number of at least 1."
+            ))
         })
     }
 
-    /// The page parameters of a list paged by project name (web-api.md Project listing): `after`
-    /// is passed as text, validated by the business layer, and is absent when empty, as a
-    /// number would be (FR-PLT-006); `limit` must be a number (P6).
-    pub fn name_page(&self, query: &Fields) -> Result<PageInput<String>, WebError> {
-        Ok(PageInput {
-            after: query
-                .get("after")
-                .map(str::trim)
-                .filter(|after| !after.is_empty())
-                .map(str::to_owned),
-            limit: self.number("limit", query.get("limit"))?,
-            order: query.get("order").map(str::to_owned),
-        })
+    /// The page number of the parameter `name` of `query` (see [`Web::page_number`]), given at
+    /// most once.
+    ///
+    /// # Errors
+    ///
+    /// 400 `INVALID_REQUEST` naming the parameter.
+    pub fn page_of(&self, query: &Fields, name: &str) -> Result<u32, WebError> {
+        self.page_number(name, self.once(query, name)?)
+    }
+
+    /// The page and the order that the address of a list asks for (web-api.md List pages).
+    ///
+    /// # Errors
+    ///
+    /// 400 `INVALID_REQUEST` naming a parameter given more than once or a malformed `page`.
+    pub fn list(&self, query: &Fields) -> Result<ListRequest, WebError> {
+        Ok(ListRequest::new(
+            self.page_of(query, "page")?,
+            self.once(query, "order")?.map(str::to_owned),
+        ))
+    }
+}
+
+/// The page number that `text` states: 1 when empty, a number too large for `u32` as the
+/// largest, so beyond the last page of any list; `None` for `0` or a non-digit (web-api.md List
+/// pages, Value, Malformed).
+#[must_use]
+pub fn parse_page(text: &str) -> Option<u32> {
+    if text.is_empty() {
+        return Some(1);
+    }
+    if !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Digits only: the one failure left is a value above `u32::MAX`.
+    Some(text.parse().unwrap_or(u32::MAX)).filter(|page| *page > 0)
+}
+
+/// The page parameters of the page `page` of a list, in the order `order`, for the business
+/// layer (web-api.md List pages, Page size).
+#[must_use]
+pub fn page_input(page: u32, order: Option<String>) -> PageInput {
+    PageInput {
+        limit: Some(pagination::PAGE_SIZE.to_string()),
+        offset: Some(pagination::page_offset(page).to_string()),
+        order,
+    }
+}
+
+/// What the address of a list page asks for (web-api.md List pages).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListRequest {
+    /// The page and the order, for the page links.
+    pub at: ListAt,
+    /// The page as the business layer reads it, `order` as given (LA10).
+    pub input: PageInput,
+}
+
+impl ListRequest {
+    /// The page `page` in the order `order`, as given.
+    #[must_use]
+    pub fn new(page: u32, order: Option<String>) -> Self {
+        Self {
+            at: ListAt {
+                page,
+                order: order.as_deref().and_then(ListOrder::from_param),
+            },
+            input: page_input(page, order),
+        }
+    }
+
+    /// The answer to a page beyond the last one of a list of `total` records: 303 to the same
+    /// address, `path` with `query` and the order, at the last page (FR-PLT-032). `None` when
+    /// the page exists.
+    #[must_use]
+    pub fn beyond(&self, path: &str, query: &str, total: u32) -> Option<Response> {
+        let last = pagination::beyond(self.at.page, total)?;
+        let address = ListAddress {
+            path,
+            query,
+            order: self.at.order,
+        };
+        Some(render::see_other_to(
+            &pagination::href(&address, last).to_string(),
+        ))
+    }
+}
+
+/// The answer to a deletion from the list shown at the path `list`: 200 empty with
+/// `HX-Refresh`, so the list, its total and its block stay true; without it when the deletion
+/// was sent from another page, as a Sprint deleted on its own item page (web-api.md List pages,
+/// Writes: tables).
+#[must_use]
+pub fn deleted_from(public: &PublicOrigin, headers: &HeaderMap, list: &str) -> Response {
+    let elsewhere = headers.get(&HX_CURRENT_URL).is_some_and(|url| {
+        url.to_str()
+            .ok()
+            .and_then(|url| public.same_origin_path(url))
+            .and_then(|path| path.split('?').next())
+            != Some(list)
+    });
+    if elsewhere {
+        render::empty()
+    } else {
+        render::refresh()
     }
 }
 
@@ -591,8 +700,6 @@ impl<S: IServices> FromRequestParts<WebState<S>> for Web<S> {
         let mut web = session(state, parts, authenticated, request_id, htmx)?;
         web.switcher_request = switcher::full_page(
             &parts.method,
-            &parts.headers,
-            &parts.uri,
             parts
                 .extensions
                 .get::<MatchedPath>()
@@ -888,15 +995,6 @@ where
     }
 }
 
-/// Adds `Vary: HX-Request` to the response of a paged page (web-api.md WEBSITE routes, Pages).
-#[must_use]
-pub fn paged(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .append(header::VARY, HeaderValue::from_static("HX-Request"));
-    response
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -943,6 +1041,61 @@ mod tests {
             let response = unauthenticated(&headers(&pairs), &public());
             assert_eq!(response.status(), StatusCode::OK);
             assert_eq!(response.headers()["hx-redirect"], expected, "{current:?}");
+        }
+    }
+
+    /// web-api.md List pages, Value and Malformed.
+    #[test]
+    fn page_numbers_are_digits_only_from_1() {
+        for (text, want) in [
+            ("", Some(1)),
+            ("1", Some(1)),
+            ("007", Some(7)),
+            ("4294967295", Some(u32::MAX)),
+            ("999999999999", Some(u32::MAX)),
+            ("0", None),
+            ("00", None),
+            ("-1", None),
+            ("+1", None),
+            (" 1", None),
+            ("1.5", None),
+            ("x", None),
+        ] {
+            assert_eq!(parse_page(text), want, "{text:?}");
+        }
+        assert_eq!(
+            page_input(3, Some("desc".to_owned())),
+            PageInput {
+                limit: Some("50".to_owned()),
+                offset: Some("100".to_owned()),
+                order: Some("desc".to_owned()),
+            }
+        );
+    }
+
+    /// web-api.md List pages, Writes: tables.
+    #[test]
+    fn a_deletion_reloads_only_the_list_shown() {
+        for (current, refreshed) in [
+            (
+                Some("https://planner.example/projects/a/sprints?page=2"),
+                true,
+            ),
+            (Some("https://planner.example/projects/a/sprints/3"), false),
+            (Some("https://evil.example/projects/a/sprints"), false),
+            (None, true),
+        ] {
+            let pairs: Vec<_> = current
+                .map(|url| (&HX_CURRENT_URL, url))
+                .into_iter()
+                .collect();
+            let response = deleted_from(&public(), &headers(&pairs), "/projects/a/sprints");
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response.headers().contains_key("hx-refresh"),
+                refreshed,
+                "{current:?}"
+            );
         }
     }
 

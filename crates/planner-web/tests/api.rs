@@ -598,11 +598,11 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
             .bearer()
             .body(Body::from(r#"{"user": 3}"#)),
         Req::get("/api/v1/projects?colour=red").bearer(),
-        Req::get("/api/v1/projects?limit=abc").bearer(),
-        // The project listing's `after` is a name, refused by the business layer (web-api.md
-        // Project listing); an id cursor that does not parse or fit is P6's.
-        Req::get("/api/v1/projects/demo/members?after=-1").bearer(),
-        Req::get("/api/v1/projects/demo/sprints?after=65536").bearer(),
+        // No list takes a cursor, and a page parameter comes once (web-api.md Pagination).
+        Req::get("/api/v1/projects?after=demo").bearer(),
+        Req::get("/api/v1/projects/demo/members?after=1").bearer(),
+        Req::get("/api/v1/projects/demo/sprints?offset=1&offset=1").bearer(),
+        Req::get("/api/v1/projects/demo/tags?limit=1&limit=2").bearer(),
         Req::get("/api/v1/projects/demo/workitems/abc").bearer(),
         // W17: digits only are an id, which must fit an unsigned 32-bit integer.
         Req::new(Method::DELETE, "/api/v1/projects/demo/members/4294967296").bearer(),
@@ -670,106 +670,117 @@ async fn a_card_move_passes_its_position_on() {
     }
 }
 
+/// FR-PLT-024, LA10: the page parameters reach the business layer as given, an empty one
+/// included; its refusal names each with its value.
 #[tokio::test]
-async fn the_limit_bound_is_business_validation() {
-    // W3: limit=201 reaches the service unchanged; its refusal is VALIDATION_FAILED.
-    let app = App::scripted();
-    app.services
-        .projects()
-        .list_projects
-        .push_err(BusinessError::validation(
-            "The page size is too large.",
-            vec![FieldError::new("limit", FieldCode::OutOfRange, "W3")],
-        ));
-    let response = app
-        .send(Req::get("/api/v1/projects?limit=201&order=sideways&after=5").bearer())
-        .await;
-    assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    let problem = response.problem();
-    assert_eq!(problem["code"], "VALIDATION_FAILED");
-    assert_eq!(
-        problem["errors"],
-        serde_json::json!([{"field": "limit", "code": "OUT_OF_RANGE", "requirement": "W3"}])
-    );
-    let calls = app.services.projects().list_projects.calls();
-    assert_eq!(
-        calls[0].1,
-        PageInput {
-            after: Some("5".to_owned()),
-            limit: Some(201),
-            order: Some("sideways".to_owned()),
-        }
-    );
-}
-
-#[tokio::test]
-async fn keyset_pages_serialise_next() {
-    let app = App::scripted();
-    let response = app.send(Req::get("/api/v1/projects").bearer()).await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.header("content-type"), Some("application/json"));
-    let body = response.json();
-    // The project listing pages by name: `next` is the last name, a JSON string (web-api.md
-    // Project listing).
-    assert_eq!(body["next"], "website");
-    assert_eq!(body["items"].as_array().expect("items").len(), 3);
-    assert_eq!(
-        body["items"][0],
-        serde_json::json!({"name": "demo", "role": "member"})
-    );
-
-    app.services
-        .projects()
-        .list_projects
-        .push_ok(planner_business_contracts::dto::ResultPage {
-            items: Vec::new(),
-            next: None,
-        });
-    let body = app.send(Req::get("/api/v1/projects").bearer()).await.json();
-    assert_eq!(body, serde_json::json!({"items": [], "next": null}));
-}
-
-#[tokio::test]
-async fn fr_prj_011_the_project_listing_cursor_is_a_project_name() {
-    // web-api.md Project listing: `after` is passed through as the name, `next` is a string.
-    let app = App::scripted();
-    let response = app
-        .send(Req::get("/api/v1/projects?after=demo&limit=2&order=desc").bearer())
-        .await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.json()["next"], "website");
-    let calls = app.services.projects().list_projects.calls();
-    assert_eq!(
-        calls[0].1,
-        PageInput {
-            after: Some("demo".to_owned()),
-            limit: Some(2),
-            order: Some("desc".to_owned()),
-        }
-    );
-    // A malformed name is the business layer's refusal, not a P6 one.
+async fn fr_plt_024_the_page_parameters_are_business_validation() {
     let app = App::scripted();
     app.services
         .projects()
         .list_projects
         .push_err(BusinessError::validation(
             "One or more fields are invalid.",
-            vec![FieldError::new("after", FieldCode::Malformed, "W3")],
+            vec![
+                FieldError::new("limit", FieldCode::OutOfRange, "FR-PLT-024").with_value("201"),
+                FieldError::new("offset", FieldCode::Malformed, "FR-PLT-024").with_value(""),
+            ],
         ));
     let response = app
-        .send(Req::get("/api/v1/projects?after=9x").bearer())
+        .send(Req::get("/api/v1/projects?limit=201&order=sideways&offset=").bearer())
         .await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "VALIDATION_FAILED");
     assert_eq!(
-        response.problem()["errors"],
-        serde_json::json!([{"field": "after", "code": "MALFORMED", "requirement": "W3"}])
+        problem["errors"],
+        serde_json::json!([
+            {"field": "limit", "code": "OUT_OF_RANGE", "requirement": "FR-PLT-024", "value": "201"},
+            {"field": "offset", "code": "MALFORMED", "requirement": "FR-PLT-024", "value": ""},
+        ])
     );
+    let calls = app.services.projects().list_projects.calls();
     assert_eq!(
-        app.services.projects().list_projects.calls()[0]
-            .1
-            .after
-            .as_deref(),
-        Some("9x")
+        calls[0].1,
+        PageInput {
+            limit: Some("201".to_owned()),
+            offset: Some(String::new()),
+            order: Some("sideways".to_owned()),
+        }
+    );
+}
+
+/// FR-PLT-025 (testing.md Pagination tests, WEB API): every list route passes `limit` and
+/// `offset` and answers exactly `items`, `total`, `limit` and `offset`, never a cursor.
+#[tokio::test]
+async fn fr_plt_025_every_list_answers_items_total_limit_and_offset() {
+    for path in [
+        "/api/v1/projects",
+        "/api/v1/projects/demo/members",
+        "/api/v1/projects/demo/workitems",
+        "/api/v1/projects/demo/workitems/10/comments",
+        "/api/v1/projects/demo/tags",
+        "/api/v1/projects/demo/sprints",
+        "/api/v1/projects/demo/releases",
+        "/api/v1/projects/demo/boards",
+        "/api/v1/projects/demo/boards/1/columns/1/cards",
+        "/api/v1/projects/demo/audit",
+    ] {
+        let app = App::scripted();
+        let what = format!("{path}?limit=20&offset=100");
+        let response = app.send(Req::get(&what).bearer()).await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{what}: {}",
+            response.text()
+        );
+        let body = response.json();
+        let members: Vec<&String> = body.as_object().expect("an object").keys().collect();
+        assert_eq!(members.len(), 4, "{what}: {members:?}");
+        for member in ["items", "total", "limit", "offset"] {
+            assert!(body.get(member).is_some(), "{what}: {member}");
+        }
+        let s = &app.services;
+        let page = |input: &PageInput| (input.limit.clone(), input.offset.clone());
+        let given = match path.rsplit('/').next().expect("a segment") {
+            "projects" => page(&s.projects().list_projects.calls()[0].1),
+            "members" => page(&s.access().list_members.calls()[0].2),
+            "workitems" => page(&s.work_items().list_work_items.calls()[0].2.page),
+            "comments" => page(&s.comments().list_comments.calls()[0].3),
+            "tags" => page(&s.tags().list_tags.calls()[0].2),
+            "sprints" => page(&s.sprints().list_sprints.calls()[0].2),
+            "releases" => page(&s.releases().list_releases.calls()[0].2),
+            "boards" => page(&s.boards().list_boards.calls()[0].2),
+            "audit" => page(&s.audit().project_audit.calls()[0].2),
+            _ => {
+                let input = &s.boards().column_cards.calls()[0].4;
+                (input.limit.clone(), input.offset.clone())
+            }
+        };
+        assert_eq!(
+            given,
+            (Some("20".to_owned()), Some("100".to_owned())),
+            "{what}"
+        );
+    }
+    // The values applied come from the business layer; an offset beyond the end is no refusal.
+    let app = App::scripted();
+    app.services
+        .projects()
+        .list_projects
+        .push_ok(planner_business_contracts::dto::ResultPage {
+            items: Vec::new(),
+            total: 120,
+            limit: 200,
+            offset: u64::MAX,
+        });
+    let body = app
+        .send(Req::get("/api/v1/projects?limit=200&offset=99999999999999999999").bearer())
+        .await
+        .json();
+    assert_eq!(
+        body,
+        serde_json::json!({"items": [], "total": 120, "limit": 200, "offset": u64::MAX})
     );
     // The switcher is a WEBSITE operation: no API request asks for it (FR-PRJ-023).
     assert_eq!(app.services.projects().project_switcher.call_count(), 0);
@@ -873,7 +884,6 @@ async fn business_errors_take_the_status_of_their_code_else_their_kind() {
         (ErrorKind::Conflict, Code::Duplicate, 409, None),
         (ErrorKind::Conflict, Code::InUse, 409, None),
         (ErrorKind::Conflict, Code::SprHasItems, 409, None),
-        (ErrorKind::Conflict, Code::BoardCursorStale, 409, None),
         (ErrorKind::Conflict, Code::ReferenceNotFound, 422, None),
         (ErrorKind::NotFound, Code::ReferenceNotFound, 422, None),
         (ErrorKind::Unavailable, Code::AuthIdpUnavailable, 503, None),
@@ -1418,12 +1428,13 @@ async fn w21_filter_pairs_pass_as_given_and_a_repeated_page_parameter_is_refused
         "passed to the business layer as given (W21)"
     );
     // W21 (superseding W10): a repeated filter key is passed as given, the business layer
-    // judging it (SINGLE_VALUE, UNKNOWN_FIELD); only a repeated or non-numeric page parameter
+    // judging it (SINGLE_VALUE, UNKNOWN_FIELD), `after` included; only a repeated page parameter
     // is 400 `INVALID_REQUEST`, before any operation.
     for query in [
         "title=a&title=b",
         "state=open&state=closed",
         "sprint=1&sprint=2",
+        "after=1&page=2",
     ] {
         let app = App::scripted();
         let response = app
@@ -1442,10 +1453,8 @@ async fn w21_filter_pairs_pass_as_given_and_a_repeated_page_parameter_is_refused
     }
     for query in [
         "limit=1&limit=2",
-        "after=1&after=2",
+        "offset=1&offset=2",
         "order=asc&order=desc",
-        "after=x",
-        "limit=-1",
     ] {
         let app = App::scripted();
         let response = app
@@ -2102,7 +2111,8 @@ async fn w20_the_assignee_of_the_create_and_patch_bodies() {
 /// W21 (web-api.md Work Item filter, Keys; TOQ-056): `axum_extra::extract::Query`
 /// (`serde_html_form` over `form_urlencoded`) decodes `+` in a value as a space and the
 /// bracket keys with hex digits in either case; `/api/v1` never redirects to a canonical
-/// address, whatever the order and aliases, and the board read takes no page parameter.
+/// address, whatever the order and aliases. A page parameter the read does not take, as every one
+/// on the board, is a filter element, which the business layer refuses (`UNKNOWN_FIELD`).
 #[tokio::test]
 async fn w21_plus_is_a_space_and_the_api_never_redirects() {
     for (path, i) in [
@@ -2152,19 +2162,35 @@ async fn w21_plus_is_a_space_and_the_api_never_redirects() {
             "{what}"
         );
     }
-    for query in ["after=1", "limit=5", "order=asc"] {
-        let app = App::scripted();
-        let what = format!("/api/v1/projects/demo/boards/1?{query}");
-        let response = app.send(Req::get(&what).bearer()).await;
-        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{what}");
-        assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{what}");
-        assert_no_operation(&app.services, &what);
-    }
+    let pairs = |query: &str| planner_web::filter::query_pairs(Some(query));
     let app = App::scripted();
-    let what = "/api/v1/projects/demo/boards/1/columns/2/cards?order=asc";
-    let response = app.send(Req::get(what).bearer()).await;
+    let query = "limit=5&offset=1&order=asc&after=1";
+    let response = app
+        .send(Req::get(&format!("/api/v1/projects/demo/boards/1?{query}")).bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(
+        app.services.boards().get_board.calls()[0].3.filter.pairs,
+        pairs(query)
+    );
+    let app = App::scripted();
+    let path = "/api/v1/projects/demo/boards/1/columns/2/cards";
+    let response = app
+        .send(Req::get(&format!("{path}?{query}")).bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let input = &app.services.boards().column_cards.calls()[0].4;
+    assert_eq!(input.filter.pairs, pairs("order=asc&after=1"));
+    assert_eq!(
+        (input.limit.as_deref(), input.offset.as_deref()),
+        (Some("5"), Some("1"))
+    );
+    let app = App::scripted();
+    let what = format!("{path}?offset=1&offset=2");
+    let response = app.send(Req::get(&what).bearer()).await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST, "{what}");
-    assert_no_operation(&app.services, what);
+    assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{what}");
+    assert_no_operation(&app.services, &what);
 }
 
 /// FR-VIEW-044, FR-VIEW-045, FR-WI-039 (web-api.md Errors): `LIMIT_EXCEEDED` entries carry

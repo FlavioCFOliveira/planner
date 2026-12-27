@@ -1,4 +1,5 @@
 {%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
 {%- block title %}Audit log{% if let Some(project) = project +%} - {{+ project.name.as_str() }}{% endif +%} - planner{% endblock -%}
 {%- block nav %}{% if let Some(project) = project %}{% let section = "audit" %}{% include "nav_project.html" %}{% endif %}{% endblock -%}
 {%- block header %}
@@ -25,9 +26,26 @@
 <table class="table table-vcenter card-table">
 <thead><tr><th>Date (UTC)</th><th>User</th><th>Device</th><th>Description</th></tr></thead>
 <tbody id="audit-rows">
-{% include "fragments/audit_rows.html" %}
+{%- for view in page.items %}
+<tr>
+<td class="text-secondary text-nowrap">{{ view.entry.createddt()|utc_datetime }}</td>
+<td>{% call m::user(view.user) %}{% endcall %}</td>
+<td class="text-secondary">{{ view.entry.deviceid().as_str() }}</td>
+<td>{{ crate::templates::audit::describe(view.entry) }}
+{%- let lines = crate::templates::audit::change_lines(view.entry) %}
+{%- if !lines.is_empty() %}
+<ul class="list-unstyled mb-0 small text-secondary audit-changes">
+{%- for line in lines %}
+<li>{{ line.label }}{% if let Some((before, after)) = line.values %} {% if let Some(c) = before.color() %}{% call m::swatch(c) %}{% endcall +%} {% endif %}{{ before.text() }} → {% if let Some(c) = after.color() %}{% call m::swatch(c) %}{% endcall +%} {% endif %}{{ after.text() }}{% endif %}{{ line.tail }}</li>
+{%- endfor %}
+</ul>
+{%- endif %}</td>
+</tr>
+{%- endfor %}
 </tbody>
 </table>
 </div>
+{%- let block = self.block() %}
+{% call m::pagination(block) %}{% endcall %}
 </div>
 {%- endblock %}

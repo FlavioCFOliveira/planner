@@ -11,10 +11,9 @@
 
 use askama::Template;
 use planner_business_contracts::dto::{AdminUserView, ReadableProject, ResultPage};
-use planner_domain::ids::UserId;
-use planner_domain::values::ProjectName;
 
 use super::layout::PageCaller;
+use super::pagination::{ListAddress, ListAt, PageBlock};
 
 /// The id of the project create form: the `form` the `/admin/user-search` fragment binds its
 /// checkboxes to (`UserSearch::form`).
@@ -33,26 +32,18 @@ pub const OWNER_FIELD: &str = "owner";
 pub struct AdminProjectsPage<'a> {
     /// The session caller (layout).
     pub caller: &'a PageCaller,
-    /// The first page of projects.
-    pub page: &'a ResultPage<ReadableProject, ProjectName>,
+    /// The page shown of projects.
+    pub page: &'a ResultPage<ReadableProject>,
+    /// The page shown and its order.
+    pub at: ListAt,
 }
 
-/// `fragments/admin_project_rows.html`: the rows of a following page, with the pager row
-/// (web-api.md W7 Pages); `admin_projects.html` includes it for the first page.
-#[derive(Debug, Template)]
-#[template(path = "fragments/admin_project_rows.html")]
-pub struct AdminProjectRows<'a> {
-    /// A page of projects.
-    pub page: &'a ResultPage<ReadableProject, ProjectName>,
-}
-
-/// `fragments/admin_project_row.html`: one project, the response to `POST /admin/projects`;
-/// delete (`DELETE /admin/projects/{p}`) behind a confirmation (FR-PRJ-008, FR-PRJ-009).
-#[derive(Debug, Template)]
-#[template(path = "fragments/admin_project_row.html")]
-pub struct AdminProjectRow<'a> {
-    /// The project.
-    pub item: &'a ReadableProject,
+impl AdminProjectsPage<'_> {
+    /// The pagination block of the list (FR-PLT-027).
+    #[must_use]
+    pub const fn block(&self) -> PageBlock<ListAddress<&'static str, &'static str>> {
+        PageBlock::list("/admin/projects", "", self.at, self.page.total)
+    }
 }
 
 /// `fragments/admin_project_form.html`: the create form of `/admin/projects/new`: the name
@@ -74,19 +65,18 @@ pub struct AdminProjectForm<'a> {
 pub struct AdminUsersPage<'a> {
     /// The session caller (layout).
     pub caller: &'a PageCaller,
-    /// The first page of users.
-    pub page: &'a ResultPage<AdminUserView, UserId>,
+    /// The page shown of users.
+    pub page: &'a ResultPage<AdminUserView>,
+    /// The page shown and its order.
+    pub at: ListAt,
 }
 
-/// `fragments/admin_user_rows.html`: the rows of a following page, with the pager row
-/// (web-api.md W7 Pages); `admin_users.html` includes it for the first page.
-#[derive(Debug, Template)]
-#[template(path = "fragments/admin_user_rows.html")]
-pub struct AdminUserRows<'a> {
-    /// A page of users.
-    pub page: &'a ResultPage<AdminUserView, UserId>,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
+impl AdminUsersPage<'_> {
+    /// The pagination block of the list (FR-PLT-027).
+    #[must_use]
+    pub const fn block(&self) -> PageBlock<ListAddress<&'static str, &'static str>> {
+        PageBlock::list("/admin/users", "", self.at, self.page.total)
+    }
 }
 
 /// `fragments/admin_user_row.html`: one user, the response to `…/deactivate`, `…/reactivate`
@@ -105,10 +95,7 @@ pub struct AdminUserRow<'a> {
 
 crate::render_size!(
     AdminProjectsPage<'_>,
-    AdminProjectRows<'_>,
-    AdminProjectRow<'_>,
     AdminProjectForm<'_>,
     AdminUsersPage<'_>,
-    AdminUserRows<'_>,
     AdminUserRow<'_>,
 );

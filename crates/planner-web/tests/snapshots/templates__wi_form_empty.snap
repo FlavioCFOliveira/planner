@@ -1,9 +1,8 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
-<form novalidate class="card mb-3 wi-form" hx-post="/projects/demo/workitems" hx-target="#wi-rows" hx-swap="afterbegin">
+<form novalidate class="card mb-3 wi-form" hx-post="/projects/demo/workitems" hx-swap="none">
 <div class="card-header">
 <h2 class="card-title">New Work Item</h2>
 </div><div class="card-body">

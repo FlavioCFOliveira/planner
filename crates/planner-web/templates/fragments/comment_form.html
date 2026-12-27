@@ -1,5 +1,8 @@
-<form novalidate class="comment-form" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments" hx-target="#comment-list" hx-swap="beforeend">
+<form novalidate class="comment-form" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments" hx-target="#comments" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{%- if drawer %}
+<input type="hidden" name="drawer" value="1">
+{%- endif %}
 <div class="mb-3">
 <label class="form-label" for="comment-kind">Type</label>
 <select class="form-select" id="comment-kind" name="kind" required>

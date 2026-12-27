@@ -11,9 +11,10 @@ use planner_business_contracts::dto::{
     ProjectContext, ProjectMember, ReadableProject, ResultPage, UserSearchResult, WorkItemTree,
 };
 use planner_domain::entities::ProjectSettings;
-use planner_domain::ids::ProjectRoleId;
 
 use super::layout::PageCaller;
+use super::pagination::{ListAddress, ListAt, PageBlock};
+use super::urls::{ProjectUrl, project_url};
 
 /// `projects.html`: the project list page, for `/projects` and for `/` without a current
 /// project: the caller's project list with the caller's role, in name order, unpaged; "No
@@ -86,25 +87,27 @@ pub struct Members<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The first page of members.
-    pub page: &'a ResultPage<ProjectMember, ProjectRoleId>,
+    /// The page shown of members.
+    pub page: &'a ResultPage<ProjectMember>,
+    /// The page shown and its order.
+    pub at: ListAt,
 }
 
-/// `fragments/member_rows.html`: the rows of a following page of members, with the pager row
-/// (web-api.md W7 Pages); `members.html` includes it for the first page.
-#[derive(Debug, Template)]
-#[template(path = "fragments/member_rows.html")]
-pub struct MemberRows<'a> {
-    /// The project and the caller's rights on it.
-    pub project: &'a ProjectContext,
-    /// A page of members.
-    pub page: &'a ResultPage<ProjectMember, ProjectRoleId>,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
+impl Members<'_> {
+    /// The pagination block of the list (FR-PLT-027).
+    #[must_use]
+    pub const fn block(&self) -> PageBlock<ListAddress<ProjectUrl<'_>, &'static str>> {
+        PageBlock::list(
+            project_url(&self.project.name, "/members"),
+            "",
+            self.at,
+            self.page.total,
+        )
+    }
 }
 
-/// `fragments/member_row.html`: one member, the response to `POST /projects/{p}/members` and
-/// `PATCH /projects/{p}/members/{user_id}`; the role select and the removal when
+/// `fragments/member_row.html`: one member, the response to `PATCH
+/// /projects/{p}/members/{user_id}`; the role select and the removal when
 /// `can_manage_settings` (FR-ACC-009, FR-ACC-014, FR-IDN-030).
 #[derive(Debug, Template)]
 #[template(path = "fragments/member_row.html")]
@@ -143,7 +146,6 @@ crate::render_size!(
     ProjectDesc<'_>,
     ProjectDescForm<'_>,
     Members<'_>,
-    MemberRows<'_>,
     MemberRow<'_>,
     UserSearch<'_>,
 );

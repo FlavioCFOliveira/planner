@@ -610,6 +610,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
             ..w.board_view.clone()
         }));
     b.board_configuration.set_default(Ok(w.board.clone()));
+    b.board_summary.set_default(Ok(w.board.clone()));
     b.column_cards.set_default(Ok(w.column_cards.clone()));
     b.update_board.set_default(Ok(w.board.clone()));
     b.delete_board.set_default(Ok(()));
@@ -746,8 +747,8 @@ impl IAuthenticationService for SlowAuthentication {
     fn list_tokens(
         &self,
         caller: &Caller,
-        page: &PageInput<u32>,
-    ) -> impl Future<Output = Result<ResultPage<TokenView, TokenId>, BusinessError>> + Send {
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<TokenView>, BusinessError>> + Send {
         self.inner.list_tokens(caller, page)
     }
 

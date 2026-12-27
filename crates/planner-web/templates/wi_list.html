@@ -22,7 +22,6 @@
 </div>
 {%- endblock -%}
 {%- block content %}
-{%- let query = self.query() %}
 {%- let bar = self.bar() %}
 <div class="mb-3">
 {% include "fragments/filter_bar.html" %}
@@ -39,5 +38,7 @@
 </tbody>
 </table>
 </div>
+{%- let block = self.block() %}
+{% call m::pagination(block) %}{% endcall %}
 </div>
 {%- endblock %}

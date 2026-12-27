@@ -31,9 +31,13 @@
 <table class="table table-vcenter card-table">
 <thead><tr><th>Name</th><th>State</th><th>Start</th><th>End</th><th>Goal</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody id="sprint-rows">
-{% include "fragments/sprint_rows.html" %}
+{%- for view in page.items %}
+{% include "fragments/sprint.html" %}
+{%- endfor %}
 </tbody>
 </table>
 </div>
+{%- let block = self.block() %}
+{% call m::pagination(block) %}{% endcall %}
 </div>
 {%- endblock %}

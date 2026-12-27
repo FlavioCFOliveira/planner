@@ -1,4 +1,5 @@
 {%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
 {%- block title %}#{{ detail.item.id.get() +}} {{+ detail.item.title.as_str() +}} - {{+ project.name.as_str() +}} - planner{% endblock -%}
 {%- block nav %}{% let section = "workitems" %}{% include "nav_project.html" %}{% endblock -%}
 {%- block content %}
@@ -18,7 +19,7 @@
 {% include "fragments/wi_blocks.html" %}
 </div>
 </div>
-<section class="card mb-3 wi-children">
+<section class="card mb-3 wi-children" id="children">
 <div class="card-header">
 <h2 class="card-title">Children</h2>
 </div>
@@ -27,12 +28,14 @@
 <thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Assignee</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
 <tbody>
 {%- let page = children %}
-{%- let query = self.child_query() %}
 {% include "fragments/wi_rows.html" %}
 </tbody>
 </table>
 </div>
+{%- let block = self.children_block() %}
+{% call m::pagination(block) %}{% endcall %}
 </section>
 {%- let page = comments %}
+{%- let at = self.comments_at() %}
 {% include "fragments/comments.html" %}
 {%- endblock %}

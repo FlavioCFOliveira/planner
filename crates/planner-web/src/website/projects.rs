@@ -7,12 +7,13 @@
 //! | `/projects` | GET | page: the project list page, the caller's project list in name order, unpaged; "No projects" when it is empty (FR-PRJ-011, FR-PRJ-012) |
 //! | `/projects/{p}` | GET, PATCH (`desc`) | page: the Overview, project with `desc` and the Work Item tree / fragment: `desc` |
 //! | `/projects/{p}/edit` | GET | fragment: `desc` form |
-//! | `/projects/{p}/members` | GET, POST (`user`, `role`) | page: members (paged) / fragment: member row |
-//! | `/projects/{p}/members/{user_id}` | PATCH (`role`), DELETE | fragment: member row / empty |
+//! | `/projects/{p}/members` | GET (`page`, `order`), POST (`user`, `role`) | page: members (paged) / `HX-Refresh` |
+//! | `/projects/{p}/members/{user_id}` | PATCH (`role`), DELETE | fragment: member row / `HX-Refresh` |
 //! | `/projects/{p}/user-search` | GET (`q`) | fragment: `UserSearchResult` |
 
 use axum::Router;
-use axum::http::{HeaderValue, StatusCode};
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use planner_business_contracts::dto::{
@@ -23,10 +24,12 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
-use super::extract::{FormNumbers, Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
-use super::render::{empty, fragment, page, see_other};
+use super::extract::{
+    FormNumbers, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
+};
+use super::render::{fragment, page, refresh, see_other};
 use crate::templates::projects::{
-    MemberRow, MemberRows, Members, ProjectDesc, ProjectDescForm, ProjectPage, Projects, UserSearch,
+    MemberRow, Members, ProjectDesc, ProjectDescForm, ProjectPage, Projects, UserSearch,
 };
 
 /// The form the user search results submit with: the member add form of `members.html`.
@@ -150,41 +153,37 @@ async fn edit_settings<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -
     ))
 }
 
-/// `GET /projects/{p}/members`: the members page; an htmx request with `after` gets the
-/// following rows.
+/// `GET /projects/{p}/members`: the members page (`page`, `order`; web-api.md List pages).
 async fn members<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let input = web.page::<u32>(&query)?;
+    let request = web.list(&query)?;
     let list = web
-        .run(web.services.access().list_members(&web.caller, &p, &input))
+        .run(
+            web.services
+                .access()
+                .list_members(&web.caller, &p, &request.input),
+        )
         .await?;
+    if let Some(last) = request.beyond(&format!("/projects/{p}/members"), "", list.total) {
+        return Ok(last);
+    }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
-    Ok(paged(if web.htmx && input.after.is_some() {
-        fragment(
-            StatusCode::OK,
-            &MemberRows {
-                project: &project,
-                page: &list,
-                csrf_token: web.csrf(),
-            },
-        )
-    } else {
-        page(
-            StatusCode::OK,
-            &Members {
-                caller: &web.ctx,
-                project: &project,
-                page: &list,
-            },
-        )
-    }))
+    Ok(page(
+        StatusCode::OK,
+        &Members {
+            caller: &web.ctx,
+            project: &project,
+            page: &list,
+            at: request.at,
+        },
+    ))
 }
 
-/// `POST /projects/{p}/members` (`user`, `role`): the new member's row.
+/// `POST /projects/{p}/members` (`user`, `role`): `HX-Refresh`.
 async fn add_member<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
@@ -195,18 +194,9 @@ async fn add_member<S: IServices>(
         role: form.text("role"),
     };
     web.form_numbers(numbers)?;
-    let member = web
-        .run(web.services.access().add_member(&web.caller, &p, &input))
+    web.run(web.services.access().add_member(&web.caller, &p, &input))
         .await?;
-    let project = web.project(&p).await?;
-    Ok(fragment(
-        StatusCode::OK,
-        &MemberRow {
-            project: &project,
-            member: &member,
-            csrf_token: web.csrf(),
-        },
-    ))
+    Ok(refresh())
 }
 
 /// `PATCH /projects/{p}/members/{user_id}` (`role`): the member's row.
@@ -235,9 +225,11 @@ async fn update_member<S: IServices>(
     ))
 }
 
-/// `DELETE /projects/{p}/members/{user_id}`: empty.
+/// `DELETE /projects/{p}/members/{user_id}`: `HX-Refresh`.
 async fn remove_member<S: IServices>(
     WebPath((p, user_id)): WebPath<(String, u32)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
     Write { web, .. }: Write<S>,
 ) -> WebResult {
     web.run(
@@ -246,7 +238,11 @@ async fn remove_member<S: IServices>(
             .remove_member(&web.caller, &p, user_id),
     )
     .await?;
-    Ok(empty())
+    Ok(deleted_from(
+        &state.site.public_origin,
+        &headers,
+        &format!("/projects/{p}/members"),
+    ))
 }
 
 /// `GET /projects/{p}/user-search` (`q`): the results, as radio buttons of the member add form.

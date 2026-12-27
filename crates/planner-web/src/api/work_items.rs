@@ -22,6 +22,7 @@ use planner_business_contracts::services::work_items::IWorkItemService;
 use super::assignee;
 use super::convert;
 use super::extract::{Api, ApiFilterQuery, ApiJson, ApiPath, ApiResult, Created, NO_CONTENT};
+use crate::filter::API_LIST_KEYS;
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -54,8 +55,8 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/workitems` (the filter of web-api.md Work Item filter, W21; `after`,
-/// `limit`, `order`) (FR-VIEW-002, FR-VIEW-035…046). The `email` values of `assignee` are
+/// `GET /projects/{p}/workitems` (the filter of web-api.md Work Item filter, W21; `limit`,
+/// `offset`, `order`) (FR-VIEW-002, FR-VIEW-035…046). The `email` values of `assignee` are
 /// resolved before the call (W20); the filter as applied is not returned: `/api/v1` returns
 /// the page only (business-outputs.md Work Item filter).
 async fn list_work_items<S: IServices>(
@@ -63,14 +64,14 @@ async fn list_work_items<S: IServices>(
     ApiPath(project): ApiPath<String>,
     query: ApiFilterQuery,
 ) -> ApiResult<Json<WorkItemListResponse>> {
-    let mut filter = query.filter;
+    let (mut filter, page) = api.split(query, API_LIST_KEYS)?;
     assignee::resolve_filter_emails(&api, &project, &mut filter).await?;
     let input = WorkItemListInput {
         filter,
         page: PageInput {
-            after: query.after,
-            limit: query.limit,
-            order: query.order,
+            limit: page.limit,
+            offset: page.offset,
+            order: page.order,
         },
     };
     let view = api

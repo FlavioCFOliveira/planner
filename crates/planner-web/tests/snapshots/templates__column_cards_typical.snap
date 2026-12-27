@@ -1,6 +1,5 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <li class="card board-card" data-wiid="10" tabindex="0" data-panel-url="/projects/demo/workitems/10/panel" aria-labelledby="card-1-10-title"><div class="card-body planner-card-body" data-wiid="10">
@@ -23,4 +22,4 @@ expression: "html::normalise(&out)"
 <button type="button" class="dropdown-item" data-card-move="start">Move to start</button>
 <button type="button" class="dropdown-item" data-card-move="end">Move to end</button>
 </div>
-</div></li><li class="pager"><button type="button" class="btn btn-sm w-100" hx-get="/projects/demo/boards/1/columns/1/cards?assignee=None&#38;tag=bug" hx-vals='{"after": "11"}' hx-trigger="click, revealed" hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>
+</div></li><li class="pager"><button type="button" class="btn btn-sm w-100" hx-get="/projects/demo/boards/1/columns/1/cards?assignee=None&#38;tag=bug" hx-vals='{"offset": "2"}' hx-trigger="click, revealed" hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>

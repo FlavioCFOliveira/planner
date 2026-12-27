@@ -5,10 +5,10 @@
 {%- if view.can_edit || view.can_delete %}
 <span class="btn-list ms-auto">
 {%- if view.can_edit %}
-<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/comments/{{ view.comment.id.get() }}/edit" hx-target="closest li" hx-swap="outerHTML">Edit</button>
+<button type="button" class="btn btn-sm" hx-get="{{ crate::templates::comments::comment_url(project.name, view.comment.id, "/edit", at) }}" hx-target="closest li" hx-swap="outerHTML">Edit</button>
 {%- endif %}
 {%- if view.can_delete %}
-{% call m::confirm("comment", view.comment.id.get(), "Delete", "Delete this comment?", "The comment is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/comments/{{ view.comment.id.get() }}" hx-target="closest li" hx-swap="outerHTML">Delete this comment</button>{% endcall %}
+{% call m::confirm("comment", view.comment.id.get(), "Delete", "Delete this comment?", "The comment is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="{{ crate::templates::comments::comment_url(project.name, view.comment.id, "", at) }}" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button>{% endcall %}
 {%- endif %}
 </span>
 {%- endif %}

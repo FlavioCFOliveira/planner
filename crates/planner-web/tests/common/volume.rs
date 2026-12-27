@@ -15,15 +15,15 @@ use planner_business_contracts::dto::{
 };
 use planner_domain::entities::{Board, ProjectSettings, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
-use planner_domain::ids::{AuditEntryId, CommentId, ProjectId, ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::values::DeviceId;
 use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::layout::{PageCaller, SwitcherView};
 
 use super::{
     CSRF, Wi, audit_entry, axis, board, board_view, comment, date, datetime, datetime_ms, device,
-    gantt_release, gantt_row, gantt_sprint, history, name200, project_name, span, tag, tree_node,
-    user, wid,
+    gantt_release, gantt_row, gantt_sprint, history, name200, paged, project_name, span, tag,
+    tree_node, user, whole, wid,
 };
 
 /// Days of the Gantt axis: two years.
@@ -36,12 +36,12 @@ pub struct Volume {
     pub project: ProjectContext,
     pub options: FilterOptions,
     /// 200 Work Items.
-    pub work_items: ResultPage<WorkItemView, WorkItemId>,
+    pub work_items: ResultPage<WorkItemView>,
     pub wi_filter: planner_business_contracts::dto::AppliedFilter,
     pub detail: WorkItemDetail,
-    pub children: ResultPage<WorkItemView, WorkItemId>,
+    pub children: ResultPage<WorkItemView>,
     /// 100 comments.
-    pub comments: ResultPage<CommentView, CommentId>,
+    pub comments: ResultPage<CommentView>,
     pub tags: TagOptions,
     /// 6 columns × 50 cards.
     pub board: BoardView,
@@ -49,9 +49,9 @@ pub struct Volume {
     pub gantt: GanttView,
     pub gantt_filters: GanttFilters,
     /// 200 entries.
-    pub audit: ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>,
+    pub audit: ResultPage<AuditEntryView<ProjectAuditEntity>>,
     /// 500 projects.
-    pub projects: ResultPage<ReadableProject, ProjectId>,
+    pub projects: ResultPage<ReadableProject>,
     /// The Overview description.
     pub settings: ProjectSettings,
     /// 10,000 open Work Items.
@@ -105,8 +105,8 @@ impl Volume {
         let tags: Vec<Tag> = (1..=4_u16)
             .map(|i| tag(i, &format!("state-{i}"), None, Some(0x0033_6699), None))
             .collect();
-        let card_page = ResultPage {
-            items: (1..=50)
+        let card_page = paged(
+            (1..=50)
                 .map(|i| BoardCardView {
                     item: work_item(i),
                     assignee: None,
@@ -119,8 +119,9 @@ impl Volume {
                     children: None,
                 })
                 .collect(),
-            next: Some(wid(50)),
-        };
+            1_000,
+            1,
+        );
         let board_entity: Board = board(1, "Delivery", &tags, 1);
         let text =
             "The change is implemented as agreed; the tests pass and the documentation is updated.";
@@ -152,12 +153,13 @@ impl Volume {
                     .collect(),
                 assignees: Vec::new(),
             },
-            work_items: ResultPage {
-                items: (1..=200)
+            work_items: paged(
+                (1..=200)
                     .map(|i| crate::common::view(work_item(i)))
                     .collect(),
-                next: Some(wid(200)),
-            },
+                1_000,
+                1,
+            ),
             wi_filter: planner_business_contracts::dto::AppliedFilter::default(),
             detail: WorkItemDetail {
                 item: work_item(1),
@@ -169,12 +171,11 @@ impl Volume {
                 can_reopen: false,
                 can_block: false,
             },
-            children: ResultPage {
-                items: (2..=11)
+            children: whole(
+                (2..=11)
                     .map(|i| crate::common::view(work_item(i)))
                     .collect(),
-                next: None,
-            },
+            ),
             settings: ProjectSettings {
                 desc: Some(
                     planner_domain::values::LongText::new(
@@ -184,8 +185,8 @@ impl Volume {
                 ),
             },
             tree: tree(),
-            comments: ResultPage {
-                items: (1..=100_u32)
+            comments: paged(
+                (1..=100_u32)
                     .map(|i| CommentView {
                         comment: comment(
                             i,
@@ -200,14 +201,15 @@ impl Volume {
                         can_delete: i.is_multiple_of(5),
                     })
                     .collect(),
-                next: Some(CommentId::new(100)),
-            },
+                1_000,
+                1,
+            ),
             board: board_view(&board_entity, &tags, &card_page, true),
             tags: TagOptions { tags },
             gantt: gantt(),
             gantt_filters: GanttFilters::default(),
-            audit: ResultPage {
-                items: (1..=200_u32)
+            audit: paged(
+                (1..=200_u32)
                     .map(|i| AuditEntryView {
                         entry: audit_entry(
                             i,
@@ -228,17 +230,17 @@ impl Volume {
                         user: user(2 + i % 5, Some("Rui Costa")),
                     })
                     .collect(),
-                next: Some(AuditEntryId::new(200)),
-            },
-            projects: ResultPage {
-                items: (0..500)
+                1_000,
+                1,
+            ),
+            projects: whole(
+                (0..500)
                     .map(|i| ReadableProject {
                         name: project_name(&format!("project_{i:03}")),
                         role: Some([Role::Owner, Role::Member, Role::Viewer][i % 3]),
                     })
                     .collect(),
-                next: None,
-            },
+            ),
         }
     }
 }
@@ -349,6 +351,7 @@ macro_rules! for_each_page {
                 caller: &v.caller,
                 project: &v.project,
                 page: &v.work_items,
+                at: planner_web::templates::pagination::ListAt::FIRST,
                 filter: &v.wi_filter,
             }
         );
@@ -359,7 +362,9 @@ macro_rules! for_each_page {
                 project: &v.project,
                 detail: &v.detail,
                 children: &v.children,
+                children_page: 1,
                 comments: &v.comments,
+                comments_page: 1,
                 tag_options: &v.tags,
             }
         );
@@ -387,7 +392,7 @@ macro_rules! for_each_page {
                 caller: &v.caller,
                 project: Some(&v.project),
                 page: &v.audit,
-                order: planner_web::templates::audit::AuditOrder::Asc,
+                at: planner_web::templates::pagination::ListAt::FIRST,
             }
         );
         $visit!(
