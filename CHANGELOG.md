@@ -11,6 +11,9 @@ reported by `planner --version` and `planner-server --version`.
 
 ### Added
 
+- WEBSITE: the pages of a Sprint and of a Release show every Work Item assigned to it, grouped as
+  Unstarted, Ongoing and Completed with their counts, its progress, and links to its open and
+  closed Work Items in the Work Item list (FR-SPR-030 to FR-SPR-037, FR-REL-027 to FR-REL-030).
 - WEBSITE: a numbered pagination block at the end of every paged list, with the total number of
   records and of pages, the page numbers and the previous and next controls. The page shown is
   part of the list's address, with its filter. Kanban board columns have no block and keep
@@ -43,6 +46,8 @@ reported by `planner --version` and `planner-server --version`.
 
 - WEBSITE: confirmation dialogs opened in the board drawer can be used by mouse and touch, and Esc
   closes only the dialog.
+- WEBSITE: on the pages of a Sprint and of a Release, the table no longer makes the page scroll
+  sideways on a phone, and a long name without spaces wraps in the heading.
 
 ### Security
 

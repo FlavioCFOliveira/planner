@@ -19,11 +19,12 @@ use harness::{
     photo_len_for_total, session_caller,
 };
 use planner_business_contracts::dto::{
-    LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, PageInput, ProjectSwitcher,
-    TagPatch,
+    LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, PageInput, PlanningItems,
+    PlanningTarget, ProjectSwitcher, TagPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
+use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::values::ProjectName;
 use planner_testkit::services::FakeServices;
 use planner_web::http::p2_rate_limit::RateLimitConfig;
@@ -733,6 +734,67 @@ async fn fr_plt_030_the_item_page_pages_children_and_comments_independently() {
             Some(format!("{item}{location}").as_str()),
             "{query}"
         );
+    }
+}
+
+/// The item pages of a Sprint and of a Release, with the subject of their Work Items.
+const PLANNING_PAGES: [(&str, PlanningTarget); 2] = [
+    (
+        "/projects/demo/sprints/3",
+        PlanningTarget::Sprint(SprintId::new(3)),
+    ),
+    (
+        "/projects/demo/releases/1",
+        PlanningTarget::Release(ReleaseId::new(1)),
+    ),
+];
+
+/// FR-SPR-030, FR-SPR-033, FR-REL-027: the page of a Sprint or a Release asks once for all its
+/// Work Items and shows them whole; the Work Item list, which is paged, is not read, and a page
+/// parameter means nothing.
+#[tokio::test]
+async fn fr_spr_033_fr_rel_027_an_item_page_shows_every_work_item() {
+    for (path, target) in PLANNING_PAGES {
+        for uri in [path.to_owned(), format!("{path}?page=2")] {
+            let app = App::scripted();
+            app.services.views().planning_items.push_ok(PlanningItems {
+                completed: common::planning_tasks(1_000, 201),
+                ..PlanningItems::default()
+            });
+            let response = app.send(Req::get(&uri).session()).await;
+            assert_html(&response, StatusCode::OK, &uri);
+            let calls = app.services.views().planning_items.calls();
+            assert_eq!(calls.len(), 1, "{uri}");
+            assert_eq!((calls[0].1.as_str(), calls[0].2), ("demo", target), "{uri}");
+            assert_eq!(app.services.work_items().list_work_items.call_count(), 0);
+            let text = response.text();
+            assert_eq!(text.matches("<li class=\"list-group-item\">").count(), 201);
+            assert!(text.contains(">201/201</span>"), "{uri}: the progress");
+            assert_eq!(block_count(text), 0, "{uri}");
+        }
+    }
+}
+
+/// FR-SPR-036, FR-REL-029: a `viewer` gets the progress and the groups a `member` gets.
+#[tokio::test]
+async fn fr_spr_036_fr_rel_029_a_viewer_sees_the_groups() {
+    for (path, _) in PLANNING_PAGES {
+        let mut shown = Vec::new();
+        for can_write in [true, false] {
+            let app = App::scripted();
+            let mut project = common::World::new(common::Variant::Typical).project;
+            project.can_write = can_write;
+            app.services.projects().project_context.push_ok(project);
+            let response = app.send(Req::get(path).session()).await;
+            assert_html(&response, StatusCode::OK, path);
+            let (_, section) = response
+                .text()
+                .split_once("id=\"progress\"")
+                .expect("the progress");
+            shown.push(section.to_owned());
+        }
+        assert!(shown[0].contains(">2/4</span>"), "{path}: {}", shown[0]);
+        assert_eq!(shown[0], shown[1], "{path}");
     }
 }
 

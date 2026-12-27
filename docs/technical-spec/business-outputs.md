@@ -29,7 +29,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
-| `ResultPage` | `items`, `total` | One page of a list and the number of elements of the whole list under its filter ([web-api.md](web-api.md#pagination) W3). Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output, present or future, is a `ResultPage` (U, 2026-12-27), except the board read, the Gantt view model, the Work Item tree, the user searches, the filter options, the tag options and the switchers. | FR-PLT-025; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `items`, `total` | One page of a list and the number of elements of the whole list under its filter ([web-api.md](web-api.md#pagination) W3). Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output, present or future, is a `ResultPage` (U, 2026-12-27), except the board read, the Gantt view model, the planning items of a Sprint or a Release, the Work Item tree, the user searches, the filter options, the tag options and the switchers. | FR-PLT-025; [layered-architecture.md](layered-architecture.md#dependency-rules) |
 | | `limit`, `offset` | The values applied, defaults included. | [web-api.md](web-api.md#pagination) W3 |
 | `PageInput` | `limit`, `offset`, `order` | The page parameters as text, `None` when absent; parsed and refused by the business layer (`internal/input.rs`, one function `page_request` for every list). | FR-PLT-024; LA10 |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
@@ -244,6 +244,28 @@ pub struct GanttRelease { pub id: ReleaseId, pub name: Name200,
 | `axis` | at least one row, Sprint or Release is drawn | `start` = the earliest drawn date; `days` = the number of days from `start` to the latest drawn date, both included; an open history bar draws the current UTC date | FR-VIEW-016 |
 | `axis` | nothing is drawn | `None`: the page shows "Nothing to show for these filters" and no axis | FR-VIEW-018 |
 | `GanttAxis::month_labels` | for each first day of a month within the axis | its offset and date | FR-VIEW-016 |
+
+## Planning items
+
+The Work Items on the item page of a Sprint and of a Release (FR-SPR-030…037, FR-REL-027…030). Built by the Views unit ([layered-architecture.md](layered-architecture.md#business-units)), operation `IViewService::planning_items(caller, project, target: PlanningTarget)`, level **R**; WEBSITE only, no `/api/v1` resource.
+
+```rust
+pub enum PlanningTarget  { Sprint(SprintId), Release(ReleaseId) }
+pub struct PlanningItems { pub unstarted: Vec<PlanningItem>, pub ongoing: Vec<PlanningItem>,
+                           pub completed: Vec<PlanningItem> }
+pub struct PlanningItem  { pub id: WorkItemId, pub kind: WorkItemKind, pub title: Title,
+                           pub assignee: Option<UserRef> }
+```
+
+| Field | Content | Source |
+|-------|---------|--------|
+| `unstarted` | The open Work Items without an assignee. | FR-SPR-030 |
+| `ongoing` | The open Work Items with an assignee, whatever the assignee's current role or state. | FR-SPR-030, FR-WI-033 |
+| `completed` | The closed Work Items, with or without an assignee. | FR-SPR-030 |
+| Order | Ascending `id` in each group; each Work Item in exactly one. | FR-SPR-030, FR-SPR-032 |
+| Counts | The groups are whole, so their lengths are the counts and the terms of the progress; the presentation layer computes the percentage, ⌊100 × closed / total⌋, and shows none when the total is 0. | FR-SPR-031, FR-SPR-033, FR-SPR-034 |
+
+Build: the rows of `IWorkItemRepository::list_assigned` ([layered-architecture.md](layered-architecture.md#assigned-work-items)), one statement, so the groups and the counts are of one moment; then the `UserRef` of each distinct assignee. With no row, the Sprint or Release is looked up, and an unknown one is refused with `NOT_FOUND`; a row proves that it exists (foreign keys).
 
 ## Work Item tree
 

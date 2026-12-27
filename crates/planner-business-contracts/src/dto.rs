@@ -858,6 +858,48 @@ pub struct GanttRelease {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Planning items
+// ---------------------------------------------------------------------------------------------
+//
+// The Work Items assigned to a Sprint or a Release, for its item page, built by the Views unit
+// (FR-SPR-030…037, FR-REL-027…030; business-outputs.md, Planning items).
+
+/// What Work Items are assigned to: the subject of an item page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanningTarget {
+    /// A Sprint.
+    Sprint(SprintId),
+    /// A Release.
+    Release(ReleaseId),
+}
+
+/// Every Work Item assigned to a Sprint or a Release, unpaged, in the three groups of FR-SPR-030.
+/// Each is in exactly one group, and each group is in ascending `id` (FR-SPR-032). The lengths
+/// are the counts of the groups and the terms of the progress (FR-SPR-031, FR-SPR-034).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlanningItems {
+    /// "Unstarted": open, without an assignee.
+    pub unstarted: Vec<PlanningItem>,
+    /// "Ongoing": open, with an assignee, whatever their role or state (FR-WI-033).
+    pub ongoing: Vec<PlanningItem>,
+    /// "Completed": closed, with or without an assignee.
+    pub completed: Vec<PlanningItem>,
+}
+
+/// A Work Item of [`PlanningItems`], with what a group shows of it (FR-SPR-032).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanningItem {
+    /// The Work Item id; the title links to the Work Item from it.
+    pub id: WorkItemId,
+    /// The kind.
+    pub kind: WorkItemKind,
+    /// The title.
+    pub title: Title,
+    /// The assignee; `None` when unassigned (FR-WI-037).
+    pub assignee: Option<UserRef>,
+}
+
+// ---------------------------------------------------------------------------------------------
 // Work Item tree
 // ---------------------------------------------------------------------------------------------
 //

@@ -21,10 +21,11 @@ use planner_business_contracts::dto::{
     BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef, BoardSummary, BoardSwitcher,
     BoardView, CallerContext, CommentView, ConsentView, FilterField, FilterOp, FilterOptions,
     FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
-    GanttSpan, GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
-    ReadableProject, ReleaseOption, ReleaseView, ResultPage, SpecialValue, SprintOption,
-    SprintView, TagOptions, TaskProgress, TokenView, UserCard, UserRef, UserSearchResult,
-    WorkItemDetail, WorkItemTree, WorkItemTreeNode, WorkItemView,
+    GanttSpan, GanttSprint, GanttView, PlanningItem, PlanningItems, PlanningTarget, ProfileView,
+    ProjectContext, ProjectMember, ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView,
+    ResultPage, SpecialValue, SprintOption, SprintView, TagOptions, TaskProgress, TokenView,
+    UserCard, UserRef, UserSearchResult, WorkItemDetail, WorkItemTree, WorkItemTreeNode,
+    WorkItemView,
 };
 use planner_domain::entities::{
     AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
@@ -46,6 +47,7 @@ use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::identity::ProfilePath;
 use planner_web::templates::layout::{FieldError, PageCaller, SwitcherView};
 use planner_web::templates::pagination::{self, ListAt, ListOrder};
+use planner_web::templates::planning_items::PlanningSection;
 use time::{Date, Month, PrimitiveDateTime, Time};
 
 /// The assignee token of a filter as the former assignee filter read it: a user id, or no
@@ -676,6 +678,8 @@ pub struct World {
     pub sprints: ResultPage<SprintView>,
     pub sprint_view: SprintView,
     pub edited_sprint: Option<Sprint>,
+    /// The Work Items of `sprint_view` and of `release_view`.
+    pub planning_items: PlanningItems,
     pub releases: ResultPage<ReleaseView>,
     pub release_view: ReleaseView,
     pub edited_release: Option<Release>,
@@ -764,6 +768,77 @@ pub const fn view(item: WorkItem) -> WorkItemView {
 #[must_use]
 pub const fn assigned(item: WorkItem, assignee: Option<UserRef>) -> WorkItemView {
     WorkItemView { item, assignee }
+}
+
+/// The Work Items of a Sprint or a Release: none; the four of the acceptance criteria of
+/// sprints.md, Sprint page (2/4, 50 %); or long titles with every form of assignee (2/6, 33 %).
+fn planning_items(variant: Variant) -> PlanningItems {
+    let item = |id, kind, text: &str, assignee: Option<UserRef>| PlanningItem {
+        id: wid(id),
+        kind,
+        title: title(text),
+        assignee,
+    };
+    let ana = || Some(user(2, Some("Ana Silva")));
+    match variant {
+        Variant::Empty => PlanningItems::default(),
+        Variant::Typical => PlanningItems {
+            unstarted: vec![item(4, WorkItemKind::Task, "Write the login page", None)],
+            ongoing: vec![item(
+                5,
+                WorkItemKind::Defect,
+                "Logout keeps the session",
+                ana(),
+            )],
+            completed: vec![
+                item(6, WorkItemKind::Task, "Register the client", None),
+                item(7, WorkItemKind::Spike, "Compare the libraries", ana()),
+            ],
+        },
+        Variant::Maximal => {
+            let (spaced, solid) = (payload(200), "W".repeat(200));
+            let pair = |first: u32, a: Option<UserRef>, b: Option<UserRef>| {
+                vec![
+                    item(first, WorkItemKind::UserStory, &spaced, a),
+                    item(first + 1, WorkItemKind::Refactoring, &solid, b),
+                ]
+            };
+            let nameless = || Some(user(9, None));
+            let long = || Some(user(1, Some(XSS)));
+            PlanningItems {
+                unstarted: pair(16_777_210, None, None),
+                ongoing: pair(16_777_212, long(), nameless()),
+                completed: pair(16_777_214, None, long()),
+            }
+        }
+    }
+}
+
+/// `n` unassigned Tasks from `first`, for the counts of a group.
+#[must_use]
+pub fn planning_tasks(first: u32, n: u32) -> Vec<PlanningItem> {
+    (first..first + n)
+        .map(|id| PlanningItem {
+            id: wid(id),
+            kind: WorkItemKind::Task,
+            title: title(&format!("Task {id}")),
+            assignee: None,
+        })
+        .collect()
+}
+
+/// The section of `target` in the page of a Sprint or a Release.
+#[must_use]
+pub const fn planning_section<'a>(
+    project: &'a ProjectContext,
+    target: PlanningTarget,
+    items: &'a PlanningItems,
+) -> PlanningSection<'a> {
+    PlanningSection {
+        project: &project.name,
+        target,
+        items,
+    }
 }
 
 /// A whole list: one page, or none when it is empty.
@@ -904,6 +979,7 @@ fn empty() -> World {
         },
         column_cards: cards,
         sprints: whole(Vec::new()),
+        planning_items: planning_items(Variant::Empty),
         sprint_view: sprint_view(closed_sprint, false),
         edited_sprint: None,
         releases: whole(Vec::new()),
@@ -1289,6 +1365,7 @@ fn typical() -> World {
         tags: whole(tags),
         card: card_page.items[0].clone(),
         column_cards: card_page,
+        planning_items: planning_items(Variant::Typical),
         sprint_view: sprint_view(sprints[0].clone(), true),
         edited_sprint: Some(sprints[0].clone()),
         sprints: paged(
@@ -1846,6 +1923,7 @@ fn maximal() -> World {
         column_cards: cards,
         tag_options: TagOptions { tags: tags.clone() },
         tags: paged(tags, 1_000, 10),
+        planning_items: planning_items(Variant::Maximal),
         sprint_view: SprintView {
             sprint: sprints[1].clone(),
             can_edit: true,

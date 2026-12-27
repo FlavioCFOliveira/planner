@@ -160,11 +160,11 @@ macro_rules! every_template {
                 filters: w.gantt_filters,
             };
             sprints, true => |w| t::planning::SprintsPage { caller: &w.caller, project: &w.project, page: &w.sprints, at: $crate::common::at(&w.sprints, w.order) };
-            sprint_page, true => |w| t::planning::SprintPage { caller: &w.caller, project: &w.project, view: &w.sprint_view };
+            sprint_page, true => |w| t::planning::SprintPage { caller: &w.caller, project: &w.project, view: &w.sprint_view, section: $crate::common::planning_section(&w.project, planner_business_contracts::dto::PlanningTarget::Sprint(w.sprint_view.sprint.id), &w.planning_items) };
             sprint, true => |w| t::planning::SprintFragment { project: &w.project, view: &w.sprint_view, csrf_token: $crate::common::CSRF };
             sprint_form, true => |w| t::planning::SprintForm { project: &w.project, sprint: w.edited_sprint.as_ref(), csrf_token: $crate::common::CSRF };
             releases, true => |w| t::planning::ReleasesPage { caller: &w.caller, project: &w.project, page: &w.releases, at: $crate::common::at(&w.releases, w.order) };
-            release_page, true => |w| t::planning::ReleasePage { caller: &w.caller, project: &w.project, view: &w.release_view };
+            release_page, true => |w| t::planning::ReleasePage { caller: &w.caller, project: &w.project, view: &w.release_view, section: $crate::common::planning_section(&w.project, planner_business_contracts::dto::PlanningTarget::Release(w.release_view.release.id), &w.planning_items) };
             release, true => |w| t::planning::ReleaseFragment { project: &w.project, view: &w.release_view, csrf_token: $crate::common::CSRF };
             release_form, true => |w| t::planning::ReleaseForm { project: &w.project, release: w.edited_release.as_ref(), csrf_token: $crate::common::CSRF };
             project_audit, true => |w| t::audit::ProjectAuditPage {

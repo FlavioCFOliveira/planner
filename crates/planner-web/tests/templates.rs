@@ -17,7 +17,8 @@ use askama::Template;
 use common::{CSRF, REQUEST_ID, Variant, World, XSS, at};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
-    GanttRow, GanttView, ResultPage, UserCard, WorkItemTree, WorkItemView,
+    GanttRow, GanttView, PlanningItems, PlanningTarget, ProjectContext, ResultPage, UserCard,
+    WorkItemTree, WorkItemView,
 };
 use planner_domain::enums::BoardColumnKind;
 use planner_web::templates as t;
@@ -33,7 +34,7 @@ use planner_web::templates::layout::{ErrorFragment, ErrorPage, FieldError, Layou
 use planner_web::templates::messages;
 use planner_web::templates::oauth::RefusedPage;
 use planner_web::templates::planning::{
-    ReleaseFragment, ReleasesPage, SprintFragment, SprintsPage,
+    ReleaseFragment, ReleasePage, ReleasesPage, SprintFragment, SprintPage, SprintsPage,
 };
 use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, ProjectPage, UserSearch};
 use planner_web::templates::tags::{TagForm, TagsPage};
@@ -1969,6 +1970,207 @@ fn fr_plt_030_the_two_blocks_of_the_item_page() {
         !urls.iter().any(|u| u.contains("/comments?page")),
         "plain links on the item page: {urls:?}"
     );
+}
+
+/// The item pages of the typical Sprint and Release over `items`: path of the page, parameter of
+/// the target in the filter, page.
+fn planning_pages(
+    w: &World,
+    project: &ProjectContext,
+    items: &PlanningItems,
+) -> [(&'static str, &'static str, Dom); 2] {
+    let sprint = PlanningTarget::Sprint(w.sprint_view.sprint.id);
+    let release = PlanningTarget::Release(w.release_view.release.id);
+    [
+        (
+            "/projects/demo/sprints/3",
+            "sprint=3",
+            render(
+                "sprint_page",
+                &SprintPage {
+                    caller: &w.caller,
+                    project,
+                    view: &w.sprint_view,
+                    section: common::planning_section(project, sprint, items),
+                },
+            ),
+        ),
+        (
+            "/projects/demo/releases/1",
+            "release=1",
+            render(
+                "release_page",
+                &ReleasePage {
+                    caller: &w.caller,
+                    project,
+                    view: &w.release_view,
+                    section: common::planning_section(project, release, items),
+                },
+            ),
+        ),
+    ]
+}
+
+/// The text of `node` with each run of whitespace as one space.
+fn words(node: &markup5ever_rcdom::Handle) -> String {
+    text(node).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// FR-SPR-030 to FR-SPR-032, FR-REL-027: the three groups in order, each with its name, its
+/// condition, its count and its Work Items, or "No Work Items".
+#[test]
+fn fr_spr_030_032_fr_rel_027_the_groups_of_an_item_page() {
+    for (variant, want) in [
+        (
+            Variant::Typical,
+            [
+                (
+                    "Unstarted open and unassigned 1",
+                    vec!["task #4 Write the login page No assignee"],
+                ),
+                (
+                    "Ongoing open and assigned 1",
+                    vec!["defect #5 Logout keeps the session Ana Silva"],
+                ),
+                (
+                    "Completed closed 2",
+                    vec![
+                        "task #6 Register the client No assignee",
+                        "spike #7 Compare the libraries Ana Silva",
+                    ],
+                ),
+            ],
+        ),
+        (
+            Variant::Empty,
+            [
+                ("Unstarted open and unassigned 0", Vec::new()),
+                ("Ongoing open and assigned 0", Vec::new()),
+                ("Completed closed 0", Vec::new()),
+            ],
+        ),
+    ] {
+        let w = world(Variant::Typical);
+        for (page, _, dom) in planning_pages(w, &w.project, &world(variant).planning_items) {
+            for (id, (header, items)) in ["unstarted", "ongoing", "completed"].iter().zip(&want) {
+                let section = by_id(&dom, id);
+                let parts = element_children(&section);
+                assert_eq!(parts.len(), 2, "{page} #{id}: header, list");
+                assert_eq!(words(&parts[0]), *header, "{page}");
+                if items.is_empty() {
+                    assert_eq!(words(&parts[1]), "No Work Items", "{page} #{id}");
+                } else {
+                    let shown: Vec<String> =
+                        element_children(&parts[1]).iter().map(words).collect();
+                    assert_eq!(shown, *items, "{page} #{id}");
+                }
+            }
+        }
+    }
+    let w = world(Variant::Typical);
+    for (page, _, dom) in planning_pages(w, &w.project, &w.planning_items) {
+        for id in 4..=7 {
+            let href = format!("/projects/demo/workitems/{id}");
+            assert_eq!(with_attr(&dom, "href", &href).len(), 1, "{page}: {href}");
+        }
+    }
+}
+
+/// FR-SPR-034, FR-SPR-035, FR-REL-028: `<closed>/<total>`, the percentage rounded down with its
+/// bar, neither without a Work Item, and the two links to the filtered Work Item list with their
+/// counts.
+#[test]
+fn fr_spr_034_035_fr_rel_028_the_progress_and_the_links() {
+    let w = world(Variant::Typical);
+    for (totals, progress, percent) in [
+        ([1, 0, 2], "2/3", Some("66")),
+        ([0, 1, 199], "199/200", Some("99")),
+        ([0, 0, 200], "200/200", Some("100")),
+        ([1, 0, 0], "0/1", Some("0")),
+        ([0, 0, 0], "0/0", None),
+    ] {
+        let [unstarted, ongoing, completed] = totals.map(|n| common::planning_tasks(1, n));
+        let items = PlanningItems {
+            unstarted,
+            ongoing,
+            completed,
+        };
+        for (page, target, dom) in planning_pages(w, &w.project, &items) {
+            let card = by_id(&dom, "progress");
+            let open = totals[0] + totals[1];
+            let label = percent.map_or(String::new(), |n| format!(" {n}%"));
+            let hidden = percent.map_or(String::new(), |n| format!(" {n}% Complete"));
+            assert_eq!(
+                words(&card),
+                format!(
+                    "Progress {progress}{label} Open Work Items {open} Closed Work Items {}{hidden}",
+                    totals[2]
+                ),
+                "{page}"
+            );
+            let bars = with_class(&dom, "progress-bar");
+            assert_eq!(bars.len(), usize::from(percent.is_some()), "{page}");
+            if let (Some(bar), Some(n)) = (bars.first(), percent) {
+                assert_eq!(attr(bar, "style"), Some(format!("width:{n}%")), "{page}");
+                assert_eq!(attr(bar, "role").as_deref(), Some("progressbar"));
+                assert_eq!(attr(bar, "aria-valuenow").as_deref(), Some(n));
+            }
+            for state in ["open", "closed"] {
+                let href = format!("/projects/demo/workitems?{target}&state={state}");
+                assert_eq!(with_attr(&dom, "href", &href).len(), 1, "{page}: {href}");
+            }
+        }
+    }
+}
+
+/// FR-SPR-033, FR-REL-027: a group above every page size and limit is shown whole, in order,
+/// with its count and no pagination block.
+#[test]
+fn fr_spr_033_fr_rel_027_a_group_is_shown_whole() {
+    let w = world(Variant::Typical);
+    let items = PlanningItems {
+        unstarted: common::planning_tasks(1_000, 201),
+        ..PlanningItems::default()
+    };
+    for (page, _, dom) in planning_pages(w, &w.project, &items) {
+        let parts = element_children(&by_id(&dom, "unstarted"));
+        assert_eq!(
+            words(&parts[0]),
+            "Unstarted open and unassigned 201",
+            "{page}"
+        );
+        let shown: Vec<String> = element_children(&parts[1]).iter().map(words).collect();
+        let want: Vec<String> = (1_000..1_201)
+            .map(|id| format!("task #{id} Task {id} No assignee"))
+            .collect();
+        assert_eq!(shown, want, "{page}");
+        assert!(blocks(&dom).is_empty(), "{page}: no pagination block");
+    }
+}
+
+/// FR-SPR-036, FR-REL-029: the progress and the groups are the same for a reader and for a
+/// writer, and hold no control.
+#[test]
+fn fr_spr_036_fr_rel_029_the_groups_are_read_only() {
+    let w = world(Variant::Typical);
+    let render_as = |can_write: bool| {
+        let mut project = w.project.clone();
+        project.can_write = can_write;
+        planning_pages(w, &project, &w.planning_items)
+    };
+    for ((page, _, reader), (_, _, writer)) in render_as(false).iter().zip(&render_as(true)) {
+        for id in ["progress", "unstarted", "ongoing", "completed"] {
+            let (read, written) = (by_id(reader, id), by_id(writer, id));
+            assert_eq!(words(&read), words(&written), "{page} #{id}");
+            html::walk(&written, &mut |n| {
+                assert!(
+                    CONTROL_ATTRS.iter().all(|a| attr(n, a).is_none())
+                        && !matches!(html::tag(n).as_deref(), Some("button" | "form")),
+                    "{page} #{id}: a control"
+                );
+            });
+        }
+    }
 }
 
 /// web-api.md List pages, Drawer: in the board drawer the page links swap the section and keep,

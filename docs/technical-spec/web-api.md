@@ -72,7 +72,7 @@ W3. **Standard form** (U, 2026-12-27): every paged list, present or future, take
 | Response | `{"items": […], "total": n, "limit": n, "offset": n}`. `total`: the elements that satisfy the filter and that the caller may consult, whatever the interval (FR-PLT-025). `limit` and `offset`: the values applied, defaults included, so one response tells an agent the number of pages (⌈`total` / `limit`⌉) and whether more follow (`offset` + `limit` < `total`). An `offset` ≥ `total` gives `[]` and the true `total`, status 200. |
 | Order | Every order ends in a unique key, so each element has one position (FR-PLT-026): the project listing by `name` (unique, FR-PRJ-006); the cards of a column by `(position, work_item_id)`; every other list by its `id`. `desc` reverses it. |
 | Consistency | `items` and `total` of one response come from one snapshot of the database ([layered-architecture.md](layered-architecture.md#capability-traits) R1). Two responses are two snapshots: an element that enters or leaves the list between them can appear twice or not at all (FR-PLT-026). |
-| Scope | Every list resource. Not paged: the Gantt view, the user searches (first 20 and `more`), the switchers, the Work Item tree, the project list page (FR-PLT-023). |
+| Scope | Every list resource. Not paged: the Gantt view, the user searches (first 20 and `more`), the switchers, the Work Item tree, the project list page, the Work Items on the pages of a Sprint and of a Release (FR-PLT-023). |
 
 ### Project listing
 
@@ -734,12 +734,12 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/tags/{id}/edit` | GET | fragment: edit form | W | FR-TAG-009 |
 | `/projects/{p}/sprints` | GET (`page`, `order`) / POST | page / `HX-Refresh` | R / W | FR-SPR-002…006 |
 | `/projects/{p}/sprints/new` | GET | fragment: create form | W | FR-SPR-003 |
-| `/projects/{p}/sprints/{id}` | GET / PATCH, DELETE | page / fragment; `DELETE` from the list page, `HX-Refresh` ([List pages](#list-pages)) | R / W | FR-SPR-021…023 |
+| `/projects/{p}/sprints/{id}` | GET / PATCH, DELETE | page: `SprintView`, the progress, and every Work Item of the Sprint in three groups, shown whole, with no page parameter and no pagination block (`PlanningItems`, [business-outputs.md](business-outputs.md#planning-items)) / fragment; `DELETE` from the list page, `HX-Refresh` ([List pages](#list-pages)) | R / W | FR-SPR-021…023, FR-SPR-030…037 |
 | `/projects/{p}/sprints/{id}/edit` | GET | fragment: edit form | W | FR-SPR-022 |
 | `/projects/{p}/sprints/{id}/activate`, `/close` | POST | fragment: Sprint | W | FR-SPR-007…009 |
 | `/projects/{p}/releases` | GET (`page`, `order`) / POST | page / `HX-Refresh` | R / W | FR-REL-002 |
 | `/projects/{p}/releases/new` | GET | fragment: create form | W | FR-REL-002 |
-| `/projects/{p}/releases/{id}` | GET / PATCH, DELETE | page / fragment; `DELETE` from the list page, `HX-Refresh` ([List pages](#list-pages)) | R / W | FR-REL-016, FR-REL-019, FR-REL-020 |
+| `/projects/{p}/releases/{id}` | GET / PATCH, DELETE | page: `ReleaseView`, the progress, and every Work Item of the Release in three groups, shown whole, with no page parameter and no pagination block (`PlanningItems`, [business-outputs.md](business-outputs.md#planning-items)) / fragment; `DELETE` from the list page, `HX-Refresh` ([List pages](#list-pages)) | R / W | FR-REL-016, FR-REL-019, FR-REL-020, FR-REL-027…030 |
 | `/projects/{p}/releases/{id}/edit` | GET | fragment: edit form | W | FR-REL-019 |
 | `/projects/{p}/releases/{id}/release` | POST (`releaseddt`) | fragment: Release | W | FR-REL-004, FR-REL-005, FR-REL-013 |
 | `/projects/{p}/boards` | GET (`all`, `page`, `order`) / POST | page: `ResultPage<BoardSummary>`; a full-page `GET` with an empty query string reads the [remembered-board cookie](security.md#remembered-board-cookie) and answers 303 to the remembered board when there is one; `all=1` (the switcher's `All boards` and every page link) or `page` never reads it / `HX-Redirect` | R / W `owner` | FR-KBN-001, FR-KBN-016, FR-KBN-057, FR-KBN-061, FR-KBN-063 |
@@ -892,6 +892,7 @@ Checked against the DDL of [database-schema.md](database-schema.md) and the NFR-
 | Tags of a Work Item; Work Items of a tag | PK of `work_item_tags`; `ix_work_item_tags_tag` | Covered |
 | Board column cards in order | `ix_board_cards_order (column_id, position)` + `work_item_id` (tie order) | Covered. Sprint/Release filter: PK lookups into `work_items`. |
 | Gantt (FR-VIEW-003…010) | Full `work_items` scan (10,000 rows), or the Sprint/Release index when filtered; all `sprints`, `releases` | Adequate: a list operation. No index added. |
+| Work Items of a Sprint or a Release, unpaged (FR-SPR-030, FR-REL-027) | `ix_work_items_sprint` or `ix_work_items_release`, then a sort by `id` (`EXPLAIN` at 5,000 rows, 303 matching) | Covered |
 | Overview Work Item tree (FR-VIEW-019…027) | Full `work_items` primary-key scan (10,000 rows), Issues filtered out ([layered-architecture.md](layered-architecture.md#work-item-outline)) | Adequate: not a simple operation (NFR-PERF-004), WEBSITE only. No index added. |
 | Project audit log, either direction | Primary key, read from the start of the order to the end of the interval | Covered; [Cost of an offset](#cost-of-an-offset) |
 | `total` of a list ([layered-architecture.md](layered-architecture.md#capability-traits) R1) | `COUNT(*)` under the list's conditions, over the index that serves them; without conditions, over a secondary index alone: `uq_work_items_id_kind` for `work_items`, `ix_audit_log_entity` for the project and central `audit_log` (`EXPLAIN` at 5,000 rows per table, TOQ-057) | No index added; [Cost of an offset](#cost-of-an-offset) |

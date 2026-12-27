@@ -16,8 +16,8 @@ use std::time::Duration;
 use planner_business_contracts::dto::{
     BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput, CommentPatch,
     FilterInput, GanttFilterInput, NewBoardInput, NewCommentInput, NewReleaseInput, NewSprintInput,
-    NewTagInput, NewWorkItemInput, PageInput, ReleaseInput, ReleasePatch, SprintPatch, TagPatch,
-    WorkItemListInput, WorkItemPatch,
+    NewTagInput, NewWorkItemInput, PageInput, PlanningItem, PlanningItems, PlanningTarget,
+    ReleaseInput, ReleasePatch, SprintPatch, TagPatch, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -41,7 +41,7 @@ use planner_data::photo_store::{IPhotoStore as _, PhotoFileName};
 use planner_data::repositories::BoardCardFilter;
 use planner_domain::entities::{NewProject, Session};
 use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, Role};
-use planner_domain::ids::BoardColumnId;
+use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId};
 use planner_domain::values::{PhotoKey, ProjectName, SessionIdHash};
 use support::*;
 
@@ -2196,6 +2196,183 @@ async fn fr_view_027_empty_tree_and_fr_view_020_access() {
         None,
         Role::Viewer,
     );
+}
+
+// =============================================================================================
+// Views: planning items (business-outputs.md; FR-SPR-030…037, FR-REL-027…030)
+// =============================================================================================
+
+/// The rows of a group as `(id, kind, title, assignee)`.
+fn planning_rows(items: &[PlanningItem]) -> Vec<(u32, &'static str, &str, Option<u32>)> {
+    items
+        .iter()
+        .map(|i| {
+            (
+                i.id.get(),
+                i.kind.as_db_str(),
+                i.title.as_str(),
+                i.assignee.as_ref().map(|a| a.id.get()),
+            )
+        })
+        .collect()
+}
+
+/// FR-SPR-030, FR-SPR-032, FR-REL-027, FR-WI-033: the groups of a Sprint and of a Release follow
+/// the state and the presence of an assignee, never `starteddt`; every kind the target takes
+/// counts, all but `epic` and `feature` in a Sprint (FR-SPR-011) and all but `issue` in a
+/// Release (FR-REL-007); ascending id; a deactivated assignee is still one; the Work Items of no
+/// target or of another are absent.
+#[tokio::test]
+async fn fr_spr_030_032_fr_rel_027_planning_items_by_group() {
+    let p = Proj::new().await;
+    let s = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let other = p.sprint("S2", "2026-06-15", "2026-06-28").await;
+    let r = p.release("R1", None).await;
+    let member = p.member.get();
+    let both = |i: &mut NewWorkItemInput| {
+        i.sprint = Some(s);
+        i.release = Some(r);
+    };
+    let epic = p.wi_with("epic", "Epic", |i| i.release = Some(r)).await;
+    let feature = p
+        .wi_with("feature", "Feature", |i| {
+            i.release = Some(r);
+            i.assignee = Some(member);
+        })
+        .await;
+    let started = p
+        .wi_with("task", "Started", |i| {
+            both(i);
+            i.starteddt = Some("2026-01-01T09:00:00Z".to_owned());
+        })
+        .await;
+    let ongoing = p
+        .wi_with("defect", "Ongoing", |i| {
+            both(i);
+            i.assignee = Some(member);
+        })
+        .await;
+    let done = p.wi_with("refactoring", "Done", both).await;
+    let done_assigned = p
+        .wi_with("spike", "Done, assigned", |i| {
+            both(i);
+            i.assignee = Some(member);
+        })
+        .await;
+    let issue = p.wi_with("issue", "Issue", |i| i.sprint = Some(s)).await;
+    let last = p.wi_with("userstory", "Last", both).await;
+    p.wi("task", "In none").await;
+    p.wi_with("task", "In another", |i| i.sprint = Some(other))
+        .await;
+    // Closed in the other order: the order stays by id.
+    p.close(done_assigned).await;
+    p.close(done).await;
+    p.w.deactivate(p.member).await;
+    let completed = [
+        (done, "refactoring", "Done", None),
+        (done_assigned, "spike", "Done, assigned", Some(member)),
+    ];
+    for (target, unstarted, in_progress) in [
+        (
+            PlanningTarget::Sprint(SprintId::new(s)),
+            vec![
+                (started, "task", "Started", None),
+                (issue, "issue", "Issue", None),
+                (last, "userstory", "Last", None),
+            ],
+            vec![(ongoing, "defect", "Ongoing", Some(member))],
+        ),
+        (
+            PlanningTarget::Release(ReleaseId::new(r)),
+            vec![
+                (epic, "epic", "Epic", None),
+                (started, "task", "Started", None),
+                (last, "userstory", "Last", None),
+            ],
+            vec![
+                (feature, "feature", "Feature", Some(member)),
+                (ongoing, "defect", "Ongoing", Some(member)),
+            ],
+        ),
+    ] {
+        let items =
+            p.w.views()
+                .planning_items(&p.viewer_c(), p.name, target)
+                .await
+                .expect("planning items");
+        assert_eq!(planning_rows(&items.unstarted), unstarted, "{target:?}");
+        assert_eq!(planning_rows(&items.ongoing), in_progress, "{target:?}");
+        assert_eq!(planning_rows(&items.completed), completed, "{target:?}");
+    }
+}
+
+/// FR-SPR-034 (sprints.md, acceptance criteria): an open User Story of the Sprint with two closed
+/// Tasks that are not assigned to it counts as one Work Item, none closed.
+#[tokio::test]
+async fn fr_spr_034_planning_items_leave_out_unassigned_children() {
+    let p = Proj::new().await;
+    let s = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let story = p
+        .wi_with("userstory", "Story", |i| i.sprint = Some(s))
+        .await;
+    for title in ["T1", "T2"] {
+        let task = p.child("task", title, story).await;
+        p.close(task).await;
+    }
+    let items =
+        p.w.views()
+            .planning_items(
+                &p.viewer_c(),
+                p.name,
+                PlanningTarget::Sprint(SprintId::new(s)),
+            )
+            .await
+            .expect("planning items");
+    assert_eq!(
+        planning_rows(&items.unstarted),
+        [(story, "userstory", "Story", None)]
+    );
+    assert_eq!((items.ongoing.len(), items.completed.len()), (0, 0));
+}
+
+/// FR-SPR-031, FR-SPR-036, FR-REL-029: a target without a Work Item gives three empty groups; an
+/// unknown one is `NOT_FOUND`; every reader is served and a caller without a role refused.
+#[tokio::test]
+async fn fr_spr_036_fr_rel_029_planning_items_empty_unknown_and_access() {
+    let p = Proj::new().await;
+    let sprint = PlanningTarget::Sprint(SprintId::new(
+        p.sprint("S1", "2026-06-01", "2026-06-14").await,
+    ));
+    let release = PlanningTarget::Release(ReleaseId::new(p.release("R1", None).await));
+    for target in [sprint, release] {
+        for caller in [p.viewer_c(), p.member_c(), p.owner_c(), p.admin_c()] {
+            assert_eq!(
+                p.w.views()
+                    .planning_items(&caller, p.name, target)
+                    .await
+                    .expect("served"),
+                PlanningItems::default()
+            );
+        }
+        assert_role_refusal(
+            p.w.views()
+                .planning_items(&p.outsider_c(), p.name, target)
+                .await,
+            None,
+            Role::Viewer,
+        );
+    }
+    for target in [
+        PlanningTarget::Sprint(SprintId::new(999)),
+        PlanningTarget::Release(ReleaseId::new(999)),
+    ] {
+        assert_code(
+            p.w.views()
+                .planning_items(&p.viewer_c(), p.name, target)
+                .await,
+            Code::NotFound,
+        );
+    }
 }
 
 // =============================================================================================

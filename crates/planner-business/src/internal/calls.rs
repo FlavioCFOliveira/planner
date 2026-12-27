@@ -13,10 +13,11 @@ use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
-    ChildProgress, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
-    IBoardRepository, IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository,
-    ISessionRepository, ISprintRepository, ITagRepository, ITokenRepository, IUserRepository,
-    IWorkItemRepository, IWorkItemTagRepository, WorkItemOutline,
+    AssignedTo, AssignedWorkItem, ChildProgress, IAuthCodeRepository, IBlockingRepository,
+    IBoardCardRepository, IBoardRepository, IProjectRepository, IProjectRoleRepository,
+    IRefreshCredentialRepository, ISessionRepository, ISprintRepository, ITagRepository,
+    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository,
+    WorkItemOutline,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -610,6 +611,29 @@ where
     async move {
         repository
             .list_outline(None, project)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
+/// `IWorkItemRepository::list_assigned`, plain read: every Work Item assigned to `to`, open and
+/// closed, in ascending id (business-outputs.md, Planning items).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn list_assigned<'a, B, R>(
+    repository: &'a R,
+    project: &'a ProjectName,
+    to: AssignedTo,
+) -> impl Future<Output = Result<Vec<AssignedWorkItem>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_assigned(None, project, to)
             .await
             .on(work_items::TABLE)
     }

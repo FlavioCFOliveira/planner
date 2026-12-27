@@ -1,6 +1,5 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 62
 expression: "html::normalise(&out)"
 ---
 <!DOCTYPE html>
@@ -86,16 +85,16 @@ expression: "html::normalise(&out)"
 <div class="container-xl">
 <div class="row g-2 align-items-center">
 <div class="col">
-<div class="page-pretitle">demo</div>
-<h1 class="page-title">Release R</h1>
+<div class="page-pretitle text-break">demo</div>
+<h1 class="page-title text-break">Release R</h1>
 </div>
 
 </div>
 </div>
 </div><div class="page-body">
 <div class="container-xl">
-<div id="errors" tabindex="-1"></div><div class="card">
-<div class="table-responsive">
+<div id="errors" tabindex="-1"></div><div class="card mb-3">
+<div class="table-responsive position-relative">
 <table class="table table-vcenter card-table">
 <thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody><tr>
@@ -109,7 +108,44 @@ expression: "html::normalise(&out)"
 </tr></tbody>
 </table>
 </div>
+</div><section class="card mb-3" id="progress">
+<div class="card-body">
+<div class="d-flex flex-wrap align-items-center gap-2">
+<h2 class="card-title mb-0">Progress</h2>
+<span>0/0</span><div class="btn-list ms-auto">
+<a class="btn btn-sm" href="/projects/demo/workitems?release=1&#38;state=open">Open Work Items <span class="badge ms-2">0</span></a>
+<a class="btn btn-sm" href="/projects/demo/workitems?release=1&#38;state=closed">Closed Work Items <span class="badge ms-2">0</span></a>
+</div>
 </div></div>
+</section>
+<div class="row g-3"><div class="col-md-4">
+<section class="card" id="unstarted">
+<div class="card-header">
+<div>
+<h2 class="card-title">Unstarted</h2>
+<p class="card-subtitle">open and unassigned</p>
+</div>
+<span class="badge ms-auto">0</span>
+</div><div class="card-body text-secondary">No Work Items</div></section>
+</div><div class="col-md-4">
+<section class="card" id="ongoing">
+<div class="card-header">
+<div>
+<h2 class="card-title">Ongoing</h2>
+<p class="card-subtitle">open and assigned</p>
+</div>
+<span class="badge ms-auto">0</span>
+</div><div class="card-body text-secondary">No Work Items</div></section>
+</div><div class="col-md-4">
+<section class="card" id="completed">
+<div class="card-header">
+<div>
+<h2 class="card-title">Completed</h2>
+<p class="card-subtitle">closed</p>
+</div>
+<span class="badge ms-auto">0</span>
+</div><div class="card-body text-secondary">No Work Items</div></section>
+</div></div></div>
 </div>
 </main>
 </div>

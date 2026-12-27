@@ -131,7 +131,7 @@
 //! | `/projects/{p}/sprints` | GET | [`sprints::ISprintService::list_sprints`] | |
 //! | `/projects/{p}/sprints` | POST | [`sprints::ISprintService::create_sprint`] | |
 //! | `/projects/{p}/sprints/new` | GET | [`projects::IProjectService::write_context`] | |
-//! | `/projects/{p}/sprints/{id}` | GET | [`sprints::ISprintService::get_sprint`] | |
+//! | `/projects/{p}/sprints/{id}` | GET | [`sprints::ISprintService::get_sprint`] | `planning_items` |
 //! | `/projects/{p}/sprints/{id}` | PATCH | [`sprints::ISprintService::update_sprint`] | |
 //! | `/projects/{p}/sprints/{id}` | DELETE | [`sprints::ISprintService::delete_sprint`] | |
 //! | `/projects/{p}/sprints/{id}/edit` | GET | [`projects::IProjectService::write_context`] | `get_sprint` |
@@ -140,7 +140,7 @@
 //! | `/projects/{p}/releases` | GET | [`releases::IReleaseService::list_releases`] | |
 //! | `/projects/{p}/releases` | POST | [`releases::IReleaseService::create_release`] | |
 //! | `/projects/{p}/releases/new` | GET | [`projects::IProjectService::write_context`] | |
-//! | `/projects/{p}/releases/{id}` | GET | [`releases::IReleaseService::get_release`] | |
+//! | `/projects/{p}/releases/{id}` | GET | [`releases::IReleaseService::get_release`] | `planning_items` |
 //! | `/projects/{p}/releases/{id}` | PATCH | [`releases::IReleaseService::update_release`] | |
 //! | `/projects/{p}/releases/{id}` | DELETE | [`releases::IReleaseService::delete_release`] | |
 //! | `/projects/{p}/releases/{id}/edit` | GET | [`projects::IProjectService::write_context`] | `get_release` |

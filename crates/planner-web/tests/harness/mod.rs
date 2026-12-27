@@ -629,6 +629,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.assignee_options
         .set_default(Ok(w.assignee_options.clone()));
     v.work_item_tree.set_default(Ok(w.tree.clone()));
+    v.planning_items.set_default(Ok(w.planning_items.clone()));
     v.resolve_filter
         .set_default(Ok(planner_business_contracts::dto::AppliedFilter::default()));
     v.filter_suggestions.set_default(Ok(w.suggestions.clone()));

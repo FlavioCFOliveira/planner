@@ -174,6 +174,13 @@
 </div>
 {%- endmacro -%}
 
+{#- A progress bar filled to `n` percent, a whole number from 0 to 100 (Tabler "Progress"): `span`
+    for `div`, so that it is valid in a `summary` too (security.md SE7, `style` attribute
+    values). -#}
+{%- macro progress_bar(n) -%}
+<span class="progress progress-sm"><span class="progress-bar" style="width:{{ n }}%" role="progressbar" aria-valuenow="{{ n }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ n }}% Complete"><span class="visually-hidden">{{ n }}% Complete</span></span></span>
+{%- endmacro -%}
+
 {#- One node of the Overview Work Item tree (FR-VIEW-024, FR-VIEW-025; architecture.md,
     Overview Work Item tree): kind badge, `#id`, title linking to the Work Item, then the
     progress of its descendant Tasks when it has any. Phrasing content only, since it goes in a
@@ -181,7 +188,7 @@
 {%- macro tree_node(p, node) -%}
 <span class="badge">{{ node.kind.as_db_str() }}</span> <span class="text-secondary">#{{ node.id.get() }}</span> <a href="/projects/{{ p.as_str() }}/workitems/{{ node.id.get() }}">{{ node.title.as_str() }}</a>
 {%- if let Some(progress) = node.progress %}
-{%- let n = crate::templates::overview::percent(progress) +%} <span class="planner-tree-progress"><span class="text-secondary">{{ progress.closed }}/{{ progress.total }}</span><span class="progress progress-sm"><span class="progress-bar" style="width:{{ n }}%" role="progressbar" aria-valuenow="{{ n }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ n }}% Complete"><span class="visually-hidden">{{ n }}% Complete</span></span></span></span>
+{%- let n = crate::templates::overview::percent(progress) +%} <span class="planner-tree-progress"><span class="text-secondary">{{ progress.closed }}/{{ progress.total }}</span>{% call progress_bar(n) %}{% endcall %}</span>
 {%- endif %}
 {%- endmacro -%}
 

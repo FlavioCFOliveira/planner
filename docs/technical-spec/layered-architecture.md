@@ -279,7 +279,7 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
 | `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
 | `releases` | `IReleaseRepository` | project | R C U D | — |
-| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { sprint, release, parent }` (the conditions of the rule checks; `parent` alone gives all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); `list_view(project, query: &WorkItemQuery, page)`: the filtered Work Item list ([below](#work-item-query); P, rmp #223); `child_progress(project, ids)`: per Work Item of the set, its children's total and closed count, one `GROUP BY parent_id` statement through `ix_work_items_parent` (FR-KBN-040; P, rmp #223); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI; `list_outline` ([below](#work-item-outline)); `list_assignees`: the distinct non-NULL `assignee_id` values, ascending, through `ix_work_items_assignee` (WEBSITE filter options, [business-outputs.md](business-outputs.md#sprints-and-releases); P, rmp #217) |
+| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { sprint, release, parent }` (the conditions of the rule checks; `parent` alone gives all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); `list_view(project, query: &WorkItemQuery, page)`: the filtered Work Item list ([below](#work-item-query); P, rmp #223); `child_progress(project, ids)`: per Work Item of the set, its children's total and closed count, one `GROUP BY parent_id` statement through `ix_work_items_parent` (FR-KBN-040; P, rmp #223); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI; `list_outline` ([below](#work-item-outline)); `list_assigned` ([below](#assigned-work-items)); `list_assignees`: the distinct non-NULL `assignee_id` values, ascending, through `ix_work_items_assignee` (WEBSITE filter options, [business-outputs.md](business-outputs.md#sprints-and-releases); P, rmp #217) |
 | `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion, and for the `before` sets of L8); lock open blocking Issues of a WI; `open_blocker_counts(project, ids)`: per blocked Work Item of the set, the number of open Issues blocking it, one `GROUP BY blocked_id` statement through `ix_blockings_blocked` (FR-KBN-040; P, rmp #223); reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
 | `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`) |
 | `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI, also as a locking read of its key range (L8); list the tags of a set of WIs with their `Tag` rows in one statement (join on `tags`; card page read) |
@@ -322,6 +322,26 @@ ORDER BY id;
 | Rows | Every non-Issue Work Item, open and closed: closed rows carry the parent links and Task states the progress counts need (FR-VIEW-025). Issues have neither parent nor children (BR-WI-013, BR-WI-014, BR-WI-016), so they take no part. |
 | Title | Read for open rows only: closed rows are never shown (FR-VIEW-021). |
 | Access path | Primary-key scan, at most 10,000 rows at NFR-PERF-005 ([web-api.md](web-api.md#index-coverage)). |
+
+### Assigned Work Items
+
+`IWorkItemRepository::list_assigned(tx: Option<&mut B::Tx>, project: &ProjectName, to: AssignedTo) -> Vec<AssignedWorkItem>`, the read of the [planning items](business-outputs.md#planning-items) (FR-SPR-030…034, FR-REL-027, FR-REL-028). Hand-written (R4, CG6), unpaginated like `list_all` (R8), one statement.
+
+```rust
+// planner-data
+pub enum AssignedTo         { Sprint(SprintId), Release(ReleaseId) }
+pub struct AssignedWorkItem { pub id: WorkItemId, pub kind: WorkItemKind, pub title: Title,
+                              pub closed: bool, pub assignee: Option<UserId> }
+```
+
+```sql
+SELECT id, kind, title, closeddt IS NOT NULL AS closed, assignee_id
+FROM `planner_<project>`.`work_items`
+WHERE sprint_id = ?          -- or release_id = ?
+ORDER BY id;
+```
+
+A fact row (R4), as the outline. `list_all` with `WorkItemFilter { sprint }` selects the same rows but is not used: it returns whole `WorkItem`s, `description` (`MEDIUMTEXT`) included. `list_view` is paged. Access path: `ix_work_items_sprint` or `ix_work_items_release` ([web-api.md](web-api.md#index-coverage)).
 
 ### Work Item query
 
@@ -453,7 +473,7 @@ pub trait IServices: Send + Sync + 'static {
 | Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md), bulk assignment included ([business-outputs.md](business-outputs.md#sprints-and-releases)) | sprints, work_items, project audit log |
 | Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md), bulk assignment included | releases, work_items, project audit log |
 | Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages under the filter with counts and WIP state (FR-KBN-034…037, [business-outputs.md](business-outputs.md#board-read)), card contents (FR-KBN-040), WIP limits (`set_wip_limit`, FR-KBN-036, FR-KBN-039), the board switcher and the remembered board (`board_switcher`, `remembered_board`; FR-KBN-053…063), reorder to start or end (FR-KBN-043), card move with its optional source column (inferred when absent, FR-KBN-029) and its result, the moved `WorkItemDetail` (FR-KBN-028), and with its optional position (input `anchor: Option<u32>`, `place: Option<String>`, validated by the unit, [web-api.md](web-api.md#board-column-pages); placed in the move's transaction, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance), FR-KBN-026), manual card order (a subset of a column's cards exchanges its own places in the column's order, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, blockings, sprints, releases, users, project audit log |
-| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only), the Work Item tree of the Overview page ([business-outputs.md](business-outputs.md#work-item-tree)); `FilterOptions` and `TagOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01); `AssigneeOptions` (P, rmp #217); the filter's resolution and suggestions (`resolve_filter`, `filter_suggestions`, [business-outputs.md](business-outputs.md#work-item-filter); P, rmp #223) | sprints, releases, work_items, tags, users, project_roles |
+| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only), the Work Item tree of the Overview page ([business-outputs.md](business-outputs.md#work-item-tree)); the Work Items of a Sprint or a Release ([business-outputs.md](business-outputs.md#planning-items)); `FilterOptions` and `TagOptions` ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01); `AssigneeOptions` (P, rmp #217); the filter's resolution and suggestions (`resolve_filter`, `filter_suggestions`, [business-outputs.md](business-outputs.md#work-item-filter); P, rmp #223) | sprints, releases, work_items, tags, users, project_roles |
 | Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
 | Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |
 
@@ -588,6 +608,7 @@ Enforcement by local gates (LA17):
 | Problem details, status mapping | presentation | LA13 |
 | Data validation failure, `CHECK` violation (4025), out-of-range value (1264) | business maps to `INTERNAL` and logs at ERROR | LA22 |
 | Gantt SVG | business: view model, positions in whole days computed with the business clock; presentation: SVG rendering, days scaled to pixels | [business-outputs.md](business-outputs.md#gantt-view-model) |
+| Work Items of a Sprint or a Release | data: one flat read (`list_assigned`); business: the three groups, assignees; presentation: counts, progress percentage | [business-outputs.md](business-outputs.md#planning-items) |
 | Overview Work Item tree | data: one flat read (`list_outline`); business: tree, order, `depth`, Task progress; presentation: nested markup from `depth`, progress percentage | [business-outputs.md](business-outputs.md#work-item-tree), [architecture.md](architecture.md#overview-work-item-tree) |
 | Rights and state flags of WEBSITE controls | business computes; presentation renders | LA29 |
 | Project switcher and WEBSITE home | business: project list, its order and the current project from the raw cookie value (`project_switcher`); presentation: the cookie (P8), the target of each entry from the route table, the `/` redirect | [web-api.md](web-api.md#project-switcher-targets), [security.md](security.md#remembered-project-cookie) |
