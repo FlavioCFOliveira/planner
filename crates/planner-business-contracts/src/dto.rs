@@ -8,7 +8,7 @@
 //! carries the `IdP` subject (FR-IDN-027): a user appears as [`UserRef`].
 
 use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, WorkItem};
-use planner_domain::enums::{BoardColumnKind, Role, TokenKind, WorkItemKind};
+use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, Role, TokenKind, WorkItemKind};
 use planner_domain::ids::{
     BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
 };
@@ -285,6 +285,87 @@ pub struct CommentView {
     /// The caller is the author and holds `member` or `owner`; or holds `owner`; or is an
     /// administrator (LA29; FR-CMT-006, FR-CMT-007, FR-CMT-010).
     pub can_delete: bool,
+}
+
+/// Everything the WEBSITE's Work Item page shows but its children, which are the list of
+/// [`WorkItemRowView`] filtered by `parent`, and its activity ([`WorkItemActivityView`])
+/// (FR-WI-002, FR-WI-009, FR-AUD-010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemPageView {
+    /// The Work Item as the drawer shows it (FR-KBN-073 to FR-KBN-075).
+    pub panel: WorkItemPanelView,
+    /// The assignee has a photo, as [`WorkItemRowView::assignee_has_photo`] (FR-IDN-006).
+    pub assignee_has_photo: bool,
+    /// As [`WorkItemRowView::overdue`] (FR-PLT-005).
+    pub overdue: bool,
+    /// The Issues that block it, in ascending id (FR-WI-009, FR-WI-017).
+    pub blocked_by: Vec<WorkItemRowView>,
+    /// The Work Items it blocks, in ascending id (FR-WI-009, FR-WI-017).
+    pub blocks: Vec<WorkItemRowView>,
+    /// Its `create` entry; `None` when the audit log has none (FR-AUD-002).
+    pub created: Option<AuditEntryView<ProjectAuditEntity>>,
+    /// The newest `workitem` entry of the Work Item, the `create` entry when nothing changed
+    /// since; `None` when the audit log has none (FR-AUD-002).
+    pub updated: Option<AuditEntryView<ProjectAuditEntity>>,
+}
+
+/// One page of the activity of a Work Item: its comments and the audit entries of the Work Item
+/// itself, merged by date (FR-CMT-002, FR-AUD-010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemActivityView {
+    /// The page, oldest first for `asc` and newest first for `desc` (web-api.md W3); `total`
+    /// counts what [`ActivityInput::show`] selects.
+    pub page: ResultPage<ActivityItem>,
+    /// The comments of the Work Item, whatever `show`.
+    pub comments: u32,
+    /// The audit entries of the Work Item, whatever `show`.
+    pub changes: u32,
+    /// The names of what the entries of the page refer to.
+    pub names: ActivityNames,
+}
+
+/// One item of the activity of a Work Item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActivityItem {
+    /// A comment, as the comment list has it (FR-CMT-002).
+    Comment(CommentView),
+    /// An audit entry of the Work Item, with its actor (FR-AUD-010).
+    Change(AuditEntryView<ProjectAuditEntity>),
+}
+
+/// What the items of an activity page refer to and still exists, each list in ascending id and
+/// without repetition. An id an entry names and no list has no longer exists; it is shown as
+/// `#<id>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivityNames {
+    /// The actors, the comment authors and the assignees of the changes (FR-IDN-026).
+    pub users: Vec<UserRef>,
+    /// Those of `users` who have a photo (FR-IDN-006).
+    pub with_photo: Vec<UserId>,
+    /// The tags of the `tags` changes.
+    pub tags: Vec<Tag>,
+    /// The Sprints of the `sprint` changes.
+    pub sprints: Vec<SprintOption>,
+    /// The Releases of the `release` changes.
+    pub releases: Vec<ReleaseOption>,
+    /// The Work Items of the `parent`, `blocked_by` and `blocks` changes.
+    pub work_items: Vec<ParentTitle>,
+    /// The boards of the `board_column` changes (FR-AUD-021).
+    pub boards: Vec<BoardRef>,
+    /// The columns of the `board_column` changes (FR-AUD-021).
+    pub columns: Vec<ColumnName>,
+}
+
+/// A board column by what names it: its kind, and its tag when it is a tag column (FR-KBN-002,
+/// FR-KBN-003).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnName {
+    /// The column id.
+    pub id: BoardColumnId,
+    /// The column kind.
+    pub kind: BoardColumnKind,
+    /// The whole tag of a tag column; `None` for `open` and `closed`.
+    pub tag: Option<Tag>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1344,6 +1425,27 @@ pub struct WorkItemListInput {
     /// The filter (FR-VIEW-035).
     pub filter: FilterInput,
     /// The page (web-api.md Pagination).
+    pub page: PageInput,
+}
+
+/// Which items the activity of a Work Item shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ActivityShow {
+    /// The comments and the changes.
+    #[default]
+    All,
+    /// The comments only.
+    Comments,
+    /// The changes only.
+    History,
+}
+
+/// The activity request of a Work Item: what to show, and the page (web-api.md Pagination).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivityInput {
+    /// What to show; everything by default.
+    pub show: ActivityShow,
+    /// The page: `asc` is oldest first, `desc` newest first.
     pub page: PageInput,
 }
 

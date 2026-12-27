@@ -13,21 +13,23 @@ use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
-    AssignedTo, AssignedWorkItem, ChildProgress, IAuthCodeRepository, IBlockingRepository,
-    IBoardCardRepository, IBoardRepository, IProjectRepository, IProjectRoleRepository,
+    ActivityFilter, ActivityPage, AssignedTo, AssignedWorkItem, ChildProgress, IAuthCodeRepository,
+    IBlockingRepository, IBoardCardRepository, IBoardRepository, ICommentRepository,
+    IProjectAuditLogRepository, IProjectRepository, IProjectRoleRepository,
     IRefreshCredentialRepository, ISessionRepository, ISprintRepository, ITagRepository,
-    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository,
+    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, WorkItemEnds,
     WorkItemOutline,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 use planner_domain::entities::{
-    Blocking, Board, BoardCard, NewUser, Project, ProjectRole, RefreshCredential, Sprint, Tag,
-    Token, User, WorkItem, WorkItemTag,
+    AuditEntry, Blocking, Board, BoardCard, Comment, NewUser, Project, ProjectRole,
+    RefreshCredential, Sprint, Tag, Token, User, WorkItem, WorkItemTag,
 };
-use planner_domain::enums::ProjectState;
+use planner_domain::enums::{ProjectAuditEntity, ProjectState};
 use planner_domain::ids::{
-    BoardColumnId, BoardId, ProjectId, ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ReleaseId, SprintId, TagId,
+    TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
@@ -39,7 +41,7 @@ use crate::internal::plumbing::central::{
     auth_codes, project_roles, projects, refresh_credentials, sessions, tokens, users,
 };
 use crate::internal::plumbing::project::{
-    blockings, board_cards, boards, sprints, tags, work_item_tags, work_items,
+    audit_log, blockings, board_cards, boards, comments, sprints, tags, work_item_tags, work_items,
 };
 use crate::internal::tx_runner::{OnTable, OpError};
 
@@ -1101,5 +1103,123 @@ where
             .delete_all_of_user(Some(tx), user)
             .await
             .on(sessions::TABLE)
+    }
+}
+
+/// `IWorkItemRepository::list_by_ids`, plain read in `tx`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn work_items_by_ids<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    ids: &'a [WorkItemId],
+) -> impl Future<Output = Result<Vec<WorkItem>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_by_ids(Some(tx), project, ids)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
+/// `ICommentRepository::list_by_ids`, plain read in `tx`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn comments_by_ids<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    ids: &'a [CommentId],
+) -> impl Future<Output = Result<Vec<Comment>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ICommentRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_by_ids(Some(tx), project, ids)
+            .await
+            .on(comments::TABLE)
+    }
+}
+
+/// `IProjectAuditLogRepository::list_by_ids`, plain read in `tx`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn entries_by_ids<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    ids: &'a [AuditEntryId],
+) -> impl Future<Output = Result<Vec<AuditEntry<ProjectAuditEntity>>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectAuditLogRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_by_ids(Some(tx), project, ids)
+            .await
+            .on(audit_log::TABLE)
+    }
+}
+
+/// `IProjectAuditLogRepository::list_work_item_activity`, plain read in `tx`: one page of the
+/// comments and entries of `wiid` by key, and the count of each (FR-CMT-002, FR-AUD-010).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn work_item_activity<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    (wiid, filter): (WorkItemId, ActivityFilter),
+    page: &'a PageRequest,
+) -> impl Future<Output = Result<ActivityPage, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectAuditLogRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_work_item_activity(Some(tx), project, wiid, filter, page)
+            .await
+            .on(audit_log::TABLE)
+    }
+}
+
+/// `IProjectAuditLogRepository::work_item_ends`, plain read in `tx`: the `create` entry and the
+/// newest entry of `wiid` (FR-AUD-002).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn work_item_ends<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    wiid: WorkItemId,
+) -> impl Future<Output = Result<WorkItemEnds, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectAuditLogRepository<B> + Sync,
+{
+    async move {
+        repository
+            .work_item_ends(Some(tx), project, wiid)
+            .await
+            .on(audit_log::TABLE)
     }
 }

@@ -632,6 +632,16 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         project: &ProjectName,
     ) -> impl Future<Output = Result<Vec<UserId>, DataError>> + Send;
 
+    /// The Work Items of `ids` that exist, each once, in ascending id, by primary key: the ends
+    /// of the blocking links of one Work Item (FR-WI-009) and the Work Items an activity page
+    /// names (FR-AUD-018). Plain read.
+    fn list_by_ids(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        ids: &[WorkItemId],
+    ) -> impl Future<Output = Result<Vec<WorkItem>, DataError>> + Send;
+
     /// Clears `parent_id` and `parent_kind` of every child of `parent` (FR-WI-021,
     /// data-integrity-and-concurrency.md Work Item deletion step 3).
     fn clear_parent_of_children(
@@ -801,7 +811,7 @@ pub struct CommentFilter {
     pub work_item: Option<WorkItemId>,
 }
 
-/// Repository of `planner_<project>`.`comments` (R C U D). No specific method.
+/// Repository of `planner_<project>`.`comments` (R C U D).
 pub trait ICommentRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = CommentId, Entity = Comment, Filter = CommentFilter>
     + IReadRepository<B>
@@ -809,6 +819,15 @@ pub trait ICommentRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
+    /// The comments of `ids` that exist, each once, in ascending id, by primary key: the
+    /// comments of an activity page ([`IProjectAuditLogRepository::list_work_item_activity`]).
+    /// Plain read.
+    fn list_by_ids(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        ids: &[CommentId],
+    ) -> impl Future<Output = Result<Vec<Comment>, DataError>> + Send;
 }
 
 // --- boards ----------------------------------------------------------------------------------
@@ -997,6 +1016,48 @@ pub trait IBoardCardRepository<B: IDataBackend>:
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectAuditLogFilter {}
 
+/// Which items [`IProjectAuditLogRepository::list_work_item_activity`] lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActivityFilter {
+    /// The comments and the audit entries.
+    All,
+    /// The comments only.
+    Comments,
+    /// The audit entries only.
+    Entries,
+}
+
+/// One item of the activity of a Work Item, by its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActivityKey {
+    /// An `audit_log` row with entity `workitem`.
+    Entry(AuditEntryId),
+    /// A `comments` row.
+    Comment(CommentId),
+}
+
+/// One page of the activity of a Work Item, and what it has in all: fact rows (R4), read by
+/// [`IProjectAuditLogRepository::list_work_item_activity`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityPage {
+    /// The items of the page, in its order; empty at or beyond the end of the list.
+    pub items: Vec<ActivityKey>,
+    /// The comments of the Work Item, whatever the filter.
+    pub comments: u32,
+    /// The `workitem` audit entries of the Work Item, whatever the filter.
+    pub entries: u32,
+}
+
+/// The two ends of the audit log of one Work Item, read by
+/// [`IProjectAuditLogRepository::work_item_ends`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemEnds {
+    /// Its `create` entry, if the log has one.
+    pub created: Option<AuditEntry<ProjectAuditEntity>>,
+    /// Its newest entry, whatever the action.
+    pub newest: Option<AuditEntry<ProjectAuditEntity>>,
+}
+
 /// Repository of `planner_<project>`.`audit_log` (R C). No update or delete exists
 /// (FR-AUD-006).
 pub trait IProjectAuditLogRepository<B: IDataBackend>:
@@ -1016,4 +1077,38 @@ pub trait IProjectAuditLogRepository<B: IDataBackend>:
         project: &ProjectName,
         entries: &[NewAuditEntry<ProjectAuditEntity>],
     ) -> impl Future<Output = Result<(), DataError>> + Send;
+
+    /// A page of the activity of `wiid`: its comments and its own audit entries (entity
+    /// `workitem`), merged in ascending (`createddt` truncated to the second, entry before
+    /// comment, id), or that order reversed (FR-CMT-002, FR-AUD-010). The dates are compared by
+    /// the second because a comment stores no milliseconds and an entry does (D30). The page is one
+    /// statement and the two counts, whatever `filter` and `page`, another, on one snapshot
+    /// (R1); `ix_audit_log_entity` and `ix_comments_work_item`. Empty for an unknown Work Item.
+    /// Plain read. Refuses `limit` = 0 (LA19).
+    fn list_work_item_activity(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        filter: ActivityFilter,
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<ActivityPage, DataError>> + Send;
+
+    /// The entries of `ids` that exist, each once, in ascending id, by primary key: the entries
+    /// of an activity page. Plain read.
+    fn list_by_ids(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        ids: &[AuditEntryId],
+    ) -> impl Future<Output = Result<Vec<AuditEntry<ProjectAuditEntity>>, DataError>> + Send;
+
+    /// The `create` entry and the newest entry (`createddt`, then id) of the Work Item `wiid`,
+    /// through `ix_audit_log_entity` (FR-AUD-002). Plain read.
+    fn work_item_ends(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+    ) -> impl Future<Output = Result<WorkItemEnds, DataError>> + Send;
 }

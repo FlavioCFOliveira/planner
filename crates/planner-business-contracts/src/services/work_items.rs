@@ -6,8 +6,9 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    NewWorkItemInput, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPanelView,
-    WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
+    ActivityInput, NewWorkItemInput, WorkItemActivityView, WorkItemDetail, WorkItemListInput,
+    WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
+    WorkItemRowsView, WorkItemView,
 };
 use crate::error::BusinessError;
 
@@ -63,6 +64,31 @@ pub trait IWorkItemService: Send + Sync {
         project: &str,
         id: u32,
     ) -> impl Future<Output = Result<WorkItemRowView, BusinessError>> + Send;
+
+    /// One Work Item as its page of the WEBSITE shows it, without its children and its activity:
+    /// what the drawer shows, the rows of the Work Items at the other end of its blocking links,
+    /// and its creation and newest change from the audit log (FR-WI-002, FR-WI-009, FR-AUD-010).
+    /// Refusals as [`IWorkItemService::get_work_item`].
+    /// `GET /projects/{p}/workitems/{id}` of the WEBSITE.
+    fn work_item_page(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> impl Future<Output = Result<WorkItemPageView, BusinessError>> + Send;
+
+    /// One page of the activity of a Work Item: its comments and its own audit entries merged by
+    /// date, an entry before a comment of the same second, with the names of what the entries
+    /// refer to (FR-CMT-002, FR-AUD-010). The entries of its comments are not part of it.
+    /// Refusals as [`IWorkItemService::get_work_item`], and those of the page (web-api.md W3).
+    /// WEBSITE only.
+    fn work_item_activity(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        input: &ActivityInput,
+    ) -> impl Future<Output = Result<WorkItemActivityView, BusinessError>> + Send;
 
     /// Creates a Work Item (FR-WI-002…005, FR-WI-016, FR-WI-025, FR-CLS-002, FR-CLS-003,
     /// FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015, FR-KBN-021), with its optional assignee

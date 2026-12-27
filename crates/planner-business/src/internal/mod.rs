@@ -1,5 +1,6 @@
 //! Internal components shared by the units, not exposed in the contracts.
 
+pub mod activity;
 pub mod actor;
 pub mod assignee;
 pub mod audit_writer;

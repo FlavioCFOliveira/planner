@@ -3,8 +3,9 @@
 use super::fake_service;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewWorkItemInput, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPanelView,
-    WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
+    ActivityInput, NewWorkItemInput, WorkItemActivityView, WorkItemDetail, WorkItemListInput,
+    WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
+    WorkItemRowsView, WorkItemView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -37,6 +38,17 @@ fake_service! {
             project: &str => String,
             id: u32 => u32,
         ) -> WorkItemRowView;
+        fn work_item_page(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u32 => u32,
+        ) -> WorkItemPageView;
+        fn work_item_activity(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u32 => u32,
+            input: &ActivityInput => ActivityInput,
+        ) -> WorkItemActivityView;
         fn create_work_item(
             caller: &Caller => Caller,
             project: &str => String,

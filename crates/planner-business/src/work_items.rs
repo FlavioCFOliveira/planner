@@ -7,8 +7,9 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    FilterMode, FilterView, NewWorkItemInput, ParentTitle, ReleaseOption, ResultPage, SprintOption,
-    WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPanelView, WorkItemPatch,
+    ActivityInput, ActivityItem, ActivityShow, FilterMode, FilterView, NewWorkItemInput,
+    ParentTitle, ReleaseOption, ResultPage, SprintOption, WorkItemActivityView, WorkItemDetail,
+    WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch,
     WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
@@ -17,7 +18,9 @@ use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::query::{Condition, WorkItemQuery};
-use planner_data::repositories::{BlockingFilter, CommentFilter, WorkItemFilter};
+use planner_data::repositories::{
+    ActivityFilter, ActivityKey, BlockingFilter, CommentFilter, WorkItemEnds, WorkItemFilter,
+};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     Blocking, BlockingKey, Board, EntityError, NewWorkItem, ParentRef, Release, Sprint, WorkItem,
@@ -28,6 +31,8 @@ use planner_domain::ids::{ReleaseId, SprintId, TagId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{LongText, ProjectName, Title};
 
+use crate::comments::view as comment_view;
+use crate::internal::activity::{self, References};
 use crate::internal::assignee;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
@@ -704,6 +709,178 @@ where
     .ok_or_else(|| internal("a Work Item row is missing").into())
 }
 
+// ---------------------------------------------------------------------------------------------
+// The WEBSITE's Work Item page
+// ---------------------------------------------------------------------------------------------
+
+/// What the Work Item page shows besides the drawer's part, read in `tx`: the row of the Work
+/// Item of `detail` and of those at the other end of its links, by id, and the ends of its audit
+/// log (FR-WI-009, FR-AUD-002).
+async fn page_parts_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    name: &ProjectName,
+    detail: &WorkItemDetail,
+) -> Result<
+    (
+        BTreeMap<WorkItemId, WorkItemRowView>,
+        WorkItemEnds,
+        activity::Users,
+    ),
+    OpError,
+>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let linked: Vec<WorkItemId> = detail
+        .blocked_by
+        .iter()
+        .chain(&detail.blocks)
+        .copied()
+        .collect();
+    let mut items = calls::work_items_by_ids::<B, P::WorkItems>(
+        repositories.work_items(),
+        &mut *tx,
+        name,
+        &linked,
+    )
+    .await?;
+    items.push(detail.item.clone());
+    let rows = row_views::<B, R, P>(
+        &mut *tx,
+        (central, repositories),
+        name,
+        clock.today(),
+        items,
+    )
+    .await?
+    .into_iter()
+    .map(|row| (row.item.id, row))
+    .collect();
+    let ends = calls::work_item_ends::<B, P::AuditLog>(
+        repositories.audit_log(),
+        &mut *tx,
+        name,
+        detail.item.id,
+    )
+    .await?;
+    let actors: Vec<UserId> = [&ends.created, &ends.newest]
+        .into_iter()
+        .flatten()
+        .map(planner_domain::entities::AuditEntry::user)
+        .collect();
+    let users = activity::read_users::<B, R>(&mut *tx, central, actors).await?;
+    Ok((rows, ends, users))
+}
+
+/// One page of the activity of the Work Item `id` in `tx`: the permission check, the Work Item
+/// (`NOT_FOUND` when absent), the keys of the page and the counts, the comments and entries of
+/// those keys, and the names the entries need (FR-CMT-002, FR-AUD-010).
+async fn activity_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    (name, id): (&ProjectName, u32),
+    (show, request): (ActivityShow, &PageRequest),
+) -> Result<WorkItemActivityView, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let grant =
+        check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let id = work_item_path(id)?;
+    if !work_items::exists::<B, P::WorkItems>(repositories.work_items(), Some(&mut *tx), name, &id)
+        .await?
+    {
+        return Err(work_item_not_found().into());
+    }
+    let filter = match show {
+        ActivityShow::All => ActivityFilter::All,
+        ActivityShow::Comments => ActivityFilter::Comments,
+        ActivityShow::History => ActivityFilter::Entries,
+    };
+    let page = calls::work_item_activity::<B, P::AuditLog>(
+        repositories.audit_log(),
+        &mut *tx,
+        name,
+        (id, filter),
+        request,
+    )
+    .await?;
+    let (mut entry_ids, mut comment_ids) = (Vec::new(), Vec::new());
+    for key in &page.items {
+        match key {
+            ActivityKey::Entry(id) => entry_ids.push(*id),
+            ActivityKey::Comment(id) => comment_ids.push(*id),
+        }
+    }
+    let mut references = References::default();
+    let mut entries = BTreeMap::new();
+    for entry in calls::entries_by_ids::<B, P::AuditLog>(
+        repositories.audit_log(),
+        &mut *tx,
+        name,
+        &entry_ids,
+    )
+    .await?
+    {
+        references.add_entry(&entry);
+        entries.insert(entry.id, entry);
+    }
+    let mut comments = BTreeMap::new();
+    for comment in calls::comments_by_ids::<B, P::Comments>(
+        repositories.comments(),
+        &mut *tx,
+        name,
+        &comment_ids,
+    )
+    .await?
+    {
+        references.add_user(comment.author());
+        comments.insert(comment.id, comment);
+    }
+    let (users, names) =
+        activity::read_names::<B, R, P>(&mut *tx, (central, repositories), name, &references)
+            .await?;
+    let mut items = Vec::with_capacity(page.items.len());
+    for key in page.items {
+        // The keys and their rows are read on one snapshot.
+        let missing = || internal("an activity item has no row");
+        items.push(match key {
+            ActivityKey::Entry(id) => {
+                let entry = entries.remove(&id).ok_or_else(missing)?;
+                ActivityItem::Change(activity::entry_view(&users, entry)?)
+            }
+            ActivityKey::Comment(id) => {
+                let comment = comments.remove(&id).ok_or_else(missing)?;
+                let author = activity::known_user(&users, comment.author())?;
+                ActivityItem::Comment(comment_view(comment, author, caller, grant.permission))
+            }
+        });
+    }
+    Ok(WorkItemActivityView {
+        page: ResultPage {
+            items,
+            total: match show {
+                ActivityShow::All => page.comments.saturating_add(page.entries),
+                ActivityShow::Comments => page.comments,
+                ActivityShow::History => page.entries,
+            },
+            limit: request.limit,
+            offset: request.offset,
+        },
+        comments: page.comments,
+        changes: page.entries,
+        names,
+    })
+}
+
 impl<B, D, C, R, P> WorkItemService<B, D, C, R, P>
 where
     B: IDataBackend,
@@ -969,6 +1146,87 @@ where
                     caller,
                     name,
                     id,
+                )
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
+    /// The Work Item as its page of the WEBSITE shows it (FR-WI-002, FR-WI-009, FR-AUD-010):
+    /// [`Self::panel`], whose checks and refusals decide, then the rest in one transaction of
+    /// plain reads. A Work Item deleted between the two is absent from the links.
+    pub(crate) async fn page(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemPageView, BusinessError> {
+        let panel = self.panel(caller, project, id).await?;
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let (name, detail) = (&name, &panel.detail);
+        let (rows, ends, users) = self
+            .deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = page_parts_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    name,
+                    detail,
+                )
+                .await;
+                (tx, result)
+            })
+            .await?;
+        let own = rows
+            .get(&detail.item.id)
+            .ok_or_else(|| internal("a Work Item row is missing"))?;
+        let linked = |ids: &[WorkItemId]| {
+            let ids: BTreeSet<WorkItemId> = ids.iter().copied().collect();
+            ids.iter().filter_map(|id| rows.get(id).cloned()).collect()
+        };
+        let entry = |entry: Option<_>| {
+            entry
+                .map(|entry| activity::entry_view(&users, entry))
+                .transpose()
+        };
+        Ok(WorkItemPageView {
+            assignee_has_photo: own.assignee_has_photo,
+            overdue: own.overdue,
+            blocked_by: linked(&detail.blocked_by),
+            blocks: linked(&detail.blocks),
+            created: entry(ends.created)?,
+            updated: entry(ends.newest)?,
+            panel,
+        })
+    }
+
+    /// One page of the activity of a Work Item (FR-CMT-002, FR-AUD-010), in one transaction of
+    /// plain reads as [`Self::rows`], with the refusals of [`Self::get`] and of the page.
+    pub(crate) async fn activity(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        input: &ActivityInput,
+    ) -> Result<WorkItemActivityView, BusinessError> {
+        let request = page_request(&input.page)?;
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let (name, request, show) = (&name, &request, input.show);
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = activity_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    (name, id),
+                    (show, request),
                 )
                 .await;
                 (tx, result)
@@ -2145,6 +2403,25 @@ where
         id: u32,
     ) -> Result<WorkItemRowView, BusinessError> {
         self.row(caller, project, id).await
+    }
+
+    async fn work_item_page(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+    ) -> Result<WorkItemPageView, BusinessError> {
+        self.page(caller, project, id).await
+    }
+
+    async fn work_item_activity(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        input: &ActivityInput,
+    ) -> Result<WorkItemActivityView, BusinessError> {
+        self.activity(caller, project, id, input).await
     }
 
     async fn create_work_item(

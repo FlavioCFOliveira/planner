@@ -80,11 +80,23 @@ pub struct WorkItemRowsView { pub page: ResultPage<WorkItemRowView>, pub filter:
                               pub open: u32, pub closed: u32 }
 pub struct CommentView    { pub comment: Comment, pub author: UserRef,
                             pub can_edit: bool, pub can_delete: bool }
+pub struct WorkItemPageView { pub panel: WorkItemPanelView, pub assignee_has_photo: bool, pub overdue: bool,
+                              pub blocked_by: Vec<WorkItemRowView>, pub blocks: Vec<WorkItemRowView>,
+                              pub created: Option<AuditEntryView<ProjectAuditEntity>>,
+                              pub updated: Option<AuditEntryView<ProjectAuditEntity>> }
+pub struct WorkItemActivityView { pub page: ResultPage<ActivityItem>, pub comments: u32, pub changes: u32,
+                                  pub names: ActivityNames }
+pub enum   ActivityItem   { Comment(CommentView), Change(AuditEntryView<ProjectAuditEntity>) }
+pub struct ActivityNames  { pub users: Vec<UserRef>, pub with_photo: Vec<UserId>, pub tags: Vec<Tag>,
+                            pub sprints: Vec<SprintOption>, pub releases: Vec<ReleaseOption>,
+                            pub work_items: Vec<ParentTitle>, pub boards: Vec<BoardRef>,
+                            pub columns: Vec<ColumnName> }
+pub struct ColumnName     { pub id: BoardColumnId, pub kind: BoardColumnKind, pub tag: Option<Tag> }
 ```
 
 | Output | Content | Source |
 |--------|---------|--------|
-| Work Item list | `ResultPage<WorkItemView>` inside `WorkItemListView` ([Work Item filter](#work-item-filter)); `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. Read by `/api/v1` and by the children table of the item page; the list page of the WEBSITE reads `WorkItemRowsView`. (P, rmp #223; supersedes the inputs of rmp #206 and #217) | FR-VIEW-002, FR-VIEW-035…046, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
+| Work Item list | `ResultPage<WorkItemView>` inside `WorkItemListView` ([Work Item filter](#work-item-filter)); `WorkItem::parent` is a `ParentRef` (id and kind). Children are the list filtered by `parent`. Read by `/api/v1`; the WEBSITE reads `WorkItemRowsView`, on the list page and for the children of the Work Item page. (P, rmp #223; supersedes the inputs of rmp #206 and #217) | FR-VIEW-002, FR-VIEW-035…046, FR-WI-015; DM7; [web-api.md](web-api.md#resource-map) |
 | `WorkItemView` | The Work Item and its assignee as `UserRef`, `None` without one. Item of the list; result of `create_work_item`, input `NewWorkItemInput` gaining `assignee: Option<u32>` (FR-WI-038) and `tags: Vec<u32>` (FR-WI-039, repeats applied once; P, rmp #223). `WorkItemPatch` gains `assignee: Option<Option<u32>>` (omitted unchanged, `None` unassigns). The `UserRef` of each distinct assignee is read once per response, by primary key, with a plain read; users are never deleted (FR-IDN-011), so the read always finds the row, whatever the user's role or state (FR-WI-033, FR-WI-037). (P, rmp #217) | FR-WI-027, FR-WI-037, FR-VIEW-002 |
 | `WorkItemDetail::item` | The Work Item. | FR-WI-002 |
 | `assignee` | As `WorkItemView::assignee`; also in the card move result. (P, rmp #217) | FR-WI-037 |
@@ -117,6 +129,32 @@ pub struct CommentView    { pub comment: Comment, pub author: UserRef,
 | Counts | `page.total` gives the count of the state applied, or, without a `state` token, of both. One more `list_view` of `limit` 1, under the same filter with the other state (`open` without a `state` token), gives the missing count; only its `total` is used. |
 | Statements of a list | 8 to 10 for a page with rows: permission check 3 (project, user, role), page 1 or 2, other count 1 or 2, Sprints of the project 1, tags 1, open blockers 1. The second statement of the page and of the count is the `COUNT(*)` that R1 omits when the items prove the total ([layered-architecture.md](layered-architecture.md#capability-traits)). To these add one primary-key read of `users` per distinct assignee of the page, and the reads that resolve the filter. Independent of the number of rows. A page without rows skips the last three. Counted by reading the code, not measured. |
 
+### Work Item page and activity
+
+`IWorkItemService`, level **R**, WEBSITE only; `/api/v1` and the CLI do not use them. The children of the page are `list_work_item_rows` with the filter `parent=<id>`. (P, rmp #284 to #287)
+
+| Operation | Returns | Refusals |
+|-----------|---------|----------|
+| `work_item_page(caller, project, id)` | `WorkItemPageView` | those of `get_work_item` |
+| `work_item_activity(caller, project, id, &ActivityInput { show: ActivityShow, page: PageInput })` | `WorkItemActivityView`; `show` is `All` (default), `Comments` or `History` | those of the page parameters, then those of `get_work_item` |
+
+| Output | Content | Source |
+|--------|---------|--------|
+| `WorkItemPageView::panel` | As `work_item_panel` returns it. | FR-WI-002 |
+| `assignee_has_photo`, `overdue` | Those of the Work Item's `WorkItemRowView`, by the same code. | FR-IDN-006, FR-PLT-005 |
+| `blocked_by`, `blocks` | The row of each Work Item at the other end of a link, open or closed, in ascending id. | FR-WI-009, FR-WI-017 |
+| `created`, `updated` | The `create` entry of the Work Item and its newest `workitem` entry, each with its actor; equal when nothing changed since the creation, `None` when the audit log has none. A comment is not a change of the Work Item. | FR-AUD-002, FR-IDN-026 |
+| `WorkItemActivityView::page` | The comments of the Work Item and the audit entries with entity `workitem` and its id; `total` counts what `show` selects. The entries of its comments are not listed: the comment itself is. A `CommentView` is that of the comment list, flags included. | FR-CMT-002, FR-AUD-010 |
+| `comments`, `changes` | The number of each, whatever `show` and the page. | FR-CMT-002, FR-AUD-010 |
+| `names` | What the entries of the page refer to, before and after each change, and still exists: actors, comment authors and assignees (`users`; `with_photo`, those with a photo); `tags`; `sprints`; `releases`; `work_items`, from `parent`, `blocked_by` and `blocks`; `boards` and `columns`, from `board_column`. Each list in ascending id, without repetition. An id an entry names and no list has no longer exists, and is shown as `#<id>`. | FR-AUD-018, FR-AUD-021 |
+| `ColumnName` | A column's kind and, for a tag column, its tag. | FR-KBN-002, FR-KBN-003 |
+
+| Aspect | Rule |
+|--------|------|
+| Order | Ascending (`createddt` truncated to the second, entry before comment, id), reversed as a whole for `desc`. The dates are compared by the second because `comments.createddt` has whole seconds and `audit_log.createddt` milliseconds ([database-schema.md](database-schema.md), D30): otherwise a comment would precede an entry written before it in the same second. |
+| Transaction | `work_item_activity` runs the permission check and every read in one transaction, with plain reads. `work_item_page` runs `work_item_panel`, whose check decides, then its other reads in one transaction; a Work Item deleted between the two is absent from the links. |
+| Statements of an activity page | Permission check 3, existence 1, page of keys 1, counts 1, then one keyed read of the entries and one of the comments when the page has any ([layered-architecture.md](layered-architecture.md#work-item-activity)). Names: one primary-key read of `users` per distinct user; one keyed read of `work_items`; one list each of `sprints`, `releases`, `tags`, and the boards with their columns, only when the page refers to them. Counted by reading the code, not measured. |
+
 ## Sprints and Releases
 
 ```rust
@@ -144,11 +182,11 @@ pub struct SprintOption  { pub id: SprintId, pub name: Name200 }
 pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
 ```
 
-`FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Gantt chart, the `sprint` and `release` suggestions of the filter bar ([Work Item filter](#work-item-filter)) and the Sprint and Release selects of the Work Item create and edit forms and of the board drawer (FR-VIEW-006, FR-VIEW-047, FR-WI-018, FR-WI-019, FR-KBN-076). (U, 2026-12-01; filter bar: P, rmp #223)
+`FilterOptions` holds every Sprint and every Release of the project, unpaged, for the Sprint and Release filters of the Gantt chart, the `sprint` and `release` suggestions of the filter bar ([Work Item filter](#work-item-filter)) and the Sprint and Release selects of the Work Item create form, of the board drawer and of the Work Item page (FR-VIEW-006, FR-VIEW-047, FR-WI-018, FR-WI-019, FR-KBN-076, FR-VIEW-073). (U, 2026-12-01; filter bar: P, rmp #223)
 
-`FilterOptions::assignees` holds every user who is the `assignee` of at least one Work Item of the project, whatever their current role or state, former members included (FR-VIEW-040, FR-WI-033), for the `assignee` suggestions of the filter bar (U, 2026-12-09): `IWorkItemRepository::list_assignees` ([layered-architecture.md](layered-architecture.md#repository-catalogue)), then the `UserRef` of each. `AssigneeOptions::members` holds the project's members whose role is `owner` or `member`, the users FR-WI-030 lets be assigned, for the assignee form, the create form and the board drawer ([web-api.md](web-api.md#website-routes), Assignee controls): every `project_roles` row of the project (`list_all`, [layered-architecture.md](layered-architecture.md#capability-traits) R8), kept when `owner` or `member`. Both are ordered by name to display compared after `str::to_lowercase` [S158], a user without one as `User #<id>`, ties by user `id`. `IViewService::assignee_options(caller, project)`, level **R**. (P, rmp #217)
+`FilterOptions::assignees` holds every user who is the `assignee` of at least one Work Item of the project, whatever their current role or state, former members included (FR-VIEW-040, FR-WI-033), for the `assignee` suggestions of the filter bar (U, 2026-12-09): `IWorkItemRepository::list_assignees` ([layered-architecture.md](layered-architecture.md#repository-catalogue)), then the `UserRef` of each. `AssigneeOptions::members` holds the project's members whose role is `owner` or `member`, the users FR-WI-030 lets be assigned, for the create form, the board drawer and the Work Item page ([web-api.md](web-api.md#website-routes), Assignee controls): every `project_roles` row of the project (`list_all`, [layered-architecture.md](layered-architecture.md#capability-traits) R8), kept when `owner` or `member`. Both are ordered by name to display compared after `str::to_lowercase` [S158], a user without one as `User #<id>`, ties by user `id`. `IViewService::assignee_options(caller, project)`, level **R**. (P, rmp #217)
 
-`TagOptions` holds every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail, the tag list of the board drawer, the tag columns of the board create and configuration forms and of `Create list`, and the `tag` suggestions of the filter bar (FR-TAG-005, FR-KBN-003, FR-KBN-023, FR-KBN-048, FR-KBN-076, FR-VIEW-047). The tag and board list pages are paged (`ResultPage<Tag>`, `ResultPage<BoardSummary>`). (U, 2026-12-01)
+`TagOptions` holds every tag of the project, unpaged, for the tag list of the board drawer and of the Work Item page, the tag columns of the board create and configuration forms and of `Create list`, and the `tag` suggestions of the filter bar (FR-TAG-005, FR-KBN-003, FR-KBN-023, FR-KBN-048, FR-KBN-076, FR-VIEW-047). The tag and board list pages are paged (`ResultPage<Tag>`, `ResultPage<BoardSummary>`). (U, 2026-12-01)
 
 ## Board read
 
@@ -408,4 +446,4 @@ LA29. A flag is true when the caller, a session user, holds the right ([security
 
 The project navigation holds no settings link. The settings controls (membership, board configuration, project description: FR-ACC-008) stay on their own pages (`/projects/{p}/members`, `/projects/{p}/boards/…`, `/projects/{p}`, [web-api.md](web-api.md#website-routes)), each shown when `can_manage_settings` allows (U, 2026-12-01).
 
-Controls with no flag above follow `ProjectContext` (Work Item edit and delete, tag management and comment creation: `can_write`; FR-ACC-004, FR-TAG-011; the Assign button: `can_write`, FR-WI-029, P, rmp #217; on a board, the create control of a column other than `closed`: `can_write`, FR-KBN-042; `Move to start` and `Move to end`: `BoardView::can_move`, FR-KBN-043; the WIP limit control, column drag, `Create list`, `Remove list` and `Create new board`: `can_manage_settings`, FR-KBN-036, FR-KBN-047…049, FR-KBN-056; P, rmp #223) or `CallerContext::is_admin` (administrator pages).
+Controls with no flag above follow `ProjectContext` (Work Item edit and delete, tag management and comment creation: `can_write`; FR-ACC-004, FR-TAG-011; the assignee select: `can_write`, FR-WI-029, P, rmp #217; on a board, the create control of a column other than `closed`: `can_write`, FR-KBN-042; `Move to start` and `Move to end`: `BoardView::can_move`, FR-KBN-043; the WIP limit control, column drag, `Create list`, `Remove list` and `Create new board`: `can_manage_settings`, FR-KBN-036, FR-KBN-047…049, FR-KBN-056; P, rmp #223) or `CallerContext::is_admin` (administrator pages).

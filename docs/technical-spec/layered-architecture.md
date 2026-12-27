@@ -279,15 +279,15 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
 | `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
 | `releases` | `IReleaseRepository` | project | R C U D | — |
-| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { sprint, release, parent }` (the conditions of the rule checks; `parent` alone gives all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); `list_view(project, query: &WorkItemQuery, page)`: the filtered Work Item list ([below](#work-item-query); P, rmp #223); `child_progress(project, ids)`: per Work Item of the set, its children's total and closed count, one `GROUP BY parent_id` statement through `ix_work_items_parent` (FR-KBN-040; P, rmp #223); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI; `list_outline` ([below](#work-item-outline)); `list_assigned` ([below](#assigned-work-items)); `list_assignees`: the distinct non-NULL `assignee_id` values, ascending, through `ix_work_items_assignee` (WEBSITE filter options, [business-outputs.md](business-outputs.md#sprints-and-releases); P, rmp #217) |
+| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { sprint, release, parent }` (the conditions of the rule checks; `parent` alone gives all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); `list_view(project, query: &WorkItemQuery, page)`: the filtered Work Item list ([below](#work-item-query); P, rmp #223); `child_progress(project, ids)`: per Work Item of the set, its children's total and closed count, one `GROUP BY parent_id` statement through `ix_work_items_parent` (FR-KBN-040; P, rmp #223); lock open children; lock open WIs of a Sprint / Release; clear the parent of all children of a WI; `list_outline` ([below](#work-item-outline)); `list_assigned` ([below](#assigned-work-items)); `list_by_ids`: the Work Items of a set of ids, by primary key, in ascending id (links and names of the Work Item page, [business-outputs.md](business-outputs.md#work-item-page-and-activity); P, rmp #284 to #287); `list_assignees`: the distinct non-NULL `assignee_id` values, ascending, through `ix_work_items_assignee` (WEBSITE filter options, [business-outputs.md](business-outputs.md#sprints-and-releases); P, rmp #217) |
 | `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion, and for the `before` sets of L8); lock open blocking Issues of a WI; `open_blocker_counts(project, ids)`: per blocked Work Item of the set, the number of open Issues blocking it, one `GROUP BY blocked_id` statement through `ix_blockings_blocked` (FR-KBN-040; P, rmp #223); reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
 | `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`) |
 | `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI, also as a locking read of its key range (L8); list the tags of a set of WIs with their `Tag` rows in one statement (join on `tags`; card page read) |
-| `comments` | `ICommentRepository` | project | R C U D | `CommentFilter { work_item }` (for `list_locked` in Work Item deletion); no specific method |
+| `comments` | `ICommentRepository` | project | R C U D | `CommentFilter { work_item }` (for `list_locked` in Work Item deletion); `list_by_ids`: the comments of an activity page ([below](#work-item-activity); P, rmp #284 to #287) |
 | `boards` | `IBoardRepository` | project | R C U D | none: the X lock on the board before a column change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement), FR-KBN-024) is `get_locked` with `LockMode::Exclusive` |
 | `board_columns` | `IBoardColumnRepository` | project | R C U D | list columns defined by a tag. `update` writes `position` and `wip_limit` (D33) |
 | `board_cards` | `IBoardCardRepository` | project | R C U D | `BoardCardFilter { column, wiid }`; `count_by_column(project, columns, query: Option<&WorkItemQuery>)`: the number of cards of each column, under the query when given, one `GROUP BY column_id` statement (FR-KBN-035, FR-KBN-037; P, rmp #223); `MAX(position)` of a column; append; renumber a column `1…n` in a given order of `wiid`s (`renumber`, used by the reorder and by a positioned move, FR-KBN-015, FR-KBN-026; no new operation); `page(project, column, query, offset, limit)`: an interval of the cards in `(position, work_item_id)` order (`ix_board_cards_order`) under a `WorkItemQuery` ([below](#work-item-query)), without a total, which the business layer takes from `count_by_column` in the same transaction (P, rmp #232), returning each card with its Work Item's columns in the same statement (join on `work_items`; [business-outputs.md](business-outputs.md#board-read), card page read); lock the cards of a WI in given columns (`ix_board_cards_work_item`; inferred source, FR-KBN-029) |
-| `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
+| `audit_log` (project) | `IProjectAuditLogRepository` | project | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given; `list_work_item_activity`, `list_by_ids` and `work_item_ends` ([below](#work-item-activity); P, rmp #284 to #287) |
 
 `audit_log` has no update or delete on any trait, matching the privileges of FR-AUD-006.
 
@@ -342,6 +342,26 @@ ORDER BY id;
 ```
 
 A fact row (R4), as the outline. `list_all` with `WorkItemFilter { sprint }` selects the same rows but is not used: it returns whole `WorkItem`s, `description` (`MEDIUMTEXT`) included. `list_view` is paged. Access path: `ix_work_items_sprint` or `ix_work_items_release` ([web-api.md](web-api.md#index-coverage)).
+
+### Work Item activity
+
+`IProjectAuditLogRepository::list_work_item_activity(tx: Option<&mut B::Tx>, project: &ProjectName, wiid: WorkItemId, filter: ActivityFilter, page: &PageRequest) -> ActivityPage`, the read of the [activity of a Work Item](business-outputs.md#work-item-page-and-activity) (FR-CMT-002, FR-AUD-010). Hand-written (R4, CG6). It reads `audit_log` and `comments`: a page of their merged list needs one statement over both. (P, rmp #284 to #287)
+
+```rust
+pub enum   ActivityFilter { All, Comments, Entries }
+pub enum   ActivityKey    { Entry(AuditEntryId), Comment(CommentId) }
+pub struct ActivityPage   { pub items: Vec<ActivityKey>, pub comments: u32, pub entries: u32 }
+pub struct WorkItemEnds   { pub created: Option<AuditEntry<ProjectAuditEntity>>,
+                            pub newest: Option<AuditEntry<ProjectAuditEntity>> }
+```
+
+| Aspect | Rule |
+|--------|------|
+| Page | One statement: the `UNION ALL` of the ids and dates of the Work Item's `workitem` entries and of its comments (one side only under a filter), ordered by (`createddt` truncated to the second, entry before comment, id), all `ASC` or all `DESC`, `LIMIT ? OFFSET ?`. It returns keys, not rows, so the sort carries no text. |
+| Counts | One statement with both counts, whatever the filter and the page, in the same snapshot as the page (R1). |
+| Rows | The business layer then reads the rows of the page with `list_by_ids` of `IProjectAuditLogRepository` and `ICommentRepository`, in the same transaction. Every `list_by_ids` gives each existing row once, in ascending id, by primary key, at most 1,000 ids per statement. |
+| `work_item_ends` | The `create` entry and the newest entry (`createddt`, then id) of a Work Item, two statements of `LIMIT 1` with `FORCE INDEX (ix_audit_log_entity)`: for the newest entry the optimiser otherwise reads `ix_audit_log_createddt` backwards, through the log of the whole project down to the last change of the Work Item. |
+| Access path | `ix_audit_log_entity (entity, entityid)` and `ix_comments_work_item (work_item_id)`, both `ref`, then a filesort of the Work Item's own keys; the counts read the two indexes alone (`EXPLAIN` on MariaDB 11.8, development database, about 500 entries and 40 comments). No index added. |
 
 ### Work Item query
 
