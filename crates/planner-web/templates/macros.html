@@ -38,7 +38,7 @@
 <div class="card-footer d-flex flex-wrap align-items-center gap-2">
 <p class="m-0 text-secondary">{{ block.summary() }}</p>
 <nav class="ms-auto" aria-label="{{ block.label }}">
-<ul class="pagination flex-wrap">
+<ul class="pagination flex-wrap justify-content-end">
 {% call page_step(block, block.previous(), "Previous", "chevron-left") %}{% endcall %}
 {%- for entry in block.entries().into_iter().flatten() %}
 {%- match entry %}

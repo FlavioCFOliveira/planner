@@ -756,18 +756,40 @@
  });
  // FR-PLT-014: an inline edit form (data-restore on its root) keeps the markup of the
  // read-only view it replaced, taken before the swap of the GET that opened it
- var stash = new WeakMap(), pend = null;
+ // cs: the swap replaces the comments section, asked for from inside it (a page link of the
+ // drawer, a creation, a deletion)
+ var stash = new WeakMap(), pend = null, cs = false;
  d.addEventListener("htmx:before:swap", function (e) {
   var c = e.detail && e.detail.ctx, s = c && c.response && c.response.status, k, t, src;
-  pend = null;
+  pend = null; cs = false;
   if (!s || s >= 400) return;
   src = c.sourceElement;
   hide(modalOf(src)); // a confirm dialog closes as the response replaces its content
   k = [].find.call(e.detail.tasks || [], function (i) { return i.type === "main"; });
   t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
+  cs = !!t && t.id === "comments" && src !== t;
   if (t && k.swapSpec && k.swapSpec.style === "outerHTML" && c.request &&
    String(c.request.method).toUpperCase() === "GET")
    pend = { h: t.outerHTML, g: src && src.getAttribute && src.getAttribute("hx-get") };
+ });
+ // The new comments section: the page links of the children follow the page of the comments that
+ // the address now states (HX-Replace-Url, FR-PLT-030), and a focus lost with the old section
+ // goes to the current page link, else to "New comment", else to the section
+ d.addEventListener("htmx:after:swap", function () {
+  var x = d.getElementById("comments"), a = d.activeElement, p, t;
+  if (!cs || !x) return;
+  cs = false;
+  p = new URLSearchParams(location.search).get("comments_page");
+  d.querySelectorAll("#children .page-link[href]").forEach(function (l) {
+   var u = new URL(l.href);
+   if (p) u.searchParams.set("comments_page", p); else u.searchParams.delete("comments_page");
+   l.setAttribute("href", u.pathname + u.search + u.hash);
+  });
+  if (a && a !== d.body) return;
+  t = x.querySelector('.page-link[aria-current="page"]') || x.querySelector(".card-actions button");
+  if (!t) { t = x; t.tabIndex = -1; }
+  t.focus({ preventScroll: true });
+  t.scrollIntoView({ block: "nearest", inline: "nearest" });
  });
  d.addEventListener("htmx:after:settle", function (e) {
   var r = e.target;

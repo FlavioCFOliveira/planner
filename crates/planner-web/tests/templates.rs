@@ -1701,7 +1701,10 @@ fn blocks_in(node: &markup5ever_rcdom::Handle) -> Vec<BlockView> {
         };
         assert_eq!(attr(nav, "class").as_deref(), Some("ms-auto"));
         let list = &element_children(nav)[0];
-        assert_eq!(attr(list, "class").as_deref(), Some("pagination flex-wrap"));
+        assert_eq!(
+            attr(list, "class").as_deref(),
+            Some("pagination flex-wrap justify-content-end")
+        );
         let entries = element_children(list)
             .iter()
             .map(|item| {
