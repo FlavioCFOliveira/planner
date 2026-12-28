@@ -632,6 +632,7 @@ pub const QUERY_ROUTES: &[(&str, &str)] = &[
     ("GET", "/projects/{p}/gantt"),
     ("GET", "/projects/{p}/audit"),
     ("GET", "/projects/{p}/filter-values"),
+    ("GET", "/projects/{p}/tag-search"),
     ("GET", "/projects/{p}/tags"),
     ("GET", "/projects/{p}/sprints"),
     ("GET", "/projects/{p}/releases"),

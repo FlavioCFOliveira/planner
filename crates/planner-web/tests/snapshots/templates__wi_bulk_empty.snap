@@ -23,13 +23,13 @@ expression: "html::normalise(&out)"
 <div class="form-label" id="wi-bulk-add_tags-label">Add tags</div>
 <button type="button" class="form-select wi-bulk-tags" id="wi-bulk-add_tags" data-tags-toggle aria-expanded="false" aria-controls="wi-bulk-add_tags-list" aria-labelledby="wi-bulk-add_tags-label wi-bulk-add_tags" data-error-for="add_tags">No change</button>
 <div class="wi-panel-tags-list mt-2" id="wi-bulk-add_tags-list" role="group" aria-labelledby="wi-bulk-add_tags-label" hidden data-bulk-tags="add_tags">
-<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search><p class="text-secondary mb-0" data-tags-empty>No tags match</p>
+<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search data-url="/projects/demo/tag-search"><p class="text-secondary mb-0" data-tags-empty>No tags match</p>
 </div>
 </div><div class="mb-3">
 <div class="form-label" id="wi-bulk-remove_tags-label">Remove tags</div>
 <button type="button" class="form-select wi-bulk-tags" id="wi-bulk-remove_tags" data-tags-toggle aria-expanded="false" aria-controls="wi-bulk-remove_tags-list" aria-labelledby="wi-bulk-remove_tags-label wi-bulk-remove_tags" data-error-for="remove_tags">No change</button>
 <div class="wi-panel-tags-list mt-2" id="wi-bulk-remove_tags-list" role="group" aria-labelledby="wi-bulk-remove_tags-label" hidden data-bulk-tags="remove_tags">
-<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search><p class="text-secondary mb-0" data-tags-empty>No tags match</p>
+<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search data-url="/projects/demo/tag-search"><p class="text-secondary mb-0" data-tags-empty>No tags match</p>
 </div>
 </div><div class="mb-3">
 <label class="form-label" for="wi-bulk-sprint">Sprint</label>

@@ -1037,13 +1037,36 @@
   htmx.ajax(i.checked ? "PUT" : "DELETE", i.dataset.tagUrl, { source: r, target: r.querySelector("#wi-panel-tags-shown"),
    swap: "innerHTML", values: page() ? { place: "page" } : { drawer: "1" }, tag: i, on: i.checked });
  });
+ // The search of a list of tags l: the server compares the text, and the script shows the entries that
+ // its answer names (LA36). tagsFound: by list, n: the number of the last search, whose answer alone
+ // counts; t: its timer; ids: the tags of the answer, null for all, without a text or an answer
+ var tagsFound = new WeakMap();
  function tagSearch(l) {
-  var q = l.querySelector("[data-tags-search]").value.trim().toLowerCase(), any = false, z = l.querySelector("[data-tags-empty]");
-  l.querySelectorAll("[data-tag-name]").forEach(function (t) {
-   t.hidden = t.hasAttribute("data-tag-off") || t.dataset.tagName.toLowerCase().indexOf(q) < 0;
-   if (!t.hidden) any = true;
+  var i = l.querySelector("[data-tags-search]"), s = tagsFound.get(l) || { n: 0, ids: null }, n = ++s.n, u;
+  tagsFound.set(l, s);
+  clearTimeout(s.t);
+  function show(ids) { s.ids = ids; tagsShow(l); }
+  if (!i.value) { show(null); return; }
+  u = new URL(i.dataset.url, location.href);
+  u.searchParams.set("q", i.value);
+  s.t = setTimeout(function () {
+   get(u).then(function (r) { return good(r) ? r.text() : null; }).catch(function () { return null; }).then(function (h) {
+    if (n !== s.n) return;
+    show(h === null ? null : new Set([].map.call(parse(h).querySelectorAll("[data-tags-found] > [data-tag-id]"), function (t) { return t.dataset.tagId; })));
+   });
+  }, 250);
+ }
+ // data-tag-off: a tag that the bulk edit does not offer for the rows selected (bulkSync)
+ function tagsShow(l) {
+  var ids = (tagsFound.get(l) || { ids: null }).ids, any = false;
+  l.querySelectorAll(".form-check").forEach(function (t) {
+   var i = t.querySelector("input"), off = t.hasAttribute("data-tag-off") || (!!ids && !ids.has(i.value));
+   // The answer came with the focus already on an entry that it hides
+   if (off && i === d.activeElement) l.querySelector("[data-tags-search]").focus({ preventScroll: true });
+   t.hidden = off;
+   if (!off) any = true;
   });
-  if (z) z.hidden = any;
+  l.querySelector("[data-tags-empty]").hidden = any;
  }
  function tagList(l, on) {
   var b = d.querySelector('[data-tags-toggle][aria-controls="' + l.id + '"]'), i = l.querySelector("[data-tags-search]"), a = l.contains(d.activeElement);
@@ -1585,13 +1608,13 @@
    });
    w.querySelectorAll("[data-bulk-tags]").forEach(function (g) {
     var b = id(g.dataset.bulkTags), c = [];
-    g.querySelectorAll("[data-tag-name]").forEach(function (t) {
+    g.querySelectorAll(".form-check").forEach(function (t) {
      var i = t.querySelector("input");
      i.disabled = g.dataset.bulkTags === "remove_tags" && !tags.has(i.value);
      t.toggleAttribute("data-tag-off", i.disabled);
      if (i.checked && !i.disabled) c.push(t.querySelector(".form-check-label").firstElementChild.cloneNode(true));
     });
-    tagSearch(g);
+    tagsShow(g);
     if (c.length) b.replaceChildren.apply(b, c); else b.textContent = "No change";
    });
    any = [].some.call(w.querySelectorAll("select, [data-bulk-tags] input[type=checkbox]"), function (c) {

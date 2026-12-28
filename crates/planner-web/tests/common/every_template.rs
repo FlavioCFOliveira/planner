@@ -213,6 +213,7 @@ macro_rules! every_template {
             };
             tags, true => |w| t::tags::TagsPage { caller: &w.caller, project: &w.project, page: &w.tags, at: $crate::common::at(&w.tags, w.order) };
             tag_row, true => |w| t::tags::TagRow { project: &w.project, tag: &w.tag };
+            tag_matches, false => |w| t::tags::TagMatches { tags: &w.tag_options.tags };
             tag_form, true => |w| t::tags::TagForm { project: &w.project, tag: w.edited_tag.as_ref(), csrf_token: $crate::common::CSRF };
             admin_projects, true => |w| t::admin::AdminProjectsPage { caller: &w.caller, page: &w.projects, at: $crate::common::at(&w.projects, w.order) };
             admin_users, true => |w| t::admin::AdminUsersPage { caller: &w.caller, page: &w.admin_users, at: $crate::common::at(&w.admin_users, w.order) };

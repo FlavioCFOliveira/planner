@@ -288,6 +288,12 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
         false,
     ),
     (
+        "/projects/demo/tag-search?q=bug",
+        Shape::Fragment,
+        "data-tag-id=\"1\"",
+        false,
+    ),
+    (
         "/projects/demo/gantt",
         Shape::Page,
         "Sign-in with the identity provider",
@@ -3844,6 +3850,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/workitems/{id}/panel",
     "/projects/{p}/workitems/{id}/panel/{section}",
     "/projects/{p}/filter-values",
+    "/projects/{p}/tag-search",
     "/users/{id}",
     "/users/{id}/photo",
     "/profile/edit",
@@ -5340,6 +5347,64 @@ async fn fr_view_047_the_filter_values_fragment() {
     }
 }
 
+/// FR-KBN-076, FR-VIEW-073, FR-VIEW-095 (web-api.md WEBSITE routes, `/projects/{p}/tag-search`): the
+/// text goes to the business layer as typed, the answer names the tags that it finds and no other,
+/// and its refusal is shown; an unknown or repeated parameter is 400 with no operation.
+#[tokio::test]
+async fn fr_kbn_076_the_search_of_the_tags_is_the_business_layers() {
+    use planner_business_contracts::dto::TagOptions;
+    let search = "/projects/demo/tag-search";
+    let tags = common::World::new(common::Variant::Typical)
+        .tag_options
+        .tags;
+    for (query, text, found) in [
+        ("?q=%20Pri%20", Some(" Pri "), &tags[1..2]),
+        ("?q=zzz", Some("zzz"), &[]),
+        ("?q=", Some(""), &tags[..]),
+        ("", None, &tags[..]),
+    ] {
+        let app = App::scripted();
+        app.services.views().search_tags.push_ok(TagOptions {
+            tags: found.to_vec(),
+        });
+        let uri = format!("{search}{query}");
+        let response = app.send(Req::get(&uri).session().htmx()).await;
+        assert_html(&response, StatusCode::OK, &uri);
+        let calls = app.services.views().search_tags.calls();
+        assert_eq!((calls[0].1.as_str(), calls[0].2.as_deref()), ("demo", text));
+        for tag in &tags {
+            assert_eq!(
+                response
+                    .text()
+                    .contains(&format!("data-tag-id=\"{}\"", tag.id.get())),
+                found.contains(tag),
+                "{uri}: {tag:?}"
+            );
+        }
+    }
+    for (kind, code, status) in [
+        (ErrorKind::Forbidden, Code::Forbidden, StatusCode::FORBIDDEN),
+        (ErrorKind::NotFound, Code::NotFound, StatusCode::NOT_FOUND),
+    ] {
+        let app = App::scripted();
+        app.services.views().search_tags.push_err(error(kind, code));
+        let response = app
+            .send(Req::get(&format!("{search}?q=a")).session().htmx())
+            .await;
+        assert_html(&response, status, code.as_str());
+        assert!(response.text().contains(code.as_str()), "{code}");
+    }
+    for query in ["?q=a&limit=5", "?q=a&q=b"] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("{search}{query}")).session().htmx())
+            .await;
+        assert_html(&response, StatusCode::BAD_REQUEST, query);
+        assert!(response.text().contains("INVALID_REQUEST"), "{query}");
+        assert_no_operation(&app.services, query);
+    }
+}
+
 /// The start of the out-of-band card body of Work Item 10.
 const CARD_OOB: &str = r#"hx-swap-oob="outerHTML:.planner-card-body[data-wiid='10']""#;
 
@@ -6307,7 +6372,8 @@ async fn every_route_refuses_a_parameter_given_twice() {
                 "GET",
                 "/projects/{p}/user-search"
                 | "/admin/user-search"
-                | "/projects/{p}/workitems/bulk/parents",
+                | "/projects/{p}/workitems/bulk/parents"
+                | "/projects/{p}/tag-search",
             ) => &["q"],
             ("GET", "/projects/{p}/workitems/new") => &["parent"],
             ("GET", "/projects/{p}/workitems/{id}") => &[

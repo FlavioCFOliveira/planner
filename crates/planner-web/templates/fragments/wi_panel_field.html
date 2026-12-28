@@ -50,9 +50,9 @@
 <button type="button" class="btn btn-sm mt-2" data-tags-toggle aria-expanded="false" aria-controls="wi-panel-tags-list">Edit tags</button>
 {%- endif +%}
 <div class="wi-panel-tags-list mt-2" id="wi-panel-tags-list" role="group" aria-label="Tags of the project" hidden>
-<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search>
+<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search data-url="/projects/{{ p }}/tag-search">
 {%- for t in c.tags.tags %}
-<label class="form-check" data-tag-name="{% call m::tag_name(t) %}{% endcall %}"><input type="checkbox" class="form-check-input" data-tag-url="/projects/{{ p }}/workitems/{{ w }}/tags/{{ t.id.get() }}" value="{{ t.id.get() }}"{% if crate::templates::work_items::is_applied(tags, t.id) +%} checked{% endif %}><span class="form-check-label">{% call m::tag(t) %}{% endcall %}</span></label>
+<label class="form-check"><input type="checkbox" class="form-check-input" data-tag-url="/projects/{{ p }}/workitems/{{ w }}/tags/{{ t.id.get() }}" value="{{ t.id.get() }}"{% if crate::templates::work_items::is_applied(tags, t.id) +%} checked{% endif %}><span class="form-check-label">{% call m::tag(t) %}{% endcall %}</span></label>
 {%- endfor %}
 <p class="text-secondary mb-0" data-tags-empty hidden>No tags match</p>
 </div>

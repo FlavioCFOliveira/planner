@@ -3365,6 +3365,79 @@ async fn fr_kbn_066_the_board_forms_offer_the_tags_without_a_column() {
     );
 }
 
+/// FR-KBN-076, FR-VIEW-047, FR-VIEW-095: the search of the lists of tags compares as the `tag`
+/// suggestions of the filter bar do, on the whole written form and without the spaces around the
+/// text; it is not cut at 20 tags, keeps the order of the list and needs `read`.
+#[tokio::test]
+async fn fr_kbn_076_the_search_of_the_tags_is_that_of_the_suggestions() {
+    use planner_business_contracts::dto::{FilterValue, FilterView};
+    let p = Proj::new().await;
+    let front = p.tag("frontend", None).await;
+    let critical = p.tag("prioridade", Some("1-critica")).await;
+    let high = p.tag("prioridade", Some("2-alta")).await;
+    let views = p.w.views();
+    let search = async |q: Option<&str>| -> Vec<u16> {
+        let found = views
+            .search_tags(&p.viewer_c(), p.name, q)
+            .await
+            .expect("search");
+        found.tags.iter().map(|tag| tag.id.get()).collect()
+    };
+    let suggested = async |q: Option<&str>| -> (Vec<u16>, bool) {
+        let found = views
+            .filter_suggestions(
+                &p.viewer_c(),
+                p.name,
+                FilterView::List,
+                Some("tag"),
+                Some("eq"),
+                q,
+            )
+            .await
+            .expect("suggestions");
+        let ids = found.values.iter().filter_map(|value| match value {
+            FilterValue::Tag(tag) => Some(tag.id.get()),
+            _ => None,
+        });
+        (ids.collect(), found.more)
+    };
+    let sorted = |mut ids: Vec<u16>| {
+        ids.sort_unstable();
+        ids
+    };
+    let all = vec![front, critical, high];
+    for (q, want) in [
+        (None, all.clone()),
+        (Some(""), all.clone()),
+        (Some("  "), all.clone()),
+        (Some("front"), vec![front]),
+        (Some("FRONT"), vec![front]),
+        (Some(" front "), vec![front]),
+        (Some("\tEnd\n"), vec![front]),
+        (Some("prio"), vec![critical, high]),
+        (Some("CRIT"), vec![critical]),
+        (Some("dade::2"), vec![high]),
+        (Some("::"), vec![critical, high]),
+        (Some("backend"), Vec::new()),
+        (Some("front end"), Vec::new()),
+    ] {
+        assert_eq!(search(q).await, want, "{q:?}");
+        assert_eq!(sorted(suggested(q).await.0), want, "{q:?}");
+    }
+    let mut many = Vec::new();
+    for n in 0..21 {
+        many.push(p.tag(&format!("many-{n}"), None).await);
+    }
+    assert_eq!(search(Some("Many")).await, many);
+    let (first, more) = suggested(Some("Many")).await;
+    assert_eq!((first.len(), more), (20, true));
+    assert_role_refusal(
+        views.search_tags(&p.outsider_c(), p.name, None).await,
+        None,
+        Role::Viewer,
+    );
+}
+
 /// The two forms of a reorder together are one refusal, whatever the client sent
 /// (FR-KBN-025, FR-KBN-043; web-api.md Board column pages).
 #[tokio::test]

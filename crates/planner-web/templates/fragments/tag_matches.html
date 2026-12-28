@@ -1,0 +1,7 @@
+{#- The answer to the search of a list of tags (architecture.md, Board drawer, Tag list): the tags
+    found, by id, whose entries `planner.js` shows. -#}
+<ul data-tags-found>
+{%- for tag in tags %}
+<li data-tag-id="{{ tag.id.get() }}"></li>
+{%- endfor %}
+</ul>

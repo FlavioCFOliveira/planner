@@ -39,7 +39,7 @@ use crate::internal::assignee;
 use crate::internal::assignment::{release_released, sprint_closed};
 use crate::internal::calls;
 use crate::internal::clock::IClock;
-use crate::internal::filter;
+use crate::internal::filter::{self, LabelSearch};
 use crate::internal::input::{Fields, invalid_field, work_item_path};
 use crate::internal::outputs::{progress, user_ref};
 use crate::internal::permission::Need;
@@ -249,6 +249,18 @@ where
         Ok(TagOptions { tags })
     }
 
+    async fn search_tags(
+        &self,
+        caller: &Caller,
+        project: &str,
+        q: Option<&str>,
+    ) -> Result<TagOptions, BusinessError> {
+        let mut options = self.tag_options(caller, project).await?;
+        let search = LabelSearch::new(q);
+        options.tags.retain(|tag| search.finds(&tag.written()));
+        Ok(options)
+    }
+
     async fn resolve_filter(
         &self,
         caller: &Caller,
@@ -310,7 +322,6 @@ where
                 "FR-VIEW-036",
             ));
         };
-        let needle = q.map(str::trim).filter(|q| !q.is_empty());
         let mut values: Vec<FilterValue> = field
             .special_values()
             .iter()
@@ -319,17 +330,22 @@ where
             .map(FilterValue::Special)
             .collect();
         let entities = self
-            .filter_entities(grant.project.name(), grant.project.id, field, needle)
+            .filter_entities(
+                grant.project.name(),
+                grant.project.id,
+                field,
+                filter::search_text(q),
+            )
             .await?;
         // The `parent` candidates already match the text, by id or by title.
-        let lowered = needle
-            .filter(|_| field != FilterField::Parent)
-            .map(str::to_lowercase);
-        let mut matching = entities.into_iter().filter(|value| {
-            lowered
-                .as_deref()
-                .is_none_or(|n| filter::label(value).to_lowercase().contains(n))
-        });
+        let search = if field == FilterField::Parent {
+            LabelSearch::default()
+        } else {
+            LabelSearch::new(q)
+        };
+        let mut matching = entities
+            .into_iter()
+            .filter(|value| search.finds(&filter::label(value)));
         values.extend(matching.by_ref().take(SUGGESTIONS));
         let more = matching.next().is_some();
         Ok(FilterSuggestions {

@@ -5796,6 +5796,20 @@ fn fr_kbn_076_the_selects_saved_on_the_choice() {
     );
 }
 
+/// LA36: each of the `lists` lists of tags of `dom` asks the server for its search, and gives the
+/// script no text to compare.
+fn assert_the_search_of_tags_is_the_servers(dom: &Dom, lists: usize) {
+    let searches = with_any_attr(dom, "data-tags-search");
+    assert_eq!(searches.len(), lists);
+    for search in &searches {
+        assert_eq!(
+            attr(search, "data-url").as_deref(),
+            Some("/projects/demo/tag-search")
+        );
+    }
+    assert!(with_any_attr(dom, "data-tag-name").is_empty());
+}
+
 /// FR-KBN-076: the list of tags offers every tag of the project as a pill with a checkbox, those
 /// applied checked; it is closed, has a search, and no tag asks for a confirmation (FR-PLT-018).
 #[test]
@@ -5815,8 +5829,9 @@ fn fr_kbn_076_the_list_of_tags() {
     assert!(attr(&list, "hidden").is_some());
     let search = with_any_attr(&dom, "data-tags-search");
     assert_eq!(attr(&search[0], "type").as_deref(), Some("search"));
+    assert_the_search_of_tags_is_the_servers(&dom, 1);
     assert!(attr(&with_any_attr(&dom, "data-tags-empty")[0], "hidden").is_some());
-    let rows: Vec<(String, String, String, bool)> = with_any_attr(&dom, "data-tag-name")
+    let rows: Vec<(String, String, String, bool)> = with_class(&dom, "form-check")
         .iter()
         .map(|label| {
             let input = with_any_attr(&dom, "data-tag-url")
@@ -5825,7 +5840,6 @@ fn fr_kbn_076_the_list_of_tags() {
                 .expect("a checkbox");
             assert_eq!(attr(&input, "type").as_deref(), Some("checkbox"));
             assert_eq!(attr(&input, "name"), None);
-            assert_eq!(attr(label, "data-tag-name"), Some(text(label)));
             (
                 text(label),
                 attr(&input, "value").expect("value"),
@@ -6817,6 +6831,7 @@ fn fr_view_095_096_the_fields_of_the_panel() {
         assert_eq!(words(toggle), "No change");
         by_id(&dom, &attr(toggle, "aria-controls").expect("its list"));
     }
+    assert_the_search_of_tags_is_the_servers(&dom, 2);
     let fields = &elements(&dom, "fieldset")[0];
     assert!(attr(fields, "disabled").is_some());
     // What the kinds selected admit is asked for, not held here (LA29).

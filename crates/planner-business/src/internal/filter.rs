@@ -956,6 +956,33 @@ fn release_conditions(op: FilterOp, values: &[Value]) -> Vec<Condition> {
         .collect()
 }
 
+/// The text that a search looks for: `text` without the spaces around it, `None` when nothing is
+/// left, which is no search (FR-PLT-006).
+pub fn search_text(text: Option<&str>) -> Option<&str> {
+    text.map(str::trim).filter(|text| !text.is_empty())
+}
+
+/// The search of a list of choices by their [`label`], the suggestions of the filter bar and the
+/// tags alike: a label is found when it contains the [`search_text`], ignoring letter case; every
+/// label is, without a search (FR-VIEW-047, FR-KBN-076, FR-VIEW-095).
+#[derive(Debug, Default)]
+pub struct LabelSearch(Option<String>);
+
+impl LabelSearch {
+    /// The search for `text`.
+    pub fn new(text: Option<&str>) -> Self {
+        Self(search_text(text).map(str::to_lowercase))
+    }
+
+    /// Whether the search finds `label`.
+    #[must_use]
+    pub fn finds(&self, label: &str) -> bool {
+        self.0
+            .as_deref()
+            .is_none_or(|text| label.to_lowercase().contains(text))
+    }
+}
+
 /// The label of a value as the filter bar shows it and the suggestions match it: a user by
 /// the name to display (`User #<id>` without one), a tag by its written form, a Sprint or
 /// Release by name, a Work Item by `#<id>`, a kind or state by its literal, a special value by

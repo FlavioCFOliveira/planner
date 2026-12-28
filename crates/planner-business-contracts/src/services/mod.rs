@@ -137,6 +137,7 @@
 //! | `/projects/{p}/tags/{id}` | PATCH | [`tags::ITagService::update_tag`] | |
 //! | `/projects/{p}/tags/{id}` | DELETE | [`tags::ITagService::delete_tag`] | |
 //! | `/projects/{p}/tags/{id}/edit` | GET | [`projects::IProjectService::write_context`] | `get_tag` |
+//! | `/projects/{p}/tag-search` | GET | [`views::IViewService::search_tags`] | |
 //! | `/projects/{p}/sprints` | GET | [`sprints::ISprintService::list_sprints`] | |
 //! | `/projects/{p}/sprints` | POST | [`sprints::ISprintService::create_sprint`] | |
 //! | `/projects/{p}/sprints/new` | GET | [`projects::IProjectService::write_context`] | |

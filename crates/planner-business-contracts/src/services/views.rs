@@ -63,6 +63,17 @@ pub trait IViewService: Send + Sync {
         project: &str,
     ) -> impl Future<Output = Result<TagOptions, BusinessError>> + Send;
 
+    /// The tags of [`Self::tag_options`] whose written form contains `q`, compared as the `tag`
+    /// suggestions of [`Self::filter_suggestions`] are, all of them; every tag when `q` is absent
+    /// or only spaces (FR-KBN-076, FR-VIEW-073, FR-VIEW-095). WEBSITE only:
+    /// `GET /projects/{p}/tag-search`.
+    fn search_tags(
+        &self,
+        caller: &Caller,
+        project: &str,
+        q: Option<&str>,
+    ) -> impl Future<Output = Result<TagOptions, BusinessError>> + Send;
+
     /// The Sprints that are not closed and the Releases that are not released, unpaged, for the
     /// bulk edit of the WEBSITE's Work Item list (FR-VIEW-095).
     fn bulk_edit_options(

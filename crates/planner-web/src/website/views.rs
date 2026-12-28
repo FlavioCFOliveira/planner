@@ -1,11 +1,12 @@
-//! WEBSITE pages of the Gantt chart and the project audit log (FR-VIEW-003…018, FR-AUD-010,
-//! FR-AUD-012; web-api.md WEBSITE routes).
+//! WEBSITE pages of the Gantt chart and the project audit log, and the searches of the filter bar
+//! and of the lists of tags (FR-VIEW-003…018, FR-AUD-010, FR-AUD-012; web-api.md WEBSITE routes).
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
 //! | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` |
 //! | `/projects/{p}/audit` | GET (`page`, `order`) | page (paged) |
 //! | `/projects/{p}/filter-values` | GET (`view`, `field`, `op`, `q`) | fragment: the filter bar's suggestions |
+//! | `/projects/{p}/tag-search` | GET (`q`) | fragment: the tags that a list of tags shows |
 //!
 //! The Gantt template only scales the day offsets of the business view model to pixels; the
 //! audit description is built by the template from the structured entry (LA30). Both audit pages
@@ -26,6 +27,7 @@ use super::render::{fragment, page};
 use crate::templates::audit::ProjectAuditPage;
 use crate::templates::filter_bar::FilterValues;
 use crate::templates::gantt::{GanttFilters, GanttPage};
+use crate::templates::tags::TagMatches;
 
 /// The routes of this module.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
@@ -33,6 +35,7 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route("/projects/{p}/gantt", get(gantt::<S>))
         .route("/projects/{p}/audit", get(audit::<S>))
         .route("/projects/{p}/filter-values", get(filter_values::<S>))
+        .route("/projects/{p}/tag-search", get(tag_search::<S>))
 }
 
 /// `GET /projects/{p}/gantt` (`sprint`, `release`): the Gantt chart page.
@@ -143,4 +146,23 @@ async fn filter_values<S: IServices>(
             suggestions: &suggestions,
         },
     ))
+}
+
+/// `GET /projects/{p}/tag-search` (`q`, as typed): the tags whose written form contains `q`, for the
+/// lists of tags of the drawer, the Work Item page and the bulk edit (FR-KBN-076, FR-VIEW-073,
+/// FR-VIEW-095). The business layer compares.
+async fn tag_search<S: IServices>(
+    web: Web<S>,
+    WebPath(p): WebPath<String>,
+    WebQuery(query): WebQuery,
+) -> WebResult {
+    web.accept(&query, &["q"], &[])?;
+    let found = web
+        .run(
+            web.services
+                .views()
+                .search_tags(&web.caller, &p, query.get("q")),
+        )
+        .await?;
+    Ok(fragment(StatusCode::OK, &TagMatches { tags: &found.tags }))
 }

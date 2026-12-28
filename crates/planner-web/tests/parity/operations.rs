@@ -1118,6 +1118,7 @@ pub const ONE_PATH_ONLY: &[OnePathOnly] = &[
             ("GET", "/projects/{p}/boards/{id}/columns/new"),
             ("GET", "/projects/{p}/boards/{id}/columns/{column_id}/new"),
             ("GET", "/projects/{p}/filter-values"),
+            ("GET", "/projects/{p}/tag-search"),
         ],
     },
 ];

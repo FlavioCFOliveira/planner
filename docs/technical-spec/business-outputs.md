@@ -240,6 +240,8 @@ pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
 
 `TagOptions` holds every tag of the project, unpaged, for the tag list of the board drawer and of the Work Item page, the tag lists of the bulk edit, and the `tag` suggestions of the filter bar (FR-TAG-005, FR-KBN-076, FR-VIEW-047, FR-VIEW-095). The board forms take `BoardTagOptions` ([Board read](#board-read)). The tag and board list pages are paged (`ResultPage<Tag>`, `ResultPage<BoardSummary>`). (U, 2026-12-01)
 
+`IViewService::search_tags(caller, project, q: Option<&str>)`, level **R**, WEBSITE only, gives as `TagOptions` the tags whose written form contains `q`, for the search of those tag lists: all of them, in the order of `TagOptions`, every tag when `q` is absent or only spaces. It compares with the same code as the `tag` suggestions of `filter_suggestions` ([Work Item filter](#work-item-filter)): letter case and the spaces around `q` do not count. (P, rmp #300; FR-KBN-076, FR-VIEW-073, FR-VIEW-095)
+
 ## Board read
 
 ```rust

@@ -102,6 +102,9 @@ See also [Removed](#removed).
   of a photo any other field (FR-PLT-034, FR-PLT-035).
 - WEBSITE: the search of the board switcher always asks the server, whatever the number of boards, and
   shows the `Recent` boards only without a search (FR-KBN-053, FR-KBN-054, FR-KBN-058).
+- WEBSITE: the search of the tag lists, in the drawer, on the Work Item page and in the bulk edit,
+  asks the server, a quarter of a second after the typing stops (FR-KBN-076, FR-VIEW-073,
+  FR-VIEW-095).
 - WEBSITE, WEB API and CLI: an Epic or a Feature sent to a closed Sprint, or an Issue sent to a
   released Release, is refused for its kind (`SPR_KIND_NOT_ALLOWED`, `REL_KIND_NOT_ALLOWED`) in
   every operation. The creation, the edit and the bulk edit named the closed Sprint or the released

@@ -662,6 +662,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.gantt.set_default(Ok(w.gantt.clone()));
     v.filter_options.set_default(Ok(w.options.clone()));
     v.tag_options.set_default(Ok(w.tag_options.clone()));
+    v.search_tags.set_default(Ok(w.tag_options.clone()));
     v.bulk_edit_options.set_default(Ok(w.bulk_options.clone()));
     v.assignee_options
         .set_default(Ok(w.assignee_options.clone()));
