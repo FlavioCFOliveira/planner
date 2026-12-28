@@ -14,7 +14,7 @@ use planner_data::page::LockMode;
 use planner_data::repositories::{SprintFilter, WorkItemFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewSprint, Sprint};
-use planner_domain::enums::{AuditAction, ProjectAuditEntity, SprintState};
+use planner_domain::enums::{AuditAction, ProjectAuditEntity};
 use planner_domain::ids::SprintId;
 use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200, ProjectName};
@@ -58,12 +58,11 @@ fn sprint_not_found() -> BusinessError {
 /// The Sprint view of `sprint` with its flags for a caller who may write or not
 /// (business-outputs.md, Rights and state flags; LA29).
 fn view(sprint: Sprint, can_write: bool) -> SprintView {
-    let state = sprint.state();
     SprintView {
-        can_edit: can_write && state != SprintState::Closed,
-        can_activate: can_write && state == SprintState::Planned,
-        can_close: can_write && state == SprintState::Active,
-        can_delete: can_write && state != SprintState::Closed,
+        can_edit: can_write && sprint.can_edit(),
+        can_activate: can_write && sprint.can_activate(),
+        can_close: can_write && sprint.can_close(),
+        can_delete: can_write && sprint.can_delete(),
         sprint,
     }
 }
@@ -233,7 +232,7 @@ where
             }
         }
         Change::Delete => {
-            if sprint.state() == SprintState::Closed {
+            if !sprint.can_delete() {
                 return Err(conflict(
                     Code::SprDeleteClosed,
                     "FR-SPR-023",

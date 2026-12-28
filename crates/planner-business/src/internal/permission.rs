@@ -35,6 +35,7 @@ use planner_domain::time::UtcDateTime;
 use planner_domain::values::{CliDeviceId, DeviceId, ProjectName};
 
 use crate::internal::clock::IClock;
+use crate::internal::refusal::{forbidden, internal_error, project_not_found};
 
 // ---------------------------------------------------------------------------------------------
 // Effective permission (pure)
@@ -218,16 +219,6 @@ impl EffectivePermission {
     }
 }
 
-/// `NOT_FOUND` for a project that is absent or not active (web-api.md Status mapping; an
-/// existing active project where the caller holds no role is a role refusal, W18).
-fn project_not_found() -> BusinessError {
-    BusinessError::new(
-        ErrorKind::NotFound,
-        Code::NotFound,
-        "The project does not exist.",
-    )
-}
-
 /// `FORBIDDEN`, requirement FR-ACC-024, because the caller's role in the project, `caller`
 /// (`None` when it holds none), does not permit the operation, whose least role is `required`
 /// (web-api.md Role refusals). The refusal states nothing else about the project.
@@ -251,15 +242,6 @@ pub fn role_refusal(caller: Option<Role>, required: Role) -> BusinessError {
             caller_role: caller,
             required_role: required,
         })
-}
-
-/// `FORBIDDEN` without requirement: a deactivated acting user (security.md Authorisation).
-fn forbidden() -> BusinessError {
-    BusinessError::new(
-        ErrorKind::Forbidden,
-        Code::Forbidden,
-        "The caller's level or role does not permit this operation.",
-    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -640,7 +622,7 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
                 user = caller.user().get(),
                 "permission check: the acting user has no users row"
             );
-            return Err(internal().into());
+            return Err(internal_error().into());
         };
         if user.is_deactivated() {
             // A deactivated acting user is refused with `FORBIDDEN`, administrator or not, for
@@ -696,9 +678,7 @@ pub fn valid_token(
     let (code, detail) = match token {
         None => (Code::TokenInvalid, "The token is unknown."),
         Some(t) if t.revoked() => (Code::TokenRevoked, "The token is revoked."),
-        Some(t) if t.access_expiresdt() <= now || t.expiresdt() <= now => {
-            (Code::TokenExpired, "The token is expired.")
-        }
+        Some(t) if t.is_access_expired(now) => (Code::TokenExpired, "The token is expired."),
         Some(t) if device != Some(t.deviceid()) => (
             Code::DeviceMismatch,
             "The DEVICE-ID differs from the token's device.",
@@ -706,9 +686,4 @@ pub fn valid_token(
         Some(t) => return Ok(t),
     };
     Err(BusinessError::new(ErrorKind::Unauthenticated, code, detail))
-}
-
-/// `INTERNAL`: a defect (web-api.md Status mapping, any other failure).
-fn internal() -> BusinessError {
-    BusinessError::new(ErrorKind::Internal, Code::Internal, "Internal error.")
 }

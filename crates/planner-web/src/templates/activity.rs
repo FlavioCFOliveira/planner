@@ -23,7 +23,7 @@ use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{DeviceId, ProjectName};
 
 use super::comments::CommentsAt;
-use super::filters;
+use super::filters::{self, UserName, user_name};
 use super::pagination::{ListOrder, PageAddress, PageBlock, Swap};
 use super::work_items::ItemUrl;
 
@@ -92,7 +92,7 @@ pub enum Part<'a> {
     /// A user, by the name to display.
     User(&'a UserRef),
     /// A user of no profile, by id.
-    UnknownUser(u32),
+    UnknownUser(UserName<'a>),
     /// A Work Item that exists, as a link.
     WorkItem {
         /// Its id.
@@ -484,7 +484,7 @@ fn user(id: u32, names: &ActivityNames) -> Part<'_> {
         .users
         .iter()
         .find(|user| user.id.get() == id)
-        .map_or(Part::UnknownUser(id), Part::User)
+        .map_or(Part::UnknownUser(user_name(None, id)), Part::User)
 }
 
 fn sprint(id: u32, names: &ActivityNames) -> Vec<Part<'_>> {

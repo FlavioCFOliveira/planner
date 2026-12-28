@@ -18,7 +18,7 @@ use planner_business_contracts::dto::{
     GanttView, PlanningItem, PlanningItems, PlanningTarget, ReleaseOption, SprintOption,
     TagOptions, UserRef, WorkItemState, WorkItemTree, WorkItemTreeNode,
 };
-use planner_business_contracts::error::{BusinessError, Code, FieldCode};
+use planner_business_contracts::error::{BusinessError, FieldCode};
 use planner_business_contracts::services::views::IViewService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::{Order, PageRequest};
@@ -36,7 +36,6 @@ use planner_domain::values::ProjectName;
 use time::Date;
 
 use crate::internal::assignee;
-use crate::internal::assignment::{release_released, sprint_closed};
 use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::filter::{self, LabelSearch};
@@ -159,14 +158,14 @@ where
                 .sprints(name)
                 .await?
                 .iter()
-                .filter(|s| !sprint_closed(Some(s)))
+                .filter(|s| !s.is_closed())
                 .map(sprint_option)
                 .collect(),
             releases: self
                 .releases(name)
                 .await?
                 .iter()
-                .filter(|r| !release_released(Some(r)))
+                .filter(|r| !r.is_released())
                 .map(release_option)
                 .collect(),
         })
@@ -205,11 +204,7 @@ where
                     .kind()
                     .allowed_child_kinds();
                 if kinds.is_empty() {
-                    return Err(refusal::conflict(
-                        Code::WiParentNotAllowed,
-                        "FR-WI-016",
-                        "A Work Item of this kind admits no child.",
-                    ));
+                    return Err(refusal::parent_not_allowed(None));
                 }
                 (Some(id), kinds)
             }

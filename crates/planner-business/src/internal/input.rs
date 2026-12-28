@@ -7,14 +7,13 @@
 
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
-use std::str::FromStr;
 
 use planner_business_contracts::dto::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, PageInput};
 use planner_business_contracts::error::{BusinessError, DateRange, FieldCode, FieldError};
 use planner_data::page::{Order, PageRequest};
 use planner_domain::ids::{UserId, WorkItemId};
 use planner_domain::time::{MsParseError, UtcDate, UtcDateTime, UtcDateTimeMs};
-use planner_domain::values::{ProjectName, ValueError, ValueRule, optional_text};
+use planner_domain::values::{ProjectName, ValueError, ValueRule, WipLimit, optional_text};
 
 use crate::internal::refusal::{project_not_found, user_not_found, work_item_not_found};
 
@@ -173,7 +172,7 @@ impl Fields {
     /// An optional number member (FR-PLT-036; web-api.md Field numbers): absent or empty after
     /// trimming is `None`; anything else that is not the digits of a `T` is `MALFORMED` citing
     /// `requirement`.
-    pub fn number<T: FromStr>(
+    pub fn number<T: TryFrom<u64>>(
         &mut self,
         field: &'static str,
         value: Option<&str>,
@@ -187,7 +186,7 @@ impl Fields {
     }
 
     /// A required number member: `REQUIRED` when absent or empty, otherwise [`Fields::number`].
-    pub fn required_number<T: FromStr>(
+    pub fn required_number<T: TryFrom<u64>>(
         &mut self,
         field: &'static str,
         value: Option<&str>,
@@ -205,7 +204,7 @@ impl Fields {
         clippy::option_option,
         reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
     )]
-    pub fn patch_number<T: FromStr>(
+    pub fn patch_number<T: TryFrom<u64>>(
         &mut self,
         field: &'static str,
         value: Option<&Option<String>>,
@@ -219,7 +218,7 @@ impl Fields {
 
     /// The numbers of a list member, in order: one that is not the digits of a `T`, an empty one
     /// included, is `MALFORMED` citing `requirement`, once for the list.
-    pub fn numbers<T: FromStr>(
+    pub fn numbers<T: TryFrom<u64>>(
         &mut self,
         field: &'static str,
         values: &[String],
@@ -481,9 +480,8 @@ pub fn page_request(page: &PageInput) -> Result<PageRequest, BusinessError> {
     let mut fields = Fields::new();
     let mut number = |field, text: Option<&str>, default, range: RangeInclusive<u64>| {
         let Some(text) = text else { return default };
-        match whole_number(text)
-            .and_then(|n| range.contains(&n).then_some(n).ok_or(FieldCode::OutOfRange))
-        {
+        let read = Whole::read(text).ok_or(FieldCode::Malformed);
+        match read.and_then(|number| number.within(range)) {
             Ok(number) => number,
             Err(code) => {
                 fields.refuse_value(field, code, "FR-PLT-024", text);
@@ -515,22 +513,52 @@ pub fn page_request(page: &PageInput) -> Result<PageRequest, BusinessError> {
     })
 }
 
-/// The whole number `text` holds, an optional `-` and ASCII digits, saturated at `u64::MAX`;
-/// otherwise `MALFORMED`, or `OUT_OF_RANGE` when it is negative.
-fn whole_number(text: &str) -> Result<u64, FieldCode> {
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(digits) => (true, digits),
-        None => (false, text),
-    };
-    if !is_digits(digits) {
-        return Err(FieldCode::Malformed);
+/// A whole number written in digits: the one form in which a field takes a number (FR-PLT-036).
+/// No space, no `+`, no fraction and no exponent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Whole {
+    /// Written with a `-`.
+    minus: bool,
+    /// The number without its sign; `None` beyond 64 bits.
+    magnitude: Option<u64>,
+}
+
+impl Whole {
+    /// The number that `text` writes: an optional `-` and ASCII digits.
+    fn read(text: &str) -> Option<Self> {
+        let digits = text.strip_prefix('-');
+        let minus = digits.is_some();
+        let digits = digits.unwrap_or(text);
+        // Digits only, so parsing fails on overflow alone.
+        is_digits(digits).then(|| Self {
+            minus,
+            magnitude: digits.parse().ok(),
+        })
     }
-    // Digits only, so parsing fails on overflow alone.
-    let number = digits.parse().unwrap_or(u64::MAX);
-    if negative && number != 0 {
-        return Err(FieldCode::OutOfRange);
+
+    /// The number, read as 2⁶⁴ − 1 beyond it, when it is in `range`; else `OUT_OF_RANGE`.
+    fn within(self, range: RangeInclusive<u64>) -> Result<u64, FieldCode> {
+        let number = self.magnitude.unwrap_or(u64::MAX);
+        let negative = self.minus && number != 0;
+        (!negative && range.contains(&number))
+            .then_some(number)
+            .ok_or(FieldCode::OutOfRange)
     }
-    Ok(number)
+}
+
+/// The WIP limit that `text`, trimmed and not empty, writes (FR-KBN-036, D33): `MALFORMED` when it
+/// is no whole number, `OUT_OF_RANGE` outside 1 to [`WipLimit::MAX`]. A number that a signed
+/// 64-bit integer does not hold is `MALFORMED`: read from JSON it has an exponent, and the refusal
+/// is the same on every interface (FR-PLT-034).
+pub fn wip_limit(text: &str) -> Result<WipLimit, FieldCode> {
+    let number = Whole::read(text)
+        .filter(|n| n.magnitude.is_some_and(|m| i64::try_from(m).is_ok()))
+        .ok_or(FieldCode::Malformed)?
+        .within(1..=u64::from(WipLimit::MAX))?;
+    u16::try_from(number)
+        .ok()
+        .and_then(|limit| WipLimit::new(limit).ok())
+        .ok_or(FieldCode::OutOfRange)
 }
 
 /// Whether `text` is only digits, and not empty.
@@ -541,8 +569,9 @@ pub fn is_digits(text: &str) -> bool {
 
 /// The number of type `T` that `text`, only digits, writes: no sign, no space, no fraction.
 #[must_use]
-pub fn whole<T: FromStr>(text: &str) -> Option<T> {
-    is_digits(text).then(|| text.parse().ok()).flatten()
+pub fn whole<T: TryFrom<u64>>(text: &str) -> Option<T> {
+    let number = Whole::read(text).filter(|number| !number.minus)?;
+    T::try_from(number.magnitude?).ok()
 }
 
 /// The trimmed text of an optional input member, `None` when absent or empty after trimming

@@ -33,7 +33,7 @@ use planner_domain::values::{LongText, ProjectName, Title};
 
 use crate::internal::activity::{self, References};
 use crate::internal::assignee;
-use crate::internal::assignment::{self, release_released, sprint_closed};
+use crate::internal::assignment;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::bulk_edit;
 use crate::internal::calls;
@@ -1368,7 +1368,7 @@ where
         )
         .await?
         .ok_or_else(|| reference_not_found("The Sprint does not exist."))?;
-        if sprint_closed(Some(&row)) {
+        if row.is_closed() {
             assignment::check_sprint(new.kind, None, Some(&row))?;
         }
     }
@@ -1382,7 +1382,7 @@ where
         )
         .await?
         .ok_or_else(|| reference_not_found("The Release does not exist."))?;
-        if release_released(Some(&row)) {
+        if row.is_released() {
             assignment::check_release(new.kind, None, Some(&row))?;
         }
     }
@@ -1929,7 +1929,7 @@ where
         let mut conditions = vec![Condition::IdNot(id)];
         match role {
             LinkRole::BlockedBy => {
-                conditions.push(Condition::KindIn(vec![WorkItemKind::Issue]));
+                conditions.push(Condition::KindIn(WorkItemKind::blocking_kinds()));
                 conditions.push(Condition::NotBlocking(id));
             }
             LinkRole::Blocks if !item.kind().may_block() => {

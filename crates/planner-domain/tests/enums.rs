@@ -370,3 +370,22 @@ fn fr_rel_007_only_issue_may_not_join_a_release() {
         );
     }
 }
+
+/// FR-WI-009, FR-WI-016, BR-WI-014: the kinds that may block, and those that may be a parent.
+#[test]
+fn the_kinds_that_block_and_the_kinds_that_admit_a_child() {
+    assert_eq!(WorkItemKind::blocking_kinds(), [WorkItemKind::Issue]);
+    for kind in WorkItemKind::ALL {
+        assert_eq!(
+            WorkItemKind::blocking_kinds().contains(&kind),
+            kind.may_block()
+        );
+        assert_eq!(
+            WorkItemKind::parent_kinds().contains(&kind),
+            WorkItemKind::ALL
+                .iter()
+                .any(|child| child.may_have_parent_of(kind)),
+            "{kind:?}"
+        );
+    }
+}

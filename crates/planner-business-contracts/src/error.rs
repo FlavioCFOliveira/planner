@@ -478,8 +478,9 @@ pub enum ErrorExtension {
     /// child's kind and the kinds BR-WI-014 allows as its parent, in FR-WI-001 order; empty for
     /// a kind that never has a parent (BR-WI-016).
     ParentNotAllowed {
-        /// The child's kind.
-        child_kind: WorkItemKind,
+        /// The child's kind; `None` before it is chosen, when the parent admits no child of any
+        /// kind and the kinds named are all those that admit one.
+        child_kind: Option<WorkItemKind>,
         /// The kinds allowed as its parent.
         allowed_parent_kinds: Vec<WorkItemKind>,
     },

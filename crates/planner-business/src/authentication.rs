@@ -29,7 +29,7 @@ use planner_domain::ids::TokenId;
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
     CliDeviceId, Credential, CredentialHash, CredentialKind, DeviceId, PkceChallenge,
-    RedirectTarget, SessionIdHash, ValueRule,
+    RedirectTarget, SessionIdHash, ValueRule, is_random_text,
 };
 
 use crate::internal::actor;
@@ -225,14 +225,6 @@ fn loopback_port(uri: &str) -> Option<std::num::NonZeroU16> {
     port.parse::<u16>().ok().and_then(std::num::NonZeroU16::new)
 }
 
-/// Whether `value` is 43 base64url characters (`state`; security.md, Authorization request).
-fn is_state(value: &str) -> bool {
-    value.len() == 43
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
 /// Percent-encodes `value` for a query string: every byte but the unreserved characters of
 /// RFC 3986 §2.3.
 fn query_value(value: &str) -> String {
@@ -322,11 +314,11 @@ impl<B, D, C, R> AuthenticationService<B, D, C, R> {
             _ => return Err(invalid("The code_challenge is missing or repeated.")),
         };
         let state = match single(params, "state") {
-            Ok(Some(value)) if is_state(value) => value.to_owned(),
+            Ok(Some(value)) if is_random_text(value) => value.to_owned(),
             _ => return Err(invalid("The state is missing, repeated or malformed.")),
         };
         let deviceid = match single(params, "device_id") {
-            Ok(Some(value)) => device_id(value).ok_or_else(|| {
+            Ok(Some(value)) => CliDeviceId::exact(value).ok_or_else(|| {
                 invalid(&format!(
                     "The device_id is not {} letters and digits.",
                     CliDeviceId::LEN
@@ -388,19 +380,11 @@ fn credential_member(
     fields.check(field, Credential::of_kind(value, kind), "SE4")
 }
 
-/// The `DEVICE-ID` written exactly `value`: 24 letters and digits, so `GUI` is none (FR-AUTH-013,
-/// FR-AUTH-023).
-fn device_id(value: &str) -> Option<CliDeviceId> {
-    CliDeviceId::new(value)
-        .ok()
-        .filter(|device| device.as_str() == value)
-}
-
 /// The `X-Device-Id` of a token request (FR-AUTH-014): `VALIDATION_FAILED` on `device_id`
 /// when missing or not 24 letters and digits.
 fn device_member(fields: &mut Fields, value: Option<&str>) -> Option<CliDeviceId> {
     let value = fields.required("device_id", value, "FR-AUTH-014")?;
-    let device = device_id(value);
+    let device = CliDeviceId::exact(value);
     if device.is_none() {
         fields.refuse("device_id", FieldCode::Malformed, "FR-AUTH-013");
     }
@@ -757,7 +741,7 @@ where
                 table: None,
             });
         }
-        if code.expiresdt() <= now {
+        if code.is_expired(now) {
             return Err(grant_refusal(
                 Code::AuthCodeExpired,
                 "FR-AUTH-052",
@@ -835,7 +819,8 @@ where
     }
 
     /// One attempt of the refresh, in `tx` (security.md, Refresh): `Ok(Err(_))` is the reuse
-    /// of a replaced credential, committed with the revocation of its token.
+    /// of a replaced credential, committed with the revocation of its token, whatever the
+    /// `DEVICE-ID` sent with it (FR-AUTH-053).
     async fn refresh_in(
         &self,
         tx: &mut B::Tx<'_>,
@@ -874,22 +859,19 @@ where
         )
         .await?
         .ok_or_else(|| internal("a refresh credential vanished under its token's lock"))?;
-        if token.deviceid() != deviceid {
-            return Err(grant_refusal(
+        // Decided now and answered after the reuse, which another device does not hide. It comes
+        // before every other refusal: a caller with the wrong device learns neither that the
+        // credential was replaced nor that the token is revoked.
+        let mismatch = (token.deviceid() != deviceid).then(|| {
+            grant_refusal(
                 Code::DeviceMismatch,
                 "FR-AUTH-010",
                 "The DEVICE-ID differs from the token's device.",
             )
-            .into());
-        }
-        if token.revoked() {
-            return Err(
-                grant_refusal(Code::TokenRevoked, "FR-AUTH-040", "The token is revoked.").into(),
-            );
-        }
+        });
         let instant = self.clock.now();
         let now = instant.to_whole_seconds();
-        if credential.replaced() {
+        if credential.replaced() && !token.revoked() {
             // The server cannot tell the legitimate client from an attacker: the whole token
             // goes (FR-AUTH-053).
             let mut audit =
@@ -899,13 +881,23 @@ where
                 .finish_at(instant)?
                 .write_central::<B, R::AuditLog>(tx, central.audit_log())
                 .await?;
-            return Ok(Err(grant_refusal(
-                Code::RefreshReused,
-                "FR-AUTH-053",
-                "The refresh credential was already used; the token is revoked.",
-            )));
+            return Ok(Err(mismatch.unwrap_or_else(|| {
+                grant_refusal(
+                    Code::RefreshReused,
+                    "FR-AUTH-053",
+                    "The refresh credential was already used; the token is revoked.",
+                )
+            })));
         }
-        if token.expiresdt() <= now {
+        if let Some(mismatch) = mismatch {
+            return Err(mismatch.into());
+        }
+        if token.revoked() {
+            return Err(
+                grant_refusal(Code::TokenRevoked, "FR-AUTH-040", "The token is revoked.").into(),
+            );
+        }
+        if token.is_expired(now) {
             return Err(grant_refusal(
                 Code::RefreshExpired,
                 "FR-AUTH-026",
@@ -983,7 +975,7 @@ where
         )
         .await
         .map_err(from_op)?;
-        let device = device_id.and_then(|d| CliDeviceId::new(d).ok());
+        let device = device_id.and_then(CliDeviceId::exact);
         let token = valid_token(token, self.clock.now().to_whole_seconds(), device.as_ref())?;
         Ok(Caller::token(
             token.user(),
@@ -997,7 +989,7 @@ where
         &self,
         device: Option<&str>,
     ) -> impl Future<Output = Result<CliDeviceId, BusinessError>> + Send {
-        std::future::ready(device.and_then(device_id).ok_or_else(|| {
+        std::future::ready(device.and_then(CliDeviceId::exact).ok_or_else(|| {
             request_invalid(&format!(
                 "The device_id is missing or not {} letters and digits.",
                 CliDeviceId::LEN

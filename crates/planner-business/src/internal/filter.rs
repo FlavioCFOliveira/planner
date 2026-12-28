@@ -26,11 +26,11 @@ use planner_domain::values::{ProjectName, TagName, TagValue};
 
 use crate::internal::calls;
 use crate::internal::designators::user_of_email;
-use crate::internal::input::{is_digits, trimmed};
+use crate::internal::input::{is_digits, trimmed, whole};
 use crate::internal::outputs::{user_label, user_ref};
 use crate::internal::plumbing::central::users;
 use crate::internal::plumbing::project::{releases, sprints, work_items};
-use crate::internal::refusal::not_found;
+use crate::internal::refusal::{no_user_detail, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
 
@@ -153,21 +153,23 @@ struct Group {
 }
 
 /// Groups `pairs` by key in first-occurrence order, a value given twice under one key counting
-/// once, after reading the deprecated aliases (FR-VIEW-046): `assignee=none` and
-/// `no_assignee=true` are `assignee=None`, `no_assignee=false` is no element. Returns the
-/// groups, the refused `no_assignee` values, and whether `no_assignee=true` was given.
-fn group(pairs: &[(String, String)]) -> (Vec<Group>, Vec<String>, bool) {
+/// once, after reading the deprecated aliases (FR-VIEW-046): `assignee=none` and, from a caller by
+/// token (`by_token`), `no_assignee=true` are `assignee=None`, `no_assignee=false` is no element.
+/// The WEBSITE has no parameter `no_assignee`: it is a key like any other, which names no field
+/// (FR-VIEW-036). Returns the groups, the refused `no_assignee` values, and whether
+/// `no_assignee=true` was given.
+fn group(pairs: &[(String, String)], by_token: bool) -> (Vec<Group>, Vec<String>, bool) {
     let mut groups: Vec<Group> = Vec::new();
     let mut refused_alias = Vec::new();
     let mut alias_none = false;
     for (key, value) in pairs {
         let (key, value) = match (key.as_str(), value.as_str()) {
-            ("no_assignee", "true") => {
+            ("no_assignee", "true") if by_token => {
                 alias_none = true;
                 ("assignee", SpecialValue::None.as_str())
             }
-            ("no_assignee", "false") => continue,
-            ("no_assignee", other) => {
+            ("no_assignee", "false") if by_token => continue,
+            ("no_assignee", other) if by_token => {
                 if !refused_alias.iter().any(|v: &String| v == other) {
                     refused_alias.push(other.to_owned());
                 }
@@ -231,7 +233,8 @@ const fn values_are_tokens(field: FilterField, op: FilterOp) -> bool {
 }
 
 /// Parses `input` for `view` (refusal steps 1–5 of web-api.md Work Item filter). A `caller` by
-/// token may name a user by `email` (FR-CLI-018), a session may not (FR-IDN-026).
+/// token may name a user by `email` (FR-CLI-018) and give `no_assignee` (FR-VIEW-046), a session
+/// may not (FR-IDN-026, FR-VIEW-036).
 ///
 /// # Errors
 ///
@@ -248,7 +251,7 @@ pub fn parse(
     mode: FilterMode,
     caller: &Caller,
 ) -> Result<Parsed, BusinessError> {
-    let (groups, refused_alias, alias_none) = group(&input.pairs);
+    let (groups, refused_alias, alias_none) = group(&input.pairs, !caller.is_session());
 
     // Step 1: keys that name no field of the view.
     let mut step = Step::default();
@@ -629,7 +632,7 @@ where
                 Raw::Digits(digits) => {
                     let value = match token.field {
                         FilterField::Assignee => {
-                            match digits.parse::<u32>().ok().and_then(|n| UserId::new(n).ok()) {
+                            match whole(&digits).and_then(|n| UserId::new(n).ok()) {
                                 Some(id) => users::get::<B, R::Users>(
                                     central.users(),
                                     tx.as_deref_mut(),
@@ -640,8 +643,8 @@ where
                                 None => None,
                             }
                         }
-                        FilterField::Sprint => match digits.parse::<u16>() {
-                            Ok(id) => sprints::get::<B, P::Sprints>(
+                        FilterField::Sprint => match whole(&digits) {
+                            Some(id) => sprints::get::<B, P::Sprints>(
                                 repositories.sprints(),
                                 tx.as_deref_mut(),
                                 name,
@@ -654,10 +657,10 @@ where
                                     name: s.name().clone(),
                                 })
                             }),
-                            Err(_) => None,
+                            None => None,
                         },
-                        FilterField::Release => match digits.parse::<u16>() {
-                            Ok(id) => releases::get::<B, P::Releases>(
+                        FilterField::Release => match whole(&digits) {
+                            Some(id) => releases::get::<B, P::Releases>(
                                 repositories.releases(),
                                 tx.as_deref_mut(),
                                 name,
@@ -670,13 +673,9 @@ where
                                     name: r.name().clone(),
                                 })
                             }),
-                            Err(_) => None,
+                            None => None,
                         },
-                        _ => match digits
-                            .parse::<u32>()
-                            .ok()
-                            .and_then(|n| WorkItemId::new(n).ok())
-                        {
+                        _ => match whole(&digits).and_then(|n| WorkItemId::new(n).ok()) {
                             Some(id) => work_items::exists::<B, P::WorkItems>(
                                 repositories.work_items(),
                                 tx.as_deref_mut(),
@@ -690,7 +689,7 @@ where
                     };
                     if value.is_none() && mode == FilterMode::Request {
                         let detail = match token.field {
-                            FilterField::Assignee => format!("No user has user id {digits}."),
+                            FilterField::Assignee => no_user_detail(&digits),
                             FilterField::Sprint => {
                                 format!("No Sprint of this project has id {digits}.")
                             }
@@ -785,11 +784,7 @@ where
 pub fn search(text: &str, query: &mut WorkItemQuery) -> Search {
     match text.strip_prefix('#') {
         Some(digits) if is_digits(digits) => {
-            if let Some(id) = digits
-                .parse::<u32>()
-                .ok()
-                .and_then(|n| WorkItemId::new(n).ok())
-            {
+            if let Some(id) = whole(digits).and_then(|n| WorkItemId::new(n).ok()) {
                 Search::Id(id)
             } else {
                 query.conditions.push(Condition::Never);

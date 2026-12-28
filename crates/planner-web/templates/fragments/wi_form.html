@@ -54,7 +54,7 @@
 <select class="form-select" id="{{ ids }}-assignee" name="assignee">
 <option value="" selected>No assignee</option>
 {%- for u in options.assignees %}
-<option value="{{ u.id.get() }}">{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</option>
+<option value="{{ u.id.get() }}">{% call m::user_name(u) %}{% endcall %}</option>
 {%- endfor %}
 </select>
 </div>

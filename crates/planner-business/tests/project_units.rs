@@ -274,7 +274,7 @@ async fn fr_wi_016_fr_cls_001_refusals_carry_the_data_they_name() {
     assert_eq!(
         e.extension(),
         Some(&ErrorExtension::ParentNotAllowed {
-            child_kind: WorkItemKind::Task,
+            child_kind: Some(WorkItemKind::Task),
             allowed_parent_kinds: vec![
                 WorkItemKind::UserStory,
                 WorkItemKind::Defect,
@@ -292,7 +292,7 @@ async fn fr_wi_016_fr_cls_001_refusals_carry_the_data_they_name() {
     assert_eq!(
         e.extension(),
         Some(&ErrorExtension::ParentNotAllowed {
-            child_kind: WorkItemKind::Defect,
+            child_kind: Some(WorkItemKind::Defect),
             allowed_parent_kinds: Vec::new(),
         })
     );
@@ -973,7 +973,25 @@ async fn fr_view_063_076_the_options_of_the_create_dialog() {
             .creation_options(&p.member_c(), p.name, Some(&parent.to_string()))
             .await;
         if matches!(kind, WorkItemKind::Task | WorkItemKind::Issue) {
-            assert_code(result, Code::WiParentNotAllowed);
+            // FR-WI-016: no child is chosen yet, so the refusal names the kinds that admit one.
+            let error = assert_code(result, Code::WiParentNotAllowed);
+            assert_eq!(error.requirement(), Some("FR-WI-016"));
+            assert_eq!(
+                error.extension(),
+                Some(
+                    &planner_business_contracts::error::ErrorExtension::ParentNotAllowed {
+                        child_kind: None,
+                        allowed_parent_kinds: vec![
+                            WorkItemKind::Epic,
+                            WorkItemKind::Feature,
+                            WorkItemKind::UserStory,
+                            WorkItemKind::Defect,
+                            WorkItemKind::Refactoring,
+                            WorkItemKind::Spike,
+                        ],
+                    }
+                )
+            );
             continue;
         }
         let offered = result.expect("options");
@@ -3933,6 +3951,22 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
             u32::from(bid)
         )]
     );
+    // FR-AUD-017: the order it has, of some cards or of all, writes nothing.
+    for same in [vec![wc], vec![wa, wb], vec![wa, wd, wc, wb]] {
+        unit.reorder_column(
+            &p.member_c(),
+            p.name,
+            bid,
+            open.get(),
+            &ColumnOrderInput {
+                wiids: same.iter().map(ToString::to_string).collect(),
+                ..ColumnOrderInput::default()
+            },
+        )
+        .await
+        .expect("the order it has");
+        assert_eq!(p.log().await.len(), log.len(), "{same:?}");
+    }
     // A card outside the column: NOT_IN_COLUMN; wa card named twice: REPEATED.
     let closed_card = p.wi("task", "E").await;
     p.close(closed_card).await;

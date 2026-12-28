@@ -570,7 +570,7 @@ FR-PLT-010, FR-PLT-034. What a refusal carries besides its rule, the extension m
 | `conflicting_items` | Work Items: #7, #9. |
 | `active_sprint` | Active Sprint: #2. |
 | `closed_sprint`, `released_release` | Closed Sprint: #1. Released Release: #3. (only the one that applies) |
-| `child_kind`, `allowed_parent_kinds` | Its kind: task. Kinds allowed as parent: userstory. (`none` for no kind) |
+| `child_kind`, `allowed_parent_kinds` | Its kind: task. Kinds allowed as parent: userstory. (`none` for no kind; the first sentence is left out while no child is chosen) |
 | `current_role` | Current role: viewer. |
 | `caller_role`, `required_role` | Your role: viewer. Role needed: member. (`none` without a role) |
 | `user_id` | User: #35. |

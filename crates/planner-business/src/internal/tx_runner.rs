@@ -32,6 +32,7 @@ use tracing::Instrument;
 
 use crate::internal::constraints::{Mapped, Table};
 use crate::internal::permission::CheckError;
+use crate::internal::refusal::internal_error;
 
 /// Maximum number of retries after the first attempt (L4).
 pub const MAX_RETRIES: u32 = 3;
@@ -205,7 +206,7 @@ pub fn map_data_error(error: DataError, table: Option<Table>) -> BusinessError {
                 known = table.is_some_and(|t| t.is_check(constraint)),
                 "CHECK constraint refused a write: a business validation is missing (LA22)"
             );
-            internal()
+            internal_error()
         }
         DataError::InvalidInput {
             table,
@@ -218,15 +219,15 @@ pub fn map_data_error(error: DataError, table: Option<Table>) -> BusinessError {
                 rule,
                 "data layer refused an input: a business validation is missing (LA22)"
             );
-            internal()
+            internal_error()
         }
         DataError::Other(source) => {
             tracing::error!(error = %source, "data layer error (LA22)");
-            internal()
+            internal_error()
         }
         DataError::NotFound => {
             tracing::error!("data layer NotFound not decided by the operation");
-            internal()
+            internal_error()
         }
         DataError::Retryable => BusinessError::new(
             ErrorKind::Unavailable,
@@ -330,10 +331,5 @@ fn unknown_constraint(constraint: &str, table: Option<Table>) -> BusinessError {
         database = table.map(Table::database),
         "constraint violation without a mapping"
     );
-    internal()
-}
-
-/// `INTERNAL`: a defect (web-api.md Status mapping, any other failure).
-fn internal() -> BusinessError {
-    BusinessError::new(ErrorKind::Internal, Code::Internal, "Internal error.")
+    internal_error()
 }

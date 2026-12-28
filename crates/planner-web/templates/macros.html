@@ -10,12 +10,12 @@
 
 {#- A user: the name to display, or `User #<id>` when it is absent (LA32, FR-IDN-030). -#}
 {%- macro user(u) -%}
-<span class="user">{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</span>
+<span class="user">{{ crate::templates::filters::user_name(u.display.as_deref(), u.id.get()) }}</span>
 {%- endmacro -%}
 
 {#- The name to display of a user as plain text, for an attribute (FR-IDN-030). -#}
 {%- macro user_name(u) -%}
-{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}
+{{ crate::templates::filters::user_name(u.display.as_deref(), u.id.get()) }}
 {%- endmacro -%}
 
 {#- The previous (`rel` "Previous") or next (`rel` "Next") control of the page control: a link to
@@ -59,7 +59,7 @@
 {%- when crate::templates::activity::Part::Date(v) -%}<strong>{{ v|utc_date }}</strong>
 {%- when crate::templates::activity::Part::DateTime(v) -%}<strong>{{ v|utc_datetime }}</strong>
 {%- when crate::templates::activity::Part::User(u) -%}<strong>{% call user(u) %}{% endcall %}</strong>
-{%- when crate::templates::activity::Part::UnknownUser(id) -%}<strong><span class="user">User #{{ id }}</span></strong>
+{%- when crate::templates::activity::Part::UnknownUser(name) -%}<strong><span class="user">{{ name }}</span></strong>
 {%- when crate::templates::activity::Part::WorkItem with { id, title } -%}<strong><a href="/projects/{{ p.as_str() }}/workitems/{{ id }}">#{{ id +}} {{+ title }}</a></strong>
 {%- when crate::templates::activity::Part::DeletedWorkItem(id) -%}<strong>#{{ id +}} (deleted)</strong>
 {%- when crate::templates::activity::Part::Sprint with { id, name } -%}<strong><a href="/projects/{{ p.as_str() }}/sprints/{{ id }}">{{ name }}</a></strong>
