@@ -11,7 +11,7 @@
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    AppliedFilter, FilterField, FilterOp, FilterSuggestions, FilterValue, FilterView, SpecialValue,
+    AppliedFilter, FilterField, FilterOp, FilterSuggestions, FilterValue, FilterView,
 };
 use planner_domain::values::ProjectName;
 
@@ -93,35 +93,6 @@ impl fmt::Display for Plain<'_> {
 #[must_use]
 pub const fn plain(value: &FilterValue) -> Plain<'_> {
     Plain(value)
-}
-
-/// True when a value chosen for `field` under `op` replaces the values of the same key: the
-/// single-valued keys (FR-VIEW-038) and `None` / `Any`, the sole value of their `=` key
-/// (FR-VIEW-039).
-#[must_use]
-pub fn single(field: &FilterField, op: &FilterOp, value: &FilterValue) -> bool {
-    let (field, op) = (*field, *op);
-    let single_field = match op {
-        FilterOp::Is => matches!(
-            field,
-            FilterField::Assignee
-                | FilterField::Sprint
-                | FilterField::Release
-                | FilterField::Parent
-                | FilterField::State
-        ),
-        FilterOp::IsNot => matches!(
-            field,
-            FilterField::Sprint | FilterField::Release | FilterField::Parent
-        ),
-        FilterOp::IsOneOf => false,
-    };
-    single_field
-        || (op == FilterOp::Is
-            && matches!(
-                value,
-                FilterValue::Special(SpecialValue::None | SpecialValue::Any)
-            ))
 }
 
 /// The address of a filter bar's page without filter, as a [`fmt::Display`]:

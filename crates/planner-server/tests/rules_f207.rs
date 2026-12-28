@@ -166,7 +166,7 @@ async fn tag(env: &Env, name: &str, value: Option<&str>, color: Option<&str>) ->
 async fn wi_titled(env: &Env, kind: &str, title: &str, sprint: Option<u16>) -> u32 {
     let mut input = new_wi(kind, None);
     input.title = Some(title.to_owned());
-    input.sprint = sprint;
+    input.sprint = sprint.map(|id| id.to_string());
     env.create(&env.member.caller, &input)
         .await
         .unwrap_or_else(|e| panic!("create {kind}: {e}"))
@@ -175,14 +175,14 @@ async fn wi_titled(env: &Env, kind: &str, title: &str, sprint: Option<u16>) -> u
 async fn apply(env: &Env, wi: u32, tag: u16) {
     env.services()
         .work_items()
-        .apply_tag(&env.member.caller, PROJECT, wi, tag)
+        .apply_tag(&env.member.caller, PROJECT, wi, &tag.to_string())
         .await
         .expect("apply tag");
 }
 
 fn bulk(wiids: &[u32]) -> BulkAssignmentInput {
     BulkAssignmentInput {
-        wiids: Some(wiids.to_vec()),
+        wiids: Some(wiids.iter().map(ToString::to_string).collect()),
     }
 }
 
@@ -604,7 +604,7 @@ async fn fr_rel_022_026_bulk_release_assignment_over_http() {
     env.patch(
         t7,
         &WorkItemPatch {
-            release: Some(Some(r0)),
+            release: Some(Some(r0.to_string())),
             ..WorkItemPatch::default()
         },
     )
@@ -696,7 +696,7 @@ async fn fr_kbn_027_030_move_result_inferred_source_and_board_list() {
             PROJECT,
             &NewBoardInput {
                 name: Some("Delivery".into()),
-                tags: vec![doing, review],
+                tags: vec![doing.to_string(), review.to_string()],
             },
         )
         .await
@@ -797,8 +797,8 @@ async fn fr_kbn_027_030_move_result_inferred_source_and_board_list() {
             PROJECT,
             board.id.get(),
             &CardMoveInput {
-                wiid: Some(w4),
-                to: Some(closed),
+                wiid: Some(w4.to_string()),
+                to: Some(closed.to_string()),
                 ..CardMoveInput::default()
             },
         )
@@ -814,8 +814,8 @@ async fn fr_kbn_027_030_move_result_inferred_source_and_board_list() {
             PROJECT,
             board.id.get(),
             &CardMoveInput {
-                wiid: Some(w4),
-                to: Some(open),
+                wiid: Some(w4.to_string()),
+                to: Some(open.to_string()),
                 ..CardMoveInput::default()
             },
         )
@@ -1129,7 +1129,7 @@ async fn fr_aud_017_019_changes_name_each_changed_field_only() {
     env.patch(
         wi,
         &WorkItemPatch {
-            sprint: Some(Some(s2)),
+            sprint: Some(Some(s2.to_string())),
             ..WorkItemPatch::default()
         },
     )
@@ -1196,7 +1196,7 @@ async fn fr_aud_017_019_changes_name_each_changed_field_only() {
         .update_tag(
             &env.member.caller,
             PROJECT,
-            t,
+            &t.to_string(),
             &TagPatch {
                 color: Some(Some("#00ff00".into())),
                 desc: Some(Some("About".into())),
@@ -1291,7 +1291,7 @@ async fn fr_aud_014_consequence_entries_list_what_changed_on_their_object() {
     let since = log(&env).await.len();
     env.services()
         .tags()
-        .delete_tag(&env.member.caller, PROJECT, a)
+        .delete_tag(&env.member.caller, PROJECT, &a.to_string())
         .await
         .expect("delete tag");
     let entries = log_after(&env, since).await;
@@ -1435,7 +1435,7 @@ async fn a_move_without_from_against_a_second_column_tag_infers_or_refuses() {
             PROJECT,
             &NewBoardInput {
                 name: Some("B".into()),
-                tags: vec![doing, review],
+                tags: vec![doing.to_string(), review.to_string()],
             },
         )
         .await
@@ -1450,17 +1450,18 @@ async fn a_move_without_from_against_a_second_column_tag_infers_or_refuses() {
     let wi = env.wi("task", None).await;
     apply(&env, wi, doing).await;
     let input = CardMoveInput {
-        wiid: Some(wi),
-        to: Some(closed),
+        wiid: Some(wi.to_string()),
+        to: Some(closed.to_string()),
         ..CardMoveInput::default()
     };
+    let review = review.to_string();
     let (moved, tagged) = tokio::join!(
         env.services()
             .boards()
             .move_card(&env.member.caller, PROJECT, board.id.get(), &input),
         env.services()
             .work_items()
-            .apply_tag(&env.member.caller, PROJECT, wi, review)
+            .apply_tag(&env.member.caller, PROJECT, wi, &review)
     );
     match moved {
         Ok(detail) => assert!(detail.item.closeddt().is_some()),

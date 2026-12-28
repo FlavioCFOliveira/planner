@@ -520,7 +520,7 @@ fn extension_members(problem: &mut Problem, extension: &ErrorExtension) {
                 value: value.clone(),
             });
         }
-        ErrorExtension::MissingTags(ids) => problem.missing_tags = Some(ids.clone()),
+        ErrorExtension::MissingTags(tags) => problem.missing_tags = Some(tags.clone()),
         ErrorExtension::ConflictingTags(names) => problem.conflicting_tags = Some(names.clone()),
         ErrorExtension::ConflictingItems(ids) => problem.conflicting_items = Some(ids.clone()),
         // The bulk edit is no operation of the WEB API (FR-VIEW-064).

@@ -10,13 +10,12 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use planner_api_types::dto::{
-    Member, MemberCreateRequest, MemberListResponse, MemberPatchRequest, MemberUser, ProjectItem,
+    Member, MemberCreateRequest, MemberListResponse, MemberPatchRequest, ProjectItem,
     ProjectListResponse, ProjectPatchRequest, ProjectResponse, UserSearchQuery, UserSearchResponse,
 };
 use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{
-    MemberPatch, NewMemberInput, ProjectMember, ProjectSettingsPatch, ReadableProject,
-    UserEmailPurpose,
+    MemberPatch, NewMemberInput, ProjectMember, ProjectSettingsPatch, ReadableProject, UserInput,
 };
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::projects::IProjectService;
@@ -131,35 +130,17 @@ async fn list_members<S: IServices>(
     Ok(Json(convert::page(members, member)))
 }
 
-/// The user id of a membership operation's user (W17, web-api.md Member designation): an id as
-/// is; an `email` resolved by the business layer after its permission check (FR-CLI-018…020).
-async fn member_user_id<S: IServices>(
-    api: &Api<S>,
-    project: &str,
-    user: MemberUser,
-) -> ApiResult<u32> {
-    match user {
-        MemberUser::Id(id) => Ok(id),
-        MemberUser::Email(email) => api
-            .services
-            .access()
-            .resolve_user_email(&api.caller, project, &email, UserEmailPurpose::Membership)
-            .await
-            .map_err(api.refused()),
-    }
-}
-
 /// The path segment `{user}` of a membership operation (W17): only the digits `0`–`9` are a
 /// user id, which must fit an unsigned 32-bit integer (else 400 `INVALID_REQUEST`, P6); any
 /// other value, already percent-decoded by `Path` [S157], is an `email`.
-fn member_segment<S>(api: &Api<S>, segment: String) -> ApiResult<MemberUser> {
+fn member_segment<S>(api: &Api<S>, segment: String) -> ApiResult<UserInput> {
     if !segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit()) {
         segment
             .parse::<u32>()
-            .map(MemberUser::Id)
+            .map(UserInput::from)
             .map_err(|_| api.invalid("The user id in the path is out of range."))
     } else {
-        Ok(MemberUser::Email(segment))
+        Ok(UserInput::IdOrEmail(segment))
     }
 }
 
@@ -170,12 +151,8 @@ async fn add_member<S: IServices>(
     ApiPath(project): ApiPath<String>,
     ApiJson(body): ApiJson<MemberCreateRequest>,
 ) -> ApiResult<Created<Member>> {
-    let user = match body.user {
-        Some(user) => Some(member_user_id(&api, &project, user).await?),
-        None => None,
-    };
     let input = NewMemberInput {
-        user,
+        user: body.user.map(convert::user_input),
         role: body.role,
     };
     let added = api
@@ -198,12 +175,11 @@ async fn update_member<S: IServices>(
     ApiJson(body): ApiJson<MemberPatchRequest>,
 ) -> ApiResult<Json<Member>> {
     let user = member_segment(&api, user)?;
-    let user_id = member_user_id(&api, &project, user).await?;
     let patch = MemberPatch { role: body.role };
     let updated = api
         .services
         .access()
-        .update_member(&api.caller, &project, user_id, &patch)
+        .update_member(&api.caller, &project, &user, &patch)
         .await
         .map_err(api.refused())?;
     Ok(Json(member(updated)))
@@ -216,10 +192,9 @@ async fn remove_member<S: IServices>(
     ApiPath((project, user)): ApiPath<(String, String)>,
 ) -> ApiResult<impl IntoResponse> {
     let user = member_segment(&api, user)?;
-    let user_id = member_user_id(&api, &project, user).await?;
     api.services
         .access()
-        .remove_member(&api.caller, &project, user_id)
+        .remove_member(&api.caller, &project, &user)
         .await
         .map_err(api.refused())?;
     Ok(NO_CONTENT)

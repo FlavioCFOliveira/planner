@@ -549,9 +549,10 @@ pub enum ErrorExtension {
         /// The field: `add_tags`, `remove_tags`, `sprint`, `release` or `parent`.
         field: &'static str,
     },
-    /// `missing_tags` of `NOT_FOUND` with requirement FR-WI-039: the tag ids given that name no
-    /// tag of the project, ascending, without repeats.
-    MissingTags(Vec<u32>),
+    /// `missing_tags` of `NOT_FOUND` with requirement FR-TAG-021, or FR-WI-039 for a creation: the
+    /// tags given, by id or by written form, that the project does not have, as given and in the
+    /// order given, without repeats.
+    MissingTags(Vec<String>),
     /// `conflicting_tags` of `TAG_NAME_CONFLICT` with requirement FR-TAG-017: the written form of
     /// every tag to apply that has the `name` of another one, in byte order.
     ConflictingTags(Vec<String>),

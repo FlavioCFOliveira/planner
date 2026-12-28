@@ -361,7 +361,10 @@ mod tests {
 
     #[test]
     fn json_bodies_are_refused_when_malformed_unknown_or_too_large() {
-        assert_eq!(post_json(r#"{"wiids":[3,1]}"#, true).2, "[3, 1]");
+        assert_eq!(
+            post_json(r#"{"wiids":[3,1]}"#, true).2,
+            r#"[Number("3"), Number("1")]"#
+        );
         for (body, json) in [
             (r#"{"wiids":[3,1]}"#, false),
             (r#"{"wiids":[3,1],"x":0}"#, true),

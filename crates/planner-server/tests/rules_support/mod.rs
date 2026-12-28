@@ -18,7 +18,7 @@ use std::num::NonZeroU32;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewMemberInput, NewWorkItemInput, PageInput, WorkItemDetail, WorkItemPatch,
+    NewMemberInput, NewWorkItemInput, PageInput, UserInput, WorkItemDetail, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -105,7 +105,7 @@ impl Env {
     /// Panics when the grant is refused.
     pub async fn add_member(&self, user_id: u32, role: &str) {
         let input = NewMemberInput {
-            user: Some(user_id),
+            user: Some(UserInput::from(user_id)),
             role: Some(role.to_owned()),
         };
         self.services()
@@ -328,7 +328,7 @@ pub fn new_wi(kind: &str, parent: Option<u32>) -> NewWorkItemInput {
         kind: Some(kind.to_owned()),
         title: Some(format!("a {kind}")),
         desc: Some(format!("the {kind} description")),
-        parent,
+        parent: parent.map(|id| id.to_string()),
         ..NewWorkItemInput::default()
     }
 }

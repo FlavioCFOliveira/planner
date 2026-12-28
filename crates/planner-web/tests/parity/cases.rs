@@ -28,6 +28,9 @@ pub const TWICE: &str = "the same value twice";
 pub const EMPTY_AMONG_OTHERS: &str = "an empty value among others";
 pub const ZERO: &str = "zero";
 pub const NOT_A_NUMBER: &str = "not a number";
+/// A number that JSON writes as a text, as a form does.
+pub const NUMBER_AS_TEXT: &str = "a number as a text";
+pub const PADDED_TEXT: &str = "spaces around it, as a text";
 pub const FRACTION: &str = "a fraction";
 pub const WHOLE_FRACTION: &str = "a whole number written with a fraction";
 pub const EXPONENT: &str = "a whole number written with an exponent";
@@ -207,7 +210,7 @@ impl Field {
         let json = match self.kind {
             Kind::Text { .. } => quoted(self.valid),
             Kind::Number(_) | Kind::User | Kind::NumberAsText => self.valid.to_owned(),
-            Kind::Numbers(_) => format!("[{}]", self.valid),
+            Kind::Tags => format!("[{}]", self.valid),
         };
         values(VALID, &[self.valid], &[&json])
     }
@@ -235,7 +238,15 @@ impl Field {
             }
             Kind::Number(max) => {
                 all.extend(number_variants(*max, valid));
-                all.push(values(NOT_A_NUMBER, &["abc"], &[r#""abc""#]));
+                for (variant, text) in [
+                    (NOT_A_NUMBER, "abc"),
+                    (PADDED_TEXT, padded.as_str()),
+                    (NUMBER_AS_TEXT, valid),
+                    (EMPTY_TEXT, ""),
+                    (NEGATIVE, "-1"),
+                ] {
+                    all.push(values(variant, &[text], &[&quoted(text)]));
+                }
             }
             Kind::User => {
                 all.extend(number_variants(u32::MAX, valid));
@@ -245,25 +256,36 @@ impl Field {
                     all.push(values(EMAIL, &[text], &[&quoted(text)]));
                 }
             }
-            Kind::Numbers(max) => {
-                let too_big = (u64::from(*max) + 1).to_string();
+            Kind::Tags => {
                 let list = |variant: &str, items: &[&str], json: &[&str]| {
                     values(variant, items, &[&format!("[{}]", json.join(","))])
                 };
-                all.push(list("several", &["3", "1"], &["3", "1"]));
-                all.push(list(TWICE, &["3", "3"], &["3", "3"]));
-                all.push(list(EMPTY, &[""], &[]));
-                all.push(list(SPACES, &["  "], &[]));
-                all.push(list(EMPTY_AMONG_OTHERS, &["3", ""], &["3", "null"]));
-                all.push(list(ZERO, &["0"], &["0"]));
-                all.push(list(NOT_A_NUMBER, &["3", "abc"], &["3", r#""abc""#]));
-                all.push(list(FRACTION, &["1.5"], &["1.5"]));
-                all.push(list(NEGATIVE, &["-1"], &["-1"]));
-                all.push(list(TOO_BIG, &[&too_big], &[&too_big]));
+                for (variant, items, json) in [
+                    ("several", &["3", "1"][..], &["3", "1"][..]),
+                    (TWICE, &["3", "3"], &["3", "3"]),
+                    (EMPTY, &[""], &[r#""""#]),
+                    (SPACES, &["  "], &[r#""  ""#]),
+                    (PADDED, &[" 3 "], &[r#"" 3 ""#]),
+                    (EMPTY_AMONG_OTHERS, &["3", ""], &["3", r#""""#]),
+                    (ZERO, &["0"], &["0"]),
+                    ("by written form", &["3", "p::high"], &["3", r#""p::high""#]),
+                    (FRACTION, &["1.5"], &["1.5"]),
+                    (NEGATIVE, &["-1"], &["-1"]),
+                    (TOO_BIG, &["4294967296"], &["4294967296"]),
+                ] {
+                    all.push(list(variant, items, json));
+                }
             }
             Kind::NumberAsText => {
-                all.extend(number_variants(65_535, valid));
-                all.push(values(NOT_A_NUMBER, &["abc"], &[r#""abc""#]));
+                let text = |variant: &str, text: &str| values(variant, &[text], &[&quoted(text)]);
+                all.extend(
+                    number_variants(65_535, valid)
+                        .into_iter()
+                        .filter(|values| values.variant != PADDED),
+                );
+                all.push(text(PADDED, &padded));
+                all.push(text(EMPTY_TEXT, ""));
+                all.push(text(NOT_A_NUMBER, "abc"));
                 all.push(values(WHOLE_FRACTION, &["5.0"], &["5.0"]));
                 all.push(values(EXPONENT, &["1e2"], &["1e2"]));
                 let beyond = "99999999999999999999";
@@ -394,7 +416,7 @@ fn query_pairs(fields: &[Field]) -> Vec<Pair> {
             Kind::Text { also, .. } => {
                 texts.extend(also.iter().map(|text| (*text, vec![(*text).to_owned()])));
             }
-            Kind::User | Kind::Numbers(_) | Kind::NumberAsText => {
+            Kind::User | Kind::Tags | Kind::NumberAsText => {
                 unreachable!("no query parameter of this kind")
             }
         }
@@ -409,10 +431,8 @@ fn query_pairs(fields: &[Field]) -> Vec<Pair> {
     pairs
 }
 
-/// The page the WEBSITE asks for when its address names none, as the WEB API says it: the WEBSITE
-/// always states its page size. When it leaves the size to the business layer (D17), take `limit`
-/// out here and in [`page_pairs`].
-const FIRST_PAGE: &str = "limit=50&offset=0";
+/// The page the WEBSITE asks for when its address names none, as the WEB API says it.
+const FIRST_PAGE: &str = "offset=0";
 
 /// The pages and the orders of a list: `page` on the WEBSITE, `limit` and `offset` on the WEB API.
 fn page_pairs() -> Vec<Pair> {
@@ -421,21 +441,21 @@ fn page_pairs() -> Vec<Pair> {
             answered: true,
             ..pair("page", ABSENT, "", FIRST_PAGE)
         },
-        pair("page", "the second", "page=2", "limit=50&offset=50"),
+        pair("page", "the second", "page=2", "offset=50"),
         Pair {
             answered: true,
-            ..pair("page", BEYOND_THE_LAST, "page=99", "limit=50&offset=4900")
+            ..pair("page", BEYOND_THE_LAST, "page=99", "offset=4900")
         },
-        pair("page", EMPTY, "page=", "limit=50&offset="),
-        pair("page", SPACES, "page=%20", "limit=50&offset=%20"),
-        pair("page", ZERO, "page=0", "limit=50&offset=-50"),
-        pair("page", NOT_A_NUMBER, "page=abc", "limit=50&offset=abc"),
-        pair("page", FRACTION, "page=1.5", "limit=50&offset=1.5"),
+        pair("page", EMPTY, "page=", "offset="),
+        pair("page", SPACES, "page=%20", "offset=%20"),
+        pair("page", ZERO, "page=0", "offset=-50"),
+        pair("page", NOT_A_NUMBER, "page=abc", "offset=abc"),
+        pair("page", FRACTION, "page=1.5", "offset=1.5"),
         pair(
             "page",
             REPEATED_PARAMETER,
             "page=1&page=2",
-            "limit=50&offset=0&offset=50",
+            "offset=0&offset=50",
         ),
         pair("limit", LEFT_OUT, "", "offset=0"),
         pair("limit", CHOSEN, "limit=10", "limit=10&offset=0"),
@@ -469,29 +489,15 @@ fn card_page_pairs() -> Vec<Pair> {
         (TOO_BIG, "offset=99999999999999999999"),
         (REPEATED_PARAMETER, "offset=0&offset=50"),
     ] {
-        let web_api = joined(&["limit=50", offset]);
         pairs.push(Pair {
             answered: variant == VALID,
-            ..pair("offset", variant, offset, &web_api)
+            ..pair("offset", variant, offset, offset)
         });
     }
     pairs.push(pair("limit", LEFT_OUT, "", ""));
     pairs.push(pair("limit", CHOSEN, "limit=10", "limit=10"));
-    pairs.push(pair("order", "desc", "order=desc", "limit=50&order=desc"));
+    pairs.push(pair("order", "desc", "order=desc", "order=desc"));
     pairs
-}
-
-/// Whether the WEB API reads `value` of an `assignee` key as an e-mail address (FR-CLI-018): it is
-/// neither digits, nor a special value of the field, nor blank, nor the old `assignee=none`
-/// (FR-VIEW-046).
-fn read_as_email(op: FilterOp, value: &str) -> bool {
-    !(value.trim().is_empty()
-        || value.bytes().all(|byte| byte.is_ascii_digit())
-        || FilterField::Assignee
-            .special_values()
-            .iter()
-            .any(|special| special.as_str() == value)
-        || (op == FilterOp::Is && value == "none"))
 }
 
 /// Every key of the filter with every special value, those of other fields included, and with
@@ -527,7 +533,6 @@ fn filter_pairs(web_api_page: &str) -> Vec<Pair> {
             let key = encoded(&name);
             for text in texts {
                 let variant = match text {
-                    _ if field == FilterField::Assignee && read_as_email(op, text) => EMAIL,
                     "" => EMPTY,
                     "   " => SPACES,
                     text => text,
@@ -547,13 +552,21 @@ fn filter_pairs(web_api_page: &str) -> Vec<Pair> {
         pairs.push(filter(OTHER_KEY, UNKNOWN, &format!("{capital}=5")));
     }
     for (field, variant, query) in [
-        ("assignee", EMAIL, "assignee=ana%40example.com"),
         (
             "assignee",
-            EMAIL,
+            "an e-mail address",
+            "assignee=ana%40example.com",
+        ),
+        (
+            "assignee",
+            "two e-mail addresses",
             "assignee=ana%40example.com&assignee=rui%40example.com",
         ),
-        ("assignee", EMAIL, "assignee=ana%40example.com&bogus=1"),
+        (
+            "assignee",
+            "an e-mail address and an unknown key",
+            "assignee=ana%40example.com&bogus=1",
+        ),
         ("search", VALID, "search=pay%20by"),
         ("search", "an id", "search=%2310"),
         ("search", EMPTY, "search="),
@@ -598,7 +611,7 @@ fn pairs_of(operation: &Operation) -> Vec<Pair> {
         }
         Input::FilteredCards => {
             let mut pairs = card_page_pairs();
-            pairs.extend(filter_pairs("limit=50"));
+            pairs.extend(filter_pairs(""));
             pairs
         }
     }
@@ -660,7 +673,7 @@ fn path_cases(operation: &Operation, first: &Pair, ids: &[String]) -> Vec<Case> 
             (text(NOT_A_NUMBER), "ana%40example.com"),
             (text(NEGATIVE), "-1"),
             (text(FRACTION), "1.5"),
-            (SIGNED, "+1"),
+            (text(SIGNED), "+1"),
             (ZERO, "0"),
             (ABOVE_16_BITS, "65536"),
             (TOO_BIG, "4294967296"),

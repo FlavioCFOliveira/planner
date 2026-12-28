@@ -30,7 +30,7 @@ mod support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     MemberPatch, NewCommentInput, NewMemberInput, NewProjectInput, PageInput, PhotoInput,
-    ProfilePatch, ProjectSettingsPatch, UserSearchResult, WorkItemPatch,
+    ProfilePatch, ProjectSettingsPatch, UserInput, UserSearchResult, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -62,7 +62,7 @@ async fn add(
             caller,
             project,
             &NewMemberInput {
-                user: Some(user),
+                user: Some(UserInput::from(user)),
                 role: Some(role.to_owned()),
             },
         )
@@ -82,7 +82,7 @@ async fn set_role(
         .update_member(
             caller,
             project,
-            user,
+            &UserInput::from(user),
             &MemberPatch {
                 role: Some(role.to_owned()),
             },
@@ -114,7 +114,7 @@ async fn create_project(env: &Env, name: &str, owners: &[u32]) -> Result<(), Bus
             &env.admin.caller,
             &NewProjectInput {
                 name: Some(name.to_owned()),
-                owners: owners.to_vec(),
+                owners: owners.iter().map(ToString::to_string).collect(),
             },
         )
         .await
@@ -214,7 +214,7 @@ async fn fr_acc_001_002_009_014_015_018_022_membership_rules() {
     assert_code(
         env.services()
             .access()
-            .remove_member(&env.admin.caller, PROJECT, env.owner.id)
+            .remove_member(&env.admin.caller, PROJECT, &UserInput::from(env.owner.id))
             .await,
         Code::AccLastOwner,
     );
@@ -306,7 +306,7 @@ async fn fr_acc_001_002_009_014_015_018_022_membership_rules() {
     let since = env.platform_audit().await.len();
     env.services()
         .access()
-        .remove_member(&second.caller, PROJECT, env.viewer.id)
+        .remove_member(&second.caller, PROJECT, &UserInput::from(env.viewer.id))
         .await
         .expect("remove");
     let central = env.platform_audit().await.split_off(since);
@@ -657,7 +657,7 @@ async fn fr_prj_001_to_008_010_br_prj_001_project_creation_and_settings() {
                 &env.owner.caller,
                 &NewProjectInput {
                     name: Some("mine".to_owned()),
-                    owners: vec![env.owner.id],
+                    owners: vec![env.owner.id.to_string()],
                 },
             )
             .await,

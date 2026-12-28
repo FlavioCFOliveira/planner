@@ -53,20 +53,6 @@ pub struct UserRef {
     pub display: Option<String>,
 }
 
-/// The operation for which `IAccessService::resolve_user_email` resolves an `email`, which
-/// fixes the permission checked before the resolution (web-api.md Member designation, Work
-/// Item assignee).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum UserEmailPurpose {
-    /// A membership operation: level **W** and the `owner` role, or administrator (W17).
-    Membership,
-    /// An assignment, or a creation with an assignee: level **W** (FR-WI-029, FR-WI-032).
-    Assignment,
-    /// An `assignee` value of the filter of a list or board read: level **R** (FR-VIEW-040;
-    /// web-api.md Work Item filter).
-    Filter,
-}
-
 /// The result of a user search: the project search and the administrator search
 /// (FR-ACC-019, FR-ACC-020, FR-ACC-021; web-api.md User search).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -853,6 +839,16 @@ impl FilterField {
         }
     }
 
+    /// Whether the field takes one value only with `op` (FR-VIEW-038, FR-VIEW-042).
+    #[must_use]
+    pub const fn takes_one(self, op: FilterOp) -> bool {
+        match op {
+            FilterOp::Is => !matches!(self, Self::Tag | Self::Kind),
+            FilterOp::IsNot => matches!(self, Self::Sprint | Self::Release | Self::Parent),
+            FilterOp::IsOneOf => false,
+        }
+    }
+
     /// The special values the field takes, in the order of the Values table.
     #[must_use]
     pub const fn special_values(self) -> &'static [SpecialValue] {
@@ -947,6 +943,12 @@ impl SpecialValue {
         }
     }
 
+    /// Whether it must be the only value of its key: `None` and `Any` (FR-VIEW-039).
+    #[must_use]
+    pub const fn stands_alone(self) -> bool {
+        matches!(self, Self::None | Self::Any)
+    }
+
     /// The special value written exactly `text`, letter case included.
     #[must_use]
     pub fn from_literal(text: &str) -> Option<Self> {
@@ -1032,6 +1034,35 @@ impl AppliedFilter {
     pub const fn is_empty(&self) -> bool {
         self.tokens.is_empty() && self.search.is_none()
     }
+
+    /// Where the value `tag` of the key `tag` `=` goes when it is added to the filter, in the
+    /// canonical order (FR-VIEW-048, FR-KBN-041): right before the value at (token, value), a
+    /// token past the last one, or a value past the last of its token, being the end. `None` when
+    /// the filter already holds it.
+    #[must_use]
+    pub fn place_of_tag(&self, tag: &Tag) -> Option<(usize, usize)> {
+        let key = (FilterField::Tag, FilterOp::Is);
+        let at = self
+            .tokens
+            .partition_point(|token| (token.field, token.op) < key);
+        let Some(token) = self
+            .tokens
+            .get(at)
+            .filter(|token| (token.field, token.op) == key)
+        else {
+            return Some((at, 0));
+        };
+        let held = |value: &FilterValue| matches!(value, FilterValue::Tag(t) if t.id == tag.id);
+        if token.values.iter().any(held) {
+            return None;
+        }
+        // The special values come first.
+        let before = |value: &FilterValue| match value {
+            FilterValue::Tag(other) => other.cmp_written(tag).is_lt(),
+            _ => true,
+        };
+        Some((at, token.values.partition_point(before)))
+    }
 }
 
 /// The suggestions of the filter bar (FR-VIEW-047; business-outputs.md Work Item filter):
@@ -1046,8 +1077,21 @@ pub struct FilterSuggestions {
     /// The values: special values first, then the first 20 entities whose label contains the
     /// text typed.
     pub values: Vec<FilterValue>,
+    /// The values of a field that takes only one with the operator: choosing one replaces the
+    /// others of the same key (FR-VIEW-038). `None` and `Any` always do (FR-VIEW-039,
+    /// [`FilterSuggestions::replaces`]).
+    pub single: bool,
     /// True when a 21st entity matches.
     pub more: bool,
+}
+
+impl FilterSuggestions {
+    /// Whether the suggested `value`, once chosen, replaces the other values of its key: the
+    /// operator takes one value, or the value stands alone (FR-VIEW-038, FR-VIEW-039).
+    #[must_use]
+    pub const fn replaces(&self, value: &FilterValue) -> bool {
+        self.single || matches!(value, FilterValue::Special(special) if special.stands_alone())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1062,6 +1106,10 @@ pub struct FilterSuggestions {
 /// The Gantt view model (FR-VIEW-006, FR-VIEW-007, FR-VIEW-008, FR-VIEW-016, FR-VIEW-018).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GanttView {
+    /// The Sprint filter applied (FR-VIEW-006).
+    pub sprint: Option<SprintId>,
+    /// The Release filter applied (FR-VIEW-006).
+    pub release: Option<ReleaseId>,
     /// Set when at least one row, Sprint or Release is drawn; `None` when nothing is drawn,
     /// and the page shows "Nothing to show for these filters" and no axis
     /// (FR-VIEW-016, FR-VIEW-018).
@@ -1547,15 +1595,45 @@ pub struct LoginSession {
 // path) into these DTOs of primitive types and never constructs a domain value from input; the
 // business layer validates every rule and refuses with `VALIDATION_FAILED` (LA22). A required
 // member is an `Option` so that its absence reaches the business layer, which refuses it with
-// `REQUIRED` (web-api.md Field-error codes). In a PATCH DTO an omitted member is `None`
+// `REQUIRED` (web-api.md Field-error codes). A number in a body or a query string is the text the
+// request carries, so that the business layer refuses one that is not the number its field takes
+// (FR-PLT-036; web-api.md Field numbers); empty is absent (FR-PLT-006). In a PATCH DTO an omitted member is `None`
 // (unchanged) and an optional member cleared with `null` is `Some(None)` (web-api.md
 // Representation, Update). Dates, date-times, colours, kinds, roles and levels are the strings
 // the request carries; the business layer parses them (web-api.md WEBSITE routes, Request
 // bodies). Path parameters are passed to the operations as primitives, not as DTOs.
 
+/// A user that a request names (FR-CLI-018, FR-IDN-026), as given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UserInput {
+    /// A user `id`, the text of a number: the only form of the WEBSITE (FR-IDN-026).
+    Id(String),
+    /// A text of the WEB API: only digits are a user `id`, anything else the `email` of an active
+    /// user, compared without regard to letter case.
+    IdOrEmail(String),
+}
+
+impl From<u32> for UserInput {
+    fn from(id: u32) -> Self {
+        Self::Id(id.to_string())
+    }
+}
+
 /// The elements of a page of a list when the request gives no `limit`, and of every page of the
 /// WEBSITE (web-api.md Pagination, List pages; FR-PLT-024).
 pub const DEFAULT_PAGE_LIMIT: u16 = 50;
+
+/// The most elements a page of a list may have (web-api.md Pagination; FR-PLT-024).
+pub const MAX_PAGE_LIMIT: u16 = 200;
+
+/// The most Work Items of one bulk edit (FR-VIEW-098).
+pub const MAX_BULK_ITEMS: u32 = 100;
+
+/// The fewest characters of a user search term (FR-ACC-020, FR-ACC-021).
+pub const MIN_SEARCH_CHARS: usize = 2;
+
+/// The most bytes of a photo file, 2 MiB (FR-IDN-006).
+pub const MAX_PHOTO_BYTES: usize = 2_097_152;
 
 /// The page parameters of a list as the request carries them, as text: `limit`, `offset`,
 /// `order` (web-api.md W3, Pagination; LA10). `None` when absent; an empty value is `Some("")`.
@@ -1580,16 +1658,16 @@ pub struct PageInput {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GanttFilterInput {
     /// The Sprint id to filter by.
-    pub sprint: Option<u16>,
+    pub sprint: Option<String>,
     /// The Release id to filter by.
-    pub release: Option<u16>,
+    pub release: Option<String>,
 }
 
 /// The filter of a Work Item list or board read as the request carries it: every query pair
 /// other than the page parameters of the route, percent-decoded, in request order (web-api.md
 /// W21 and Work Item filter, Keys; LA10). The business layer parses and validates it,
-/// deprecated aliases included (FR-VIEW-046). An `/api/v1` `email` is resolved to a user id
-/// before the call.
+/// deprecated aliases included (FR-VIEW-046), and resolves its values. A caller by token may name
+/// the user of an `assignee` value by `email`, a session may not (FR-VIEW-040, FR-IDN-026).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterInput {
     /// `(key, value)`, decoded, in request order.
@@ -1670,14 +1748,14 @@ pub struct NewProjectInput {
     /// The project name (FR-PRJ-005, FR-PRJ-006).
     pub name: Option<String>,
     /// The user ids of the initial owners, at least one (FR-ACC-015, FR-ACC-018).
-    pub owners: Vec<u32>,
+    pub owners: Vec<String>,
 }
 
 /// `POST /projects/{p}/members` (`user`, `role`) (FR-ACC-009, FR-ACC-018).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewMemberInput {
-    /// The user id (FR-IDN-026).
-    pub user: Option<u32>,
+    /// The user (FR-IDN-026, FR-CLI-018).
+    pub user: Option<UserInput>,
     /// `owner`, `member` or `viewer` (FR-ACC-002).
     pub role: Option<String>,
 }
@@ -1700,7 +1778,7 @@ pub struct NewWorkItemInput {
     /// The description (FR-WI-005, FR-WI-025).
     pub desc: Option<String>,
     /// The parent Work Item id (FR-WI-015, FR-WI-016, FR-CLS-002).
-    pub parent: Option<u32>,
+    pub parent: Option<String>,
     /// The planned start date, `YYYY-MM-DD` (FR-WI-011).
     pub planstart: Option<String>,
     /// The planned end date, `YYYY-MM-DD` (FR-WI-011).
@@ -1708,13 +1786,14 @@ pub struct NewWorkItemInput {
     /// The start date-time, UTC (FR-WI-012).
     pub starteddt: Option<String>,
     /// The Sprint id (FR-WI-018, FR-SPR-011, FR-SPR-020).
-    pub sprint: Option<u16>,
+    pub sprint: Option<String>,
     /// The Release id (FR-WI-019, FR-REL-007, FR-REL-015).
-    pub release: Option<u16>,
-    /// The assignee's user id (FR-WI-038, FR-WI-030, FR-WI-031).
-    pub assignee: Option<u32>,
-    /// The ids of the tags to apply in the same operation, each once (FR-WI-039).
-    pub tags: Vec<u32>,
+    pub release: Option<String>,
+    /// The assignee (FR-WI-038, FR-WI-030, FR-WI-031, FR-CLI-018).
+    pub assignee: Option<UserInput>,
+    /// The tags to apply in the same operation, each once, by id or by written form (FR-WI-039,
+    /// FR-TAG-021).
+    pub tags: Vec<String>,
 }
 
 /// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022). `kind` is accepted so that a change is
@@ -1732,7 +1811,7 @@ pub struct WorkItemPatch {
     /// The description (FR-WI-025).
     pub desc: Option<String>,
     /// The parent Work Item id, or cleared (FR-WI-022, FR-WI-016, FR-CLS-005).
-    pub parent: Option<Option<u32>>,
+    pub parent: Option<Option<String>>,
     /// The planned start date (FR-WI-011).
     pub planstart: Option<Option<String>>,
     /// The planned end date (FR-WI-011).
@@ -1744,12 +1823,12 @@ pub struct WorkItemPatch {
     /// (TOQ-050, FR-WI-026).
     pub starteddt_stored: Option<String>,
     /// The Sprint id, or cleared (FR-WI-018, FR-SPR-012, FR-SPR-020).
-    pub sprint: Option<Option<u16>>,
+    pub sprint: Option<Option<String>>,
     /// The Release id, or cleared (FR-WI-019, FR-REL-015).
-    pub release: Option<Option<u16>>,
-    /// The assignee's user id, or cleared: unassigned (FR-WI-028, FR-WI-030, FR-WI-031,
-    /// FR-WI-034).
-    pub assignee: Option<Option<u32>>,
+    pub release: Option<Option<String>>,
+    /// The assignee, or cleared: unassigned (FR-WI-028, FR-WI-030, FR-WI-031, FR-WI-034,
+    /// FR-CLI-018).
+    pub assignee: Option<Option<UserInput>>,
 }
 
 /// `POST /projects/{p}/workitems/{id}/comments` (FR-CMT-004, FR-CMT-005). `author` is not
@@ -1840,8 +1919,8 @@ pub struct NewReleaseInput {
     pub desc: Option<String>,
     /// The planned date, `YYYY-MM-DD` (FR-REL-017, FR-REL-021).
     pub plandt: Option<String>,
-    /// The release date; any value is refused with `NOT_SETTABLE`, requirement DM6: a Release
-    /// is always created unreleased (web-api.md Resource map, Releases).
+    /// The release date; any value that is not empty (FR-PLT-006) is refused with `NOT_SETTABLE`,
+    /// requirement DM6: a Release is always created unreleased (web-api.md Resource map, Releases).
     pub releaseddt: Option<String>,
 }
 
@@ -1879,8 +1958,9 @@ pub struct ReleaseInput {
 pub struct NewBoardInput {
     /// The name (FR-KBN-022).
     pub name: Option<String>,
-    /// The tag ids of the intermediate columns, in column order (FR-KBN-003, FR-KBN-023).
-    pub tags: Vec<u16>,
+    /// The tags of the intermediate columns, by id or by written form, in column order
+    /// (FR-KBN-003, FR-KBN-023, FR-TAG-021).
+    pub tags: Vec<String>,
 }
 
 /// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags) (FR-KBN-003, FR-KBN-016,
@@ -1889,10 +1969,10 @@ pub struct NewBoardInput {
 pub struct BoardPatch {
     /// The name (FR-KBN-022).
     pub name: Option<String>,
-    /// The tag ids of the intermediate columns, in the new column order (FR-KBN-003,
-    /// FR-KBN-020, FR-KBN-023, FR-KBN-024); `None` leaves the columns as they are, an empty list
+    /// The tags of the intermediate columns, by id or by written form, in the new column order
+    /// (FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024, FR-TAG-021); `None` leaves the columns as they are, an empty list
     /// removes every tag column.
-    pub tags: Option<Vec<u16>>,
+    pub tags: Option<Vec<String>>,
     /// The board as the WEBSITE's configuration form was opened with it: the change is refused
     /// with `KBN_BOARD_CHANGED` when the board differs (FR-KBN-068). `None`, always so from the
     /// WEB API: no check (FR-KBN-071).
@@ -1933,15 +2013,15 @@ pub struct BoardBase {
     /// The name.
     pub name: String,
     /// The tag ids of the tag columns, in column order.
-    pub tags: Vec<u16>,
+    pub tags: Vec<String>,
 }
 
 /// `POST /projects/{p}/boards/{id}/columns` (`tag`; WEBSITE): the tag column that `Create list`
 /// adds (FR-KBN-048, FR-KBN-070).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewColumnInput {
-    /// The tag id; absent is refused with `REQUIRED` on `tags`.
-    pub tag: Option<u16>,
+    /// The tag, by id or by written form (FR-TAG-021); absent or empty is refused with `REQUIRED` on `tags`.
+    pub tag: Option<String>,
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`; WEBSITE): the
@@ -1950,7 +2030,7 @@ pub struct NewColumnInput {
 pub struct ColumnPlaceInput {
     /// The neighbour, by column id; one that is no tag column of the board sends the column
     /// after the last one.
-    pub anchor: Option<u16>,
+    pub anchor: Option<String>,
     /// `before` or `after` the `anchor`.
     pub place: Option<String>,
 }
@@ -1960,15 +2040,15 @@ pub struct ColumnPlaceInput {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CardMoveInput {
     /// The Work Item of the card.
-    pub wiid: Option<u32>,
+    pub wiid: Option<String>,
     /// The source column id (FR-KBN-007); absent, the column of the board holding the card
     /// (FR-KBN-029, FR-KBN-030).
-    pub from: Option<u16>,
+    pub from: Option<String>,
     /// The target column id (FR-KBN-007).
-    pub to: Option<u16>,
+    pub to: Option<String>,
     /// The neighbour card of the position in the target column, by `wiid`; given with
     /// `place` or not at all (FR-KBN-026; web-api.md, Board column pages).
-    pub anchor: Option<u32>,
+    pub anchor: Option<String>,
     /// `before` or `after` the `anchor`; given with `anchor` or not at all (FR-KBN-026).
     pub place: Option<String>,
 }
@@ -1993,7 +2073,7 @@ pub struct ColumnPatch {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BulkAssignmentInput {
     /// The named Work Items, in request order; `None` when the member is absent.
-    pub wiids: Option<Vec<u32>>,
+    pub wiids: Option<Vec<String>>,
 }
 
 /// The outcome of an applied bulk assignment or unassignment: the Work Items whose `sprint`
@@ -2008,8 +2088,8 @@ pub struct BulkAssignmentResult {
 }
 
 /// The bulk edit of the WEBSITE's Work Item list, `POST /projects/{p}/workitems/bulk`: the Work
-/// Items and the changes made to each of them (FR-VIEW-095…102). `None`, and an empty list of
-/// tags, change nothing.
+/// Items and the changes made to each of them (FR-VIEW-095…102). `None`, an empty value and an
+/// empty list of tags change nothing; `Some(None)` clears.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[allow(
     clippy::option_option,
@@ -2017,21 +2097,21 @@ pub struct BulkAssignmentResult {
 )]
 pub struct BulkEditInput {
     /// The Work Items, each once, at most 100 (FR-VIEW-098, FR-VIEW-102).
-    pub wiids: Vec<u32>,
+    pub wiids: Vec<String>,
     /// `open` or `closed` (FR-WI-007, FR-WI-008).
     pub state: Option<String>,
     /// The assignee's user id, or cleared (FR-WI-028, FR-WI-030, FR-WI-031).
-    pub assignee: Option<Option<u32>>,
+    pub assignee: Option<Option<String>>,
     /// The tags to apply (FR-TAG-005).
-    pub add_tags: Vec<u16>,
+    pub add_tags: Vec<String>,
     /// The tags to remove; one that is also in `add_tags` ends removed (FR-VIEW-101).
-    pub remove_tags: Vec<u16>,
+    pub remove_tags: Vec<String>,
     /// The Sprint id, or cleared (FR-WI-018, FR-SPR-020).
-    pub sprint: Option<Option<u16>>,
+    pub sprint: Option<Option<String>>,
     /// The Release id, or cleared (FR-WI-019, FR-REL-015).
-    pub release: Option<Option<u16>>,
+    pub release: Option<Option<String>>,
     /// The parent Work Item id, or cleared (FR-WI-016, FR-CLS-005).
-    pub parent: Option<Option<u32>>,
+    pub parent: Option<Option<String>>,
 }
 
 /// The outcome of a bulk edit that was not refused as a whole (FR-VIEW-099, FR-VIEW-103): each
@@ -2082,9 +2162,9 @@ pub struct BulkEditFailure {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ColumnOrderInput {
     /// The cards named, in their new relative order (FR-KBN-025).
-    pub wiids: Vec<u32>,
+    pub wiids: Vec<String>,
     /// The one card of a reorder to an end, given with `place` (FR-KBN-043).
-    pub wiid: Option<u32>,
+    pub wiid: Option<String>,
     /// `start` or `end`, given with `wiid` (FR-KBN-043).
     pub place: Option<String>,
 }

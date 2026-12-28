@@ -332,14 +332,6 @@ impl Own<planner_business_contracts::dto::PlanningTarget>
     }
 }
 
-impl Own<planner_business_contracts::dto::UserEmailPurpose>
-    for planner_business_contracts::dto::UserEmailPurpose
-{
-    fn own(self) -> Self {
-        self
-    }
-}
-
 /// Declares a fake service: its struct with one public [`FakeMethod`] field per operation, its
 /// constructor, its ordered log, and its implementation of the contract.
 ///

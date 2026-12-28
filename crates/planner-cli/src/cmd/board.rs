@@ -5,18 +5,19 @@
 
 use std::collections::BTreeMap;
 
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand};
 use planner_api_types::dto::{
     BoardCreateRequest, BoardPatchRequest, CardMoveRequest, ColumnOrderRequest, ColumnPatchRequest,
-    NumberText,
+    Number,
 };
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, IntervalArgs, PageArgs, ProjectArg, WorkItemFilterArgs};
-use crate::cmd::designators::{self, TagArg};
+use crate::cmd::designators::{Id16, Id32, TagArg, WipLimit};
 use crate::exit::Exit;
-use crate::output::{CliError, ErrorCode};
+use crate::limits::{CARD_SIDE, COLUMN_END, Choice};
+use crate::output::CliError;
 use crate::schema::{Meta, Sends};
 
 /// `planner board <verb>`.
@@ -35,14 +36,14 @@ pub enum BoardCommand {
     /// value, color, desc; null for open and closed), count (its cards under the filter, every
     /// page counted, FR-KBN-035), `wip_limit` (null without one, always null for open and
     /// closed), `wip_exceeded` (count > `wip_limit`, FR-KBN-037), and its
-    /// cards: the first 50 in card order, as a page whose total is count. While total is above
+    /// cards: the first {page-limit-default} in card order, as a page whose total is count. While total is above
     /// 50, `planner board cards --column <ID> --offset 50` prints the following ones. Each card
     /// carries its Work Item's `assignee` ({id, display} or null) and its tags. The filter options select the cards of every column, open and closed included
     /// (FR-KBN-034): see the `filter` convention of planner schema.
     Show(Box<ShowArgs>),
     /// List the cards of one board column (a page), in card order.
     ///
-    /// board show already prints the first 50 cards of each column: --offset 50 continues after
+    /// board show already prints the first {page-limit-default} cards of each column: --offset {page-limit-default} continues after
     /// them. Pass the same filter options as that `board show`, since the offset counts the
     /// cards that satisfy the filter.
     Cards(Box<CardsArgs>),
@@ -112,8 +113,7 @@ pub struct IdArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Board id.
-    #[arg(value_parser = designators::board_id)]
-    id: u16,
+    id: Id16,
 }
 
 /// `board show`.
@@ -122,8 +122,7 @@ pub struct ShowArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Board id.
-    #[arg(value_parser = designators::board_id)]
-    id: u16,
+    id: Id16,
     #[command(flatten)]
     filter: WorkItemFilterArgs,
     /// Only Work Items whose title contains this text, ignoring letter case but not accents;
@@ -140,11 +139,10 @@ pub struct CardsArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Board id.
-    #[arg(value_parser = designators::board_id)]
-    id: u16,
+    id: Id16,
     /// Column id.
-    #[arg(long, value_name = "ID", value_parser = designators::column_id)]
-    column: u16,
+    #[arg(long, value_name = "ID")]
+    column: Id16,
     #[command(flatten)]
     filter: WorkItemFilterArgs,
     /// Only Work Items whose title contains this text, ignoring letter case but not accents;
@@ -162,14 +160,13 @@ pub struct WipLimitArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Board id.
-    #[arg(value_parser = designators::board_id)]
-    id: u16,
+    id: Id16,
     /// Column id of a tag column (board show lists the columns with their ids).
-    #[arg(long, value_name = "ID", value_parser = designators::column_id)]
-    column: u16,
-    /// The WIP limit: a whole number from 1 to 65535.
-    #[arg(long, value_name = "N", value_parser = designators::wip_limit)]
-    limit: Option<u16>,
+    #[arg(long, value_name = "ID")]
+    column: Id16,
+    /// The WIP limit: a whole number from 1 to {wip-limit-max}.
+    #[arg(long, value_name = "N")]
+    limit: Option<WipLimit>,
     /// Remove the column's WIP limit (sends null).
     #[arg(long)]
     clear: bool,
@@ -184,8 +181,8 @@ pub struct CreateArgs {
     #[arg(long, value_name = "TEXT")]
     name: String,
     /// Tag of an intermediate column: its id or its name / `name::value`; repeat in column
-    /// order (at most 50).
-    #[arg(long = "column-tag", value_name = "TAG", value_parser = designators::tag)]
+    /// order (at most {board-tag-columns-max}).
+    #[arg(long = "column-tag", value_name = "TAG")]
     column_tags: Vec<TagArg>,
 }
 
@@ -195,36 +192,17 @@ pub struct UpdateArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Board id.
-    #[arg(value_parser = designators::board_id)]
-    id: u16,
+    id: Id16,
     /// New name.
     #[arg(long, value_name = "TEXT")]
     name: Option<String>,
     /// Tag of an intermediate column: its id or its name / `name::value`; repeat in the new
     /// column order; replaces them all.
-    #[arg(long = "column-tag", value_name = "TAG", value_parser = designators::tag)]
+    #[arg(long = "column-tag", value_name = "TAG")]
     column_tags: Vec<TagArg>,
     /// Remove every intermediate column (sends an empty list).
     #[arg(long, conflicts_with = "column_tags")]
     clear_column_tags: bool,
-}
-
-/// Where a moved card goes relative to `--anchor` (FR-KBN-026).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum Place {
-    /// Immediately before the anchor card.
-    Before,
-    /// Immediately after the anchor card.
-    After,
-}
-
-impl Place {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Before => "before",
-            Self::After => "after",
-        }
-    }
 }
 
 /// `board move`.
@@ -233,47 +211,23 @@ pub struct MoveArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Board id.
-    #[arg(value_parser = designators::board_id)]
-    id: u16,
+    id: Id16,
     /// Work Item id of the card.
-    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
-    wi: u32,
+    #[arg(long, value_name = "ID")]
+    wi: Id32,
     /// Source column id; omitted: the column that holds the card (FR-KBN-029).
-    #[arg(long, value_name = "ID", value_parser = designators::column_id)]
-    from: Option<u16>,
+    #[arg(long, value_name = "ID")]
+    from: Option<Id16>,
     /// Target column id.
-    #[arg(long, value_name = "ID", value_parser = designators::column_id)]
-    to: u16,
+    #[arg(long, value_name = "ID")]
+    to: Id16,
     /// Work Item id of a card of the target column to place it next to; needs --place.
     /// Not a card there: the card goes to the bottom.
-    #[arg(
-        long,
-        value_name = "ID",
-        requires = "place",
-        value_parser = designators::work_item_id
-    )]
-    anchor: Option<u32>,
+    #[arg(long, value_name = "ID")]
+    anchor: Option<Id32>,
     /// Side of --anchor; needs --anchor. Without both, the card goes to the bottom.
-    #[arg(long, value_enum, requires = "anchor")]
-    place: Option<Place>,
-}
-
-/// The end of a column a card goes to (FR-KBN-043).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum End {
-    /// First in the column.
-    Start,
-    /// Last in the column.
-    End,
-}
-
-impl End {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Start => "start",
-            Self::End => "end",
-        }
-    }
+    #[arg(long, value_name = "PLACE", value_parser = CARD_SIDE)]
+    place: Option<Choice>,
 }
 
 /// `board reorder`.
@@ -282,24 +236,18 @@ pub struct ReorderArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Board id.
-    #[arg(value_parser = designators::board_id)]
-    id: u16,
+    id: Id16,
     /// Column id.
-    #[arg(long, value_name = "ID", value_parser = designators::column_id)]
-    column: u16,
+    #[arg(long, value_name = "ID")]
+    column: Id16,
     /// Work Item id of a card of the column; repeat --wi for each card, in the new relative
     /// order: --wi 39 --wi 31. A refusal names it as errors[].field `wiid`.
-    #[arg(
-        long = "wi",
-        value_name = "ID",
-        required = true,
-        value_parser = designators::repeated_work_item_id
-    )]
-    wis: Vec<u32>,
+    #[arg(long = "wi", value_name = "ID", required = true)]
+    wis: Vec<Id32>,
     /// Move the one --wi to the start or the end of the column instead (FR-KBN-043); needs
     /// exactly one --wi.
-    #[arg(long, value_enum)]
-    place: Option<End>,
+    #[arg(long, value_name = "PLACE", value_parser = COLUMN_END)]
+    place: Option<Choice>,
 }
 
 /// The codes of a card move: without a source column (FR-KBN-030), into or out of `closed`
@@ -358,7 +306,7 @@ pub const META: &[Meta] = &[
         output: "Board",
         sends: Sends::WriteBody,
         codes: &["VALIDATION_FAILED"],
-        field_codes: &["NOT_SETTABLE"],
+        field_codes: &["NOT_SETTABLE", "MALFORMED", "OUT_OF_RANGE"],
     },
     Meta {
         verb: "create",
@@ -399,23 +347,29 @@ pub const META: &[Meta] = &[
         output: "WorkItemDetail",
         sends: Sends::WriteBody,
         codes: MOVE_CODES,
-        field_codes: &["NOT_IN_COLUMN"],
+        field_codes: &["NOT_IN_COLUMN", "REQUIRED", "MALFORMED"],
     },
     Meta {
         verb: "reorder",
         output: "{}",
         sends: Sends::WriteBody,
         codes: &["VALIDATION_FAILED"],
-        field_codes: &["NOT_IN_COLUMN", "REPEATED"],
+        field_codes: &["NOT_IN_COLUMN", "REPEATED", "MALFORMED"],
     },
 ];
 
-/// Runs a `board` command; the `--column-tag` values given by their written form are resolved
-/// first (C17), and the tag ids of the filter options to their written forms (C24).
+/// Runs a `board` command. The tag ids of the filter options are resolved to their written forms
+/// first (C24); a 404 of a user or a tag that does not exist gets a `detail` naming the command that
+/// lists them (cli.md, Assignee arguments, Tag arguments).
 pub fn run(command: BoardCommand, ctx: &Context) -> Result<Exit, CliError> {
     let filter = match &command {
         BoardCommand::Show(a) => Some((&a.project, &a.filter)),
         BoardCommand::Cards(a) => Some((&a.project, &a.filter)),
+        BoardCommand::Create(CreateArgs { project, .. })
+        | BoardCommand::Update(UpdateArgs { project, .. }) => {
+            ctx.rewrite_failure_detail(args::tag_not_found_rewrite(&project.project, "FR-TAG-021"));
+            None
+        }
         _ => None,
     };
     let mut written = BTreeMap::new();
@@ -428,37 +382,19 @@ pub fn run(command: BoardCommand, ctx: &Context) -> Result<Exit, CliError> {
                 &emails.join(", "),
             ));
         }
-        let ids = filter.tag_ids();
-        if !ids.is_empty() {
-            match ctx.resolve_tag_written_forms(&project.project, &ids)? {
-                Ok(found) => written = found,
-                Err(exit) => return Ok(exit),
-            }
+        match ctx.tag_written_forms(&project.project, &filter.tag_ids())? {
+            Ok(found) => written = found,
+            Err(exit) => return Ok(exit),
         }
     }
-    let tags = match &command {
-        BoardCommand::Create(a) => ctx.resolve_tags(&a.project.project, &a.column_tags)?,
-        BoardCommand::Update(a) => ctx.resolve_tags(&a.project.project, &a.column_tags)?,
-        _ => Ok(Vec::new()),
-    };
-    match tags {
-        Ok(tags) => ctx.call(&request_with(command, tags, &written)?),
-        Err(exit) => Ok(exit),
-    }
+    ctx.call(&request(command, &written)?)
 }
 
-/// The request of a `board` command; `tags` holds the resolved ids of `--column-tag`, in
-/// order.
-#[cfg(test)]
-pub(super) fn request(command: BoardCommand, tags: Vec<u16>) -> Result<ApiRequest, CliError> {
-    request_with(command, tags, &BTreeMap::new())
-}
-
-/// As [`request`], `written` holding the written forms of the tag ids of the filter options.
-fn request_with(
+/// The request of a `board` command, `written` holding the written forms of the tag ids of the
+/// filter options.
+pub(super) fn request(
     command: BoardCommand,
-    tags: Vec<u16>,
-    written: &BTreeMap<u16, String>,
+    written: &BTreeMap<String, String>,
 ) -> Result<ApiRequest, CliError> {
     Ok(match command {
         BoardCommand::List(a) => {
@@ -468,15 +404,18 @@ fn request_with(
         BoardCommand::Show(a) => {
             let request = a
                 .filter
-                .apply(ApiRequest::get(&board(&a.project, a.id, &[])), written);
+                .apply(ApiRequest::get(&board(&a.project, &a.id, &[])), written);
             a.search
                 .iter()
                 .fold(request, |request, text| request.query("search", text))
         }
         BoardCommand::Cards(a) => {
-            let column = a.column.to_string();
             let request = a.filter.apply(
-                ApiRequest::get(&board(&a.project, a.id, &["columns", &column, "cards"])),
+                ApiRequest::get(&board(
+                    &a.project,
+                    &a.id,
+                    &["columns", &a.column.0, "cards"],
+                )),
                 written,
             );
             let request = a
@@ -486,76 +425,67 @@ fn request_with(
             a.interval.apply(request)
         }
         BoardCommand::WipLimit(a) => {
-            let column = a.column.to_string();
             let wip_limit = if a.clear {
                 Some(None)
             } else {
-                a.limit.map(|limit| Some(NumberText(limit.to_string())))
+                a.limit.map(|limit| Some(Number(limit.0)))
             };
             let body = ColumnPatchRequest { wip_limit };
-            ApiRequest::patch(&board(&a.project, a.id, &["columns", &column]))
+            ApiRequest::patch(&board(&a.project, &a.id, &["columns", &a.column.0]))
                 .json(args::body(&body)?)
         }
         BoardCommand::Create(a) => {
             let body = BoardCreateRequest {
                 name: Some(a.name),
-                tags,
+                tags: a.column_tags.into_iter().map(TagArg::number).collect(),
             };
             ApiRequest::post(&["projects", &a.project.project, "boards"]).json(args::body(&body)?)
         }
         BoardCommand::Update(a) => {
-            let tags = if a.clear_column_tags {
-                Some(Vec::new())
-            } else {
-                Some(tags).filter(|tags| !tags.is_empty())
-            };
+            let tags: Vec<_> = a.column_tags.into_iter().map(TagArg::number).collect();
+            let tags = (a.clear_column_tags || !tags.is_empty()).then_some(tags);
             let body = BoardPatchRequest { name: a.name, tags };
-            ApiRequest::patch(&board(&a.project, a.id, &[])).json(args::body(&body)?)
+            ApiRequest::patch(&board(&a.project, &a.id, &[])).json(args::body(&body)?)
         }
-        BoardCommand::Delete(a) => ApiRequest::delete(&board(&a.project, a.id, &[])),
+        BoardCommand::Delete(a) => ApiRequest::delete(&board(&a.project, &a.id, &[])),
         BoardCommand::Move(a) => {
             let body = CardMoveRequest {
-                wiid: Some(a.wi),
-                from: a.from,
-                to: Some(a.to),
-                anchor: a.anchor,
-                place: a.place.map(|p| p.as_str().to_owned()),
+                wiid: Some(a.wi.number()),
+                from: a.from.map(Id16::number),
+                to: Some(a.to.number()),
+                anchor: a.anchor.map(Id32::number),
+                place: a.place.map(|place| place.0),
             };
-            ApiRequest::post(&board(&a.project, a.id, &["moves"])).json(args::body(&body)?)
+            ApiRequest::post(&board(&a.project, &a.id, &["moves"])).json(args::body(&body)?)
         }
         BoardCommand::Reorder(a) => {
-            let column = a.column.to_string();
-            let body = match (a.place, a.wis.as_slice()) {
-                (None, _) => ColumnOrderRequest {
-                    wiids: a.wis,
-                    ..ColumnOrderRequest::default()
-                },
-                (Some(place), [wiid]) => ColumnOrderRequest {
-                    wiids: Vec::new(),
-                    wiid: Some(*wiid),
-                    place: Some(place.as_str().to_owned()),
-                },
-                (Some(_), _) => {
-                    return Err(CliError::new(
-                        ErrorCode::Usage,
-                        "--place needs exactly one --wi: the card to move to the start or the \
-                         end of the column; see planner board reorder --help",
-                    ));
-                }
+            let mut wiids: Vec<_> = a.wis.into_iter().map(Id32::number).collect();
+            // `--place` takes one card; with several, both forms go and the server refuses them.
+            let wiid = (a.place.is_some() && wiids.len() == 1)
+                .then(|| wiids.pop())
+                .flatten();
+            let body = ColumnOrderRequest {
+                wiids,
+                wiid,
+                place: a.place.map(|place| place.0),
             };
-            ApiRequest::put(&board(&a.project, a.id, &["columns", &column, "order"]))
-                .json(args::body(&body)?)
+            ApiRequest::put(&board(
+                &a.project,
+                &a.id,
+                &["columns", &a.column.0, "order"],
+            ))
+            .json(args::body(&body)?)
         }
     })
 }
 
 /// `projects/{p}/boards/{id}[/{rest…}]`.
-fn board(project: &ProjectArg, id: u16, rest: &[&str]) -> Vec<String> {
+fn board(project: &ProjectArg, Id16(id): &Id16, rest: &[&str]) -> Vec<String> {
     let mut path = vec![
         "projects".to_owned(),
         project.project.clone(),
         "boards".to_owned(),
-        id.to_string(),
+        id.clone(),
     ];
     path.extend(rest.iter().map(|&s| s.to_owned()));
     path
@@ -572,15 +502,15 @@ mod tests {
 
     fn board_request(args: &[&str]) -> ApiRequest {
         match parse(args) {
-            Ok(Command::Board(verb)) => request(verb, vec![3, 8]).expect("request"),
+            Ok(Command::Board(verb)) => request(verb, &BTreeMap::new()).expect("request"),
             other => panic!("not a board command: {other:?}"),
         }
     }
 
-    /// FR-CLI-014 (C17): `--column-tag` takes ids and written forms; the body carries the
-    /// resolved ids in argument order.
+    /// FR-CLI-014 (C17): `--column-tag` takes ids and written forms; the body carries them as given,
+    /// in argument order.
     #[test]
-    fn fr_cli_014_column_tags_are_sent_resolved_in_order() {
+    fn fr_cli_014_column_tags_are_sent_as_given_in_order() {
         let request = board_request(&[
             "board",
             "create",
@@ -596,8 +526,53 @@ mod tests {
         assert_eq!(request.method(), Method::POST);
         assert_eq!(
             request.body(),
-            Some(&json!({"name": "Flow", "tags": [3, 8]}))
+            Some(&json!({"name": "Flow", "tags": ["bug", 8]}))
         );
+    }
+
+    /// FR-PLT-034, FR-KBN-043: `--place` with several cards, an anchor without its side and a wrong
+    /// WIP limit are the server's to refuse.
+    #[test]
+    fn fr_plt_034_what_the_server_refuses_is_sent() {
+        let board = |rest: &[&str]| {
+            let mut args = vec!["board", rest[0], "--project", "p1", "2"];
+            args.extend(&rest[1..]);
+            board_request(&args).body().cloned()
+        };
+        for (args, body) in [
+            (
+                &["reorder", "--column", "5", "--wi", "9", "--wi", "4"][..],
+                json!({"wiids": [9, 4]}),
+            ),
+            (
+                &["reorder", "--column", "5", "--wi", "9", "--place", "end"],
+                json!({"wiid": 9, "place": "end"}),
+            ),
+            (
+                &[
+                    "reorder", "--column", "5", "--wi", "9", "--wi", "4", "--place", "up",
+                ],
+                json!({"wiids": [9, 4], "place": "up"}),
+            ),
+            (
+                &["move", "--wi", "9", "--to", "-5", "--anchor", "8"],
+                json!({"wiid": 9, "to": "-5", "anchor": 8}),
+            ),
+            (
+                &["wip-limit", "--column", "5", "--limit", "0"],
+                json!({"wip_limit": 0}),
+            ),
+            (
+                &["wip-limit", "--column", "5", "--limit", "x"],
+                json!({"wip_limit": "x"}),
+            ),
+            (
+                &["wip-limit", "--column", "5", "--clear"],
+                json!({"wip_limit": null}),
+            ),
+        ] {
+            assert_eq!(board(args), Some(body), "{args:?}");
+        }
     }
 
     /// web-api.md W12: `from` is sent only when given (FR-KBN-029).

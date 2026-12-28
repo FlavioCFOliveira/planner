@@ -351,54 +351,23 @@ mod local {
             &["frobnicate"][..],
             &["wi"],
             &[],
-            &["wi", "list", "--project", "p", "--limit", "many"],
-            // web-api.md W3: --limit is 1 to 200, refused before any request.
-            &["wi", "list", "--project", "p", "--limit", "0"],
+            // FR-CLI-022: no cursor option.
+            &["project", "list", "--after", "1"],
+            &["wi", "list", "--project", "p", "--after", "1"],
+            // cli.md, Local validation: options that no request can carry together.
             &[
                 "board",
-                "cards",
+                "wip-limit",
                 "1",
                 "--project",
                 "p",
                 "--column",
                 "2",
                 "--limit",
-                "201",
+                "5",
+                "--clear",
             ],
-            &["project", "list", "--limit", "201"],
-            // FR-CLI-022, FR-PLT-024: no cursor option; --offset is digits only.
-            &["project", "list", "--after", "1"],
-            &["wi", "list", "--project", "p", "--after", "1"],
-            &["wi", "list", "--project", "p", "--offset", "-1"],
-            &["wi", "list", "--project", "p", "--offset", "x"],
-            &["wi", "list", "--project", "p", "--offset", "1.5"],
-            &[
-                "wi",
-                "create",
-                "--project",
-                "p",
-                "--kind",
-                "saga",
-                "--title",
-                "t",
-                "--desc",
-                "d",
-            ],
-            &[
-                "board",
-                "move",
-                "--project",
-                "p",
-                "1",
-                "--wi",
-                "1",
-                "--from",
-                "1",
-                "--to",
-                "2",
-                "--anchor",
-                "3",
-            ],
+            &["wi", "assign", "--project", "p", "7"],
         ] {
             bare(args).local(2, "USAGE");
         }
@@ -432,22 +401,6 @@ mod local {
         assert!(d.ends_with("; see planner --help"), "{d}");
         let d = detail(&["wi"]);
         assert_eq!(d, "a subcommand is required; see planner wi --help");
-        // A non-numeric id names what is expected and the listing command.
-        let d = detail(&["wi", "show", "abc", "--project", "p"]);
-        assert!(d.contains("expected a Work Item id"), "{d}");
-        assert!(d.contains("planner wi list"), "{d}");
-        assert!(d.ends_with("; see planner wi show --help"), "{d}");
-        // A DATETIME_MS without the trailing Z is refused before any request.
-        let d = detail(&[
-            "wi",
-            "update",
-            "--project",
-            "p",
-            "3",
-            "--starteddt",
-            "2026-12-07T10:11:12",
-        ]);
-        assert!(d.contains("YYYY-MM-DDTHH:MM:SSZ"), "{d}");
     }
 
     /// FR-CLI-010…012 through the binary: a group, a command, and the usage failures.
@@ -985,16 +938,17 @@ mod local {
         assert_eq!(server.received().len(), 2);
     }
 
-    /// cli.md, Assignee arguments (C23; testing.md, `make cli-no-server`, rmp #217): an empty
-    /// `--assignee`, `--assignee` with `--no-assignee`, and an empty `wi assign --user` fail
-    /// `USAGE` locally, with no request.
+    /// cli.md, Assignee arguments (C23), Local validation: an empty `--assignee`, `--assignee` with
+    /// `--no-assignee`, and an empty `wi assign --user` are sent, and the refusal of the server is
+    /// reported.
     #[test]
-    fn assignee_usage_failures_send_nothing() {
-        let Some((sandbox, server)) = against(Canned::problem("500 Internal Server Error", "X"))
+    fn assignee_values_that_the_server_refuses_are_sent() {
+        let Some((sandbox, server)) =
+            against(Canned::problem("400 Bad Request", "VALIDATION_FAILED"))
         else {
             return;
         };
-        let cases: [&[&str]; 9] = [
+        let cases: [&[&str]; 8] = [
             &["wi", "list", "--project", "p", "--assignee", ""],
             &["board", "show", "--project", "p", "1", "--assignee", ""],
             &[
@@ -1054,17 +1008,11 @@ mod local {
                 "--assignee",
                 "a@example.com",
             ],
-            &["wi", "assign", "--project", "p", "7"],
         ];
         for args in cases {
-            let problem = sandbox.run(args).local(2, "USAGE");
-            let detail = problem["detail"].as_str().expect("detail");
-            assert!(
-                detail.contains("--assignee") || detail.contains("--user"),
-                "{args:?}: {problem}"
-            );
+            sandbox.run(args).refused(2, "VALIDATION_FAILED");
         }
-        assert!(server.received().is_empty(), "nothing was sent");
+        assert_eq!(server.received().len(), cases.len(), "each was sent");
     }
 
     /// cli.md, Assignee arguments (C23): what the assignee commands send: `wi assign` and `wi

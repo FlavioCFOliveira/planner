@@ -410,7 +410,7 @@ async fn fr_plt_033_fr_kbn_034_035_050_column_cards_by_offset() {
             board,
             column,
             &ColumnOrderInput {
-                wiids: order.iter().map(|(id, _)| *id).collect(),
+                wiids: order.iter().map(|(id, _)| id.to_string()).collect(),
                 ..ColumnOrderInput::default()
             },
         )

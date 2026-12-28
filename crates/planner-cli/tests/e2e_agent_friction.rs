@@ -196,20 +196,32 @@ mod e2e {
             [feature, story, defect, defect2]
         );
         assert_eq!(agent.list(&["--state", "closed"]), [task]);
-        // FR-VIEW-030, FR-VIEW-032: a bad value is refused locally, naming it (cli.md C15).
-        let problem = agent
-            .run(&["wi", "list", "--kind", "story"])
-            .local(2, "USAGE");
-        assert!(
-            problem["detail"]
-                .as_str()
-                .expect("detail")
-                .contains("story"),
-            "{problem}"
-        );
+        // FR-VIEW-030, FR-VIEW-032, FR-PLT-024: a bad value is refused by the server, naming it, exit
+        // 2 (cli.md, Local validation).
+        for (args, field, value, code) in [
+            (["--kind", "story"], "kind", "story", "MALFORMED"),
+            (["--state", "all"], "state", "all", "MALFORMED"),
+            (["--parent", "x"], "parent", "x", "MALFORMED"),
+            (["--limit", "0"], "limit", "0", "OUT_OF_RANGE"),
+            (["--limit", "201"], "limit", "201", "OUT_OF_RANGE"),
+            (["--limit", "many"], "limit", "many", "MALFORMED"),
+            (["--offset", "-1"], "offset", "-1", "OUT_OF_RANGE"),
+            (["--offset", "1.5"], "offset", "1.5", "MALFORMED"),
+        ] {
+            let problem = agent
+                .run(&["wi", "list", args[0], args[1]])
+                .refused(2, "VALIDATION_FAILED");
+            let error = &problem["errors"][0];
+            assert_eq!(
+                (&error["field"], &error["value"], &error["code"]),
+                (&json!(field), &json!(value), &json!(code)),
+                "{problem}"
+            );
+        }
+        // An id of an address that does not parse: exit 2 too.
         agent
-            .run(&["wi", "list", "--state", "all"])
-            .local(2, "USAGE");
+            .run(&["wi", "show", "abc"])
+            .refused(2, "INVALID_REQUEST");
 
         // FR-VIEW-033: Sprint S1 with open Task #7, closed Task #8 and open Defect #9, all
         // titled `Reset email`; Sprint S2 with open Task #10 titled `Reset email`.

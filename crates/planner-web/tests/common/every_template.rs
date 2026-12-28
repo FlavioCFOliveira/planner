@@ -128,7 +128,7 @@ macro_rules! every_template {
                 csrf_token: $crate::common::CSRF,
             };
             wi_panel_tags, false => |w| t::work_items::WorkItemPanelTags { tags: &w.panel.detail.tags };
-            comments_drawer, true => |w| t::comments::Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments, number: $crate::common::number(&w.comments) };
+            comments_drawer, true => |w| t::comments::Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments, number: $crate::common::number(&w.comments), order: None };
             comment, true => |w| t::comments::CommentFragment { project: &w.project, view: &w.comment_view, at: $crate::common::activity(w).comments_at(), photo: w.variant == $crate::common::Variant::Typical };
             comment_drawer, true => |w| t::comments::CommentFragment { project: &w.project, view: &w.comment_view, at: t::comments::CommentsAt::Drawer { page: $crate::common::number(&w.comments) }, photo: false };
             comment_form, false => |w| t::comments::CommentForm { project: &w.project, wiid: w.detail.item.id, drawer: false, csrf_token: $crate::common::CSRF };

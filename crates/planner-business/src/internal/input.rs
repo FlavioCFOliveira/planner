@@ -7,8 +7,9 @@
 
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
+use std::str::FromStr;
 
-use planner_business_contracts::dto::{DEFAULT_PAGE_LIMIT, PageInput};
+use planner_business_contracts::dto::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, PageInput};
 use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
 use planner_data::page::{Order, PageRequest};
 use planner_domain::ids::{UserId, WorkItemId};
@@ -21,7 +22,7 @@ use crate::internal::refusal::{project_not_found, user_not_found, work_item_not_
 pub const DEFAULT_LIMIT: u16 = DEFAULT_PAGE_LIMIT;
 
 /// The largest page size (web-api.md Pagination).
-pub const MAX_LIMIT: u16 = 200;
+pub const MAX_LIMIT: u16 = MAX_PAGE_LIMIT;
 
 /// The field-error code of a refused value (web-api.md Field-error codes).
 #[must_use]
@@ -169,6 +170,68 @@ impl Fields {
         }
     }
 
+    /// An optional number member (FR-PLT-036; web-api.md Field numbers): absent or empty after
+    /// trimming is `None`; anything else that is not the digits of a `T` is `MALFORMED` citing
+    /// `requirement`.
+    pub fn number<T: FromStr>(
+        &mut self,
+        field: &'static str,
+        value: Option<&str>,
+        requirement: &'static str,
+    ) -> Option<T> {
+        let number = whole(trimmed(value)?);
+        if number.is_none() {
+            self.refuse(field, FieldCode::Malformed, requirement);
+        }
+        number
+    }
+
+    /// A required number member: `REQUIRED` when absent or empty, otherwise [`Fields::number`].
+    pub fn required_number<T: FromStr>(
+        &mut self,
+        field: &'static str,
+        value: Option<&str>,
+        requirement: &'static str,
+    ) -> Option<T> {
+        if trimmed(value).is_none() {
+            self.refuse(field, FieldCode::Required, requirement);
+        }
+        self.number(field, value, requirement)
+    }
+
+    /// The change of an optional number member of a `PATCH` ([`Fields::patch`] semantics,
+    /// [`Fields::number`] forms).
+    #[allow(
+        clippy::option_option,
+        reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+    )]
+    pub fn patch_number<T: FromStr>(
+        &mut self,
+        field: &'static str,
+        value: Option<&Option<String>>,
+        requirement: &'static str,
+    ) -> Option<Option<T>> {
+        match trimmed(value?.as_deref()) {
+            None => Some(None),
+            Some(text) => self.number(field, Some(text), requirement).map(Some),
+        }
+    }
+
+    /// The numbers of a list member, in order: one that is not the digits of a `T`, an empty one
+    /// included, is `MALFORMED` citing `requirement`, once for the list.
+    pub fn numbers<T: FromStr>(
+        &mut self,
+        field: &'static str,
+        values: &[String],
+        requirement: &'static str,
+    ) -> Vec<T> {
+        let numbers: Vec<T> = values.iter().filter_map(|v| whole(v.trim())).collect();
+        if numbers.len() < values.len() {
+            self.refuse(field, FieldCode::Malformed, requirement);
+        }
+        numbers
+    }
+
     /// A date member `YYYY-MM-DD` (web-api.md Representation): absent or empty after trimming
     /// is `None`; another form is `MALFORMED` citing `requirement`.
     pub fn date(
@@ -227,9 +290,9 @@ impl Fields {
 
     /// A millisecond date-time member, `starteddt` (web-api.md Representation, Date-time
     /// FR-PLT-009): `YYYY-MM-DDTHH:MM:SS`, optionally `.` and 1 to 3 digits, optionally `Z`;
-    /// absent or empty after trimming is `None`. Four or more fractional digits or another
-    /// offset are `MALFORMED` citing FR-WI-026, so no value is truncated; any other form is
-    /// `MALFORMED` citing `requirement`.
+    /// `YYYY-MM-DDTHH:MM` is the whole minute (FR-WI-012); absent or empty after trimming is `None`.
+    /// Four or more fractional digits or another offset are `MALFORMED` citing FR-WI-026, so no
+    /// value is truncated; any other form is `MALFORMED` citing `requirement`.
     pub fn date_time_ms(
         &mut self,
         field: &'static str,
@@ -404,7 +467,7 @@ fn whole_number(text: &str) -> Result<u64, FieldCode> {
         Some(digits) => (true, digits),
         None => (false, text),
     };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if !is_digits(digits) {
         return Err(FieldCode::Malformed);
     }
     // Digits only, so parsing fails on overflow alone.
@@ -413,6 +476,18 @@ fn whole_number(text: &str) -> Result<u64, FieldCode> {
         return Err(FieldCode::OutOfRange);
     }
     Ok(number)
+}
+
+/// Whether `text` is only digits, and not empty.
+#[must_use]
+pub fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The number of type `T` that `text`, only digits, writes: no sign, no space, no fraction.
+#[must_use]
+pub fn whole<T: FromStr>(text: &str) -> Option<T> {
+    is_digits(text).then(|| text.parse().ok()).flatten()
 }
 
 /// The trimmed text of an optional input member, `None` when absent or empty after trimming

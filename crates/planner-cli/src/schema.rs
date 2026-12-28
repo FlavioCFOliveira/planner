@@ -14,12 +14,12 @@ use serde_json::{Map, Value, json};
 
 use crate::Cli;
 use crate::cmd;
-use crate::cmd::args::Order;
 use crate::cmd::designators::{
-    FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, PageLimit, PageOffset,
-    TagArg, UserArg,
+    FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, Id16, Id32, PageLimit,
+    PageOffset, TagArg, UserArg, WipLimit,
 };
 use crate::exit::Exit;
+use crate::limits;
 use crate::output::{self, CliError, ErrorCode};
 
 /// What a command declares for `planner schema` beyond its clap definition.
@@ -149,17 +149,28 @@ const BODY_CODES: &[&str] = &["PAYLOAD_TOO_LARGE", "REQUEST_TIMEOUT"];
 /// Trait `write`: sends a request other than `GET`.
 const WRITE_CODES: &[&str] = &["RETRY_EXHAUSTED"];
 
-/// Trait `tag`: has a tag argument (C17): the local `NOT_FOUND` of a written form that
-/// matches no tag.
+/// Trait `paged`: takes `--limit`, `--offset` or `--order`, which the server checks (FR-PLT-024).
+const PAGED_CODES: &[&str] = &["VALIDATION_FAILED"];
+
+/// The field codes of the trait `paged`.
+const PAGED_FIELD_CODES: &[&str] = &["MALFORMED", "OUT_OF_RANGE"];
+
+/// Trait `tag`: has a tag filter option (C24): the local `NOT_FOUND` of an id that is no tag's.
 const TAG_CODES: &[&str] = &["NOT_FOUND"];
 
-/// The traits of `command` (at `path`, declared by `meta`), each with the codes and field
-/// codes it adds (cli.md, Command codes): `--project` and the tag arguments are read from the
-/// clap definition; `api`, `body` and `write` from `meta`.
-///
-/// The paging arguments add no code (FR-CLI-011: only codes the command can produce): `--limit`
-/// (1 to 200), `--offset` (digits only) and `--order` (a value enum) are checked before
-/// sending, so the server's `OUT_OF_RANGE` and `MALFORMED` for them cannot happen.
+/// Whether `command` takes a paging option. `board wip-limit --limit` is none.
+fn is_paged(command: &Command) -> bool {
+    command.get_arguments().any(|arg| {
+        let id = arg.get_value_parser().type_id();
+        id == TypeId::of::<PageLimit>()
+            || id == TypeId::of::<PageOffset>()
+            || arg.get_long() == Some("order")
+    })
+}
+
+/// The traits of `command` (at `path`, declared by `meta`), each with the codes it adds (cli.md,
+/// Command codes): `--project`, the paging and the tag filter options are read from the clap
+/// definition; `api`, `body` and `write` from `meta`.
 fn traits(
     command: &Command,
     path: &[&str],
@@ -172,7 +183,7 @@ fn traits(
     };
     let has_tag = command.get_arguments().any(|a| {
         let id = a.get_value_parser().type_id();
-        id == TypeId::of::<TagArg>() || id == TypeId::of::<FilterTag>()
+        id == TypeId::of::<FilterTag>()
     });
     let mut out: Vec<(&'static str, &'static [&'static str])> =
         vec![("every command", EVERY_CODES)];
@@ -190,6 +201,9 @@ fn traits(
     }
     if meta.sends.write() {
         out.push(("write", WRITE_CODES));
+    }
+    if is_paged(command) {
+        out.push(("paged", PAGED_CODES));
     }
     if has_tag {
         out.push(("tag", TAG_CODES));
@@ -228,14 +242,16 @@ impl Catalogue {
 
 /// The catalogues whose meaning of `code` the trait `name` produces (FR-CLI-011: a code with
 /// several meanings is listed only in the catalogues of the failures the command can meet).
-/// `every command`, `config` and `tag` are local (the `tag` `NOT_FOUND` is the written form
-/// that matches no tag, never the server's); `project`, `body` and `write` are server problems;
+/// `every command`, `config` and `tag` are local (the `tag` `NOT_FOUND` is the id of
+/// no tag, never the server's); `project`, `body`, `write` and `paged` are server problems;
 /// `api` is each code's every meaning except the token endpoint's `INVALID_REQUEST`, which a
 /// refresh, built by the CLI, never meets.
 fn trait_catalogues(name: &str, code: &str) -> Vec<Catalogue> {
     let candidates: &[Catalogue] = match (name, code) {
         ("every command" | "config" | "tag", _) => &[Catalogue::Local],
-        ("project" | "body" | "write", _) | ("api", "INVALID_REQUEST") => &[Catalogue::Api],
+        ("project" | "body" | "write" | "paged", _) | ("api", "INVALID_REQUEST") => {
+            &[Catalogue::Api]
+        }
         _ => &[Catalogue::Api, Catalogue::Token, Catalogue::Local],
     };
     candidates
@@ -297,6 +313,9 @@ fn command_codes(
         .collect();
     codes.dedup();
     let mut fields: Vec<&'static str> = meta.field_codes.to_vec();
+    if is_paged(command) {
+        fields.extend(PAGED_FIELD_CODES);
+    }
     fields.sort_unstable();
     fields.dedup();
     (codes, fields)
@@ -355,7 +374,7 @@ const TOKEN_CODES: &[TokenCode] = &[
         "AUTH_CODE_EXPIRED",
         "invalid_grant",
         Some("FR-AUTH-052"),
-        "The login code was displayed 10 minutes ago or more; run the login again",
+        "The login code was displayed {login-minutes} minutes ago or more; run the login again",
     ),
     token(
         "AUTH_PKCE_MISMATCH",
@@ -406,7 +425,7 @@ const TOKEN_CODES: &[TokenCode] = &[
 const FIELD_CODES: &[(&str, &str)] = &[
     (
         "REQUIRED",
-        "A required value is missing, or text is empty after trimming",
+        "A required value is missing, or text is empty after trimming; an empty --user of member add",
     ),
     (
         "TOO_LONG",
@@ -414,11 +433,15 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "TOO_SHORT",
-        "A search term shorter than 2 characters after trimming",
+        "A search term shorter than {search-term-min} characters after trimming",
     ),
     (
         "MALFORMED",
-        "Not of the form the type requires: character set, pattern, colour, e-mail, date or date-time format (a starteddt with more than 3 fractional second digits included); for a filter option, a value of no form of its field, such as --sprint current (special values are exact), with value: the value given",
+        "Not of the form the type requires: character set, pattern, colour, e-mail, a value outside its list (kind, state, role, order, place), a value that is not a whole number for an id, a WIP limit, limit or offset, date or date-time format (a starteddt with more than 3 fractional second digits included); for a filter option, a value of no form of its field, such as --sprint current (special values are exact), with value: the value given",
+    ),
+    (
+        "OUT_OF_RANGE",
+        "A number outside what is allowed: --limit outside 1 to {page-limit-max} or a negative --offset (value: the value given), or a WIP limit outside 1 to {wip-limit-max}",
     ),
     (
         "END_BEFORE_START",
@@ -446,7 +469,7 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "LIMIT_EXCEEDED",
-        "The filter holds more than 20 tokens (field filter; each --tag value counts as one, every other option given as one, --search as one) or an option more than 50 values (field: its key); limit: the limit exceeded",
+        "The filter holds more than {filter-tokens-max} tokens (field filter; each --tag value counts as one, every other option given as one, --search as one) or an option more than {filter-values-max} values (field: its key); limit: the limit exceeded",
     ),
 ];
 
@@ -488,13 +511,13 @@ const API_CODES: &[ApiCode] = &[
         "INVALID_REQUEST",
         400,
         None,
-        "The request could not be read: malformed JSON, an unknown member, or a parameter that does not parse",
+        "The request could not be read: malformed JSON, an unknown member, or an id in the address that does not parse (wi show abc)",
     ),
     api(
         "VALIDATION_FAILED",
         400,
         None,
-        "A field rule refused a value; errors[] gives each field with a field_codes code and its requirement, the Work Item ids as work_items (NOT_IN_COLUMN) or duplicates (REPEATED of a board reorder), the refused filter value as value (MALFORMED, OPERATOR_NOT_ALLOWED of a filter option) and the limit exceeded as limit (LIMIT_EXCEEDED: 20 tokens, 50 values)",
+        "A field rule refused a value; errors[] gives each field with a field_codes code and its requirement, the Work Item ids as work_items (NOT_IN_COLUMN) or duplicates (REPEATED of a board reorder), the refused filter value as value (MALFORMED, OPERATOR_NOT_ALLOWED of a filter option; MALFORMED, OUT_OF_RANGE of a paging option) and the limit exceeded as limit (LIMIT_EXCEEDED: {filter-tokens-max} tokens, {filter-values-max} values)",
     ),
     api(
         "TOKEN_INVALID",
@@ -536,7 +559,7 @@ const API_CODES: &[ApiCode] = &[
         "NOT_FOUND",
         404,
         None,
-        "The project does not exist or is not active, or the entity does not exist (a project where the caller holds no role is FORBIDDEN, not NOT_FOUND); for member add, set-role and remove: requirement FR-ACC-023 with user_id, no user has that user id; requirement FR-CLI-019, --user given as an e-mail address that no active user has (run planner member search); without requirement, the user is not a member of the project. For wi assign --user and wi create --assignee: requirement FR-WI-031 with user_id, no user has that user id; for a filter option of wi list, board show and board cards: requirement FR-VIEW-045 with filter_value {field, value}, no user, Sprint, Release, Work Item or tag has that value; requirement FR-CLI-019 for an assignee given as an e-mail address that no active user has (run planner member list to list the members with their user ids). For wi create --tag: requirement FR-WI-039 with missing_tags, the tag ids that name no tag; nothing is created",
+        "The project does not exist or is not active, or the entity does not exist (a project where the caller holds no role is FORBIDDEN, not NOT_FOUND); for member add, set-role and remove: requirement FR-ACC-023 with user_id, no user has that user id; requirement FR-CLI-019, --user given as an e-mail address that no active user has (run planner member search); without requirement, the user is not a member of the project. For wi assign --user and wi create --assignee: requirement FR-WI-031 with user_id, no user has that user id; for a filter option of wi list, board show and board cards: requirement FR-VIEW-045 with filter_value {field, value}, no user, Sprint, Release, Work Item or tag has that value; requirement FR-CLI-019 for an assignee given as an e-mail address that no active user has (run planner member list to list the members with their user ids). For a tag: with missing_tags, the values given that name no tag, requirement FR-WI-039 for wi create --tag (nothing is created) and FR-TAG-021 elsewhere (run planner tag list)",
     ),
     api(
         "REQUEST_TIMEOUT",
@@ -585,7 +608,7 @@ const API_CODES: &[ApiCode] = &[
         "REFERENCE_NOT_FOUND",
         422,
         None,
-        "An entity the request refers to by id (for example a parent, Sprint, Release or tag) does not exist",
+        "An entity the request refers to by id (a parent, Sprint or Release, or a board's tag deleted at the same moment) does not exist",
     ),
     api(
         "ID_SPACE_EXHAUSTED",
@@ -849,7 +872,7 @@ const API_CODES: &[ApiCode] = &[
         "KBN_TOO_MANY_COLUMNS",
         409,
         Some("FR-KBN-024"),
-        "A board can have at most 50 tag columns",
+        "A board can have at most {board-tag-columns-max} tag columns",
     ),
     api(
         "KBN_POSITION_EXHAUSTED",
@@ -946,6 +969,17 @@ fn meta(path: &[&str]) -> Option<&'static Meta> {
     }
 }
 
+/// The commands that send an `/api/v1` request, `<noun> <verb>`.
+#[cfg(test)]
+pub fn api_commands() -> Vec<String> {
+    NOUNS
+        .iter()
+        .flat_map(|(noun, metas)| metas.iter().map(move |meta| (noun, meta)))
+        .filter(|(_, meta)| meta.sends.api())
+        .map(|(noun, meta)| format!("{noun} {}", meta.verb))
+        .collect()
+}
+
 /// The whole `planner schema` document.
 #[must_use]
 pub fn document() -> Value {
@@ -953,7 +987,7 @@ pub fn document() -> Value {
     root.build();
     let mut commands = Vec::new();
     collect(&root, &mut Vec::new(), &mut commands);
-    json!({
+    let mut document = json!({
         "name": "planner",
         "version": env!("CARGO_PKG_VERSION"),
         "conventions": conventions(),
@@ -964,7 +998,9 @@ pub fn document() -> Value {
         "field_codes": field_codes(),
         "shapes": shapes(),
         "commands": commands,
-    })
+    });
+    limits::fill_json(&mut document);
+    document
 }
 
 /// The document for `planner schema [<group> [<subcommand>]]` (cli.md, Help and schema;
@@ -1428,13 +1464,13 @@ fn default_of(arg: &Arg, kind: &str) -> Value {
     }
     let id = arg.get_value_parser().type_id();
     if id == TypeId::of::<PageLimit>() {
-        return json!(PageLimit::DEFAULT.0);
+        return json!(planner_api_types::limits::PAGE_LIMIT_DEFAULT);
     }
     if id == TypeId::of::<PageOffset>() {
-        return json!(PageOffset::DEFAULT);
+        return json!(0);
     }
-    if id == TypeId::of::<Order>() {
-        return json!(Order::DEFAULT.as_str());
+    if arg.get_long() == Some("order") {
+        return json!(planner_api_types::limits::ORDERS[0]);
     }
     let Some(default) = arg.get_default_values().first() else {
         return Value::Null;
@@ -1458,27 +1494,30 @@ fn value_type(arg: &Arg) -> (&'static str, Option<(u64, Option<u64>)>) {
         return ("enum", None);
     }
     let id = arg.get_value_parser().type_id();
-    if id == TypeId::of::<u16>() && arg.get_id() == "limit" {
-        // `board wip-limit --limit`: a WIP limit, 1 to 65,535 (`designators::wip_limit`,
-        // cli.md Local validation; FR-KBN-036, D33). Every page `--limit` is a `PageLimit`.
-        ("integer", Some((1, Some(u64::from(u16::MAX)))))
-    } else if id == TypeId::of::<u16>() {
+    if id == TypeId::of::<WipLimit>() {
+        (
+            "integer",
+            Some((1, Some(u64::from(planner_api_types::limits::WIP_LIMIT_MAX)))),
+        )
+    } else if id == TypeId::of::<Id16>() {
         ("integer", Some((0, Some(u64::from(u16::MAX)))))
-    } else if id == TypeId::of::<u32>() {
+    } else if id == TypeId::of::<Id32>() {
         ("integer", Some((0, Some(u64::from(u32::MAX)))))
     } else if id == TypeId::of::<String>() {
         ("string", None)
     } else if id == TypeId::of::<PathBuf>() {
         ("path", None)
     } else if id == TypeId::of::<PageLimit>() {
-        // web-api.md W3: `--limit` is 1 to 200, enforced by the parser.
         (
             "integer",
-            Some((u64::from(PageLimit::MIN), Some(u64::from(PageLimit::MAX)))),
+            Some((
+                1,
+                Some(u64::from(planner_api_types::limits::PAGE_LIMIT_MAX)),
+            )),
         )
     } else if id == TypeId::of::<PageOffset>() {
         // web-api.md W3: `--offset` has no upper limit.
-        ("integer", Some((PageOffset::MIN, None)))
+        ("integer", Some((0, None)))
     } else if id == TypeId::of::<TagArg>() {
         // cli.md, Help and schema: a tag id or its written form (C17).
         ("TAG", None)
@@ -1628,8 +1667,9 @@ fn stderr_convention() -> String {
          requirement, request_id, ...}}) with its extension members (errors, whose entries can \
          carry {entries}; {failures}; {others}; each named in the meaning of its code in \
          api_codes) and exit appended; its detail is replaced only for an authentication \
-         failure (it names the command to run) and for a member --user e-mail address that \
-         matches no active user (it names planner member search). A local failure is {{title, \
+         failure (it names the command to run), for a user e-mail address that matches no active \
+         user (it names planner member search or planner member list) and for a tag that does \
+         not exist (it names planner tag list). A local failure is {{title, \
          detail, code, exit}} with a code of local_codes and no status; a usage failure's \
          detail names the most specific --help and, for a command group or subcommand that \
          does not exist, the valid names, and, for a positional argument given as an option, \
@@ -1648,13 +1688,13 @@ fn conventions() -> Value {
         "stderr": stderr_convention(),
         "codes": "a command's codes lists every problem code it can produce, and its field_codes every errors[].code its VALIDATION_FAILED can carry; api_codes, token_codes and local_codes give each code's meaning, status and exit code (a code with several meanings, such as NOT_FOUND, TOKEN_INVALID, TOKEN_REVOKED, DEVICE_MISMATCH or INVALID_REQUEST, is in each catalogue that has one of them; planner schema <group> [<subcommand>] keeps in each catalogue only the meanings its commands can produce), and field_codes each field code's meaning",
         "groups": "a command's groups constrain its arguments: exactly_one means exactly one argument of the group must be given, at_most_one that at most one may be; each argument of an exactly_one group also carries required_one_of, the arguments of its group",
-        "pagination": "a Page<T> is {items: [T], total, limit, offset}; total counts every element of the list under its filter, whatever the page; limit and offset are the values applied; the number of pages is total / limit rounded up; for the next page pass --offset = offset + limit while that is below total; an --offset at or beyond total gives no items and is not an error; --limit is 1 to 200 (default 50), --offset at least 0 (default 0); an element created or deleted between two calls can appear twice or not at all; board show prints the first 50 cards of each column, board cards --column <ID> --offset 50 the following ones",
+        "pagination": "a Page<T> is {items: [T], total, limit, offset}; total counts every element of the list under its filter, whatever the page; limit and offset are the values applied; the number of pages is total / limit rounded up; for the next page pass --offset = offset + limit while that is below total; an --offset at or beyond total gives no items and is not an error; --limit is 1 to {page-limit-max} (default {page-limit-default}), --offset at least 0 (default 0); an element created or deleted between two calls can appear twice or not at all; board show prints the first {page-limit-default} cards of each column, board cards --column <ID> --offset {page-limit-default} the following ones",
         "patch": "on update commands an omitted option leaves the field unchanged; --clear-<field> sets it to null",
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
-        "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes the trailing Z and 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z)",
+        "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z); its seconds and its Z may be left out",
         "users": "users are designated by their numeric user id, in output and in every argument, except --user of member add, member set-role, member remove and wi assign, --assignee of wi create, and the assignee filter options (--assignee, --not-assignee, --or-assignee) of wi list, board show and board cards, which take a user id (digits only) or the user's e-mail address, compared ignoring letter case among active users (the filter options also take None, Any and Me, exact): no match is NOT_FOUND (for a membership verb run planner member search to find the id; for an assignee run planner member list), several are ACC_USER_AMBIGUOUS with matching_users",
-        "filter": "wi list, board show and board cards take the filter options: --<field> is \"is\", --not-<field> \"is not one of\", --or-<field> \"is one of\", for the fields assignee, tag, sprint, release, kind, parent (and --state on wi list), plus --search, the free text matched in the title ignoring letter case (#<id> selects that Work Item); each option is repeatable and sends one value per occurrence; options of different keys and the free text combine with AND; a repeated --tag means every tag given; at most 20 tokens (each --tag value one token) and 50 values per option; special_values (None, Any, Me, Current, Unreleased, Released) are exact, case included, and None and Any go only with the plain option and alone; a value that names nothing is NOT_FOUND with filter_value; the board filter applies to every column, open and closed included, and to each column's count",
-        "tags": "a tag argument (type TAG) takes the tag id (digits only) or its written form, name for a simple tag or name::value for a scoped tag, matched exactly; the CLI resolves a written form from the project's tag list before sending the command, and one that matches no tag fails with the local NOT_FOUND (exit 5), whose detail names planner tag list",
+        "filter": "wi list, board show and board cards take the filter options: --<field> is \"is\", --not-<field> \"is not one of\", --or-<field> \"is one of\", for the fields assignee, tag, sprint, release, kind, parent (and --state on wi list), plus --search, the free text matched in the title ignoring letter case (#<id> selects that Work Item); each option is repeatable and sends one value per occurrence; options of different keys and the free text combine with AND; a repeated --tag means every tag given; at most {filter-tokens-max} tokens (each --tag value one token) and {filter-values-max} values per option; special_values (None, Any, Me, Current, Unreleased, Released) are exact, case included, and None and Any go only with the plain option and alone; a value that names nothing is NOT_FOUND with filter_value; the board filter applies to every column, open and closed included, and to each column's count",
+        "tags": "a tag argument (type TAG) takes the tag id (digits only) or its written form, name for a simple tag or name::value for a scoped tag, matched exactly; it is sent as given and the server resolves it; one that names no tag is NOT_FOUND (exit 5) with missing_tags, the values given that name none, and its detail names planner tag list; in a filter option an id is replaced by its written form, which the CLI reads from the tag list, and an id of no tag is the local NOT_FOUND (exit 5)",
         "credentials": "log in once with planner auth login; the CLI refreshes its token by itself and never logs in on its own; PLANNER_TOKEN with PLANNER_DEVICE_ID supplies a setup token (planner auth setup-token), which takes precedence over the stored token; PLANNER_SERVER_URL overrides the configured server URL",
     })
 }
@@ -1666,7 +1706,7 @@ fn exit_codes() -> Value {
         { "code": 2, "meaning": "usage: invalid arguments or server URL, or the server refused the input (400, 413, 422, other 4xx)" },
         { "code": 3, "meaning": "authentication: 401, no usable credential, a token endpoint invalid_grant or invalid_client, or a login refused, timed out or superseded" },
         { "code": 4, "meaning": "permission: 403, a project role that does not permit the operation or no role in the project included (FORBIDDEN with caller_role and required_role)" },
-        { "code": 5, "meaning": "not found: 404 (a project that does not exist or is not active, an entity that does not exist, IDN_NO_PHOTO), or a tag written form that matches no tag (local NOT_FOUND)" },
+        { "code": 5, "meaning": "not found: 404 (a project that does not exist or is not active, an entity that does not exist, IDN_NO_PHOTO), or a tag id of a filter option that matches no tag (local NOT_FOUND)" },
         { "code": 6, "meaning": "business rule or conflict: 409" },
         { "code": 7, "meaning": "network or server: connection failure, timeout, 408, 429, 5xx, 1xx, 3xx" },
         { "code": 8, "meaning": "local failure: configuration unreadable, invalid or too open, no server URL, local I/O error" },
@@ -1741,7 +1781,7 @@ const fn local_meaning(code: ErrorCode) -> &'static str {
         }
         ErrorCode::LoginRefused => "The user refused on the consent page; no token was created",
         ErrorCode::LoginTimeout => {
-            "Nothing completed the login within 10 minutes; the pending login ended; run the command again"
+            "Nothing completed the login within {login-minutes} minutes; the pending login ended; run the command again"
         }
         ErrorCode::LoginSuperseded => {
             "Another planner auth login replaced this pending login while it waited"
@@ -1756,7 +1796,7 @@ const fn local_meaning(code: ErrorCode) -> &'static str {
             "The value's state is not the pending login's: it answers another login; no token was created"
         }
         ErrorCode::LoginNotPending => {
-            "auth login --code found no pending login on this device, or one 10 minutes old or more"
+            "auth login --code found no pending login on this device, or one {login-minutes} minutes old or more"
         }
         ErrorCode::Network => {
             "Connection failure or timeout, a server certificate that cannot be verified (detail: see Private CA in planner --help; FR-CLI-021), or a failure response whose body is not a problem object"
@@ -1772,7 +1812,7 @@ const fn local_meaning(code: ErrorCode) -> &'static str {
             "No server URL in the configuration file and no PLANNER_SERVER_URL"
         }
         ErrorCode::NotFound => {
-            "A tag argument's written form (name or name::value) matches no tag of the project; nothing was sent; run planner tag list (FR-CLI-015); a scoped tag's name given alone makes the detail list its name::value forms"
+            "A tag id of a filter option is no tag's of the project; the command's request was not sent; run planner tag list (FR-CLI-015, FR-VIEW-040)"
         }
     }
 }
@@ -1798,13 +1838,13 @@ fn local_codes() -> Vec<Value> {
 fn shapes() -> Value {
     let mut shapes = json!({
         "User": { "id": "integer", "display": "string|null" },
-        "ProjectItem": { "name": "string", "role": "owner|member|viewer|null" },
+        "ProjectItem": { "name": "string", "role": "{roles}|null" },
         "Project": { "name": "string", "desc": "string|null" },
-        "Member": { "user": "User", "email": "string|null", "role": "owner|member|viewer" },
+        "Member": { "user": "User", "email": "string|null", "role": "{roles}" },
         "UserSearchResult": { "items": "[User]", "more": "boolean" },
         "WorkItem": {
             "id": "integer",
-            "kind": "epic|feature|userstory|task|defect|refactoring|spike|issue",
+            "kind": "{work-item-kinds}",
             "title": "string",
             "desc": "string",
             "parent": "integer|null",
@@ -1829,7 +1869,7 @@ fn shapes() -> Value {
         "Comment": {
             "id": "integer",
             "wiid": "integer",
-            "kind": "HYPOTHESIS|TEST|FINDING|DECISION|PROGRESS|UPDATE|NOTE|QUESTION|FOLLOW-UP|BLOCKER|HANDOFF|ASSUMPTION|RISK|REVIEW|DEBT (upper case; see comment add --kind)",
+            "kind": "{comment-kinds} (upper case; see comment add --kind)",
             "text": "string",
             "author": "User",
             "createddt": "datetime",
@@ -1861,7 +1901,7 @@ fn shapes() -> Value {
             "id": "integer",
             "kind": "open|tag|closed",
             "tag": "Tag|null (null for open and closed)",
-            "wip_limit": "integer|null (the tag column's WIP limit, 1 to 65535; null without one and for open and closed)",
+            "wip_limit": "integer|null (the tag column's WIP limit, 1 to {wip-limit-max}; null without one and for open and closed)",
             "wip_exceeded": "boolean (the column's unfiltered card count exceeds wip_limit; false without one)",
         },
         "Board": { "id": "integer", "name": "string", "columns": "[BoardColumn]" },
@@ -1873,7 +1913,7 @@ fn shapes() -> Value {
             "count": "integer (the column's cards under the filter, every page counted; equal to cards.total)",
             "wip_limit": "integer|null (null without one and for open and closed)",
             "wip_exceeded": "boolean (count > wip_limit; false without one)",
-            "cards": "Page<Card> (the first 50 cards; board cards --column <ID> --offset 50 prints the following ones)",
+            "cards": "Page<Card> (the first {page-limit-default} cards; board cards --column <ID> --offset {page-limit-default} prints the following ones)",
         },
         "BoardView": { "id": "integer", "name": "string", "columns": "[BoardViewColumn]" },
         "Gantt": {
@@ -2488,7 +2528,7 @@ mod tests {
                 field: "sprint".into(),
                 value: "99".into(),
             }),
-            missing_tags: Some(vec![7]),
+            missing_tags: Some(vec!["7".to_owned()]),
             conflicting_tags: Some(vec!["a".into()]),
             conflicting_items: Some(vec![7]),
         }
@@ -2916,7 +2956,7 @@ mod tests {
     }
 
     /// FR-CLI-011: each catalogue of a command's document keeps only the meanings the command
-    /// can produce: the local `NOT_FOUND` (a tag written form) only with a tag argument, the
+    /// can produce: the local `NOT_FOUND` (a tag id) only with a tag filter option, the
     /// token endpoint's `INVALID_REQUEST` only for the code exchanges of `auth`.
     #[test]
     fn fr_cli_011_catalogues_keep_only_the_meanings_of_the_command() {
@@ -2927,7 +2967,13 @@ mod tests {
             "TOKEN_REVOKED",
             "DEVICE_MISMATCH",
         ];
-        for (group, sub) in [("member", "add"), ("wi", "close"), ("sprint", "close")] {
+        for (group, sub) in [
+            ("member", "add"),
+            ("wi", "close"),
+            ("wi", "tag"),
+            ("tag", "show"),
+            ("board", "create"),
+        ] {
             let doc = select(Some(group), Some(sub)).expect("command");
             let local = catalogue(&doc, "local_codes");
             assert!(
@@ -2946,8 +2992,8 @@ mod tests {
             }
             assert_eq!(catalogue(&doc, "token_codes"), refresh, "{group} {sub}");
         }
-        // A tag argument: the local NOT_FOUND too.
-        for (group, sub) in [("wi", "tag"), ("tag", "show"), ("board", "create")] {
+        // A tag filter option: the local NOT_FOUND too.
+        for (group, sub) in [("wi", "list"), ("board", "show"), ("board", "cards")] {
             let doc = select(Some(group), Some(sub)).expect("command");
             assert!(
                 catalogue(&doc, "local_codes")
@@ -3033,10 +3079,11 @@ mod tests {
         }
     }
 
-    /// FR-CLI-011: `--limit`, `--offset` and `--order`, checked before sending, add no code; only
-    /// the filter options do (rmp #223). FR-CLI-022: this is every command that returns a page.
+    /// FR-CLI-011: `--limit`, `--offset` and `--order`, which the server checks, add its field codes
+    /// (trait `paged`); the filter options add theirs (rmp #223). FR-CLI-022: this is every command
+    /// that returns a page.
     #[test]
-    fn fr_cli_011_the_paging_arguments_add_no_code() {
+    fn fr_cli_011_the_paging_arguments_add_their_codes() {
         let doc = document();
         let mut paged: Vec<(String, Value, Value)> = Vec::new();
         for command in doc["commands"].as_array().unwrap() {
@@ -3064,8 +3111,8 @@ mod tests {
             }
         }
         let expected = [
-            ("project list", false, json!([])),
-            ("member list", false, json!([])),
+            ("project list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
+            ("member list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
             // rmp #223 (cli.md Command codes): the filter's field codes, no UNKNOWN_FIELD.
             (
                 "wi list",
@@ -3074,14 +3121,15 @@ mod tests {
                     "LIMIT_EXCEEDED",
                     "MALFORMED",
                     "OPERATOR_NOT_ALLOWED",
+                    "OUT_OF_RANGE",
                     "SINGLE_VALUE"
                 ]),
             ),
-            ("comment list", false, json!([])),
-            ("tag list", false, json!([])),
-            ("sprint list", false, json!([])),
-            ("release list", false, json!([])),
-            ("board list", false, json!([])),
+            ("comment list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
+            ("tag list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
+            ("sprint list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
+            ("release list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
+            ("board list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
             (
                 "board cards",
                 true,
@@ -3089,10 +3137,11 @@ mod tests {
                     "LIMIT_EXCEEDED",
                     "MALFORMED",
                     "OPERATOR_NOT_ALLOWED",
+                    "OUT_OF_RANGE",
                     "SINGLE_VALUE"
                 ]),
             ),
-            ("audit list", false, json!([])),
+            ("audit list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
         ];
         let expected: Vec<(String, Value, Value)> = expected
             .into_iter()
@@ -3370,7 +3419,7 @@ mod tests {
                 "USAGE",
                 "VALIDATION_FAILED",
             ],
-            &["NOT_IN_COLUMN"],
+            &["MALFORMED", "NOT_IN_COLUMN", "REQUIRED"],
         ),
         (
             &["member", "add"],
@@ -3406,8 +3455,9 @@ mod tests {
                 "TOKEN_MISSING",
                 "TOKEN_REVOKED",
                 "USAGE",
+                "VALIDATION_FAILED",
             ],
-            &[],
+            &["MALFORMED", "REQUIRED"],
         ),
         (
             &["auth", "status"],
@@ -3528,8 +3578,10 @@ mod tests {
                 assert_eq!(command["output"], "BulkAssignment", "{noun} {verb}");
                 let codes = command["codes"].as_array().unwrap();
                 assert!(codes.contains(&json!(code)), "{noun} {verb}");
-                assert!(
-                    !codes.contains(&json!("VALIDATION_FAILED")),
+                // A `--wi` that is no id (FR-PLT-036).
+                assert_eq!(
+                    command["field_codes"],
+                    json!(["MALFORMED"]),
                     "{noun} {verb}"
                 );
                 let wi = argument_doc(command, "--wi");
@@ -3676,13 +3728,7 @@ mod tests {
             "columns[].cards"
         );
         let text = doc.to_string();
-        for gone in [
-            "--after",
-            "\"next\"",
-            "cursor",
-            "BOARD_CURSOR_STALE",
-            "OUT_OF_RANGE",
-        ] {
+        for gone in ["--after", "\"next\"", "cursor", "BOARD_CURSOR_STALE"] {
             assert!(!text.contains(gone), "{gone}");
         }
     }

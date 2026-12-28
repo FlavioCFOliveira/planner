@@ -1208,55 +1208,7 @@ fn the_searches_of_the_barriers_find_every_form() {
 /// What the checks below still find and the work on the main branch takes out (#295): the number
 /// in the layer audit, the check and the finding. **It is emptied when that work is merged**; an
 /// entry that is no longer found fails its check.
-const PENDING_MERGE: &[(&str, &str, &str)] = &[
-    ("D1", REFUSALS, "validation in api/assignee.rs"),
-    ("D34", REFUSALS, "validation in website/extract.rs"),
-    ("D3", FILTER_WORDS, "\"None\" in api/assignee.rs"),
-    ("D3", FILTER_WORDS, "\"Any\" in api/assignee.rs"),
-    ("D3", FILTER_WORDS, "\"Me\" in api/assignee.rs"),
-    ("D3", FILTER_WORDS, "\"not[assignee]\" in api/assignee.rs"),
-    ("D3", FILTER_WORDS, "\"or[assignee]\" in api/assignee.rs"),
-    (
-        "D4",
-        FILTER_WORDS,
-        "SpecialValue::None in templates/filter_bar.rs",
-    ),
-    (
-        "D4",
-        FILTER_WORDS,
-        "SpecialValue::Any in templates/filter_bar.rs",
-    ),
-    (
-        "D21",
-        CONDITIONS,
-        "member.role.as_str() == \"owner\" in fragments/member_row.html",
-    ),
-    (
-        "D21",
-        CONDITIONS,
-        "member.role.as_str() == \"member\" in fragments/member_row.html",
-    ),
-    (
-        "D21",
-        CONDITIONS,
-        "member.role.as_str() == \"viewer\" in fragments/member_row.html",
-    ),
-    ("D21", CLI_RULES, "a parser of values in cmd/args.rs"),
-    ("D21", CLI_RULES, "a parser of values in cmd/board.rs"),
-    ("D21", CLI_RULES, "a parser of values in cmd/comment.rs"),
-    ("D21", CLI_RULES, "a parser of values in cmd/member.rs"),
-    ("D21", CLI_RULES, "a parser of values in cmd/release.rs"),
-    ("D21", CLI_RULES, "a parser of values in cmd/sprint.rs"),
-    ("D21", CLI_RULES, "a parser of values in cmd/tag.rs"),
-    ("D21", CLI_RULES, "a parser of values in cmd/user.rs"),
-    ("D26", CLI_RULES, "a parser of values in cmd/wi.rs"),
-    ("D21", CLI_RULES, "a list of values in cmd/args.rs"),
-    ("D21", CLI_RULES, "a list of values in cmd/board.rs"),
-    ("D21", CLI_RULES, "a list of values in cmd/comment.rs"),
-    ("D21", CLI_RULES, "a list of values in cmd/member.rs"),
-    ("D21", CLI_RULES, "a list of values in cmd/wi.rs"),
-    ("D25", CLI_RULES, "the written form of a tag in cmd/mod.rs"),
-];
+const PENDING_MERGE: &[(&str, &str, &str)] = &[];
 
 const REFUSALS: &str = "refusals built by planner-web";
 const RIGHTS: &str = "rights computed by planner-web";

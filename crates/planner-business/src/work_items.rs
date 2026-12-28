@@ -13,7 +13,7 @@ use planner_business_contracts::dto::{
     WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView,
     WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemView,
 };
-use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
+use planner_business_contracts::error::{BusinessError, Code};
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::{LockMode, Order, PageRequest};
@@ -26,7 +26,7 @@ use planner_domain::entities::{
     Blocking, BlockingKey, EntityError, NewWorkItem, ParentRef, WorkItem,
 };
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
-use planner_domain::ids::{ReleaseId, SprintId, TagId, UserId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{LongText, ProjectName, Title};
 
@@ -39,6 +39,7 @@ use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
 use crate::internal::closing;
+use crate::internal::designators::{self, NamedUser};
 use crate::internal::filter;
 use crate::internal::input::{Fields, page_request, project_path, trimmed, work_item_path};
 use crate::internal::outputs::{comment_view, progress};
@@ -57,8 +58,8 @@ use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_read_in, check_write, result_page, write_audit};
 use crate::internal::work_item_detail::{self, link_sets};
 use crate::internal::work_item_edit::{
-    Edit, assignee_change, close_locked, edit_locked, kind_input, lock_assigned, lock_tag,
-    parent_id, reopen_locked, write_changes,
+    Edit, assignee_change, close_locked, edit_locked, kind_input, lock_assigned, parent_id,
+    reopen_locked, write_changes,
 };
 
 /// The `WorkItems` unit (LA2 naming: `IWorkItemService` / `WorkItemService`), over the data
@@ -89,21 +90,22 @@ struct NewItem {
     kind: WorkItemKind,
     title: Title,
     desc: LongText,
-    parent: Option<u32>,
+    parent: Option<WorkItemId>,
     planstart: Option<UtcDate>,
     planend: Option<UtcDate>,
     starteddt: Option<UtcDateTimeMs>,
     sprint: Option<SprintId>,
     release: Option<ReleaseId>,
+    /// The user id, not in the input parsed ([`NewItem::parse`]).
     assignee: Option<u32>,
-    /// The tag ids to apply, each once, in ascending id (FR-WI-039; L3 locks them in that
-    /// order).
-    tags: Vec<u32>,
+    /// The tags to apply, as given (FR-WI-039, FR-TAG-021).
+    tags: Vec<String>,
 }
 
 impl NewItem {
-    /// Parses `input`; every refused field in one `VALIDATION_FAILED`.
-    fn parse(input: &NewWorkItemInput) -> Result<Self, BusinessError> {
+    /// Parses `input`; every refused field in one `VALIDATION_FAILED`. The assignee comes apart,
+    /// for the caller to give its user id.
+    fn parse(input: &NewWorkItemInput) -> Result<(Self, Option<NamedUser>), BusinessError> {
         let mut fields = Fields::new();
         let kind = kind_input(&mut fields, input.kind.as_deref());
         let title = fields.text(
@@ -123,29 +125,28 @@ impl NewItem {
         let planstart = fields.date("planstart", input.planstart.as_deref(), "FR-WI-011");
         let planend = fields.date("planend", input.planend.as_deref(), "FR-WI-011");
         let starteddt = fields.date_time_ms("starteddt", input.starteddt.as_deref(), "FR-WI-012");
+        let parent = fields.number("parent", input.parent.as_deref(), "FR-WI-015");
+        let sprint = fields.number("sprint", input.sprint.as_deref(), "FR-SPR-010");
+        let release = fields.number("release", input.release.as_deref(), "FR-REL-006");
+        let assignee = fields.user("assignee", input.assignee.as_ref(), "FR-WI-038");
         fields.finish()?;
-        match (kind, title, desc) {
-            (Some(kind), Some(title), Some(desc)) => Ok(Self {
-                kind,
-                title,
-                desc,
-                parent: input.parent,
-                planstart,
-                planend,
-                starteddt,
-                sprint: input.sprint.map(SprintId::new),
-                release: input.release.map(ReleaseId::new),
-                assignee: input.assignee,
-                tags: {
-                    // A tag named more than once is applied once (FR-WI-039).
-                    let mut tags = input.tags.clone();
-                    tags.sort_unstable();
-                    tags.dedup();
-                    tags
-                },
-            }),
-            _ => Err(internal("Work Item input accepted without a value")),
-        }
+        let (Some(kind), Some(title), Some(desc)) = (kind, title, desc) else {
+            return Err(internal("Work Item input accepted without a value"));
+        };
+        let new = Self {
+            kind,
+            title,
+            desc,
+            parent: parent.map(parent_id).transpose()?,
+            planstart,
+            planend,
+            starteddt,
+            sprint: sprint.map(SprintId::new),
+            release: release.map(ReleaseId::new),
+            assignee: None,
+            tags: input.tags.clone(),
+        };
+        Ok((new, assignee))
     }
 }
 
@@ -223,7 +224,7 @@ where
     P: IProjectRepositories<B>,
 {
     check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
-    let parsed = filter::parse(&input.filter, FilterView::List, FilterMode::Request)?;
+    let parsed = filter::parse(&input.filter, FilterView::List, FilterMode::Request, caller)?;
     let resolved = filter::resolve::<B, R, P>(
         Some(&mut *tx),
         (central, repositories),
@@ -526,7 +527,7 @@ where
     ) -> Result<WorkItemListView, BusinessError> {
         let request = page_request(&input.page)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let parsed = filter::parse(&input.filter, FilterView::List, FilterMode::Request)?;
+        let parsed = filter::parse(&input.filter, FilterView::List, FilterMode::Request, caller)?;
         let central = &*self.deps.central;
         let repositories = &*self.deps.project;
         let name = grant.project.name();
@@ -864,8 +865,10 @@ where
         input: &NewWorkItemInput,
     ) -> Result<WorkItemView, BusinessError> {
         let name = project_path(project)?;
-        let new = NewItem::parse(input)?;
-        let parent = new.parent.map(parent_id).transpose()?;
+        let (mut new, assignee) = NewItem::parse(input)?;
+        if let Some(user) = assignee {
+            new.assignee = Some(self.deps.assignee_id(caller, project, user).await?);
+        }
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let (name, new) = (&name, &new);
@@ -879,7 +882,6 @@ where
                     caller,
                     name,
                     new,
-                    parent,
                 )
                 .await;
                 (tx, result)
@@ -1122,7 +1124,7 @@ where
             .await
     }
 
-    /// Applies the tag `tag_id` to the Work Item `id` (FR-TAG-005, FR-TAG-006) or removes it:
+    /// Applies the tag that `tag` names to the Work Item `id` (FR-TAG-005, FR-TAG-006) or removes it:
     /// S on every board and X on every column (L3), X on the Work Item, then S on the tag and, to
     /// apply it, on the range of its name; the assignment inserted (`TAG_ALREADY_APPLIED` from
     /// the primary key of `work_item_tags`) and every other tag of its name removed (FR-TAG-016),
@@ -1134,12 +1136,11 @@ where
         caller: &Caller,
         project: &str,
         id: u32,
-        tag_id: u16,
+        tag: &str,
         apply: bool,
     ) -> Result<TagApplication, BusinessError> {
         let name = project_path(project)?;
         let id = work_item_path(id)?;
-        let tag = TagId::new(tag_id);
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
@@ -1160,7 +1161,14 @@ where
                     )
                     .await?
                     .ok_or_else(work_item_not_found)?;
-                    let row = lock_tag::<B, P>(&mut tx, repositories, name, tag).await?;
+                    let row = designators::lock_tag::<B, P>(
+                        &mut tx,
+                        repositories,
+                        name,
+                        tag,
+                        LockMode::Shared,
+                    )
+                    .await?;
                     let (before, after) = if apply {
                         tag_names::apply::<B, P>(&mut tx, repositories, name, id, row).await?
                     } else {
@@ -1220,7 +1228,12 @@ where
     ) -> Result<WorkItemDetail, BusinessError> {
         let name = project_path(project)?;
         let id = work_item_path(id)?;
-        let edit = Edit::parse(patch)?;
+        let (mut edit, assignee) = Edit::parse(patch)?;
+        edit.assignee = match assignee {
+            Some(Some(user)) => Some(Some(self.deps.assignee_id(caller, project, user).await?)),
+            Some(None) => Some(None),
+            None => None,
+        };
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let (name, edit) = (&name, &edit);
@@ -1286,59 +1299,6 @@ where
     })
 }
 
-/// The tags of a creation (FR-WI-039; data-integrity-and-concurrency.md, Rule enforcement): S
-/// on each named `tags` row, in the ascending order of `ids` (L3: Work Item rows, then `tags`);
-/// a tag id of no tag, beyond the `tags` id range included, refuses the creation with
-/// `NOT_FOUND`, requirement FR-WI-039, naming every such id in `missing_tags`, and two tags of
-/// one name refuse it with `TAG_NAME_CONFLICT` (FR-TAG-017); the runner rolls it back. The names
-/// compared are those of the locked rows, which no rename changes before the commit.
-async fn lock_tags_to_apply<B, P>(
-    tx: &mut B::Tx<'_>,
-    repositories: &P,
-    name: &ProjectName,
-    ids: &[u32],
-) -> Result<NewItemTags, OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-{
-    let mut applied = Vec::with_capacity(ids.len());
-    let mut missing = Vec::new();
-    for raw in ids {
-        let found = match u16::try_from(*raw) {
-            Ok(id) => {
-                tags::get_locked::<B, P::Tags>(
-                    repositories.tags(),
-                    &mut *tx,
-                    name,
-                    &TagId::new(id),
-                    LockMode::Shared,
-                )
-                .await?
-            }
-            Err(_) => None,
-        };
-        match found {
-            Some(tag) => applied.push(tag),
-            None => missing.push(*raw),
-        }
-    }
-    if missing.is_empty() {
-        return Ok(NewItemTags::new(&applied)?);
-    }
-    let ids = missing
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    Err(
-        not_found(&format!("No tag of this project has the id {ids}."))
-            .with_requirement("FR-WI-039")
-            .with_extension(ErrorExtension::MissingTags(missing))
-            .into(),
-    )
-}
-
 /// The transaction of [`WorkItemService::create`].
 async fn create_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
@@ -1346,7 +1306,6 @@ async fn create_in_tx<B, C, R, P>(
     caller: &Caller,
     name: &ProjectName,
     new: &NewItem,
-    parent: Option<WorkItemId>,
 ) -> Result<WorkItem, OpError>
 where
     B: IDataBackend,
@@ -1399,12 +1358,14 @@ where
             assignment::check_release(new.kind, None, Some(&row))?;
         }
     }
-    let parent_ref = match parent {
+    let parent_ref = match new.parent {
         None => None,
         Some(parent) => Some(lock_new_parent::<B, P>(&mut *tx, repositories, name, parent).await?),
     };
     // FR-WI-039: the tags, after the Work Item rows (L3).
-    let applied = lock_tags_to_apply::<B, P>(&mut *tx, repositories, name, &new.tags).await?;
+    let tags = designators::lock_tags::<B, P>(&mut *tx, repositories, name, &new.tags, "FR-WI-039")
+        .await?;
+    let applied = NewItemTags::new(&tags)?;
     let entity = NewWorkItem::new(
         new.kind,
         new.title.clone(),
@@ -1995,9 +1956,9 @@ where
         caller: &Caller,
         project: &str,
         id: u32,
-        tag_id: u16,
+        tag: &str,
     ) -> Result<TagApplication, BusinessError> {
-        self.change_tag(caller, project, id, tag_id, true).await
+        self.change_tag(caller, project, id, tag, true).await
     }
 
     async fn remove_tag(
@@ -2005,9 +1966,9 @@ where
         caller: &Caller,
         project: &str,
         id: u32,
-        tag_id: u16,
+        tag: &str,
     ) -> Result<WorkItemDetail, BusinessError> {
-        self.change_tag(caller, project, id, tag_id, false)
+        self.change_tag(caller, project, id, tag, false)
             .await
             .map(|changed| changed.detail)
     }

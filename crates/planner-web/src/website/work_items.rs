@@ -16,7 +16,7 @@
 //! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | fragment: the tags shown |
 //! | `/projects/{p}/workitems/{id}/links/new` | GET | fragment: the form that adds a blocking link |
 //! | `/projects/{p}/workitems/{id}/links/search` | GET (`q`, `role`) | fragment: the Work Items a new link may name |
-//! | `/projects/{p}/workitems/{id}/comments` | GET (`page`), POST | fragment: the comments of the drawer, or the activity of the page |
+//! | `/projects/{p}/workitems/{id}/comments` | GET (`page`, `order`), POST | fragment: the comments of the drawer, or the activity of the page |
 //! | `/projects/{p}/workitems/{id}/comments/new` | GET | fragment: comment form of the drawer |
 //! | `/projects/{p}/comments/{id}` | GET, PATCH (`text`), DELETE (`page`) | fragment: comment; after `DELETE`, as after a creation |
 //! | `/projects/{p}/comments/{id}/edit` | GET | fragment: text form |
@@ -41,8 +41,6 @@
 //! `GET` routes read the Work Item (`get_work_item`), a comment write takes the id of the
 //! comment, instead of building one from the path (LA10).
 
-use std::str::FromStr;
-
 use axum::Router;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
@@ -51,7 +49,7 @@ use axum::routing::{get, post, put};
 use planner_business_contracts::dto::{
     ActivityInput, ActivityShow, AssigneeOptions, BoardReadInput, BulkEditInput, CommentPatch,
     CommentView, FilterInput, FilterMode, FilterOptions, FilterView, LinkRole, NewCommentInput,
-    NewWorkItemInput, ProjectContext, TagOptions, WorkItemActivityView, WorkItemDetail,
+    NewWorkItemInput, ProjectContext, TagOptions, UserInput, WorkItemActivityView, WorkItemDetail,
     WorkItemListInput, WorkItemPageView, WorkItemPanelView, WorkItemPatch,
 };
 use planner_business_contracts::services::boards::IBoardService;
@@ -67,8 +65,8 @@ use super::boards::{
     board_return, current_board, current_list, not_found, redirect_to, split_query,
 };
 use super::extract::{
-    Fields, FormNumbers, HX_CURRENT_URL, ListRequest, Web, WebError, WebPath, WebQuery, WebResult,
-    WebState, Write, page_input, parse_page,
+    Fields, HX_CURRENT_URL, ListRequest, Web, WebError, WebPath, WebQuery, WebResult, WebState,
+    Write, page_input, parse_page,
 };
 use super::render::{
     empty, fragment, fragment_with, page, refresh, render_buffer, rendered, replace_url,
@@ -204,23 +202,38 @@ async fn create<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    web.accept(
+        &form,
+        &[
+            "kind",
+            "title",
+            "desc",
+            "parent",
+            "planstart",
+            "planend",
+            "starteddt",
+            "sprint",
+            "release",
+            "assignee",
+            "context",
+        ],
+        &["tag"],
+    )?;
     let input = NewWorkItemInput {
         kind: form.text("kind"),
         title: form.text("title"),
         desc: form.text("desc"),
-        parent: numbers.number("parent", "FR-WI-015", form.get("parent")),
+        parent: form.text("parent"),
         planstart: form.text("planstart"),
         planend: form.text("planend"),
         starteddt: form.text("starteddt"),
-        sprint: numbers.number("sprint", "FR-SPR-010", form.get("sprint")),
-        release: numbers.number("release", "FR-REL-006", form.get("release")),
+        sprint: form.text("sprint"),
+        release: form.text("release"),
         // Empty is no assignee (web-api.md WEBSITE routes, Assignee controls; FR-WI-038).
-        assignee: numbers.number("assignee", "FR-WI-038", form.get("assignee")),
-        // The repeated field `tag`, tag ids (FR-WI-039).
-        tags: numbers.numbers("tag", "FR-WI-039", form.all("tag")),
+        assignee: form.text("assignee").map(UserInput::Id),
+        // The repeated field `tag` (FR-WI-039).
+        tags: form.texts("tag"),
     };
-    web.form_numbers(numbers)?;
     web.run(
         web.services
             .work_items()
@@ -246,7 +259,7 @@ async fn new_form<S: IServices>(
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let parent = web.number::<u32>("parent", web.once(&query, "parent")?)?;
+    let parent = web.once(&query, "parent")?;
     let options = web
         .run(
             web.services
@@ -284,22 +297,15 @@ async fn bulk_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> We
     ))
 }
 
-/// The change of the field `name` of a bulk edit: absent or empty is no change, `none` clears it,
-/// otherwise a number (FR-VIEW-095).
+/// The change of the field `name` of a bulk edit: `none` clears it (FR-VIEW-095); any other value is
+/// passed on as given, an empty one being no change.
 #[allow(
     clippy::option_option,
     reason = "as a PATCH: omitted is unchanged, `none` clears (web-api.md Representation)"
 )]
-fn bulk_change<T: FromStr>(
-    numbers: &mut FormNumbers,
-    form: &Fields,
-    name: &'static str,
-    requirement: &'static str,
-) -> Option<Option<T>> {
-    match form.get(name) {
-        Some("none") => Some(None),
-        value => numbers.number(name, requirement, value).map(Some),
-    }
+fn bulk_change(form: &Fields, name: &str) -> Option<Option<String>> {
+    form.text(name)
+        .map(|value| Some(value).filter(|value| value != "none"))
 }
 
 /// `POST /projects/{p}/workitems/bulk`: the outcome of the bulk edit, 200 also when some Work Items
@@ -308,18 +314,22 @@ async fn bulk_edit<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    // `q` is the text of the search for a parent, which is in the form and changes nothing.
+    web.accept(
+        &form,
+        &["state", "assignee", "sprint", "release", "parent", "q"],
+        &["wiid", "add_tags", "remove_tags"],
+    )?;
     let input = BulkEditInput {
-        wiids: numbers.numbers("wiids", "FR-VIEW-102", form.all("wiid")),
-        state: form.text("state").filter(|state| !state.is_empty()),
-        assignee: bulk_change(&mut numbers, &form, "assignee", "FR-WI-028"),
-        add_tags: numbers.numbers("add_tags", "FR-TAG-005", form.all("add_tags")),
-        remove_tags: numbers.numbers("remove_tags", "FR-TAG-005", form.all("remove_tags")),
-        sprint: bulk_change(&mut numbers, &form, "sprint", "FR-SPR-010"),
-        release: bulk_change(&mut numbers, &form, "release", "FR-REL-006"),
-        parent: bulk_change(&mut numbers, &form, "parent", "FR-WI-015"),
+        wiids: form.texts("wiid"),
+        state: form.text("state"),
+        assignee: bulk_change(&form, "assignee"),
+        add_tags: form.texts("add_tags"),
+        remove_tags: form.texts("remove_tags"),
+        sprint: bulk_change(&form, "sprint"),
+        release: bulk_change(&form, "release"),
+        parent: bulk_change(&form, "parent"),
     };
-    web.form_numbers(numbers)?;
     // Read first: nothing can hide the outcome of the changes once they are made.
     let project = web.project(&p).await?;
     let result = web
@@ -518,26 +528,44 @@ async fn update<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(
+        &form,
+        &[
+            "kind",
+            "title",
+            "desc",
+            "parent",
+            "planstart",
+            "planend",
+            "starteddt",
+            "starteddt_stored",
+            "sprint",
+            "release",
+            "assignee",
+            SECTION,
+            PLACE,
+            "drawer",
+        ],
+        &[],
+    )?;
     let place = Place::of(&form, &Fields::default());
     let section = saved_section(&web, &form)?;
-    let mut numbers = FormNumbers::new();
     let patch = WorkItemPatch {
         kind: form.text("kind"),
         title: form.text("title"),
         desc: form.text("desc"),
-        parent: numbers.number_patch("parent", "FR-WI-015", form.get("parent")),
+        parent: form.patch_text("parent"),
         planstart: form.patch_text("planstart"),
         planend: form.patch_text("planend"),
         starteddt: form.patch_text("starteddt"),
         // The value shown: the control edits whole seconds (TOQ-050).
         starteddt_stored: form.text("starteddt_stored"),
-        sprint: numbers.number_patch("sprint", "FR-SPR-010", form.get("sprint")),
-        release: numbers.number_patch("release", "FR-REL-006", form.get("release")),
+        sprint: form.patch_text("sprint"),
+        release: form.patch_text("release"),
         // The assignee select: empty unassigns, a number assigns; absent (any other field) leaves
         // the assignee unchanged (web-api.md WEBSITE routes, Assignee controls).
-        assignee: numbers.number_patch("assignee", "FR-WI-028", form.get("assignee")),
+        assignee: form.text("assignee").map(|id| Some(UserInput::Id(id))),
     };
-    web.form_numbers(numbers)?;
     web.run(
         web.services
             .work_items()
@@ -973,10 +1001,11 @@ async fn reopen<S: IServices>(
     section_saved(&web, &p, id, PanelSection::Main, place, &cards).await
 }
 
-/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`: the tags shown, without those that the tag
+/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`, `{tag_id}` being the id of the tag or its
+/// written form, as on the WEB API (FR-TAG-021): the tags shown, without those that the tag
 /// applied replaced; `planner.js` clears these in the list of tags too (FR-KBN-076).
 async fn apply_tag<S: IServices>(
-    WebPath((p, id, tag_id)): WebPath<(String, u32, u16)>,
+    WebPath((p, id, tag)): WebPath<(String, u32, String)>,
     WebQuery(query): WebQuery,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
@@ -986,7 +1015,7 @@ async fn apply_tag<S: IServices>(
         .run(
             web.services
                 .work_items()
-                .apply_tag(&web.caller, &p, id, tag_id),
+                .apply_tag(&web.caller, &p, id, &tag),
         )
         .await?;
     let cards = Place::of(&form, &query)
@@ -997,7 +1026,7 @@ async fn apply_tag<S: IServices>(
 
 /// `DELETE /projects/{p}/workitems/{id}/tags/{tag_id}`: the tags shown.
 async fn remove_tag<S: IServices>(
-    WebPath((p, id, tag_id)): WebPath<(String, u32, u16)>,
+    WebPath((p, id, tag)): WebPath<(String, u32, String)>,
     WebQuery(query): WebQuery,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
@@ -1007,7 +1036,7 @@ async fn remove_tag<S: IServices>(
         .run(
             web.services
                 .work_items()
-                .remove_tag(&web.caller, &p, id, tag_id),
+                .remove_tag(&web.caller, &p, id, &tag),
         )
         .await?;
     let cards = Place::of(&form, &query)
@@ -1200,12 +1229,14 @@ impl PageSeek {
     }
 }
 
-/// The comments section of the drawer for the Work Item `wiid`, at the page `wanted`.
+/// The comments section of the drawer for the Work Item `wiid`, at the page `wanted` of the order
+/// `order`, as given.
 async fn comments_section<S: IServices>(
     web: &Web<S>,
     p: &str,
     wiid: WorkItemId,
     wanted: Wanted,
+    order: Option<&str>,
 ) -> WebResult {
     let mut seek = match wanted {
         Wanted::Page(number) => PageSeek {
@@ -1223,7 +1254,7 @@ async fn comments_section<S: IServices>(
                 &web.caller,
                 p,
                 wiid.get(),
-                &page_input(seek.number, None),
+                &page_input(seek.number, order.map(str::to_owned)),
             ))
             .await?;
         if seek.found(list.total) {
@@ -1238,6 +1269,7 @@ async fn comments_section<S: IServices>(
             wiid,
             page: &list,
             number: seek.number,
+            order: order.and_then(ListOrder::from_param),
         },
     ))
 }
@@ -1335,18 +1367,20 @@ impl ItemShown {
     }
 }
 
-/// `GET /projects/{p}/workitems/{id}/comments` (`page`): the comments section rendered for the
+/// `GET /projects/{p}/workitems/{id}/comments` (`page`, `order`): the comments section rendered for the
 /// board drawer; a page beyond the last gives the last (web-api.md List pages, Drawer).
 async fn comments<S: IServices>(
     web: Web<S>,
     WebPath((p, id)): WebPath<(String, u32)>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let wanted = Wanted::Page(web.page_of(&query, "page")?);
+    let request = web.list(&query)?;
     let detail = web
         .run(web.services.work_items().get_work_item(&web.caller, &p, id))
         .await?;
-    comments_section(&web, &p, detail.item.id, wanted).await
+    let wanted = Wanted::Page(request.at.page);
+    let order = request.input.order.as_deref();
+    comments_section(&web, &p, detail.item.id, wanted, order).await
 }
 
 /// `POST /projects/{p}/workitems/{id}/comments` (`kind`, `text`): the comments section of the
@@ -1357,6 +1391,7 @@ async fn create_comment<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, &["kind", "text", PLACE, "drawer"], &[])?;
     let input = NewCommentInput {
         kind: form.text("kind"),
         text: form.text("text"),
@@ -1370,7 +1405,7 @@ async fn create_comment<S: IServices>(
         .await?;
     let wiid = view.comment.wiid();
     match Place::of(&form, &Fields::default()) {
-        Place::Drawer => comments_section(&web, &p, wiid, Wanted::New).await,
+        Place::Drawer => comments_section(&web, &p, wiid, Wanted::New, None).await,
         Place::Page => {
             let shown = ItemShown::of(&state.site.public_origin, &headers, &p, wiid);
             activity_section(&web, &p, wiid, shown, Wanted::New).await
@@ -1498,6 +1533,7 @@ async fn update_comment<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, &["text"], &[])?;
     let place = CommentPlace::of(&web, &query)?;
     let patch = CommentPatch {
         text: form.text("text"),
@@ -1531,7 +1567,9 @@ async fn delete_comment<S: IServices>(
     web.run(web.services.comments().delete_comment(&web.caller, &p, id))
         .await?;
     match place {
-        CommentPlace::Drawer(page) => comments_section(&web, &p, wiid, Wanted::Page(page)).await,
+        CommentPlace::Drawer(page) => {
+            comments_section(&web, &p, wiid, Wanted::Page(page), None).await
+        }
         CommentPlace::Page => {
             let shown = ItemShown::of(&state.site.public_origin, &headers, &p, wiid);
             let wanted = Wanted::Page(shown.activity.page);

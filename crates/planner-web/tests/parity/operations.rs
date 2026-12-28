@@ -85,8 +85,8 @@ pub enum Kind {
     Number(u32),
     /// A user: an id, or on the WEB API an e-mail address.
     User,
-    /// Several whole numbers up to this one: a repeated form field, a JSON array.
-    Numbers(u32),
+    /// Tags, each by its id or its written form: a repeated form field, a JSON array.
+    Tags,
     /// A number that the business layer reads from its text.
     NumberAsText,
 }
@@ -133,12 +133,12 @@ const fn id16(name: &'static str, valid: &'static str) -> Field {
 }
 
 /// The form field `tag`, repeated, and the JSON member `tags`.
-const fn tags(max: u32) -> Field {
+const fn tags() -> Field {
     Field {
         form: "tag",
         json: "tags",
         valid: "3",
-        kind: Kind::Numbers(max),
+        kind: Kind::Tags,
     }
 }
 
@@ -308,7 +308,7 @@ pub fn operations() -> Vec<Operation> {
             id16("sprint", "2"),
             id16("release", "1"),
             field("assignee", "2", Kind::User),
-            tags(u32::MAX),
+            tags(),
         ]),
         operation(
             "Read a Work Item",
@@ -578,7 +578,7 @@ pub fn operations() -> Vec<Operation> {
             &[],
             "boards.create_board",
         )
-        .fields(vec![text("name", "Delivery"), tags(65_535)]),
+        .fields(vec![text("name", "Delivery"), tags()]),
         operation(
             "Read a board",
             ("GET", "/projects/{p}/boards/{id}"),
@@ -596,7 +596,7 @@ pub fn operations() -> Vec<Operation> {
                 &[1],
                 "boards.update_board",
             )
-            .fields(vec![text("name", "Delivery"), tags(65_535)])
+            .fields(vec![text("name", "Delivery"), tags()])
             .extra(vec![Extra::body(
                 "base",
                 "the form states the board it was opened with",
@@ -705,6 +705,8 @@ fn release_fields() -> Vec<Field> {
 
 /// The two forms of the reorder, alone and mixed: several cards in their new order, or one card
 /// and an end. The form field `wiid` serves both; the JSON body has `wiids` and `wiid`.
+/// The form cannot say `{"wiid":10}`, one card without a place: its `wiid=10` is an order of one
+/// card, `{"wiids":[10]}`.
 #[allow(clippy::too_many_lines, reason = "one table, one row per request")]
 fn reorder_requests() -> Vec<Extra> {
     [
@@ -717,13 +719,12 @@ fn reorder_requests() -> Vec<Extra> {
         ("(body)", NOTHING_SENT, "", "{}"),
         ("wiid", TWICE, "wiid=10&wiid=10", r#"{"wiids":[10,10]}"#),
         ("wiid", "one card", "wiid=10", r#"{"wiids":[10]}"#),
-        ("wiid", "one card, as `wiid`", "wiid=10", r#"{"wiid":10}"#),
-        ("wiid", EMPTY, "wiid=", r#"{"wiids":[]}"#),
+        ("wiid", EMPTY, "wiid=", r#"{"wiids":[""]}"#),
         (
             "wiid",
             EMPTY_AMONG_OTHERS,
             "wiid=10&wiid=",
-            r#"{"wiids":[10,null]}"#,
+            r#"{"wiids":[10,""]}"#,
         ),
         ("wiid", NOT_A_NUMBER, "wiid=abc", r#"{"wiids":["abc"]}"#),
         ("wiid", FRACTION, "wiid=1.5", r#"{"wiids":[1.5]}"#),

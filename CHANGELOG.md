@@ -33,7 +33,7 @@ reported by `planner --version` and `planner-server --version`.
 - **Breaking (WEBSITE, WEB API and CLI):** a Work Item has at most one tag of each name, whatever
   the value, a simple tag included. Applying `prioridade::2-alta`, adding it in a bulk edit or
   moving a card to its column removes `prioridade` or `prioridade::1-critica` in the same
-  operation, and the lists of tags show it at once. A creation or a bulk edit that names two tags
+  operation, and the lists of tags show it with no reload. A creation or a bulk edit that names two tags
   of one name, and a new name of a tag that would give a Work Item two, are refused with
   `TAG_NAME_CONFLICT`, which names the tags or the Work Items. The answer to a tag applied, and
   `planner wi tag`, give the tags removed in `replaced_tags`. Tags already stored are not changed
@@ -46,6 +46,18 @@ reported by `planner --version` and `planner-server --version`.
 - **Breaking (WEB API):** a `limit` that is not a whole number is refused with
   `VALIDATION_FAILED` instead of `INVALID_REQUEST`. Every refused `limit` or `offset` is an
   `errors` entry with the `value` given and the requirement FR-PLT-024.
+- **Breaking (WEB API):** a column order that gives `wiids` together with `wiid` or `place` is
+  refused with `VALIDATION_FAILED` on `wiids` instead of `INVALID_REQUEST`, as on the WEBSITE
+  (FR-KBN-043).
+- WEB API: `wip_limit` also takes the text of a number, and an empty text clears the limit, as on
+  the WEBSITE. A text that is not a whole number is refused with `VALIDATION_FAILED` instead of
+  `INVALID_REQUEST` (FR-KBN-036).
+- WEBSITE, WEB API and CLI: an Epic or a Feature sent to a closed Sprint, or an Issue sent to a
+  released Release, is refused for its kind (`SPR_KIND_NOT_ALLOWED`, `REL_KIND_NOT_ALLOWED`) in
+  every operation. The creation, the edit and the bulk edit named the closed Sprint or the released
+  Release instead (FR-SPR-011, FR-REL-007).
+- WEB API: the `detail` of `ID_SPACE_EXHAUSTED` names what cannot be created, such as "a new Work
+  Item", instead of a database table.
 - **Breaking (CLI):** every command that returns a paged list takes `--limit` and `--offset`, and
   outputs `items`, `total`, `limit` and `offset` (FR-CLI-022).
 - WEBSITE: on a Kanban board, the column titles are larger and bolder and start with a capital
@@ -131,6 +143,10 @@ reported by `planner --version` and `planner-server --version`.
 
 ### Fixed
 
+- WEBSITE: after a card is moved, the board shows what was stored: the columns that hold the card,
+  its place and its tags, and the count and WIP limit state of every column. It was wrong for a
+  Work Item with the tags of several columns, for a move out of `closed` and on a filtered board
+  (FR-KBN-004 to FR-KBN-006, FR-KBN-019, FR-KBN-034, FR-KBN-035, FR-KBN-037).
 - WEBSITE: confirmation dialogs opened in the board drawer can be used by mouse and touch, and Esc
   closes only the dialog.
 - WEBSITE: an error of a change made in the board drawer is shown in the drawer, no longer at the

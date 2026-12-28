@@ -42,8 +42,6 @@ pub enum Values<'a> {
     Kinds(&'a [WorkItemKind]),
     /// A role; `none` for a user without one.
     Role(Option<Role>),
-    /// Tags by their ids.
-    TagIds(&'a [u32]),
     /// Texts as they are.
     Texts(&'a [String]),
     /// The columns of a board: the written form of the tag, or `open` or `closed`.
@@ -81,7 +79,6 @@ impl fmt::Display for Values<'_> {
             Self::Kinds([]) | Self::Role(None) => f.write_str("none"),
             Self::Kinds(kinds) => joined(f, kinds, |f, kind| f.write_str(kind.as_str())),
             Self::Role(Some(role)) => f.write_str(role.as_str()),
-            Self::TagIds(ids) => joined(f, ids, |f, id| write!(f, "{id}")),
             Self::Texts(texts) => joined(f, texts, |f, text| f.write_str(text)),
             Self::Columns(columns) => joined(f, columns, |f, column| match &column.tag {
                 None => f.write_str(column.kind.as_str()),
@@ -167,8 +164,8 @@ pub fn of_extension(extension: &ErrorExtension) -> Names<'_> {
         }
         // The field, which its entry names already (`messages::missing_reference`).
         ErrorExtension::MissingReference { field: _ } => [None, None],
-        ErrorExtension::MissingTags(ids) => {
-            one("Tags that this project does not have", Values::TagIds(ids))
+        ErrorExtension::MissingTags(tags) => {
+            one("Tags that this project does not have", Values::Texts(tags))
         }
         ErrorExtension::ConflictingTags(tags) => {
             one("Tags with the same name", Values::Texts(tags))
@@ -369,8 +366,8 @@ mod tests {
             ),
             (E::MissingReference { field: "sprint" }, ""),
             (
-                E::MissingTags(vec![7, 9]),
-                "Tags that this project does not have: 7, 9.",
+                E::MissingTags(vec!["7".to_owned(), "nope".to_owned()]),
+                "Tags that this project does not have: 7, nope.",
             ),
             (
                 E::ConflictingTags(vec!["p::1".to_owned(), "p::2".to_owned()]),

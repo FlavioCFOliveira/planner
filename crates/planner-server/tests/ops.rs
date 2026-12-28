@@ -53,7 +53,7 @@ use planner_business::internal::identity_provider::{IdentityProvider, IdentityPr
 use planner_business::internal::repositories::CentralRepositories;
 use planner_business::maintenance::{MaintenanceService, MaintenanceSettings};
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{NewMemberInput, NewProjectInput, PhotoInput};
+use planner_business_contracts::dto::{NewMemberInput, NewProjectInput, PhotoInput, UserInput};
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::authentication::IAuthenticationService;
@@ -273,7 +273,7 @@ async fn create_project(instance: &Instance, db: &DbSet, name: &str, owner: u32)
     let caller = session_caller(instance.services(), &session).await;
     let input = NewProjectInput {
         name: Some(name.to_owned()),
-        owners: vec![owner],
+        owners: vec![owner.to_string()],
     };
     instance
         .services()
@@ -1871,7 +1871,7 @@ async fn fr_acc_019_020_user_search_end_to_end() {
                 &admin_caller,
                 "srch",
                 &NewMemberInput {
-                    user: Some(user),
+                    user: Some(UserInput::from(user)),
                     role: Some(role.to_owned()),
                 },
             )

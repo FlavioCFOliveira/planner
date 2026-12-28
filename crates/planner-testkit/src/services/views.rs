@@ -27,7 +27,7 @@ fake_service! {
         fn creation_options(
             caller: &Caller => Caller,
             project: &str => String,
-            parent: Option<u32> => Option<u32>,
+            parent: Option<&str> => Option<String>,
         ) -> CreationOptions;
         fn tag_options(caller: &Caller => Caller, project: &str => String) -> TagOptions;
         fn bulk_edit_options(

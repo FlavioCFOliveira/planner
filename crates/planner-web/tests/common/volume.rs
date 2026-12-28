@@ -305,6 +305,8 @@ fn gantt() -> GanttView {
         })
         .collect();
     GanttView {
+        sprint: None,
+        release: None,
         axis: Some(axis(date(2026, 1, 1), GANTT_DAYS)),
         rows,
         sprints: (0..50_u16)

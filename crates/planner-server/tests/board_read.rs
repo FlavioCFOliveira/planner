@@ -28,7 +28,7 @@ mod support;
 use std::collections::BTreeSet;
 
 use planner_business_contracts::dto::{
-    BoardReadInput, BoardView, NewBoardInput, NewTagInput, NewWorkItemInput, PageInput,
+    BoardReadInput, BoardView, NewBoardInput, NewTagInput, NewWorkItemInput, PageInput, UserInput,
     WorkItemListInput, WorkItemRowsView,
 };
 use planner_business_contracts::services::boards::IBoardService;
@@ -142,20 +142,20 @@ async fn add_cards(env: &Env, (doing, label): (u16, u16)) {
             .create(
                 &env.member.caller,
                 &NewWorkItemInput {
-                    assignee: Some(assignee),
+                    assignee: Some(UserInput::from(assignee)),
                     ..new_wi("task", None)
                 },
             )
             .await
             .expect("create an assigned task");
         work_items
-            .apply_tag(&env.member.caller, PROJECT, id, label)
+            .apply_tag(&env.member.caller, PROJECT, id, &label.to_string())
             .await
             .expect("label");
         match state {
             1 => {
                 work_items
-                    .apply_tag(&env.member.caller, PROJECT, id, doing)
+                    .apply_tag(&env.member.caller, PROJECT, id, &doing.to_string())
                     .await
                     .expect("doing");
             }
@@ -180,7 +180,7 @@ async fn board(env: &Env) -> (u16, (u16, u16)) {
             PROJECT,
             &NewBoardInput {
                 name: Some("Main".to_owned()),
-                tags: vec![doing],
+                tags: vec![doing.to_string()],
             },
         )
         .await
@@ -358,8 +358,8 @@ async fn nfr_perf_003_the_list_rows_cost_the_same_statements_for_3_or_50_rows() 
             env.create(
                 &env.member.caller,
                 &NewWorkItemInput {
-                    assignee: Some(env.member.id),
-                    tags: vec![u32::from(label)],
+                    assignee: Some(UserInput::from(env.member.id)),
+                    tags: vec![u32::from(label).to_string()],
                     ..new_wi("task", None)
                 },
             )

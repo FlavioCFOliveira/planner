@@ -172,9 +172,12 @@ text_value!(
 );
 
 impl Title {
+    /// The most code points of a title.
+    pub const MAX: usize = 200;
+
     /// Trims `input` and checks 1–200 code points.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        bounded_text(input, 200, "Title", "FR-WI-005, FR-WI-025").map(Self)
+        bounded_text(input, Self::MAX, "Title", "FR-WI-005, FR-WI-025").map(Self)
     }
 }
 
@@ -185,11 +188,14 @@ text_value!(
 );
 
 impl Name200 {
+    /// The most code points of a name.
+    pub const MAX: usize = 200;
+
     /// Trims `input` and checks 1–200 code points.
     pub fn new(input: &str) -> Result<Self, ValueError> {
         bounded_text(
             input,
-            200,
+            Self::MAX,
             "Name200",
             "FR-SPR-024, FR-REL-021, FR-KBN-022, FR-IDN-022",
         )
@@ -203,9 +209,12 @@ text_value!(
 );
 
 impl Name64 {
+    /// The most code points of a profile `name`.
+    pub const MAX: usize = 64;
+
     /// Trims `input` and checks 1–64 code points.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        bounded_text(input, 64, "Name64", "FR-IDN-022").map(Self)
+        bounded_text(input, Self::MAX, "Name64", "FR-IDN-022").map(Self)
     }
 }
 
@@ -243,9 +252,19 @@ text_value!(
 );
 
 impl TagName {
+    /// The most characters of a tag `name`.
+    pub const MAX: usize = 50;
+
     /// Trims `input` and checks `^[a-z0-9_-]{1,50}$`.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        ascii_token(input, 50, is_tag_byte, "TagName", "FR-TAG-012, FR-TAG-014").map(Self)
+        ascii_token(
+            input,
+            Self::MAX,
+            is_tag_byte,
+            "TagName",
+            "FR-TAG-012, FR-TAG-014",
+        )
+        .map(Self)
     }
 }
 
@@ -256,9 +275,19 @@ text_value!(
 );
 
 impl TagValue {
+    /// The most characters of a tag `value`.
+    pub const MAX: usize = 50;
+
     /// Trims `input` and checks `^[a-z0-9_-]{1,50}$`.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        ascii_token(input, 50, is_tag_byte, "TagValue", "FR-TAG-012, FR-TAG-014").map(Self)
+        ascii_token(
+            input,
+            Self::MAX,
+            is_tag_byte,
+            "TagValue",
+            "FR-TAG-012, FR-TAG-014",
+        )
+        .map(Self)
     }
 }
 
@@ -319,11 +348,14 @@ text_value!(
 );
 
 impl ProjectName {
+    /// The most characters of a project name.
+    pub const MAX: usize = 50;
+
     /// Trims `input` and checks `^[a-z][a-z0-9_]{0,49}$`.
     pub fn new(input: &str) -> Result<Self, ValueError> {
         let text = ascii_token(
             input,
-            50,
+            Self::MAX,
             |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'),
             "ProjectName",
             "FR-PRJ-005",
@@ -346,17 +378,20 @@ text_value!(
 );
 
 impl CliDeviceId {
+    /// The characters of a device id, no more and no fewer.
+    pub const LEN: usize = 24;
+
     /// Trims `input` and checks `^[A-Za-z0-9]{24}$`.
     pub fn new(input: &str) -> Result<Self, ValueError> {
         const REQUIREMENT: &str = "FR-AUTH-013, FR-AUTH-023";
         let text = ascii_token(
             input,
-            24,
+            Self::LEN,
             |b| b.is_ascii_alphanumeric(),
             "CliDeviceId",
             REQUIREMENT,
         )?;
-        if text.len() == 24 {
+        if text.len() == Self::LEN {
             Ok(Self(text))
         } else {
             Err(ValueError::new(
@@ -408,11 +443,14 @@ text_value!(
 );
 
 impl Email {
+    /// The most code points of an edited e-mail address.
+    pub const MAX: usize = 64;
+
     /// Trims `input` and checks 1–64 code points and the WHATWG HTML "valid e-mail address"
     /// production: `1*( atext / "." ) "@" label *( "." label )`, where a label is 1–63 letters,
     /// digits or hyphens, starting and ending with a letter or digit.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        let text = bounded_text(input, 64, "Email", "FR-IDN-022")?;
+        let text = bounded_text(input, Self::MAX, "Email", "FR-IDN-022")?;
         if is_whatwg_email(&text) {
             Ok(Self(text))
         } else {
@@ -702,6 +740,9 @@ impl RedirectTarget {
 pub struct WipLimit(std::num::NonZeroU16);
 
 impl WipLimit {
+    /// The largest limit; the smallest is 1.
+    pub const MAX: u16 = u16::MAX;
+
     const REQUIREMENT: &str = "FR-KBN-036";
 
     /// The limit `value`, refusing 0 (FR-KBN-036: at least 1).

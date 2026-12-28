@@ -4,11 +4,14 @@
 //!
 //! [`parse`] turns the decoded query pairs into tokens by the key and value rules and the
 //! refusal steps 1–5 of web-api.md (Work Item filter, Refusals), the deprecated aliases
-//! included (FR-VIEW-046); [`resolve`] runs step 6 with plain reads after the read permission
+//! included (FR-VIEW-046); [`resolve`] runs steps 6 and 7 with plain reads after the read permission
 //! check and gives the [`AppliedFilter`], in canonical order, and its [`WorkItemQuery`]. In mode
 //! `Request` the first failing step refuses, every entry of that step together; in mode
 //! `Remembered` a failing token is dropped and the others kept (FR-KBN-063).
 
+use std::cmp::Ordering;
+
+use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AppliedFilter, AppliedToken, FilterField, FilterInput, FilterMode, FilterOp, FilterValue,
     FilterView, ReleaseOption, SpecialValue, SprintOption, UserRef, WorkItemState,
@@ -22,6 +25,8 @@ use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::values::{ProjectName, TagName, TagValue};
 
 use crate::internal::calls;
+use crate::internal::designators::user_of_email;
+use crate::internal::input::is_digits;
 use crate::internal::outputs::{user_label, user_ref};
 use crate::internal::plumbing::central::users;
 use crate::internal::plumbing::project::{releases, sprints, work_items};
@@ -120,6 +125,8 @@ enum Raw {
     Kind(WorkItemKind),
     /// A state.
     State(WorkItemState),
+    /// The `email` of a user (FR-VIEW-040), given by a caller by token.
+    Email(String),
 }
 
 /// A parsed token: one key's values, de-duplicated, in first-occurrence order.
@@ -223,7 +230,8 @@ const fn values_are_tokens(field: FilterField, op: FilterOp) -> bool {
     matches!((field, op), (FilterField::Tag, FilterOp::Is))
 }
 
-/// Parses `input` for `view` (refusal steps 1–5 of web-api.md Work Item filter).
+/// Parses `input` for `view` (refusal steps 1–5 of web-api.md Work Item filter). A `caller` by
+/// token may name a user by `email` (FR-CLI-018), a session may not (FR-IDN-026).
 ///
 /// # Errors
 ///
@@ -238,6 +246,7 @@ pub fn parse(
     input: &FilterInput,
     view: FilterView,
     mode: FilterMode,
+    caller: &Caller,
 ) -> Result<Parsed, BusinessError> {
     let (groups, refused_alias, alias_none) = group(&input.pairs);
 
@@ -289,9 +298,8 @@ pub fn parse(
             let Some(special) = special_of(c.field, value) else {
                 continue;
             };
-            let sole_needed = matches!(special, SpecialValue::None | SpecialValue::Any);
             // `no_assignee=true` with another `assignee` value is SINGLE_VALUE (step 4).
-            let not_sole = sole_needed && several && !alias_conflict;
+            let not_sole = special.stands_alone() && several && !alias_conflict;
             if !special_allows(special, c.op) || not_sole {
                 refused.push(value.clone());
             }
@@ -327,7 +335,7 @@ pub fn parse(
         let mut values = Vec::with_capacity(c.values.len());
         let mut malformed = Vec::new();
         for value in &c.values {
-            match raw_value(c.field, value) {
+            match raw_value(c.field, value, caller) {
                 Ok(raw) => values.push(raw),
                 Err(requirement) => malformed.push((value.clone(), requirement)),
             }
@@ -355,22 +363,7 @@ pub fn parse(
     // Step 4: more than one value where the filter allows one.
     let mut step = Step::default();
     tokens.retain(|(key, token)| {
-        let single = match token.op {
-            FilterOp::Is => matches!(
-                token.field,
-                FilterField::Assignee
-                    | FilterField::Sprint
-                    | FilterField::Release
-                    | FilterField::Parent
-                    | FilterField::State
-            ),
-            FilterOp::IsNot => matches!(
-                token.field,
-                FilterField::Sprint | FilterField::Release | FilterField::Parent
-            ),
-            FilterOp::IsOneOf => false,
-        };
-        if single && token.values.len() > 1 {
+        if token.field.takes_one(token.op) && token.values.len() > 1 {
             let requirement = match token.field {
                 FilterField::State => "FR-VIEW-042",
                 FilterField::Assignee if alias_none => "FR-VIEW-046",
@@ -468,11 +461,11 @@ fn limit_u32(limit: usize) -> u32 {
 
 /// The parsed value `value` of `field`, or the requirement of its `MALFORMED` refusal
 /// (step 3; FR-VIEW-036, FR-CLI-018 for an empty `assignee`).
-fn raw_value(field: FilterField, value: &str) -> Result<Raw, &'static str> {
+fn raw_value(field: FilterField, value: &str, caller: &Caller) -> Result<Raw, &'static str> {
     if let Some(special) = special_of(field, value) {
         return Ok(Raw::Special(special));
     }
-    let digits = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+    let digits = is_digits(value);
     match field {
         FilterField::Assignee if value.trim().is_empty() => Err("FR-CLI-018"),
         FilterField::Assignee
@@ -483,6 +476,7 @@ fn raw_value(field: FilterField, value: &str) -> Result<Raw, &'static str> {
         {
             Ok(Raw::Digits(value.to_owned()))
         }
+        FilterField::Assignee if !caller.is_session() => Ok(Raw::Email(value.to_owned())),
         FilterField::Tag => written_form(value)
             .map(|(name, tag_value)| Raw::Tag(value.to_owned(), name, tag_value))
             .ok_or("FR-VIEW-036"),
@@ -518,9 +512,11 @@ fn no_entity(field: FilterField, value: &str, detail: &str) -> BusinessError {
         })
 }
 
-/// A position in a short list, as a sort key.
-fn index(position: usize) -> u64 {
-    u64::try_from(position).unwrap_or(u64::MAX)
+/// The position of `value` in the short list `of`, as a sort key.
+fn position<T: PartialEq>(of: &[T], value: &T) -> u32 {
+    of.iter()
+        .position(|v| v == value)
+        .map_or(0, |at| u32::try_from(at).unwrap_or(u32::MAX))
 }
 
 /// A resolved value: as applied, and its query form.
@@ -537,34 +533,24 @@ enum Value {
 }
 
 impl Value {
-    /// The canonical sort key: special values first in the order of the Values table, then
-    /// ids ascending, tags by written form in byte order, kinds in FR-WI-001 order.
-    fn sort_key(&self, field: FilterField) -> (u8, u64, String) {
-        match self {
-            Self::Special(special) => (
-                0,
-                field
-                    .special_values()
-                    .iter()
-                    .position(|s| s == special)
-                    .map_or(0, index),
-                String::new(),
-            ),
-            Self::User(user) => (1, u64::from(user.id.get()), String::new()),
-            Self::Tag(tag) => (1, 0, tag.written()),
-            Self::Sprint(sprint) => (1, u64::from(sprint.id.get()), String::new()),
-            Self::Release(release) => (1, u64::from(release.id.get()), String::new()),
-            Self::Kind(kind) => (
-                1,
-                WorkItemKind::ALL
-                    .iter()
-                    .position(|k| k == kind)
-                    .map_or(0, index),
-                String::new(),
-            ),
-            Self::WorkItem(id) => (1, u64::from(id.get()), String::new()),
-            Self::State(state) => (1, u64::from(*state == WorkItemState::Closed), String::new()),
+    /// The canonical order of two values of `field`: special values first, in the order of the
+    /// Values table, then ids ascending, tags by written form in byte order, kinds in FR-WI-001
+    /// order.
+    fn canonical_cmp(&self, other: &Self, field: FilterField) -> Ordering {
+        if let (Self::Tag(a), Self::Tag(b)) = (self, other) {
+            return a.cmp_written(b);
         }
+        let key = |value: &Self| match value {
+            Self::Special(special) => (0, position(field.special_values(), special)),
+            Self::User(user) => (1, user.id.get()),
+            Self::Tag(_) => (1, 0),
+            Self::Sprint(sprint) => (1, u32::from(sprint.id.get())),
+            Self::Release(release) => (1, u32::from(release.id.get())),
+            Self::Kind(kind) => (1, position(&WorkItemKind::ALL, kind)),
+            Self::WorkItem(id) => (1, id.get()),
+            Self::State(state) => (1, u32::from(*state == WorkItemState::Closed)),
+        };
+        key(self).cmp(&key(other))
     }
 
     fn applied(self) -> FilterValue {
@@ -581,7 +567,7 @@ impl Value {
     }
 }
 
-/// Resolves `parsed` (refusal step 6) with plain reads, in `tx` when given, after the read
+/// Resolves `parsed` (refusal steps 6 and 7) with plain reads, in `tx` when given, after the read
 /// permission check: `Me` is `caller`; `Current` the `active` Sprint, kept as such in the
 /// output; a tag written form its tag; an id its entity, a user whatever their role or state
 /// (FR-VIEW-039, FR-VIEW-040, FR-VIEW-045).
@@ -589,7 +575,8 @@ impl Value {
 /// # Errors
 ///
 /// In mode `Request`, `NOT_FOUND` with requirement FR-VIEW-045 and `filter_value` for the first
-/// value, in canonical order, that designates no entity; in mode `Remembered`, the token is
+/// value, in canonical order, that designates no entity; then the refusal of the first `email` that
+/// is not that of one active user ([`user_of_email`]); in mode `Remembered`, the token is
 /// dropped instead. A data failure in both modes.
 #[expect(
     clippy::too_many_lines,
@@ -610,6 +597,9 @@ where
     let mode = parsed.mode;
     let mut resolved: Vec<(FilterField, FilterOp, Vec<Value>)> = Vec::new();
     let mut active: Option<Option<SprintId>> = None;
+    // Read once, for the first `email`.
+    let mut emails: Option<Vec<(UserId, String)>> = None;
+    let mut no_user = None;
     for token in parsed.tokens {
         let mut values = Vec::with_capacity(token.values.len());
         let mut dropped = false;
@@ -618,6 +608,26 @@ where
                 Raw::Special(special) => Some(Value::Special(special)),
                 Raw::Kind(kind) => Some(Value::Kind(kind)),
                 Raw::State(state) => Some(Value::State(state)),
+                Raw::Email(email) => {
+                    if emails.is_none() {
+                        emails = Some(
+                            calls::active_emails::<B, R::Users>(central.users(), tx.as_deref_mut())
+                                .await?,
+                        );
+                    }
+                    match user_of_email(emails.as_deref().unwrap_or_default(), &email) {
+                        Ok(id) => {
+                            users::get::<B, R::Users>(central.users(), tx.as_deref_mut(), &id)
+                                .await?
+                                .map(|user| Value::User(user_ref(&user)))
+                        }
+                        // Step 7, after step 6 has judged every other value.
+                        Err(refusal) => {
+                            no_user.get_or_insert(refusal);
+                            None
+                        }
+                    }
+                }
                 Raw::Digits(digits) => {
                     let value = match token.field {
                         FilterField::Assignee => {
@@ -736,8 +746,13 @@ where
             .await?;
             active = Some(sprint.map(|s| s.id));
         }
-        values.sort_by_cached_key(|v| v.sort_key(token.field));
+        values.sort_by(|a, b| a.canonical_cmp(b, token.field));
+        // A user given both by `id` and by `email`, or an `id` with leading zeros.
+        values.dedup_by(|a, b| a.canonical_cmp(b, token.field).is_eq());
         resolved.push((token.field, token.op, values));
+    }
+    if let Some(refusal) = no_user.filter(|_| mode == FilterMode::Request) {
+        return Err(refusal.into());
     }
     let active = active.flatten();
     let mut query = WorkItemQuery::default();
@@ -771,7 +786,7 @@ where
 /// `Never` condition is then added to `query`); any other text is the title search.
 pub fn search(text: &str, query: &mut WorkItemQuery) -> Search {
     match text.strip_prefix('#') {
-        Some(digits) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
+        Some(digits) if is_digits(digits) => {
             if let Some(id) = digits
                 .parse::<u32>()
                 .ok()

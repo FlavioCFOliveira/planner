@@ -23,7 +23,7 @@
 <div class="card card-md">
 <div class="card-body">
 <h1 class="h2 text-center mb-4">Login code</h1>
-<p>Paste this value into the planner CLI. It is valid for 10 minutes and works once.</p>
+<p>Paste this value into the planner CLI. It is valid for {{+ crate::templates::oauth::CODE_MINUTES +}} minutes and works once.</p>
 <pre class="mb-3"><code id="login-code">{{ value }}</code></pre>
 <div class="form-footer">
 <button type="button" class="btn btn-primary w-100" data-copy="login-code">Copy</button>

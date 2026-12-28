@@ -42,7 +42,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
 use super::extract::{
-    FormNumbers, HX_CURRENT_URL, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
+    HX_CURRENT_URL, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
 };
 use super::render::{fragment, no_content, page, redirect, see_other_to};
 use crate::filter::{self, PageParams, WEB_CARD_KEYS};
@@ -202,7 +202,8 @@ async fn boards<S: IServices>(
     uri: Uri,
     headers: HeaderMap,
 ) -> WebResult {
-    let request = web.list(&query)?;
+    web.accept(&query, &["all", "page", "order"], &[])?;
+    let request = web.list_at(&query)?;
     if !web.htmx
         && uri.query().is_none_or(str::is_empty)
         && let Some(cookie) = p8_cookies::remembered_board(&headers)
@@ -253,12 +254,11 @@ async fn create<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    web.accept(&form, &["name"], &["tag"])?;
     let input = NewBoardInput {
         name: form.text("name"),
-        tags: numbers.numbers("tags", "FR-KBN-003", form.all("tag")),
+        tags: form.texts("tag"),
     };
-    web.form_numbers(numbers)?;
     let board = web
         .run(web.services.boards().create_board(&web.caller, &p, &input))
         .await?;
@@ -414,19 +414,22 @@ async fn update<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    web.accept(
+        &form,
+        &["name", "columns", "base", "base_name", "context"],
+        &["tag", "base_tag"],
+    )?;
     let columns = form.get("columns") == Some("1") || form.get("tag").is_some();
-    let tags = columns.then(|| numbers.numbers("tags", "FR-KBN-003", form.all("tag")));
+    let tags = columns.then(|| form.texts("tag"));
     let base = (form.get("base") == Some("1")).then(|| BoardBase {
         name: form.text("base_name").unwrap_or_default(),
-        tags: numbers.numbers("tags", "FR-KBN-068", form.all("base_tag")),
+        tags: form.texts("base_tag"),
     });
     let patch = BoardPatch {
         name: form.text("name"),
         tags,
         base,
     };
-    web.form_numbers(numbers)?;
     web.run(
         web.services
             .boards()
@@ -444,11 +447,10 @@ async fn add_column<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    web.accept(&form, &["tag"], &[])?;
     let input = NewColumnInput {
-        tag: numbers.number("tags", "FR-KBN-048", form.get("tag")),
+        tag: form.text("tag"),
     };
-    web.form_numbers(numbers)?;
     web.run(
         web.services
             .boards()
@@ -481,12 +483,11 @@ async fn place_column<S: IServices>(
     WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    web.accept(&form, &["anchor", "place"], &[])?;
     let input = ColumnPlaceInput {
-        anchor: numbers.number("anchor", "FR-KBN-070", form.get("anchor")),
+        anchor: form.text("anchor"),
         place: form.text("place"),
     };
-    web.form_numbers(numbers)?;
     web.run(
         web.services
             .boards()
@@ -567,6 +568,7 @@ async fn set_wip_limit<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, &["wip_limit", "context"], &[])?;
     let patch = ColumnPatch {
         wip_limit: form.get("wip_limit").map(|text| Some(text.to_owned())),
     };
@@ -693,20 +695,20 @@ async fn move_card<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    web.accept(&form, &["wiid", "from", "to", "anchor", "place"], &[])?;
     let input = CardMoveInput {
-        wiid: numbers.number("wiid", "UC-KBN-001", form.get("wiid")),
-        from: numbers.number("from", "UC-KBN-001", form.get("from")),
-        to: numbers.number("to", "UC-KBN-001", form.get("to")),
-        anchor: numbers.number("anchor", "FR-KBN-026", form.get("anchor")),
+        wiid: form.text("wiid"),
+        from: form.text("from"),
+        to: form.text("to"),
+        anchor: form.text("anchor"),
         place: form.text("place"),
     };
-    web.form_numbers(numbers)?;
-    web.run(web.services.boards().move_card(&web.caller, &p, id, &input))
+    let moved = web
+        .run(web.services.boards().move_card(&web.caller, &p, id, &input))
         .await?;
     let shown =
         current_board(&state.site.public_origin, &headers, &p).filter(|(shown, _, _)| *shown == id);
-    let (Some(wiid), Some((_, _, query))) = (input.wiid, shown) else {
+    let Some((_, _, query)) = shown else {
         return Ok(no_content());
     };
     let filter = FilterInput {
@@ -714,7 +716,7 @@ async fn move_card<S: IServices>(
     };
     let boards = web.services.boards();
     let Ok(places) = web
-        .run(boards.card_places(&web.caller, &p, id, wiid, &filter))
+        .run(boards.card_places(&web.caller, &p, id, moved.item.id.get(), &filter))
         .await
     else {
         return Ok(no_content());
@@ -740,27 +742,15 @@ async fn reorder<S: IServices>(
     WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    web.accept(&form, &["place"], &["wiid"])?;
     let place = form.text("place");
-    let requirement = if place.is_some() {
-        "FR-KBN-043"
+    let mut wiids = form.texts("wiid");
+    let wiid = if place.is_some() && wiids.len() == 1 {
+        wiids.pop()
     } else {
-        "FR-KBN-025"
+        None
     };
-    let wiids = numbers.numbers("wiid", requirement, form.all("wiid"));
-    let input = match (&wiids[..], &place) {
-        ([wiid], Some(_)) => ColumnOrderInput {
-            wiids: Vec::new(),
-            wiid: Some(*wiid),
-            place,
-        },
-        _ => ColumnOrderInput {
-            wiids,
-            wiid: None,
-            place,
-        },
-    };
-    web.form_numbers(numbers)?;
+    let input = ColumnOrderInput { wiids, wiid, place };
     web.run(
         web.services
             .boards()

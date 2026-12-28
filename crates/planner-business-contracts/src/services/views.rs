@@ -45,13 +45,14 @@ pub trait IViewService: Send + Sync {
     ) -> impl Future<Output = Result<AssigneeOptions, BusinessError>> + Send;
 
     /// What the create dialog of a Work Item offers, with the level of the creation (FR-VIEW-063);
-    /// with `parent`, only the kinds that it admits (FR-VIEW-076). A parent that does not exist is
+    /// with `parent`, only the kinds that it admits (FR-VIEW-076). A parent that is no number is
+    /// `MALFORMED`, FR-WI-015, an empty one is none, one that does not exist is
     /// `NOT_FOUND`, and one whose kind admits no child `WI_PARENT_NOT_ALLOWED` (FR-WI-016).
     fn creation_options(
         &self,
         caller: &Caller,
         project: &str,
-        parent: Option<u32>,
+        parent: Option<&str>,
     ) -> impl Future<Output = Result<CreationOptions, BusinessError>> + Send;
 
     /// Every tag of the project, unpaged, for tag application and the board column forms

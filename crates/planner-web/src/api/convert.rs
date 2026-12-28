@@ -2,20 +2,42 @@
 //! Representation; LA13).
 //!
 //! Formatting only: functional field names, ids as numbers, enumerations as their literals,
-//! a user as `{id, display}` (FR-IDN-021, FR-IDN-031); no rule is evaluated here.
+//! a user as `{id, display}` (FR-IDN-021, FR-IDN-031); and of the numbers, the users and the tags
+//! of a request body to the text the business layer reads (LA10). No rule is evaluated here.
 
-use planner_api_types::dto::{self as api, User};
+use planner_api_types::dto::{self as api, MemberUser, Number, User};
 use planner_api_types::pagination::Page;
 use planner_business_contracts::dto::{
     AuditEntryView, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary, BoardView,
     BulkAssignmentResult, CommentView, GanttSpan, GanttView, ReleaseView, ResultPage, SprintView,
-    TagApplication, UserRef, WorkItemDetail, WorkItemView,
+    TagApplication, UserInput, UserRef, WorkItemDetail, WorkItemView,
 };
 use planner_domain::entities::{AuditChange, AuditValue, ChangeDetail, Tag, WorkItem};
 use planner_domain::enums::ProjectAuditEntity;
 use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::WipLimit;
+
+/// The text of a number, as given.
+#[must_use]
+pub fn number(Number(text): Number) -> String {
+    text
+}
+
+/// The text of each number or tag of a list, as given.
+#[must_use]
+pub fn numbers(numbers: Vec<Number>) -> Vec<String> {
+    numbers.into_iter().map(number).collect()
+}
+
+/// The user of a request body, as given (FR-CLI-018).
+#[must_use]
+pub fn user_input(user: MemberUser) -> UserInput {
+    match user {
+        MemberUser::Id(Number(id)) => UserInput::Id(id),
+        MemberUser::Text(text) => UserInput::IdOrEmail(text),
+    }
+}
 
 /// `{"items", "total", "limit", "offset"}` of a service page, each item mapped with `item`
 /// (web-api.md Pagination; FR-PLT-025).

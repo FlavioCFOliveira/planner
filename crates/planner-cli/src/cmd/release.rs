@@ -7,7 +7,7 @@ use planner_api_types::dto::{ReleaseCreateRequest, ReleasePatchRequest, ReleaseR
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, PageArgs, ProjectArg};
-use crate::cmd::designators;
+use crate::cmd::designators::{Id16, Id32};
 use crate::exit::Exit;
 use crate::output::CliError;
 use crate::schema::{Meta, Sends};
@@ -76,8 +76,7 @@ pub struct IdArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Release id.
-    #[arg(value_parser = designators::release_id)]
-    id: u16,
+    id: Id16,
 }
 
 /// `release assign` and `release unassign`.
@@ -86,18 +85,12 @@ pub struct BulkArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Release id.
-    #[arg(value_parser = designators::release_id)]
-    id: u16,
+    id: Id16,
     /// Work Item id; repeat --wi for each Work Item (at least one): --wi 39 --wi 31. Sent in the
     /// order given as the API field `wiids`, the name a refusal gives it (errors[].field); an
     /// id given twice fails as `REPEATED`.
-    #[arg(
-        long = "wi",
-        value_name = "ID",
-        required = true,
-        value_parser = designators::repeated_work_item_id
-    )]
-    wis: Vec<u32>,
+    #[arg(long = "wi", value_name = "ID", required = true)]
+    wis: Vec<Id32>,
 }
 
 /// `release create`.
@@ -122,8 +115,7 @@ pub struct UpdateArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Release id.
-    #[arg(value_parser = designators::release_id)]
-    id: u16,
+    id: Id16,
     /// New name.
     #[arg(long, value_name = "TEXT")]
     name: Option<String>,
@@ -147,8 +139,7 @@ pub struct ReleaseArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Release id.
-    #[arg(value_parser = designators::release_id)]
-    id: u16,
+    id: Id16,
     /// Release date, YYYY-MM-DD (UTC), not after today.
     #[arg(long, value_name = "DATE")]
     releaseddt: String,
@@ -207,15 +198,15 @@ pub const META: &[Meta] = &[
         verb: "assign",
         output: "BulkAssignment",
         sends: Sends::WriteBody,
-        codes: &["REL_BULK_REFUSED"],
-        field_codes: &[],
+        codes: &["REL_BULK_REFUSED", "VALIDATION_FAILED"],
+        field_codes: &["MALFORMED"],
     },
     Meta {
         verb: "unassign",
         output: "BulkAssignment",
         sends: Sends::WriteBody,
-        codes: &["REL_BULK_REFUSED"],
-        field_codes: &[],
+        codes: &["REL_BULK_REFUSED", "VALIDATION_FAILED"],
+        field_codes: &["MALFORMED"],
     },
 ];
 
@@ -232,7 +223,7 @@ pub(super) fn request(command: ReleaseCommand) -> Result<ApiRequest, CliError> {
             &a.project.project,
             "releases",
         ])),
-        ReleaseCommand::Show(a) => ApiRequest::get(&release(&a.project, a.id, None)),
+        ReleaseCommand::Show(a) => ApiRequest::get(&release(&a.project, &a.id, None)),
         ReleaseCommand::Create(a) => {
             let body = ReleaseCreateRequest {
                 name: Some(a.name),
@@ -249,31 +240,31 @@ pub(super) fn request(command: ReleaseCommand) -> Result<ApiRequest, CliError> {
                 plandt: args::patch(a.plandt, a.clear_plandt),
                 releaseddt: None,
             };
-            ApiRequest::patch(&release(&a.project, a.id, None)).json(args::body(&body)?)
+            ApiRequest::patch(&release(&a.project, &a.id, None)).json(args::body(&body)?)
         }
-        ReleaseCommand::Delete(a) => ApiRequest::delete(&release(&a.project, a.id, None)),
+        ReleaseCommand::Delete(a) => ApiRequest::delete(&release(&a.project, &a.id, None)),
         ReleaseCommand::Release(a) => {
             let body = ReleaseReleaseRequest {
                 releaseddt: Some(a.releaseddt),
             };
-            ApiRequest::post(&release(&a.project, a.id, Some("release"))).json(args::body(&body)?)
+            ApiRequest::post(&release(&a.project, &a.id, Some("release"))).json(args::body(&body)?)
         }
         ReleaseCommand::Assign(a) => {
-            args::bulk_request(&a.project, "releases", a.id, "assign", &a.wis)?
+            args::bulk_request(&a.project, "releases", &a.id, "assign", a.wis)?
         }
         ReleaseCommand::Unassign(a) => {
-            args::bulk_request(&a.project, "releases", a.id, "unassign", &a.wis)?
+            args::bulk_request(&a.project, "releases", &a.id, "unassign", a.wis)?
         }
     })
 }
 
 /// `projects/{p}/releases/{id}[/{action}]`.
-fn release(project: &ProjectArg, id: u16, action: Option<&str>) -> Vec<String> {
+fn release(project: &ProjectArg, Id16(id): &Id16, action: Option<&str>) -> Vec<String> {
     let mut path = vec![
         "projects".to_owned(),
         project.project.clone(),
         "releases".to_owned(),
-        id.to_string(),
+        id.clone(),
     ];
     path.extend(action.map(str::to_owned));
     path

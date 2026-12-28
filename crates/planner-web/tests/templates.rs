@@ -539,6 +539,7 @@ fn can_write_drives_the_project_controls() {
                     wiid: w.detail.item.id,
                     page: &w.comments,
                     number: 1,
+                    order: None,
                 },
             ))
         },
@@ -963,6 +964,8 @@ fn gantt_case(name: &str, view: &GanttView, filters: GanttFilters) -> Dom {
 
 fn one_row(row: GanttRow, days: u32) -> GanttView {
     GanttView {
+        sprint: None,
+        release: None,
         axis: Some(common::axis(common::date(2026, 11, 25), days)),
         rows: vec![row],
         sprints: Vec::new(),
@@ -1150,6 +1153,8 @@ fn gantt_axis_fr_view_016() {
 #[test]
 fn gantt_sprints_and_releases_whatever_the_filters_fr_view_017() {
     let view = GanttView {
+        sprint: None,
+        release: None,
         axis: Some(common::axis(common::date(2026, 11, 25), 20)),
         rows: Vec::new(),
         sprints: vec![common::gantt_sprint(
@@ -1182,6 +1187,8 @@ fn gantt_sprints_and_releases_whatever_the_filters_fr_view_017() {
 #[test]
 fn gantt_nothing_to_show_fr_view_018() {
     let view = GanttView {
+        sprint: None,
+        release: None,
         axis: None,
         rows: Vec::new(),
         sprints: Vec::new(),
@@ -2183,6 +2190,7 @@ fn the_drawer_block_swaps_the_comments_section() {
             wiid: w.detail.item.id,
             page: &comments,
             number: 2,
+            order: None,
         },
     );
     assert_eq!(
@@ -3970,6 +3978,7 @@ fn fr_plt_015_every_form_slot_is_marked() {
                     wiid: w.detail.item.id,
                     page: &w.comments,
                     number: 1,
+                    order: None,
                 },
             ),
         ),
@@ -5947,6 +5956,7 @@ fn fr_plt_031_the_comments_of_the_drawer() {
                 wiid: w.detail.item.id,
                 page,
                 number: 1,
+                order: None,
             },
         );
         assert_eq!(blocks(&dom).len(), usize::from(!none));

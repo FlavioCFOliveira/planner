@@ -22,6 +22,7 @@ use crate::internal::assignment;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::changes::WorkItemChanges;
 use crate::internal::clock::IClock;
+use crate::internal::designators::NamedUser;
 use crate::internal::input::{Fields, trimmed};
 use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::{
@@ -185,13 +186,21 @@ pub(crate) struct Edit {
     pub starteddt: Option<Option<UtcDateTimeMs>>,
     pub sprint: Option<Option<SprintId>>,
     pub release: Option<Option<ReleaseId>>,
-    /// The user id as given; [`assignee_change`] checks it.
+    /// The user id, not in the patch parsed ([`Edit::parse`]); [`assignee_change`] checks it.
     pub assignee: Option<Option<u32>>,
 }
 
 impl Edit {
-    /// Parses `patch`; every refused field in one `VALIDATION_FAILED`.
-    pub fn parse(patch: &WorkItemPatch) -> Result<Self, BusinessError> {
+    /// Parses `patch`; every refused field in one `VALIDATION_FAILED`. The change of the assignee
+    /// comes apart, for the caller to give its user id.
+    #[allow(
+        clippy::option_option,
+        clippy::type_complexity,
+        reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+    )]
+    pub fn parse(
+        patch: &WorkItemPatch,
+    ) -> Result<(Self, Option<Option<NamedUser>>), BusinessError> {
         let mut fields = Fields::new();
         let kind = match patch.kind.as_deref() {
             None => None,
@@ -209,23 +218,29 @@ impl Edit {
         let planend = fields.patch_date("planend", patch.planend.as_ref(), "FR-WI-011");
         let starteddt =
             fields.patch_date_time_ms("starteddt", patch.starteddt.as_ref(), "FR-WI-012");
-        let stored = trimmed(patch.starteddt_stored.as_deref()).and_then(|text| {
-            // As every output writes it (FR-PLT-009): it is a value read, not one entered.
-            let at = UtcDateTimeMs::parse(text)
-                .ok()
-                .filter(|at| at.format() == text);
-            if at.is_none() {
-                fields.refuse("starteddt_stored", FieldCode::Malformed, "FR-WI-026");
-            }
-            at
-        });
+        // The value read, as every output writes it (FR-PLT-009): a value entered in another form
+        // that the same reading takes is refused.
+        let stored = fields.date_time_ms(
+            "starteddt_stored",
+            patch.starteddt_stored.as_deref(),
+            "FR-WI-026",
+        );
+        if let Some(at) = stored
+            && trimmed(patch.starteddt_stored.as_deref()) != Some(at.format().as_str())
+        {
+            fields.refuse("starteddt_stored", FieldCode::Malformed, "FR-WI-026");
+        }
+        let parent = fields.patch_number("parent", patch.parent.as_ref(), "FR-WI-015");
+        let sprint = fields.patch_number("sprint", patch.sprint.as_ref(), "FR-SPR-010");
+        let release = fields.patch_number("release", patch.release.as_ref(), "FR-REL-006");
+        let assignee = fields.patch_user("assignee", patch.assignee.as_ref(), "FR-WI-028");
         fields.finish()?;
-        let parent = match patch.parent {
+        let parent = match parent {
             Some(Some(parent)) => Some(Some(parent_id(parent)?)),
             Some(None) => Some(None),
             None => None,
         };
-        Ok(Self {
+        let edit = Self {
             kind,
             title,
             desc,
@@ -233,10 +248,11 @@ impl Edit {
             planstart,
             planend,
             starteddt: starteddt.map(|given| given.map(|at| with_milliseconds(at, stored))),
-            sprint: patch.sprint.map(|s| s.map(SprintId::new)),
-            release: patch.release.map(|r| r.map(ReleaseId::new)),
-            assignee: patch.assignee,
-        })
+            sprint: sprint.map(|s| s.map(SprintId::new)),
+            release: release.map(|r| r.map(ReleaseId::new)),
+            assignee: None,
+        };
+        Ok((edit, assignee))
     }
 }
 

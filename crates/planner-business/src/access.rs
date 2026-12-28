@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AdminUserView, MemberPatch, NewMemberInput, PageInput, ProjectMember, ResultPage,
-    UserEmailPurpose, UserRef, UserSearchResult,
+    AdminUserView, MIN_SEARCH_CHARS, MemberPatch, NewMemberInput, PageInput, ProjectMember,
+    ResultPage, UserInput, UserRef, UserSearchResult,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -25,6 +25,7 @@ use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
+use crate::internal::designators::{NamedUser, user_of_email};
 use crate::internal::input::{Fields, invalid_field, page_request, project_path, user_path};
 use crate::internal::last_holders::{Leaving, keep_an_administrator, keep_an_owner};
 use crate::internal::outputs::{NAMELESS_PREFIX, admin_user_view, user_ref};
@@ -98,24 +99,30 @@ where
             .map_err(from_check)
     }
 
-    /// The refusal of a membership operation on `project` naming `user`, an id outside the
-    /// `users` id range: the permission refusal when the caller may not change the membership,
-    /// otherwise `NOT_FOUND`, FR-ACC-023 (web-api.md Member designation, steps 1 and 5). No row
-    /// can match, so the check's plain reads decide as its locked reads would.
-    async fn no_user_after_check(
+    /// The id of `user`, named for a membership operation on `project` (web-api.md Member
+    /// designation, steps 1 to 3 and 5). An `email`, and an id outside the `users` id range,
+    /// which no row can match, are refused after the permission check, by plain reads; for any
+    /// other id the check of the transaction decides, before the user is looked up.
+    async fn member_id(
         &self,
         caller: &Caller,
-        project: &ProjectName,
-        user: u32,
-    ) -> BusinessError {
-        match self
-            .central
-            .permission(&*self.clock)
-            .check_read::<B>(caller, project, Need::OwnerWrite)
-            .await
+        project: &str,
+        user: NamedUser,
+    ) -> Result<UserId, BusinessError> {
+        if let NamedUser::Id(id) = user
+            && let Ok(id) = UserId::new(id)
         {
-            Ok(_) => no_user(user),
-            Err(error) => from_check(error),
+            return Ok(id);
+        }
+        self.check_read(caller, project, Need::OwnerWrite).await?;
+        match user {
+            NamedUser::Id(id) => Err(no_user(id)),
+            NamedUser::Email(email) => {
+                let active = calls::active_emails::<B, R::Users>(self.central.users(), None)
+                    .await
+                    .map_err(from_op)?;
+                user_of_email(&active, &email)
+            }
         }
     }
 
@@ -129,7 +136,7 @@ where
         requirement: &'static str,
     ) -> Result<UserSearchResult, BusinessError> {
         let term = q.trim();
-        if term.chars().count() < 2 {
+        if term.chars().count() < MIN_SEARCH_CHARS {
             return Err(invalid_field("q", FieldCode::TooShort, requirement));
         }
         let search = UserSearch {
@@ -459,19 +466,22 @@ where
     ) -> Result<ProjectMember, BusinessError> {
         let name = project_path(project)?;
         let mut fields = Fields::new();
-        if input.user.is_none() {
-            fields.refuse("user", FieldCode::Required, "FR-ACC-009");
-        }
+        // Empty is missing, however the user is named (FR-PLT-006).
+        let user = match &input.user {
+            Some(UserInput::Id(text) | UserInput::IdOrEmail(text)) if !text.trim().is_empty() => {
+                fields.user("user", input.user.as_ref(), "FR-ACC-009")
+            }
+            _ => {
+                fields.refuse("user", FieldCode::Required, "FR-ACC-009");
+                None
+            }
+        };
         let role = role_input(&mut fields, input.role.as_deref());
         fields.finish()?;
-        let (Some(user), Some(role)) = (input.user, role) else {
+        let (Some(user), Some(role)) = (user, role) else {
             return Err(internal("membership input accepted without a value"));
         };
-        // An id beyond the `users` id range designates no user: refused after the permission
-        // check (FR-ACC-023).
-        let Ok(user) = UserId::new(user) else {
-            return Err(self.no_user_after_check(caller, &name, user).await);
-        };
+        let user = self.member_id(caller, project, user).await?;
         let central = &*self.central;
         let clock = &*self.clock;
         let name = &name;
@@ -546,19 +556,18 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        user_id: u32,
+        user: &UserInput,
         patch: &MemberPatch,
     ) -> Result<ProjectMember, BusinessError> {
         let name = project_path(project)?;
         let mut fields = Fields::new();
+        let user = fields.user("user", Some(user), "FR-ACC-009");
         let role = role_input(&mut fields, patch.role.as_deref());
         fields.finish()?;
-        let Some(role) = role else {
+        let (Some(user), Some(role)) = (user, role) else {
             return Err(internal("membership input accepted without a value"));
         };
-        let Ok(user) = UserId::new(user_id) else {
-            return Err(self.no_user_after_check(caller, &name, user_id).await);
-        };
+        let user = self.member_id(caller, project, user).await?;
         self.change_member(caller, &name, user, Change::Set(role))
             .await?
             .ok_or_else(|| internal("a role change returned no member"))
@@ -568,58 +577,17 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        user_id: u32,
+        user: &UserInput,
     ) -> Result<(), BusinessError> {
         let name = project_path(project)?;
-        let Ok(user) = UserId::new(user_id) else {
-            return Err(self.no_user_after_check(caller, &name, user_id).await);
-        };
+        let mut fields = Fields::new();
+        let user = fields.user("user", Some(user), "FR-ACC-009");
+        fields.finish()?;
+        let user = user.ok_or_else(|| internal("membership input accepted without a value"))?;
+        let user = self.member_id(caller, project, user).await?;
         self.change_member(caller, &name, user, Change::Remove)
             .await
             .map(|_| ())
-    }
-
-    async fn resolve_user_email(
-        &self,
-        caller: &Caller,
-        project: &str,
-        email: &str,
-        purpose: UserEmailPurpose,
-    ) -> Result<u32, BusinessError> {
-        // Step 1: the operation's permission, by a plain read, before any resolution, so the
-        // refusal does not depend on the e-mail address (FR-CLI-018, FR-WI-032).
-        let need = match purpose {
-            UserEmailPurpose::Membership => Need::OwnerWrite,
-            UserEmailPurpose::Assignment => Need::Write,
-            UserEmailPurpose::Filter => Need::Read,
-        };
-        self.check_read(caller, project, need).await?;
-        // Step 2: the active users with an e-mail address, compared in Rust by Unicode lower
-        // case, not by a collation (web-api.md Member designation, Comparison).
-        let wanted = email.trim().to_lowercase();
-        let rows = calls::active_emails::<B, R::Users>(self.central.users())
-            .await
-            .map_err(from_op)?;
-        let mut matching: Vec<u32> = rows
-            .iter()
-            .filter(|(_, stored)| stored.to_lowercase() == wanted)
-            .map(|(id, _)| id.get())
-            .collect();
-        matching.sort_unstable();
-        // Step 3: none, one or several.
-        match matching.as_slice() {
-            [] => {
-                Err(not_found("No active user has that e-mail address.")
-                    .with_requirement("FR-CLI-019"))
-            }
-            [id] => Ok(*id),
-            _ => Err(conflict(
-                Code::AccUserAmbiguous,
-                "FR-CLI-020",
-                "The e-mail address matches more than one active user; designate the user by id.",
-            )
-            .with_extension(ErrorExtension::MatchingUsers(matching))),
-        }
     }
 
     async fn search_project_users(

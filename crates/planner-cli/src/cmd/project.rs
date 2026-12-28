@@ -5,8 +5,9 @@ use planner_api_types::dto::ProjectPatchRequest;
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, IntervalArgs, Order, ProjectArg};
+use crate::cmd::args::{self, IntervalArgs, ProjectArg};
 use crate::exit::Exit;
+use crate::limits::{Choice, ORDER};
 use crate::output::CliError;
 use crate::schema::{Meta, Sends};
 
@@ -27,8 +28,8 @@ pub struct ListArgs {
     #[command(flatten)]
     interval: IntervalArgs,
     /// Order by project name (default asc).
-    #[arg(long, value_enum)]
-    order: Option<Order>,
+    #[arg(long, value_name = "ORDER", value_parser = ORDER)]
+    order: Option<Choice>,
 }
 
 /// `project show`.
@@ -89,7 +90,7 @@ pub(super) fn request(command: ProjectCommand) -> Result<ApiRequest, CliError> {
         ProjectCommand::List(a) => a
             .interval
             .apply(ApiRequest::get(&["projects"]))
-            .query_opt("order", a.order.map(Order::as_str)),
+            .query_opt("order", a.order.map(|order| order.0)),
         ProjectCommand::Show(a) => ApiRequest::get(&["projects", &a.project.project]),
         ProjectCommand::Update(a) => {
             let patch = ProjectPatchRequest {

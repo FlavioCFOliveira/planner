@@ -24,6 +24,7 @@ mod client;
 mod cmd;
 mod config;
 pub mod exit;
+mod limits;
 mod login;
 mod output;
 mod schema;
@@ -32,8 +33,6 @@ mod utc;
 use std::any::TypeId;
 
 use clap::{ColorChoice, CommandFactory, FromArgMatches, Parser};
-// Dependency edges of the crate graph (layered-architecture.md LA9), used from sprint 3 on.
-use planner_api_types as _;
 
 use crate::exit::Exit;
 
@@ -52,7 +51,7 @@ const AFTER_HELP: &str = concat!(
     "  3  Authentication: 401; no token configured; token endpoint invalid_grant or \
      invalid_client; login refused, timed out or superseded\n",
     "  4  Permission: 403\n",
-    "  5  Not found: 404 (IDN_NO_PHOTO included); a tag written form (name or name::value) that matches no tag (local NOT_FOUND)\n",
+    "  5  Not found: 404 (IDN_NO_PHOTO included); a tag id of a filter option that matches no tag (local NOT_FOUND)\n",
     "  6  Business rule or conflict: 409\n",
     "  7  Network or server: connection failure, timeout, 408, 429, 5xx, 1xx, 3xx, any other \
      status\n",
@@ -126,11 +125,13 @@ pub fn run() -> Exit {
 }
 
 /// The clap definition of the command line, the one `run` parses and `planner schema`
-/// describes, every numeric argument accepting a negative value as its value, so that its own
-/// parser names the range.
+/// describes, every numeric argument accepting a negative value as its value, which the server
+/// refuses, and its help showing the limits of `planner-api-types`.
 #[must_use]
 pub fn command() -> clap::Command {
-    repeatable_wi_usage(negative_numbers_are_values(Cli::command()))
+    repeatable_wi_usage(negative_numbers_are_values(limits::fill_help(
+        Cli::command(),
+    )))
 }
 
 /// `root` with the usage line of every command whose `--wi` is repeatable (`sprint`/`release`
@@ -174,23 +175,32 @@ fn try_parse_from<'a>(args: impl IntoIterator<Item = &'a str>) -> Result<Cli, cl
         .and_then(|matches| Cli::from_arg_matches(&matches))
 }
 
-/// Whether `arg` takes a number (an id, a page size, an offset).
+/// Whether `arg` takes a number (an id, alone or among other designations, a page size, an offset
+/// or a WIP limit).
 fn takes_a_number(arg: &clap::Arg) -> bool {
+    use cmd::designators as d;
     let parser = arg.get_value_parser().type_id();
     [
-        TypeId::of::<u16>(),
-        TypeId::of::<u32>(),
-        TypeId::of::<cmd::designators::PageLimit>(),
-        TypeId::of::<cmd::designators::PageOffset>(),
+        TypeId::of::<d::Id16>(),
+        TypeId::of::<d::Id32>(),
+        TypeId::of::<d::PageLimit>(),
+        TypeId::of::<d::PageOffset>(),
+        TypeId::of::<d::WipLimit>(),
+        TypeId::of::<d::TagArg>(),
+        TypeId::of::<d::UserArg>(),
+        TypeId::of::<d::FilterUser>(),
+        TypeId::of::<d::FilterTag>(),
+        TypeId::of::<d::FilterSprint>(),
+        TypeId::of::<d::FilterRelease>(),
+        TypeId::of::<d::FilterParent>(),
     ]
     .into_iter()
     .any(|t| parser == t)
 }
 
 /// `command` and its subcommands with `allow_negative_numbers` on every argument that takes a
-/// number, positional or option (NFR-USE-003): `--offset -1` or `wi show -1` then reaches the
-/// argument's own parser, whose usage failure names the range and the command that lists the
-/// valid values, as for `--limit -1`, instead of clap's "unexpected argument '-1'".
+/// number, positional or option (NFR-USE-003): `--offset -1` or `wi show -1` is then sent, and the
+/// server refuses it, instead of clap's "unexpected argument '-1'".
 fn negative_numbers_are_values(mut command: clap::Command) -> clap::Command {
     let numeric: Vec<clap::Id> = command
         .get_arguments()

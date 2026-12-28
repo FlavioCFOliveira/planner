@@ -18,6 +18,9 @@ macro_rules! literal_enum {
         }
 
         impl $name {
+            /// Every variant, in the order declared.
+            pub const ALL: [Self; [$($literal),+].len()] = [$(Self::$variant),+];
+
             /// The literal of this variant.
             #[must_use]
             pub const fn as_str(self) -> &'static str {
@@ -53,18 +56,6 @@ literal_enum! {
 }
 
 impl WorkItemKind {
-    /// Every kind, in the order of FR-WI-001.
-    pub const ALL: [Self; 8] = [
-        Self::Epic,
-        Self::Feature,
-        Self::UserStory,
-        Self::Task,
-        Self::Defect,
-        Self::Refactoring,
-        Self::Spike,
-        Self::Issue,
-    ];
-
     /// The kinds a Work Item of this kind may have as parent under BR-WI-014, in FR-WI-001
     /// order; empty for a kind that never has a parent (BR-WI-016). The refusal of FR-WI-016
     /// names them (web-api.md Errors, `allowed_parent_kinds`).

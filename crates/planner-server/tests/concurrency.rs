@@ -38,7 +38,7 @@ use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
     BoardBase, BoardPatch, BulkEditInput, CardMoveInput, MemberPatch, NewBoardInput,
     NewColumnInput, NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput,
-    PageInput, TagApplication, TagPatch, WorkItemListInput, WorkItemPatch,
+    PageInput, TagApplication, TagPatch, UserInput, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, ErrorExtension, ErrorKind};
 use planner_business_contracts::services::access::IAccessService;
@@ -129,7 +129,7 @@ impl World {
             kind: Some(kind.to_owned()),
             title: Some(title.to_owned()),
             desc: Some("Concurrency test item.".to_owned()),
-            parent,
+            parent: parent.map(|id| id.to_string()),
             ..NewWorkItemInput::default()
         };
         self.server
@@ -202,7 +202,7 @@ impl World {
     async fn board(&self, name: &str, tags: &[u16]) -> BoardSummary {
         let input = NewBoardInput {
             name: Some(name.to_owned()),
-            tags: tags.to_vec(),
+            tags: tags.iter().map(ToString::to_string).collect(),
         };
         self.server
             .services()
@@ -214,7 +214,7 @@ impl World {
 
     async fn add_member(&self, user: u32, role: &str) {
         let input = NewMemberInput {
-            user: Some(user),
+            user: Some(UserInput::from(user)),
             role: Some(role.to_owned()),
         };
         self.server
@@ -280,8 +280,8 @@ async fn last_owner_removal_race() {
     for i in 0..N {
         let (a, b) = race(
             i,
-            access.remove_member(&world.admin_caller, P, world.owner),
-            access.remove_member(&world.admin_caller, P, second),
+            access.remove_member(&world.admin_caller, P, &UserInput::from(world.owner)),
+            access.remove_member(&world.admin_caller, P, &UserInput::from(second)),
         )
         .await;
         assert_no_failure("remove the first owner", &a);
@@ -507,7 +507,7 @@ async fn sprint_and_release_deletion_vs_assignment_race() {
             .get();
         let task = world.task(&format!("assign-{i}")).await;
         let to_sprint = WorkItemPatch {
-            sprint: Some(Some(sprint)),
+            sprint: Some(Some(sprint.to_string())),
             ..WorkItemPatch::default()
         };
         let (deleted, assigned) = race(
@@ -528,7 +528,7 @@ async fn sprint_and_release_deletion_vs_assignment_race() {
         tally.add(pair.0, pair.1);
         names_assigned(&deleted, task, i);
         let to_release = WorkItemPatch {
-            release: Some(Some(release)),
+            release: Some(Some(release.to_string())),
             ..WorkItemPatch::default()
         };
         let (deleted, assigned) = race(
@@ -563,7 +563,7 @@ async fn two_adds_of_one_user_race() {
     let counts = Counts::start();
     let mut tally = Tally::default();
     let input = |user: u32, role: &str| NewMemberInput {
-        user: Some(user),
+        user: Some(UserInput::from(user)),
         role: Some(role.to_owned()),
     };
     for i in 0..N {
@@ -872,9 +872,9 @@ async fn two_card_moves_race() {
     for i in 0..N {
         let wiid = world.task(&format!("card{i}")).await;
         let mv = |to: u16| CardMoveInput {
-            wiid: Some(wiid),
-            from: Some(open),
-            to: Some(to),
+            wiid: Some(wiid.to_string()),
+            from: Some(open.to_string()),
+            to: Some(to.to_string()),
             ..Default::default()
         };
         let (m1, m2) = (mv(to1), mv(to2));
@@ -930,7 +930,7 @@ async fn board_column_changes_race() {
         .server
         .services()
         .work_items()
-        .apply_tag(&world.owner_caller, P, wiid, on)
+        .apply_tag(&world.owner_caller, P, wiid, &on.to_string())
         .await
         .expect("apply tag");
     let boards = world.server.services().boards();
@@ -938,7 +938,9 @@ async fn board_column_changes_race() {
     let counts = Counts::start();
     let mut tally = Tally::default();
     for i in 0..N {
-        let add = NewColumnInput { tag: Some(off) };
+        let add = NewColumnInput {
+            tag: Some(off.to_string()),
+        };
         let leaving = column(&board, BoardColumnKind::Tag(TagId::new(on)));
         let (a, b) = race(
             i,
@@ -973,11 +975,11 @@ async fn board_column_changes_race() {
 
         let base = BoardBase {
             name: board.name.as_str().to_owned(),
-            tags: vec![kept, on],
+            tags: vec![kept.to_string(), on.to_string()],
         };
         let save = |name: &str| BoardPatch {
             name: Some(format!("{name}{i}")),
-            tags: Some(vec![kept, on]),
+            tags: Some(vec![kept.to_string(), on.to_string()]),
             base: Some(base.clone()),
         };
         let (first, second) = (save("first"), save("second"));
@@ -1017,8 +1019,8 @@ async fn tag_apply_and_remove_race() {
         let wiid = world.task(&format!("tagged{i}")).await;
         let (a, b) = race(
             i,
-            items.apply_tag(&world.owner_caller, P, wiid, t),
-            items.apply_tag(&world.owner_caller, P, wiid, t),
+            items.apply_tag(&world.owner_caller, P, wiid, &t.to_string()),
+            items.apply_tag(&world.owner_caller, P, wiid, &t.to_string()),
         )
         .await;
         assert_no_failure("apply", &a);
@@ -1036,8 +1038,8 @@ async fn tag_apply_and_remove_race() {
 
         let (a, b) = race(
             i,
-            items.remove_tag(&world.owner_caller, P, wiid, t),
-            items.remove_tag(&world.owner_caller, P, wiid, t),
+            items.remove_tag(&world.owner_caller, P, wiid, &t.to_string()),
+            items.remove_tag(&world.owner_caller, P, wiid, &t.to_string()),
         )
         .await;
         assert_no_failure("remove", &a);
@@ -1122,8 +1124,8 @@ async fn two_tags_of_one_name_applied_race() {
         let wiid = world.task(&format!("two{i}")).await;
         let (a, b) = race(
             i,
-            items.apply_tag(owner, P, wiid, first),
-            items.apply_tag(owner, P, wiid, second),
+            items.apply_tag(owner, P, wiid, &first.to_string()),
+            items.apply_tag(owner, P, wiid, &second.to_string()),
         )
         .await;
         assert_no_failure("first application", &a);
@@ -1140,14 +1142,14 @@ async fn two_tags_of_one_name_applied_race() {
 
         let wiid = world.task(&format!("move{i}")).await;
         let mv = CardMoveInput {
-            wiid: Some(wiid),
-            from: Some(open),
-            to: Some(to),
+            wiid: Some(wiid.to_string()),
+            from: Some(open.to_string()),
+            to: Some(to.to_string()),
             ..CardMoveInput::default()
         };
         let (a, b) = race(
             i,
-            items.apply_tag(owner, P, wiid, first),
+            items.apply_tag(owner, P, wiid, &first.to_string()),
             boards.move_card(owner, P, board.id.get(), &mv),
         )
         .await;
@@ -1207,7 +1209,7 @@ async fn tag_against_rename(way: Applies) {
         let wiid = world.task(&format!("rename{i}")).await;
         services
             .work_items()
-            .apply_tag(owner, P, wiid, renamed)
+            .apply_tag(owner, P, wiid, &renamed.to_string())
             .await
             .expect("apply the tag to rename");
         let patch = TagPatch {
@@ -1215,21 +1217,21 @@ async fn tag_against_rename(way: Applies) {
             ..TagPatch::default()
         };
         let bulk = BulkEditInput {
-            wiids: vec![wiid],
-            add_tags: vec![applied],
+            wiids: vec![wiid.to_string()],
+            add_tags: vec![applied.to_string()],
             ..BulkEditInput::default()
         };
         let mv = CardMoveInput {
-            wiid: Some(wiid),
-            from: Some(open),
-            to: Some(to),
+            wiid: Some(wiid.to_string()),
+            from: Some(open.to_string()),
+            to: Some(to.to_string()),
             ..CardMoveInput::default()
         };
         let apply = async {
             match way {
                 Applies::Application => services
                     .work_items()
-                    .apply_tag(owner, P, wiid, applied)
+                    .apply_tag(owner, P, wiid, &applied.to_string())
                     .await
                     .map(|_| ()),
                 Applies::BulkEdit => services
@@ -1250,7 +1252,9 @@ async fn tag_against_rename(way: Applies) {
         let (a, b) = race(
             i,
             apply,
-            services.tags().update_tag(owner, P, renamed, &patch),
+            services
+                .tags()
+                .update_tag(owner, P, &renamed.to_string(), &patch),
         )
         .await;
         assert_no_failure("application", &a);
@@ -1280,7 +1284,7 @@ async fn tag_against_rename(way: Applies) {
         // Out of the way of the next repetition, whose name has only the tag applied.
         services
             .tags()
-            .delete_tag(owner, P, renamed)
+            .delete_tag(owner, P, &renamed.to_string())
             .await
             .expect("delete the renamed tag");
     }
@@ -1321,7 +1325,7 @@ async fn tag_application_vs_its_own_rename_race() {
         let wiid = world.task(&format!("own{i}")).await;
         services
             .work_items()
-            .apply_tag(owner, P, wiid, held)
+            .apply_tag(owner, P, wiid, &held.to_string())
             .await
             .expect("apply the tag it has");
         let patch = TagPatch {
@@ -1330,8 +1334,12 @@ async fn tag_application_vs_its_own_rename_race() {
         };
         let (a, b) = race(
             i,
-            services.work_items().apply_tag(owner, P, wiid, renamed),
-            services.tags().update_tag(owner, P, renamed, &patch),
+            services
+                .work_items()
+                .apply_tag(owner, P, wiid, &renamed.to_string()),
+            services
+                .tags()
+                .update_tag(owner, P, &renamed.to_string(), &patch),
         )
         .await;
         assert_no_failure("application", &a);
@@ -1375,7 +1383,7 @@ async fn two_renames_into_one_new_name_race() {
         for tag in [one, two] {
             services
                 .work_items()
-                .apply_tag(owner, P, wiid, tag)
+                .apply_tag(owner, P, wiid, &tag.to_string())
                 .await
                 .expect("apply");
         }
@@ -1385,8 +1393,12 @@ async fn two_renames_into_one_new_name_race() {
         };
         let (a, b) = race(
             i,
-            services.tags().update_tag(owner, P, one, &patch),
-            services.tags().update_tag(owner, P, two, &patch),
+            services
+                .tags()
+                .update_tag(owner, P, &one.to_string(), &patch),
+            services
+                .tags()
+                .update_tag(owner, P, &two.to_string(), &patch),
         )
         .await;
         assert_no_failure("first rename", &a);
@@ -1424,7 +1436,7 @@ async fn creation_vs_rename_into_the_name_of_its_other_tag_race() {
             kind: Some("task".to_owned()),
             title: Some(format!("created{i}")),
             desc: Some("Concurrency test item.".to_owned()),
-            tags: vec![kept.into(), renamed.into()],
+            tags: vec![kept.to_string(), renamed.to_string()],
             ..NewWorkItemInput::default()
         };
         let patch = TagPatch {
@@ -1434,7 +1446,9 @@ async fn creation_vs_rename_into_the_name_of_its_other_tag_race() {
         let (a, b) = race(
             i,
             services.work_items().create_work_item(owner, P, &input),
-            services.tags().update_tag(owner, P, renamed, &patch),
+            services
+                .tags()
+                .update_tag(owner, P, &renamed.to_string(), &patch),
         )
         .await;
         assert_no_failure("creation", &a);
@@ -1478,8 +1492,8 @@ async fn rename_between_the_check_of_a_bulk_edit_and_its_work_item() {
         .await
         .expect("lock the Work Item");
     let bulk = BulkEditInput {
-        wiids: vec![wiid],
-        add_tags: vec![kept, renamed],
+        wiids: vec![wiid.to_string()],
+        add_tags: vec![kept.to_string(), renamed.to_string()],
         ..BulkEditInput::default()
     };
     let patch = TagPatch {
@@ -1497,7 +1511,7 @@ async fn rename_between_the_check_of_a_bulk_edit_and_its_work_item() {
             tokio::time::sleep(Duration::from_millis(500)).await;
             services
                 .tags()
-                .update_tag(owner, P, renamed, &patch)
+                .update_tag(owner, P, &renamed.to_string(), &patch)
                 .await
                 .expect("no Work Item has the tags");
             direct.rollback(held).await;
@@ -1541,7 +1555,7 @@ async fn role_removal_vs_write_race() {
     for i in 0..N {
         let (a, b) = race(
             i,
-            access.remove_member(&world.admin_caller, P, member),
+            access.remove_member(&world.admin_caller, P, &UserInput::from(member)),
             world.create_wi(&member_caller, "task", &format!("w{i}"), None),
         )
         .await;
@@ -1656,7 +1670,7 @@ async fn deactivation_vs_ownership_of_a_second_project_race() {
         let user = world.server.user(&format!("leaver-{i}")).await;
         world.add_member(user, "owner").await;
         let grant = NewMemberInput {
-            user: Some(user),
+            user: Some(UserInput::from(user)),
             role: Some("owner".to_owned()),
         };
         let (a, (added, demoted)) = race(
@@ -1667,7 +1681,12 @@ async fn deactivation_vs_ownership_of_a_second_project_race() {
                 let demoted = match added {
                     Ok(_) => Some(
                         access
-                            .update_member(&other_caller, Q, other, &role("member"))
+                            .update_member(
+                                &other_caller,
+                                Q,
+                                &UserInput::from(other),
+                                &role("member"),
+                            )
                             .await,
                     ),
                     Err(_) => None,
@@ -1701,13 +1720,18 @@ async fn deactivation_vs_ownership_of_a_second_project_race() {
         // Back to `other` as the only owner of Q.
         if !owners_q.contains(&other) {
             access
-                .update_member(&world.admin_caller, Q, other, &role("owner"))
+                .update_member(
+                    &world.admin_caller,
+                    Q,
+                    &UserInput::from(other),
+                    &role("owner"),
+                )
                 .await
                 .unwrap_or_else(|e| panic!("#{i}: restore the owner: {}", e.detail()));
         }
         if a.is_err() {
             access
-                .remove_member(&world.admin_caller, Q, user)
+                .remove_member(&world.admin_caller, Q, &UserInput::from(user))
                 .await
                 .unwrap_or_else(|e| panic!("#{i}: remove the user: {}", e.detail()));
         }
@@ -1732,7 +1756,7 @@ async fn assign_to(
             P,
             wi,
             &WorkItemPatch {
-                assignee: Some(Some(user)),
+                assignee: Some(Some(UserInput::from(user))),
                 ..WorkItemPatch::default()
             },
         )
@@ -1770,7 +1794,7 @@ async fn assignment_vs_assignee_removal_race() {
     for i in 0..N {
         let (a, b) = race(
             i,
-            access.remove_member(&world.admin_caller, P, member),
+            access.remove_member(&world.admin_caller, P, &UserInput::from(member)),
             assign_to(&world, &world.owner_caller, wi, member),
         )
         .await;

@@ -421,7 +421,7 @@ where
         );
         let desc = fields.optional("desc", input.desc.as_deref(), LongText::new, "FR-REL-021");
         let plandt = fields.date("plandt", input.plandt.as_deref(), "FR-REL-017");
-        if input.releaseddt.is_some() {
+        if trimmed(input.releaseddt.as_deref()).is_some() {
             // DM6: a Release is always created unreleased (web-api.md Resource map, Releases).
             fields.refuse("releaseddt", FieldCode::NotSettable, "DM6");
         }

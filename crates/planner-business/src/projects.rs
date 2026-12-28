@@ -474,8 +474,8 @@ fn new_project(input: &NewProjectInput) -> Result<(ProjectName, Vec<UserId>), Bu
     let mut owners = BTreeSet::new();
     let mut repeated = false;
     let mut out_of_range = false;
-    for id in &input.owners {
-        match UserId::new(*id) {
+    for id in fields.numbers("owners", &input.owners, "FR-ACC-015") {
+        match UserId::new(id) {
             Ok(id) => repeated |= !owners.insert(id),
             // An id beyond the `users` id range names no profile (FR-ACC-018).
             Err(_) => out_of_range = true,

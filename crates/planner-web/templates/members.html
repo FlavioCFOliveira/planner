@@ -36,9 +36,9 @@
 <div class="col-sm-auto">
 <label class="form-label" for="member-add-role">Role</label>
 <select class="form-select" id="member-add-role" name="role">
-<option value="owner">owner</option>
-<option value="member">member</option>
-<option value="viewer">viewer</option>
+{%- for role in planner_domain::enums::Role::ALL %}
+<option value="{{ role.as_str() }}">{{ role.as_str() }}</option>
+{%- endfor %}
 </select>
 </div>
 <div class="col-sm-auto">

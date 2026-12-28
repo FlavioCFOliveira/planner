@@ -21,13 +21,13 @@ fake_service! {
             project: &str => String,
             input: &NewTagInput => NewTagInput,
         ) -> Tag;
-        fn get_tag(caller: &Caller => Caller, project: &str => String, id: u16 => u16) -> Tag;
+        fn get_tag(caller: &Caller => Caller, project: &str => String, tag: &str => String) -> Tag;
         fn update_tag(
             caller: &Caller => Caller,
             project: &str => String,
-            id: u16 => u16,
+            tag: &str => String,
             patch: &TagPatch => TagPatch,
         ) -> Tag;
-        fn delete_tag(caller: &Caller => Caller, project: &str => String, id: u16 => u16) -> ();
+        fn delete_tag(caller: &Caller => Caller, project: &str => String, tag: &str => String) -> ();
     }
 }

@@ -15,6 +15,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
+use crate::cmd::args::tag_not_found_detail;
 use crate::exit::Exit;
 
 /// The `code` of a local (CLI-raised) problem object (cli.md, Output).
@@ -327,6 +328,11 @@ pub struct DetailRewrite {
 pub enum DetailText {
     /// Written in place of the server's `detail`.
     Replace(String),
+    /// Written in place of the server's `detail`, naming the tags of its `missing_tags` (FR-CLI-015).
+    Tags {
+        /// The project of the command.
+        project: String,
+    },
     /// Appended to the server's `detail`, whose final full stop is dropped (the text starts
     /// with `; `); written alone when the problem has no `detail`.
     Append(String),
@@ -346,6 +352,11 @@ impl DetailRewrite {
         }
         Some(match &self.detail {
             DetailText::Replace(text) => text.clone(),
+            DetailText::Tags { project } => {
+                let missing = problem.get("missing_tags")?.as_array()?;
+                let missing: Vec<&str> = missing.iter().filter_map(|tag| tag.as_str()).collect();
+                tag_not_found_detail(project, &missing)
+            }
             DetailText::Append(text) => {
                 let server = problem
                     .get("detail")
@@ -768,8 +779,7 @@ pub fn emit_clap_error(err: &clap::Error, args: &[String], root: &clap::Command)
 }
 
 /// The first part of a usage failure's `detail` (cli.md, Usage failures, items 1 and 3): for a
-/// positional argument given as an option, the correct form to run; otherwise clap's sentence,
-/// with, for a value of the wrong letter case, the value as it must be written.
+/// positional argument given as an option, the correct form to run; otherwise clap's sentence.
 fn usage_sentence(err: &clap::Error, args: &[String], root: &clap::Command) -> String {
     if let Some(sentence) = positional_given_as_option(err, args, root) {
         return sentence;
@@ -777,26 +787,12 @@ fn usage_sentence(err: &clap::Error, args: &[String], root: &clap::Command) -> S
     if let Some(sentence) = work_items_not_repeated(err, args, root) {
         return sentence;
     }
-    let sentence = usage_detail(&err.render().to_string());
-    match case_hint(err, args, root) {
-        // clap's tip "a similar value exists" names the value without saying why it was
-        // refused; the case hint, the same for every value enum, takes its place.
-        Some(hint) => {
-            let mut parts: Vec<&str> = sentence
-                .split("; ")
-                .filter(|part| !part.starts_with("tip: a similar value exists"))
-                .collect();
-            parts.push(&hint);
-            parts.join("; ")
-        }
-        None => sentence,
-    }
+    usage_detail(&err.render().to_string())
 }
 
 /// The sentence of a repeatable `--wi` given several Work Item ids in one occurrence: `repeat
 /// --wi for each Work Item: --wi 39 --wi 31`. `values` are the ids as given.
-#[must_use]
-pub fn repeat_wi_sentence<S: AsRef<str>>(values: &[S]) -> String {
+fn repeat_wi_sentence<S: AsRef<str>>(values: &[S]) -> String {
     let repeated: Vec<String> = values
         .iter()
         .map(|value| format!("--wi {}", value.as_ref()))
@@ -966,35 +962,6 @@ fn positional_aliases(arg: &clap::Arg, group: Option<&str>) -> Vec<String> {
     names.sort_unstable();
     names.dedup();
     names
-}
-
-/// For an invalid value that differs only in letter case from an allowed value of its
-/// argument (for example `comment add --kind decision`), the value as it must be written; the
-/// allowed values are listed by clap's own sentence.
-fn case_hint(err: &clap::Error, args: &[String], root: &clap::Command) -> Option<String> {
-    use clap::error::{ContextKind, ErrorKind};
-    if err.kind() != ErrorKind::InvalidValue {
-        return None;
-    }
-    let value = context_string(err, ContextKind::InvalidValue)?;
-    let arg_text = context_string(err, ContextKind::InvalidArg)?;
-    let long = arg_text
-        .strip_prefix("--")?
-        .split([' ', '='])
-        .next()?
-        .to_owned();
-    let (command, _) = named_command(root, args)?;
-    let arg = command
-        .get_arguments()
-        .find(|a| a.get_long() == Some(long.as_str()))?;
-    let allowed = arg
-        .get_possible_values()
-        .into_iter()
-        .find(|v| v.get_name() != value && v.get_name().eq_ignore_ascii_case(&value))?;
-    Some(format!(
-        "values are case-sensitive: write '{}', not '{value}'",
-        allowed.get_name()
-    ))
 }
 
 /// The `detail` of a usage failure (cli.md, Usage failures; NFR-USE-003): `sentence`, then,
@@ -1397,6 +1364,31 @@ mod tests {
         assert_eq!(rewrite.apply(404, b"<html>"), None);
     }
 
+    /// FR-CLI-015: the 404 of a tag names the tags of the refusal and `planner tag list`; another
+    /// refusal keeps the server's text.
+    #[test]
+    fn fr_cli_015_rewrite_names_the_missing_tags() {
+        let rewrite = crate::cmd::args::tag_not_found_rewrite("p1", "FR-TAG-021");
+        assert_eq!(
+            rewrite
+                .apply(
+                    404,
+                    br#"{"detail":"x","requirement":"FR-TAG-021","missing_tags":["bug","900"]}"#
+                )
+                .as_deref(),
+            Some(
+                "No tag of project p1 is written bug, 900; run planner tag list --project p1 for \
+                 the valid tags."
+            )
+        );
+        for (status, body) in [
+            (403, &br#"{"detail":"x","requirement":"FR-ACC-024"}"#[..]),
+            (404, br#"{"detail":"The project does not exist."}"#),
+        ] {
+            assert_eq!(rewrite.apply(status, body), None);
+        }
+    }
+
     /// FR-ACC-025: an appended text follows the server's `detail`, its full stop dropped, and
     /// stands alone when the problem has no `detail`.
     #[test]
@@ -1494,11 +1486,6 @@ mod tests {
         assert!(
             other.starts_with("unexpected argument '--nosuch'"),
             "{other}"
-        );
-        let case = sentence(&["wi", "list", "--project", "p1", "--state", "OPEN"]);
-        assert!(
-            case.contains("write 'open', not 'OPEN'") || case.contains("a similar value exists"),
-            "{case}"
         );
     }
 

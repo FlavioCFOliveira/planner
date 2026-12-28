@@ -11,6 +11,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
+use planner_api_types::limits::LOGIN_MINUTES;
 use serde_json::{Value, json};
 
 use super::{Context, Credential, Refresh, is_token_expired, problem_code, refresh_locked};
@@ -25,7 +26,7 @@ use crate::utc;
 /// `planner auth <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum AuthCommand {
-    /// Log the CLI in through the browser and store its user-wide token; waits up to 10 min.
+    /// Log the CLI in through the browser and store its user-wide token; waits up to {login-minutes} min.
     ///
     /// First writes one JSON line to stderr:
     /// `{"event":"login_url","url":URL,"browser_opened":BOOL}`. Open URL in a browser on any
@@ -33,12 +34,12 @@ pub enum AuthCommand {
     /// completes by itself. Otherwise the page shows one value `CODE#STATE`: write it as one
     /// line on this command's stdin (no prompt is shown; empty lines are ignored), or, if this
     /// command cannot stay running, run `planner auth login --code 'CODE#STATE'` in another
-    /// invocation within 10 minutes; the first invocation then ends with success too. On
+    /// invocation within {login-minutes} minutes; the first invocation then ends with success too. On
     /// success prints `{"logged_in":true,...}` on stdout. Never started automatically by other
     /// commands.
     #[command(after_help = private_ca!())]
     Login(LoginArgs),
-    /// Create a setup token for automation (CI): shown once, never stored; waits up to 10 min.
+    /// Create a setup token for automation (CI): shown once, never stored; waits up to {login-minutes} min.
     ///
     /// Same browser login as `auth login` (the stderr `login_url` line, the stdin paste of
     /// `CODE#STATE`), under a new DEVICE-ID generated for this token alone; there is no
@@ -450,7 +451,7 @@ impl Flow<'_> {
         }
         Err(CliError::new(
             ErrorCode::LoginTimeout,
-            "no login completed within 10 minutes; run the command again",
+            format!("no login completed within {LOGIN_MINUTES} minutes; run the command again"),
         ))
     }
 }
@@ -603,8 +604,10 @@ fn login_with_code(ctx: &Context, value: &str) -> Result<Exit, CliError> {
         .ok_or_else(|| {
             CliError::new(
                 ErrorCode::LoginNotPending,
-                "no pending login on this device, or it is 10 minutes old or more; run \
-                 planner auth login first",
+                format!(
+                    "no pending login on this device, or it is {LOGIN_MINUTES} minutes old or \
+                     more; run planner auth login first"
+                ),
             )
         })?;
     let code = login::parse_code_value(value, &pending.state)?;

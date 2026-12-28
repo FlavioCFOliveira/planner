@@ -1713,6 +1713,8 @@ fn empty() -> World {
         error_code: "NOT_FOUND",
         error_requirement: None,
         gantt: GanttView {
+            sprint: None,
+            release: None,
             axis: None,
             rows: Vec::new(),
             sprints: Vec::new(),
@@ -2233,6 +2235,8 @@ fn typical() -> World {
         error_code: "SPRINT_ALREADY_ACTIVE",
         error_requirement: Some("FR-SPR-008"),
         gantt: GanttView {
+            sprint: None,
+            release: Some(ReleaseId::new(1)),
             axis: Some(axis(date(2026, 11, 16), 30)),
             rows: vec![
                 GanttRow {
@@ -2868,6 +2872,8 @@ fn maximal() -> World {
 /// Every mark of the chart, inverted bars included, over three months.
 fn maximal_gantt(t200: &str) -> GanttView {
     GanttView {
+        sprint: Some(SprintId::new(2)),
+        release: Some(ReleaseId::new(1)),
         axis: Some(axis(date(2026, 11, 16), 62)),
         rows: vec![
             GanttRow {

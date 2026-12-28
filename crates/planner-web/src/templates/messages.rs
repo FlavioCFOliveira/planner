@@ -8,11 +8,22 @@
 //! closed set of web-api.md Field-error codes has a generic entry; an unknown code reads
 //! [`UNKNOWN_CODE`] (A18).
 
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use planner_business_contracts::dto::{
+    MAX_BULK_ITEMS, MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS,
+};
+use planner_domain::values::{
+    CliDeviceId, Email, LONG_TEXT_MAX_BYTES, Name64, Name200, ProjectName, TagName, TagValue,
+    Title, WipLimit,
+};
+
 /// The message of a field error whose `code` is not in the closed set (A18).
 pub const UNKNOWN_CODE: &str = "This value was refused.";
 
 /// One catalogue entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct FieldMessage {
     /// The field error's `code` (web-api.md Errors).
     code: &'static str,
@@ -21,206 +32,245 @@ struct FieldMessage {
     /// The field error's `requirement`; `None` matches any requirement.
     requirement: Option<&'static str>,
     /// The message shown.
-    text: &'static str,
+    text: Cow<'static, str>,
 }
 
 /// An entry for `code` on any field.
-const fn generic(code: &'static str, text: &'static str) -> FieldMessage {
+fn generic(code: &'static str, text: impl Into<Cow<'static, str>>) -> FieldMessage {
     FieldMessage {
         code,
         field: None,
         requirement: None,
-        text,
+        text: text.into(),
     }
 }
 
 /// An entry for `code` on `field`, whatever the requirement.
-const fn on(code: &'static str, field: &'static str, text: &'static str) -> FieldMessage {
+fn on(code: &'static str, field: &'static str, text: impl Into<Cow<'static, str>>) -> FieldMessage {
     FieldMessage {
         code,
         field: Some(field),
         requirement: None,
-        text,
+        text: text.into(),
     }
 }
 
 /// An entry for `code` on `field` citing `requirement`.
-const fn cited(
+fn cited(
     code: &'static str,
     field: &'static str,
     requirement: &'static str,
-    text: &'static str,
+    text: impl Into<Cow<'static, str>>,
 ) -> FieldMessage {
     FieldMessage {
         code,
         field: Some(field),
         requirement: Some(requirement),
-        text,
+        text: text.into(),
     }
 }
 
 const DATE: &str = "Enter a date as YYYY-MM-DD.";
 const FROM_LIST: &str = "Choose a value from the list.";
 const WORK_ITEM_ID: &str = "Enter a Work Item id (a whole number above 0).";
-const PAGE_LIMIT: &str = "Enter a whole number from 1 to 200.";
 const PAGE_START: &str = "Enter a whole number of at least 0.";
 const COLUMN_ID: &str = "Enter a column id (a whole number above 0).";
-const AT_MOST_200: &str = "Use at most 200 characters.";
-const AT_MOST_64: &str = "Use at most 64 characters.";
-const AT_MOST_50: &str = "Use at most 50 characters.";
-const DEVICE_ID: &str = "Enter exactly 24 letters or digits.";
-const LONG_TEXT: &str = "The text is too long: the limit is 16,777,215 bytes.";
-const TAG_TEXT: &str = "Use 1 to 50 characters: lower-case letters, digits, _ or -.";
 const DROP_POSITION: &str = "The drop position is incomplete.";
 
-/// The rows of architecture.md Field messages, one entry per field and requirement.
-const FIELD_MESSAGES: &[FieldMessage] = &[
-    generic("REQUIRED", "Enter a value."),
-    on("REQUIRED", "kind", "Choose a kind."),
-    on("REQUIRED", "role", "Choose a role."),
-    on("REQUIRED", "user", "Choose a user."),
-    on("REQUIRED", "owners", "Choose at least one owner."),
-    on("REQUIRED", "tags", "Choose a tag."),
-    on("REQUIRED", "wiids", "Select at least one Work Item."),
-    on("REQUIRED", "changes", "Choose at least one change."),
-    on("REQUIRED", "anchor", DROP_POSITION),
-    on("REQUIRED", "place", DROP_POSITION),
-    generic("TOO_LONG", "The value is too long."),
-    on("TOO_LONG", "title", AT_MOST_200),
-    cited("TOO_LONG", "name", "FR-SPR-024", AT_MOST_200),
-    cited("TOO_LONG", "name", "FR-REL-021", AT_MOST_200),
-    cited("TOO_LONG", "name", "FR-KBN-022", AT_MOST_200),
-    on("TOO_LONG", "displayname", AT_MOST_200),
-    cited("TOO_LONG", "name", "FR-IDN-022", AT_MOST_64),
-    on("TOO_LONG", "email", AT_MOST_64),
-    cited("TOO_LONG", "name", "FR-TAG-014", AT_MOST_50),
-    cited("TOO_LONG", "value", "FR-TAG-014", AT_MOST_50),
-    cited("TOO_LONG", "name", "FR-PRJ-005", AT_MOST_50),
-    on("TOO_LONG", "deviceid", DEVICE_ID),
-    on("TOO_LONG", "desc", LONG_TEXT),
-    on("TOO_LONG", "goal", LONG_TEXT),
-    on("TOO_LONG", "text", LONG_TEXT),
-    on("TOO_LONG", "photo", "Choose a file of at most 2 MiB."),
-    generic("TOO_SHORT", "Enter at least 2 characters."),
-    generic("MALFORMED", "Check the format of this value."),
-    cited("MALFORMED", "name", "FR-TAG-012", TAG_TEXT),
-    cited("MALFORMED", "name", "FR-TAG-014", TAG_TEXT),
-    cited("MALFORMED", "value", "FR-TAG-012", TAG_TEXT),
-    cited("MALFORMED", "value", "FR-TAG-014", TAG_TEXT),
-    cited(
-        "MALFORMED",
-        "name",
-        "FR-PRJ-005",
-        "Start with a lower-case letter, then use up to 49 lower-case letters, digits or _.",
-    ),
-    on("MALFORMED", "deviceid", DEVICE_ID),
-    on("MALFORMED", "email", "Enter a valid e-mail address."),
-    on("MALFORMED", "color", "Choose a colour."),
-    on("MALFORMED", "planstart", DATE),
-    on("MALFORMED", "planend", DATE),
-    on("MALFORMED", "startdt", DATE),
-    on("MALFORMED", "enddt", DATE),
-    on("MALFORMED", "plandt", DATE),
-    on("MALFORMED", "releaseddt", DATE),
-    on(
-        "MALFORMED",
-        "starteddt",
-        "Enter a UTC date and time as YYYY-MM-DDTHH:MM:SS.",
-    ),
-    on("MALFORMED", "kind", FROM_LIST),
-    on("MALFORMED", "role", FROM_LIST),
-    on("MALFORMED", "order", FROM_LIST),
-    on("MALFORMED", "place", FROM_LIST),
-    on("MALFORMED", "sprint", FROM_LIST),
-    on("MALFORMED", "release", FROM_LIST),
-    on("MALFORMED", "user", FROM_LIST),
-    on("MALFORMED", "owners", FROM_LIST),
-    on("MALFORMED", "tags", FROM_LIST),
-    on("MALFORMED", "assignee", FROM_LIST),
-    on("MALFORMED", "state", FROM_LIST),
-    on("MALFORMED", "add_tags", FROM_LIST),
-    on("MALFORMED", "remove_tags", FROM_LIST),
-    on("MALFORMED", "parent", WORK_ITEM_ID),
-    on("MALFORMED", "wiid", WORK_ITEM_ID),
-    on("MALFORMED", "anchor", WORK_ITEM_ID),
-    cited("MALFORMED", "anchor", "FR-KBN-070", COLUMN_ID),
-    on("MALFORMED", "from", COLUMN_ID),
-    on("MALFORMED", "to", COLUMN_ID),
-    on("MALFORMED", "limit", PAGE_LIMIT),
-    on("MALFORMED", "offset", PAGE_START),
-    generic("OUT_OF_RANGE", "The value is outside the allowed range."),
-    on("OUT_OF_RANGE", "limit", PAGE_LIMIT),
-    on("OUT_OF_RANGE", "offset", PAGE_START),
-    on(
-        "OUT_OF_RANGE",
-        "tags",
-        "A column position is outside the board.",
-    ),
-    generic(
-        "END_BEFORE_START",
-        "The end date must be on or after the start date.",
-    ),
-    generic("REPEATED", "An entry is given more than once."),
-    on("REPEATED", "owners", "An owner is chosen more than once."),
-    on("REPEATED", "wiid", "A card is named more than once."),
-    on("REPEATED", "wiids", "A Work Item is given more than once."),
-    generic(
-        "NOT_A_PERMUTATION",
-        "Name each tag column of the board exactly once.",
-    ),
-    generic("NOT_IN_COLUMN", "A card named is not in this column."),
-    generic("NOT_SETTABLE", "This value cannot be set here."),
-    on(
-        "NOT_SETTABLE",
-        "releaseddt",
-        "The release date is set only by releasing the Release.",
-    ),
-    on(
-        "NOT_SETTABLE",
-        "wip_limit",
-        "Only a tag column can have a WIP limit.",
-    ),
-    on("MALFORMED", "wip_limit", WIP_LIMIT),
-    on("OUT_OF_RANGE", "wip_limit", WIP_LIMIT),
-    generic("UNKNOWN_FIELD", "This filter field does not exist here."),
-    generic(
-        "OPERATOR_NOT_ALLOWED",
-        "This filter does not take that operator or value.",
-    ),
-    generic("SINGLE_VALUE", "This filter takes one value only."),
-    generic(
-        "LIMIT_EXCEEDED",
-        "The filter has too many conditions or values.",
-    ),
-    on(
-        "LIMIT_EXCEEDED",
-        "wiids",
-        "A bulk edit takes at most 100 Work Items. Select fewer.",
-    ),
-];
+/// "Use at most `limit` characters."
+fn at_most(limit: usize) -> String {
+    format!("Use at most {limit} characters.")
+}
 
-/// The message of a refused WIP limit (architecture.md Field messages; FR-KBN-036).
-const WIP_LIMIT: &str = "Enter a whole number from 1 to 65,535.";
+/// `number` with a comma between its groups of three digits.
+fn grouped(number: usize) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+/// The rows of architecture.md Field messages, one entry per field and requirement. A limit in a
+/// text is that of the business layer.
+static FIELD_MESSAGES: LazyLock<Vec<FieldMessage>> = LazyLock::new(field_messages);
+
+/// [`FIELD_MESSAGES`], built once.
+#[allow(clippy::too_many_lines, reason = "one table, one row per message")]
+fn field_messages() -> Vec<FieldMessage> {
+    let page_limit = format!("Enter a whole number from 1 to {MAX_PAGE_LIMIT}.");
+    let wip_limit = format!(
+        "Enter a whole number from 1 to {}.",
+        grouped(usize::from(WipLimit::MAX))
+    );
+    let device_id = format!("Enter exactly {} letters or digits.", CliDeviceId::LEN);
+    let long_text = format!(
+        "The text is too long: the limit is {} bytes.",
+        grouped(LONG_TEXT_MAX_BYTES)
+    );
+    let tag_text = format!(
+        "Use 1 to {} characters: lower-case letters, digits, _ or -.",
+        TagName::MAX
+    );
+    vec![
+        generic("REQUIRED", "Enter a value."),
+        on("REQUIRED", "kind", "Choose a kind."),
+        on("REQUIRED", "role", "Choose a role."),
+        on("REQUIRED", "user", "Choose a user."),
+        on("REQUIRED", "owners", "Choose at least one owner."),
+        on("REQUIRED", "tags", "Choose a tag."),
+        on("REQUIRED", "wiids", "Select at least one Work Item."),
+        on("REQUIRED", "changes", "Choose at least one change."),
+        on("REQUIRED", "anchor", DROP_POSITION),
+        on("REQUIRED", "place", DROP_POSITION),
+        generic("TOO_LONG", "The value is too long."),
+        on("TOO_LONG", "title", at_most(Title::MAX)),
+        cited("TOO_LONG", "name", "FR-SPR-024", at_most(Name200::MAX)),
+        cited("TOO_LONG", "name", "FR-REL-021", at_most(Name200::MAX)),
+        cited("TOO_LONG", "name", "FR-KBN-022", at_most(Name200::MAX)),
+        on("TOO_LONG", "displayname", at_most(Name200::MAX)),
+        cited("TOO_LONG", "name", "FR-IDN-022", at_most(Name64::MAX)),
+        on("TOO_LONG", "email", at_most(Email::MAX)),
+        cited("TOO_LONG", "name", "FR-TAG-014", at_most(TagName::MAX)),
+        cited("TOO_LONG", "value", "FR-TAG-014", at_most(TagValue::MAX)),
+        cited("TOO_LONG", "name", "FR-PRJ-005", at_most(ProjectName::MAX)),
+        on("TOO_LONG", "deviceid", device_id.clone()),
+        on("TOO_LONG", "desc", long_text.clone()),
+        on("TOO_LONG", "goal", long_text.clone()),
+        on("TOO_LONG", "text", long_text.clone()),
+        on(
+            "TOO_LONG",
+            "photo",
+            format!("Choose a file of at most {} MiB.", MAX_PHOTO_BYTES >> 20),
+        ),
+        generic(
+            "TOO_SHORT",
+            format!("Enter at least {MIN_SEARCH_CHARS} characters."),
+        ),
+        generic("MALFORMED", "Check the format of this value."),
+        cited("MALFORMED", "name", "FR-TAG-012", tag_text.clone()),
+        cited("MALFORMED", "name", "FR-TAG-014", tag_text.clone()),
+        cited("MALFORMED", "value", "FR-TAG-012", tag_text.clone()),
+        cited("MALFORMED", "value", "FR-TAG-014", tag_text.clone()),
+        cited(
+            "MALFORMED",
+            "name",
+            "FR-PRJ-005",
+            format!(
+                "Start with a lower-case letter, then use up to {} lower-case letters, digits or _.",
+                ProjectName::MAX - 1
+            ),
+        ),
+        on("MALFORMED", "deviceid", device_id.clone()),
+        on("MALFORMED", "email", "Enter a valid e-mail address."),
+        on("MALFORMED", "color", "Choose a colour."),
+        on("MALFORMED", "planstart", DATE),
+        on("MALFORMED", "planend", DATE),
+        on("MALFORMED", "startdt", DATE),
+        on("MALFORMED", "enddt", DATE),
+        on("MALFORMED", "plandt", DATE),
+        on("MALFORMED", "releaseddt", DATE),
+        on(
+            "MALFORMED",
+            "starteddt",
+            "Enter a UTC date and time as YYYY-MM-DDTHH:MM:SS.",
+        ),
+        on("MALFORMED", "kind", FROM_LIST),
+        on("MALFORMED", "role", FROM_LIST),
+        on("MALFORMED", "order", FROM_LIST),
+        on("MALFORMED", "place", FROM_LIST),
+        on("MALFORMED", "sprint", FROM_LIST),
+        on("MALFORMED", "release", FROM_LIST),
+        on("MALFORMED", "user", FROM_LIST),
+        on("MALFORMED", "owners", FROM_LIST),
+        on("MALFORMED", "tags", FROM_LIST),
+        on("MALFORMED", "assignee", FROM_LIST),
+        on("MALFORMED", "state", FROM_LIST),
+        on("MALFORMED", "add_tags", FROM_LIST),
+        on("MALFORMED", "remove_tags", FROM_LIST),
+        on("MALFORMED", "parent", WORK_ITEM_ID),
+        on("MALFORMED", "wiid", WORK_ITEM_ID),
+        on("MALFORMED", "anchor", WORK_ITEM_ID),
+        cited("MALFORMED", "anchor", "FR-KBN-070", COLUMN_ID),
+        on("MALFORMED", "from", COLUMN_ID),
+        on("MALFORMED", "to", COLUMN_ID),
+        on("MALFORMED", "limit", page_limit.clone()),
+        on("MALFORMED", "offset", PAGE_START),
+        generic("OUT_OF_RANGE", "The value is outside the allowed range."),
+        on("OUT_OF_RANGE", "limit", page_limit.clone()),
+        on("OUT_OF_RANGE", "offset", PAGE_START),
+        on(
+            "OUT_OF_RANGE",
+            "tags",
+            "A column position is outside the board.",
+        ),
+        generic(
+            "END_BEFORE_START",
+            "The end date must be on or after the start date.",
+        ),
+        generic("REPEATED", "An entry is given more than once."),
+        on("REPEATED", "owners", "An owner is chosen more than once."),
+        on("REPEATED", "wiid", "A card is named more than once."),
+        on("REPEATED", "wiids", "A Work Item is given more than once."),
+        generic(
+            "NOT_A_PERMUTATION",
+            "Name each tag column of the board exactly once.",
+        ),
+        generic("NOT_IN_COLUMN", "A card named is not in this column."),
+        generic("NOT_SETTABLE", "This value cannot be set here."),
+        on(
+            "NOT_SETTABLE",
+            "releaseddt",
+            "The release date is set only by releasing the Release.",
+        ),
+        on(
+            "NOT_SETTABLE",
+            "wip_limit",
+            "Only a tag column can have a WIP limit.",
+        ),
+        on("MALFORMED", "wip_limit", wip_limit.clone()),
+        on("OUT_OF_RANGE", "wip_limit", wip_limit.clone()),
+        generic("UNKNOWN_FIELD", "This filter field does not exist here."),
+        generic(
+            "OPERATOR_NOT_ALLOWED",
+            "This filter does not take that operator or value.",
+        ),
+        generic("SINGLE_VALUE", "This filter takes one value only."),
+        generic(
+            "LIMIT_EXCEEDED",
+            "The filter has too many conditions or values.",
+        ),
+        on(
+            "LIMIT_EXCEEDED",
+            "wiids",
+            format!("A bulk edit takes at most {MAX_BULK_ITEMS} Work Items. Select fewer."),
+        ),
+    ]
+}
 
 /// The message of a field error with `code` on `field` citing `requirement` (A18 lookup
 /// order); [`UNKNOWN_CODE`] when the catalogue has no entry for `code`.
 #[must_use]
 pub fn field_message(code: &str, field: &str, requirement: Option<&str>) -> &'static str {
-    lookup(FIELD_MESSAGES, code, field, requirement).unwrap_or(UNKNOWN_CODE)
+    lookup(&FIELD_MESSAGES, code, field, requirement).unwrap_or(UNKNOWN_CODE)
 }
 
 /// [`field_message`] over `entries`, `None` without an entry for `code`.
-fn lookup(
-    entries: &[FieldMessage],
+fn lookup<'m>(
+    entries: &'m [FieldMessage],
     code: &str,
     field: &str,
     requirement: Option<&str>,
-) -> Option<&'static str> {
+) -> Option<&'m str> {
     let find = |field: Option<&str>, requirement: Option<&str>| {
         entries
             .iter()
             .find(|e| e.code == code && e.field == field && e.requirement == requirement)
-            .map(|e| e.text)
+            .map(|e| e.text.as_ref())
     };
     requirement
         .and_then(|requirement| find(Some(field), Some(requirement)))
@@ -921,7 +971,11 @@ mod tests {
             let entry = FIELD_MESSAGES
                 .iter()
                 .find(|e| e.code == code.as_str() && e.field.is_none());
-            assert_eq!(entry.map(|e| e.text), Some(generic_of(*code)), "{code}");
+            assert_eq!(
+                entry.map(|e| e.text.as_ref()),
+                Some(generic_of(*code)),
+                "{code}"
+            );
             assert_eq!(
                 field_message(code.as_str(), "zz-other", Some("FR-X-001")),
                 generic_of(*code)
@@ -1337,7 +1391,7 @@ mod tests {
 
     #[test]
     fn no_message_shows_a_code() {
-        for entry in FIELD_MESSAGES {
+        for entry in FIELD_MESSAGES.iter() {
             for code in FieldCode::ALL {
                 assert!(!entry.text.contains(code.as_str()), "{entry:?}");
             }

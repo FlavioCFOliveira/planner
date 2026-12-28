@@ -416,7 +416,7 @@ impl TestServer {
         let caller = self.session_caller(admin_session).await;
         let input = NewProjectInput {
             name: Some(name.to_owned()),
-            owners: owners.to_vec(),
+            owners: owners.iter().map(ToString::to_string).collect(),
         };
         self.services()
             .projects()

@@ -138,6 +138,15 @@ async fn tag_row<S: IServices>(web: &Web<S>, p: &str, tag: &Tag) -> WebResult {
 /// The form field of the "No colour" checkbox of the tag forms (web-api.md W7, Tag colour).
 const COLOR_NONE: &str = "color_none";
 
+/// The fields of the tag forms.
+const TAG_FIELDS: &[&str] = &["name", "value", "color", COLOR_NONE, "desc"];
+
+/// The fields of the Sprint forms.
+const SPRINT_FIELDS: &[&str] = &["name", "goal", "startdt", "enddt"];
+
+/// The fields of the Release forms, with the date that the business layer refuses there.
+const RELEASE_FIELDS: &[&str] = &["name", "desc", "plandt", "releaseddt"];
+
 /// `POST /projects/{p}/tags` (`name`, `value`, `color`, `color_none`, `desc`):
 /// `HX-Refresh`. With `color_none` the tag has no colour, whatever the colour well holds (W7, Tag
 /// colour). An empty or blank `value` makes a simple tag (FR-TAG-014, in the business layer).
@@ -145,6 +154,7 @@ async fn create_tag<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, TAG_FIELDS, &[])?;
     let input = NewTagInput {
         name: form.text("name"),
         desc: form.text("desc"),
@@ -175,10 +185,11 @@ async fn new_tag<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebR
     ))
 }
 
-/// `GET /projects/{p}/tags/{id}`: the tag's row.
-async fn tag<S: IServices>(web: Web<S>, WebPath((p, id)): WebPath<(String, u16)>) -> WebResult {
+/// `GET /projects/{p}/tags/{id}`: the tag's row; `{id}` is its id or its written form, as on the WEB
+/// API (FR-TAG-021), and so in the routes below.
+async fn tag<S: IServices>(web: Web<S>, WebPath((p, tag)): WebPath<(String, String)>) -> WebResult {
     let tag = web
-        .run(web.services.tags().get_tag(&web.caller, &p, id))
+        .run(web.services.tags().get_tag(&web.caller, &p, &tag))
         .await?;
     tag_row(&web, &p, &tag).await
 }
@@ -186,9 +197,10 @@ async fn tag<S: IServices>(web: Web<S>, WebPath((p, id)): WebPath<(String, u16)>
 /// `PATCH /projects/{p}/tags/{id}`: the tag's row. With `color_none` the colour is cleared,
 /// as `null` clears it (W7, Tag colour); without it the colour is the well's value.
 async fn update_tag<S: IServices>(
-    WebPath((p, id)): WebPath<(String, u16)>,
+    WebPath((p, tag)): WebPath<(String, String)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, TAG_FIELDS, &[])?;
     let patch = TagPatch {
         name: form.text("name"),
         desc: form.patch_text("desc"),
@@ -200,19 +212,23 @@ async fn update_tag<S: IServices>(
         value: form.patch_text("value"),
     };
     let tag = web
-        .run(web.services.tags().update_tag(&web.caller, &p, id, &patch))
+        .run(
+            web.services
+                .tags()
+                .update_tag(&web.caller, &p, &tag, &patch),
+        )
         .await?;
     tag_row(&web, &p, &tag).await
 }
 
 /// `DELETE /projects/{p}/tags/{id}`: `HX-Refresh` from the list page, else empty.
 async fn delete_tag<S: IServices>(
-    WebPath((p, id)): WebPath<(String, u16)>,
+    WebPath((p, tag)): WebPath<(String, String)>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
     Write { web, .. }: Write<S>,
 ) -> WebResult {
-    web.run(web.services.tags().delete_tag(&web.caller, &p, id))
+    web.run(web.services.tags().delete_tag(&web.caller, &p, &tag))
         .await?;
     Ok(deleted_from(
         &state.site.public_origin,
@@ -224,13 +240,13 @@ async fn delete_tag<S: IServices>(
 /// `GET /projects/{p}/tags/{id}/edit`: the edit form, with the level of the `PATCH`.
 async fn edit_tag<S: IServices>(
     web: Web<S>,
-    WebPath((p, id)): WebPath<(String, u16)>,
+    WebPath((p, tag)): WebPath<(String, String)>,
 ) -> WebResult {
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
     let tag = web
-        .run(web.services.tags().get_tag(&web.caller, &p, id))
+        .run(web.services.tags().get_tag(&web.caller, &p, &tag))
         .await?;
     Ok(fragment(
         StatusCode::OK,
@@ -294,6 +310,7 @@ async fn create_sprint<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, SPRINT_FIELDS, &[])?;
     let input = NewSprintInput {
         name: form.text("name"),
         goal: form.text("goal"),
@@ -359,6 +376,7 @@ async fn update_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, SPRINT_FIELDS, &[])?;
     let patch = SprintPatch {
         name: form.text("name"),
         goal: form.patch_text("goal"),
@@ -487,6 +505,7 @@ async fn create_release<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, RELEASE_FIELDS, &[])?;
     let input = NewReleaseInput {
         name: form.text("name"),
         desc: form.text("desc"),
@@ -552,6 +571,7 @@ async fn update_release<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, RELEASE_FIELDS, &[])?;
     let patch = ReleasePatch {
         name: form.text("name"),
         desc: form.patch_text("desc"),
@@ -610,6 +630,7 @@ async fn release_release<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, &["releaseddt"], &[])?;
     let input = ReleaseInput {
         releaseddt: form.text("releaseddt"),
     };
