@@ -44,7 +44,7 @@ mod routes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use cases::{Case, cases};
+use cases::{Case, cases, unassignments};
 use differences::{ALLOWED, Aspect, Difference, KNOWN};
 use outcome::{Application, Clients, Outcome, compare_bulk, compare_data};
 use projects::Projects;
@@ -106,8 +106,14 @@ async fn compare_all(clients: &Clients, projects: &mut Projects) -> Vec<Compared
                 clients.prepare(application, *who, step, body).await;
             }
         }
+        if let Some(wiid) = case.failing {
+            projects.fail_updates_of(wiid).await;
+        }
         let mut website = clients.outcome(projects, Application::Website, &case).await;
         let mut web_api = clients.outcome(projects, Application::WebApi, &case).await;
+        if case.failing.is_some() {
+            projects.stop_failing().await;
+        }
         if case.is_said_once() {
             compare_data(&mut website, &mut web_api);
         }
@@ -120,6 +126,29 @@ async fn compare_all(clients: &Clients, projects: &mut Projects) -> Vec<Compared
         });
     }
     compared
+}
+
+/// Makes the unassignments, which only the WEB API offers; returns how many there are and what is
+/// wrong with them.
+async fn unassign_all(clients: &Clients, projects: &mut Projects) -> (usize, Vec<String>) {
+    let cases = unassignments();
+    let mut problems = Vec::new();
+    for case in &cases {
+        let mut outcome = clients.outcome(projects, Application::WebApi, case).await;
+        outcome.tell_bulk();
+        projects.put_back().await;
+        let result = outcome.of(Aspect::Expected);
+        if !result.contains(case.expect) {
+            problems.push(format!(
+                "{} | not `{}`\n    WEB API  {}\n          -> {result}",
+                case.name, case.expect, case.web_api
+            ));
+        }
+        for defect in &outcome.defects {
+            problems.push(format!("{} | WEB API: {defect}", case.name));
+        }
+    }
+    (cases.len(), problems)
 }
 
 /// What is wrong with `one` in `aspect`, given the differences declared.
@@ -205,12 +234,12 @@ async fn the_website_and_the_web_api_give_the_same_result_and_the_same_refusal()
     let ready = start.elapsed();
     let first_case = Instant::now();
     let compared = compare_all(&clients, &mut projects).await;
+    let (web_api_only, mut problems) = unassign_all(&clients, &mut projects).await;
     let taken = first_case.elapsed();
     projects.close().await;
     env.stop().await;
 
     let entries: Vec<&'static Difference> = ALLOWED.iter().chain(KNOWN).collect();
-    let mut problems = Vec::new();
     let mut differing = BTreeMap::<&str, usize>::new();
     for one in &compared {
         problems.extend(
@@ -242,7 +271,7 @@ async fn the_website_and_the_web_api_give_the_same_result_and_the_same_refusal()
     }
 
     println!(
-        "{} cases in {:.1} s, after {:.1} s to start; declared differences: {differing:?}",
+        "{} cases, and {web_api_only} of the WEB API only, in {:.1} s, after {:.1} s to start; declared differences: {differing:?}",
         compared.len(),
         taken.as_secs_f32(),
         ready.as_secs_f32(),

@@ -296,6 +296,30 @@ impl Projects {
         text
     }
 
+    /// Makes the database fail every update of the Work Item `wiid`, in both projects.
+    pub async fn fail_updates_of(&mut self, wiid: u32) {
+        for application in [Application::Website, Application::WebApi] {
+            let database = database(application);
+            self.root
+                .execute(&format!(
+                    "CREATE TRIGGER `{database}`.parity_failure \
+                     BEFORE UPDATE ON `{database}`.work_items FOR EACH ROW \
+                     BEGIN IF NEW.id = {wiid} THEN SIGNAL SQLSTATE '45000'; END IF; END"
+                ))
+                .await;
+        }
+    }
+
+    /// Ends [`Self::fail_updates_of`].
+    pub async fn stop_failing(&mut self) {
+        for application in [Application::Website, Application::WebApi] {
+            let database = database(application);
+            self.root
+                .execute(&format!("DROP TRIGGER `{database}`.parity_failure"))
+                .await;
+        }
+    }
+
     /// Puts both projects back in the starting state.
     pub async fn put_back(&mut self) {
         for application in [Application::Website, Application::WebApi] {

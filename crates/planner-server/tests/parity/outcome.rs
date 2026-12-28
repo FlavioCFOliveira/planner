@@ -69,6 +69,16 @@ pub struct Outcome {
 struct Bulk {
     accepted: usize,
     refused: Vec<Refused>,
+    failure: Option<Failure>,
+}
+
+/// The failure of the server that ended a bulk edit.
+#[derive(Debug, Default)]
+struct Failure {
+    /// The Work Item at which it happened, with the error as its refusal.
+    at: Refused,
+    /// The `#id` of those after it.
+    not_reached: Vec<String>,
 }
 
 /// A Work Item that a bulk edit refused.
@@ -330,7 +340,16 @@ impl Clients {
         } else {
             match application {
                 Application::Website => outcome.website_refusal(status.as_u16(), &text),
-                Application::WebApi => outcome.web_api_refusal(status.as_u16(), &text),
+                Application::WebApi => {
+                    let problem: Value = serde_json::from_str(&text).unwrap_or_default();
+                    // The WEBSITE answers 200 with the same outcome (web-api.md, Bulk edit).
+                    if status.is_server_error() && problem["bulk_progress"].is_object() {
+                        outcome.bulk = Some(Bulk::of_failure(&problem));
+                        "accepted".clone_into(&mut outcome.result);
+                    } else {
+                        outcome.web_api_refusal(status.as_u16(), &text);
+                    }
+                }
             }
         }
 
@@ -527,49 +546,79 @@ pub fn compare_bulk(website: &mut Outcome, web_api: &mut Outcome) {
     let (Some(on_website), Some(on_web_api)) = (website.bulk.take(), web_api.bulk.take()) else {
         return;
     };
-    let mut lines = Vec::new();
-    for refused in &on_website.refused {
-        let same = on_web_api.refused.iter().find(|r| r.id == refused.id);
-        lines.push(match same {
+    let same = |refused: &Refused| on_web_api.refused.iter().find(|r| r.id == refused.id);
+    let told = on_website.told(
+        |refused| refused.as_told_by(same(refused), 409),
+        |failure| {
+            let same = on_web_api.failure.as_ref().map(|other| &other.at);
+            failure.as_told_by(same.filter(|at| at.id == failure.id), 500)
+        },
+    );
+    website.result = format!("{told}; {}", website.result);
+    web_api.bulk = Some(on_web_api);
+    web_api.tell_bulk();
+}
+
+impl Outcome {
+    /// Puts the outcome of a bulk operation of the WEB API before the rows changed.
+    pub fn tell_bulk(&mut self) {
+        if let Some(bulk) = self.bulk.take() {
+            let told = bulk.told(Refused::told, Refused::told);
+            self.result = format!("{told}; {}", self.result);
+        }
+    }
+}
+
+impl Refused {
+    /// What the WEB API says of it.
+    fn told(&self) -> String {
+        format!(
+            "#{} {} ({}) names {:?}",
+            self.id, self.code, self.requirement, self.data
+        )
+    }
+
+    /// What the WEBSITE says of it, in the words of `same`, the one of the WEB API, when its text is
+    /// the message of that error, whose class is that of `status`.
+    fn as_told_by(&self, same: Option<&Self>, status: u16) -> String {
+        match same {
             Some(api)
-                if refused.text.starts_with(error_message(
+                if self.text.starts_with(error_message(
                     &api.code,
                     Some(&api.requirement),
-                    409,
+                    status,
                 )) =>
             {
-                let named = named_in(&refused.text, &api.data);
-                format!(
-                    "#{} {} ({}) names {named:?}",
-                    api.id, api.code, api.requirement
-                )
+                Self {
+                    id: api.id.clone(),
+                    code: api.code.clone(),
+                    requirement: api.requirement.clone(),
+                    data: named_in(&self.text, &api.data),
+                    text: String::new(),
+                }
+                .told()
             }
-            _ => format!("#{} {}", refused.id, refused.text),
-        });
-    }
-    let expected: Vec<String> = on_web_api
-        .refused
-        .iter()
-        .map(|r| {
-            format!(
-                "#{} {} ({}) names {:?}",
-                r.id, r.code, r.requirement, r.data
-            )
-        })
-        .collect();
-    for (outcome, accepted, lines) in [
-        (website, on_website.accepted, lines),
-        (web_api, on_web_api.accepted, expected),
-    ] {
-        outcome.result = format!(
-            "{accepted} accepted, refused [{}]; {}",
-            lines.join("; "),
-            outcome.result
-        );
+            _ => format!("#{} {}", self.id, self.text),
+        }
     }
 }
 
 impl Bulk {
+    /// The outcome in one line, with the words of `refused` and `failure` for each Work Item.
+    fn told(
+        &self,
+        refused: impl Fn(&Refused) -> String,
+        failure: impl Fn(&Refused) -> String,
+    ) -> String {
+        let lines: Vec<String> = self.refused.iter().map(refused).collect();
+        let mut told = format!("{} accepted, refused [{}]", self.accepted, lines.join("; "));
+        if let Some(Failure { at, not_reached }) = &self.failure {
+            let at = failure(at);
+            let _ = write!(told, ", failed at {at}, not reached {not_reached:?}");
+        }
+        told
+    }
+
     /// Reads `fragments/wi_bulk_result.html`.
     fn of_website(html: &str) -> Self {
         let first_number = |text: &str| -> usize {
@@ -579,13 +628,13 @@ impl Bulk {
         if let Some((_, done)) = html.split_once("<p data-bulk-done>") {
             return Self {
                 accepted: first_number(done),
-                refused: Vec::new(),
+                ..Self::default()
             };
         }
         let (_, heading) = html
             .split_once("<h3 class=\"alert-heading\">")
             .expect("the heading of the outcome");
-        let refused = html
+        let lines: Vec<Refused> = html
             .split("<li data-bulk-left=\"")
             .skip(1)
             .map(|line| {
@@ -608,10 +657,37 @@ impl Bulk {
                 }
             })
             .collect();
-        Self {
+        let mut bulk = Self {
             accepted: first_number(heading),
-            refused,
+            ..Self::default()
+        };
+        // The message of a failure is over the list, whose last lines are the Work Item at which it
+        // happened and those not reached.
+        if let Some((_, message)) = html.split_once("<p>The server failed before the end. ") {
+            bulk.failure = Some(Failure {
+                at: Refused {
+                    text: message.split('<').next().unwrap_or(message).to_owned(),
+                    ..Refused::default()
+                },
+                not_reached: Vec::new(),
+            });
         }
+        for line in lines {
+            match &mut bulk.failure {
+                Some(failure)
+                    if line
+                        .text
+                        .starts_with("the server failed while updating it.") =>
+                {
+                    failure.at.id = line.id;
+                }
+                Some(failure) if line.text == "not updated." => {
+                    failure.not_reached.push(format!("#{}", line.id));
+                }
+                _ => bulk.refused.push(line),
+            }
+        }
+        bulk
     }
 
     /// Reads the answer of a bulk operation of the WEB API.
@@ -641,6 +717,29 @@ impl Bulk {
         Self {
             accepted: count("changed") + count("unchanged"),
             refused,
+            failure: None,
+        }
+    }
+
+    /// Reads the problem document of a failure after some Work Items were accepted: what was done
+    /// is in its member `bulk_progress`.
+    fn of_failure(problem: &Value) -> Self {
+        let progress = &problem["bulk_progress"];
+        let not_reached = progress["not_reached"].as_array().expect("a list");
+        Self {
+            failure: Some(Failure {
+                at: Refused {
+                    id: progress["failed"].to_string(),
+                    code: plain(&problem["code"]),
+                    requirement: problem["requirement"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    ..Refused::default()
+                },
+                not_reached: not_reached.iter().map(|id| format!("#{id}")).collect(),
+            }),
+            ..Self::of_web_api(progress)
         }
     }
 }
