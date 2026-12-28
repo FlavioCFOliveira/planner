@@ -36,9 +36,9 @@ use std::time::{Duration, Instant};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
-    BoardBase, BoardPatch, BulkEditInput, CardMoveInput, MemberPatch, NewBoardInput,
-    NewColumnInput, NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput,
-    PageInput, TagApplication, TagPatch, UserInput, WorkItemListInput, WorkItemPatch,
+    BoardPatch, BulkEditInput, CardMoveInput, MemberPatch, NewBoardInput, NewColumnInput,
+    NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, PageInput,
+    TagApplication, TagPatch, UserInput, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, ErrorExtension, ErrorKind};
 use planner_business_contracts::services::access::IAccessService;
@@ -916,7 +916,9 @@ async fn two_card_moves_race() {
 
 /// FR-KBN-070: a `Create list` and a `Remove list` of one board at once both apply, whatever
 /// the order, and the third column stays; the cards match the board contents. FR-KBN-068: of
-/// two saves of forms opened on the same configuration, one applies and the other is refused.
+/// two replacements that started from the same configuration, one applies and the other is
+/// refused. One side is a WEBSITE session and the other a token of the WEB API, in turns
+/// (FR-KBN-083, FR-KBN-084).
 #[tokio::test(flavor = "multi_thread")]
 async fn board_column_changes_race() {
     let world = World::start().await;
@@ -934,10 +936,16 @@ async fn board_column_changes_race() {
         .await
         .expect("apply tag");
     let boards = world.server.services().boards();
-    let owner = &world.owner_caller;
+    let session = world.server.session(world.owner).await;
+    let website = world.server.session_caller(&session).await;
     let counts = Counts::start();
     let mut tally = Tally::default();
     for i in 0..N {
+        let (owner, other) = if i % 2 == 0 {
+            (&world.owner_caller, &website)
+        } else {
+            (&website, &world.owner_caller)
+        };
         let add = NewColumnInput {
             tag: Some(off.to_string()),
         };
@@ -945,7 +953,7 @@ async fn board_column_changes_race() {
         let (a, b) = race(
             i,
             boards.add_column(owner, P, id, &add),
-            boards.remove_column(owner, P, id, leaving),
+            boards.remove_column(other, P, id, leaving),
         )
         .await;
         assert_no_failure("Create list", &a);
@@ -973,10 +981,7 @@ async fn board_column_changes_race() {
         assert!(violations.is_empty(), "#{i}: {violations:#?}");
         std::mem::swap(&mut on, &mut off);
 
-        let base = BoardBase {
-            name: board.name.as_str().to_owned(),
-            tags: vec![kept.to_string(), on.to_string()],
-        };
+        let base = board.base();
         let save = |name: &str| BoardPatch {
             name: Some(format!("{name}{i}")),
             tags: Some(vec![kept.to_string(), on.to_string()]),
@@ -986,7 +991,7 @@ async fn board_column_changes_race() {
         let (a, b) = race(
             i,
             boards.update_board(owner, P, id, &first),
-            boards.update_board(owner, P, id, &second),
+            boards.update_board(other, P, id, &second),
         )
         .await;
         assert_no_failure("first save", &a);

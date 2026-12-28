@@ -403,12 +403,13 @@ pub fn emit_api_response(status: u16, body: &[u8]) -> Result<Exit, CliError> {
 /// A `detail` the CLI writes on a failure response that matches, naming the command that
 /// recovers, which the server never names (cli.md, User arguments: the 404 of FR-CLI-019, whose
 /// `detail` names `planner member search`; the 409 `ACC_ALREADY_MEMBER` of FR-ACC-025 of
-/// `member add`, whose `detail` gains the `planner member set-role` to run).
+/// `member add`, whose `detail` gains the `planner member set-role` to run; the refusals of
+/// `--base` of `board update`, which gain the command that reads the board, FR-KBN-083).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetailRewrite {
     /// The HTTP status the response must have.
     pub status: u16,
-    /// The `requirement` member the problem must carry.
+    /// The `requirement` that the problem, or one of its `errors`, must carry.
     pub requirement: &'static str,
     /// How the CLI's text combines with the server's `detail`.
     pub detail: DetailText,
@@ -433,12 +434,13 @@ impl DetailRewrite {
     /// The `detail` this rewrite gives the problem `body` of a `status` response, if it matches.
     fn apply(&self, status: u16, body: &[u8]) -> Option<String> {
         let problem = serde_json::from_slice::<serde_json::Value>(body).ok()?;
-        if self.status != status
-            || problem
-                .get("requirement")
-                .and_then(serde_json::Value::as_str)
-                != Some(self.requirement)
-        {
+        let cited = |entry: &serde_json::Value| entry["requirement"] == self.requirement;
+        let in_errors = || {
+            problem["errors"]
+                .as_array()
+                .is_some_and(|errors| errors.iter().any(cited))
+        };
+        if self.status != status || !(cited(&problem) || in_errors()) {
             return None;
         }
         Some(match &self.detail {
@@ -1602,6 +1604,23 @@ mod tests {
                 .as_deref(),
             Some("to change it, run x")
         );
+    }
+
+    /// FR-KBN-083: a refusal of fields matches by the requirement of one of its `errors`.
+    #[test]
+    fn fr_kbn_083_rewrite_matches_the_requirement_of_a_field() {
+        let rewrite = DetailRewrite {
+            status: 400,
+            requirement: "FR-KBN-083",
+            detail: DetailText::Append("; run x".to_owned()),
+        };
+        let body = br#"{"detail":"One or more fields are invalid.","errors":[{"field":"name","requirement":"FR-PLT-006"},{"field":"base","requirement":"FR-KBN-083"}]}"#;
+        assert_eq!(
+            rewrite.apply(400, body).as_deref(),
+            Some("One or more fields are invalid; run x")
+        );
+        let other = br#"{"detail":"x","errors":[{"field":"name","requirement":"FR-PLT-006"}]}"#;
+        assert_eq!(rewrite.apply(400, other), None);
     }
 
     /// NFR-USE-003: the most specific help, and the valid names of an unknown group or

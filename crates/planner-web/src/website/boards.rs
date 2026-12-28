@@ -422,8 +422,8 @@ async fn update<S: IServices>(
     let columns = form.get("columns") == Some("1") || form.get("tag").is_some();
     let tags = columns.then(|| form.texts("tag"));
     let base = (form.get("base") == Some("1")).then(|| BoardBase {
-        name: form.text("base_name").unwrap_or_default(),
-        tags: form.texts("base_tag"),
+        name: form.text("base_name"),
+        tags: Some(form.texts("base_tag")),
     });
     let patch = BoardPatch {
         name: form.text("name"),

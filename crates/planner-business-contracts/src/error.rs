@@ -223,8 +223,8 @@ codes! {
     KbnNameTaken => "KBN_NAME_TAKEN",
     /// FR-KBN-024.
     KbnTooManyColumns => "KBN_TOO_MANY_COLUMNS",
-    /// FR-KBN-068 (`Save` of a configuration form opened before the board changed; WEBSITE
-    /// only).
+    /// FR-KBN-068 (a change of the name or of the tag columns of a board that changed since the
+    /// configuration the request started from).
     KbnBoardChanged => "KBN_BOARD_CHANGED",
     /// FR-KBN-021 (position bound).
     KbnPositionExhausted => "KBN_POSITION_EXHAUSTED",

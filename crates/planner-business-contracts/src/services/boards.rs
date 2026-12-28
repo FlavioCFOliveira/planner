@@ -110,8 +110,9 @@ pub trait IBoardService: Send + Sync {
     ) -> impl Future<Output = Result<CardPlacesView, BusinessError>> + Send;
 
     /// Renames a board or sets its ordered tag columns (FR-KBN-003, FR-KBN-016, FR-KBN-020,
-    /// FR-KBN-022…024). With `base`, a board that no longer has that configuration is refused
-    /// with `KBN_BOARD_CHANGED` and nothing changes (FR-KBN-068).
+    /// FR-KBN-022…024). A change without the configuration it started from, `base`, is refused
+    /// with `REQUIRED` on `base` (FR-KBN-083), and one of a board that no longer has that
+    /// configuration with `KBN_BOARD_CHANGED`; nothing changes (FR-KBN-068).
     /// `PATCH /projects/{p}/boards/{id}`.
     fn update_board(
         &self,
@@ -122,31 +123,34 @@ pub trait IBoardService: Send + Sync {
     ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
 
     /// Adds one tag column after the last tag column; the others are kept as they are
-    /// (FR-KBN-020, FR-KBN-024, FR-KBN-048, FR-KBN-070). Level **W**, role `owner`, as the two
-    /// operations below. `POST /projects/{p}/boards/{id}/columns` (WEBSITE).
+    /// (FR-KBN-020, FR-KBN-024, FR-KBN-048, FR-KBN-070, FR-KBN-084). Returns the board as
+    /// changed. Level **W**, role `owner`, as the two operations below.
+    /// `POST /projects/{p}/boards/{id}/columns`.
     fn add_column(
         &self,
         caller: &Caller,
         project: &str,
         id: u16,
         input: &NewColumnInput,
-    ) -> impl Future<Output = Result<(), BusinessError>> + Send;
+    ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
 
-    /// Removes one tag column; the others are kept as they are (FR-KBN-049, FR-KBN-070). A
-    /// column no longer on the board is `NOT_FOUND` citing FR-KBN-070; `open` and `closed` are
-    /// refused (FR-KBN-002). `DELETE /projects/{p}/boards/{id}/columns/{column_id}` (WEBSITE).
+    /// Removes one tag column; the others are kept as they are (FR-KBN-049, FR-KBN-070,
+    /// FR-KBN-084). A column no longer on the board is `NOT_FOUND` citing FR-KBN-070; `open` and
+    /// `closed` are refused (FR-KBN-002). Returns the board as changed.
+    /// `DELETE /projects/{p}/boards/{id}/columns/{column_id}`.
     fn remove_column(
         &self,
         caller: &Caller,
         project: &str,
         id: u16,
         column_id: u16,
-    ) -> impl Future<Output = Result<(), BusinessError>> + Send;
+    ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
 
-    /// Moves one tag column beside another, or after the last one when that neighbour is gone;
-    /// the others keep their order (FR-KBN-047, FR-KBN-070). Refusals of the column as
+    /// Moves one tag column beside another, or after the last one when that neighbour is the
+    /// column itself or no tag column of the board; the others keep their order (FR-KBN-047,
+    /// FR-KBN-070, FR-KBN-084). Returns the board as changed. Refusals of the column as
     /// [`Self::remove_column`].
-    /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (WEBSITE).
+    /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place`.
     fn place_column(
         &self,
         caller: &Caller,
@@ -154,7 +158,7 @@ pub trait IBoardService: Send + Sync {
         id: u16,
         column_id: u16,
         input: &ColumnPlaceInput,
-    ) -> impl Future<Output = Result<(), BusinessError>> + Send;
+    ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
 
     /// Deletes a board (FR-KBN-016). `DELETE /projects/{p}/boards/{id}`.
     fn delete_board(

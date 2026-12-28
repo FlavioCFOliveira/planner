@@ -44,7 +44,7 @@ mod race_support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
-    BoardPatch, ColumnOrderInput, NewBoardInput, NewTagInput, NewWorkItemInput, TagPatch,
+    BoardBase, BoardPatch, ColumnOrderInput, NewBoardInput, NewTagInput, NewWorkItemInput, TagPatch,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
@@ -140,11 +140,23 @@ impl World {
             .unwrap_or_else(|e| panic!("create board {name}: {}", e.detail()))
     }
 
+    /// The configuration of `board` as it is (FR-KBN-083).
+    async fn base(&self, board: u16) -> BoardBase {
+        self.server
+            .services()
+            .boards()
+            .board_configuration(&self.owner, P, board)
+            .await
+            .unwrap_or_else(|e| panic!("read board {board}: {}", e.detail()))
+            .board
+            .base()
+    }
+
     async fn set_columns(&self, board: u16, tags: &[u16]) {
         let patch = BoardPatch {
             name: None,
             tags: Some(tags.iter().map(ToString::to_string).collect()),
-            base: None,
+            base: Some(self.base(board).await),
         };
         self.server
             .services()
@@ -220,7 +232,7 @@ async fn board_update_vs_close() {
         let patch = BoardPatch {
             name: None,
             tags: Some(columns.iter().map(ToString::to_string).collect()),
-            base: None,
+            base: Some(world.base(board).await),
         };
         let (a, b) = race(
             i,

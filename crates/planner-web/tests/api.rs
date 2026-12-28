@@ -973,6 +973,10 @@ const RESOURCE_MAP: &[(&str, &str)] = &[
     ("GET", "/projects/demo/boards/1/columns/1/cards"),
     ("POST", "/projects/demo/boards/1/moves"),
     ("PUT", "/projects/demo/boards/1/columns/1/order"),
+    ("PATCH", "/projects/demo/boards/1/columns/2"),
+    ("POST", "/projects/demo/boards/1/columns"),
+    ("DELETE", "/projects/demo/boards/1/columns/2"),
+    ("PUT", "/projects/demo/boards/1/columns/2/place"),
     ("GET", "/projects/demo/gantt"),
     ("GET", "/projects/demo/audit"),
     ("GET", "/users/3"),
@@ -981,7 +985,7 @@ const RESOURCE_MAP: &[(&str, &str)] = &[
 
 #[tokio::test]
 async fn every_resource_map_pair_is_routed() {
-    assert_eq!(RESOURCE_MAP.len(), 54);
+    assert_eq!(RESOURCE_MAP.len(), 58);
     for &(method, path) in RESOURCE_MAP {
         let app = App::scripted();
         let method: Method = method.parse().expect("method");
@@ -2520,4 +2524,115 @@ async fn w23_the_reorder_to_an_end() {
             "{body}"
         );
     }
+}
+
+/// FR-KBN-083 (web-api.md Board configuration): the board list, the board read and every write
+/// that returns a board give its `base`; a `PATCH` passes it to the business layer as given, a part
+/// of it included, and one without it too: whether it is required is a rule of business.
+#[tokio::test]
+async fn fr_kbn_083_the_base_of_a_board_goes_back_as_given() {
+    use planner_business_contracts::dto::BoardBase;
+    let board = "/api/v1/projects/demo/boards/1";
+    let app = App::scripted();
+    let list = app
+        .send(Req::get("/api/v1/projects/demo/boards").bearer())
+        .await
+        .json();
+    let base = list["items"][0]["base"].clone();
+    assert!(base["name"].is_string(), "{list}");
+    let tags: Vec<_> = list["items"][0]["columns"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .filter_map(|c| c["tag"].get("id").cloned())
+        .collect();
+    assert_eq!(base["tags"], serde_json::Value::from(tags));
+    let read = app.send(Req::get(board).bearer()).await.json();
+    assert_eq!(read["base"], base);
+
+    let sent = serde_json::json!({"name": "B", "base": base}).to_string();
+    let response = app
+        .send(Req::new(Method::PATCH, board).bearer().json(sent))
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(response.json()["base"], base);
+    let given = app.services.boards().list_boards.call_count();
+    assert_eq!(given, 1);
+    let patch = app.services.boards().update_board.calls()[0].3.clone();
+    let stated = patch.base.expect("base");
+    assert_eq!(stated.name.as_deref(), base["name"].as_str());
+
+    for (body, want) in [
+        (r#"{"name": "B"}"#, None),
+        (r#"{"name": "B", "base": null}"#, None),
+        (r#"{"base": {}}"#, Some(BoardBase::default())),
+        (
+            r#"{"base": {"name": "A", "tags": [3, "p::high"]}}"#,
+            Some(BoardBase {
+                name: Some("A".to_owned()),
+                tags: Some(vec!["3".to_owned(), "p::high".to_owned()]),
+            }),
+        ),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::PATCH, board).bearer().json(body))
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{body}");
+        let calls = app.services.boards().update_board.calls();
+        assert_eq!(calls[0].3.base, want, "{body}");
+    }
+    for body in [r#"{"base": "x"}"#, r#"{"base": {"id": 1}}"#] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::PATCH, board).bearer().json(body))
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{body}");
+        assert_no_operation(&app.services, body);
+    }
+}
+
+/// FR-KBN-084 (web-api.md Board column writes): the three operations on one tag column answer 200
+/// with the board as changed.
+#[tokio::test]
+async fn fr_kbn_084_a_column_write_answers_the_board() {
+    let columns = "/api/v1/projects/demo/boards/1/columns";
+    let app = App::scripted();
+    for (method, path, body) in [
+        (
+            Method::POST,
+            columns.to_owned(),
+            Some(r#"{"tag": "p::high"}"#),
+        ),
+        (Method::DELETE, format!("{columns}/2"), None),
+        (
+            Method::PUT,
+            format!("{columns}/2/place"),
+            Some(r#"{"anchor": 3, "place": "before"}"#),
+        ),
+    ] {
+        let mut request = Req::new(method, &path).bearer();
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = app.send(request).await;
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        let board = response.json();
+        assert!(
+            board["columns"].is_array() && board["base"].is_object(),
+            "{board}"
+        );
+    }
+    let boards = app.services.boards();
+    assert_eq!(
+        boards.add_column.calls()[0].3.tag.as_deref(),
+        Some("p::high")
+    );
+    assert_eq!(boards.remove_column.calls()[0].3, 2);
+    let place = &boards.place_column.calls()[0].4;
+    assert_eq!(
+        (place.anchor.as_deref(), place.place.as_deref()),
+        (Some("3"), Some("before"))
+    );
 }

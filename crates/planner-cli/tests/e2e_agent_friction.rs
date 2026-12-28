@@ -881,4 +881,183 @@ mod e2e {
         );
         drop(server);
     }
+
+    /// The names of the tag columns of `board`, in order.
+    fn column_names(board: &Value) -> Vec<&str> {
+        board["columns"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no columns: {board}"))
+            .iter()
+            .filter_map(|column| column["tag"]["name"].as_str())
+            .collect()
+    }
+
+    /// The id of the column `name` of `board`.
+    fn column_id(board: &Value, name: &str) -> String {
+        let columns = board["columns"].as_array().expect("columns");
+        let column = columns.iter().find(|c| c["tag"]["name"] == name);
+        id(column.unwrap_or_else(|| panic!("no column {name}: {board}"))).to_string()
+    }
+
+    /// FR-KBN-068, FR-KBN-070, FR-KBN-083, FR-KBN-084: an agent states the board it read; a board
+    /// changed meanwhile, or no statement, refuses the update naming the command that reads the
+    /// board; a WIP limit is no change; the changes of one column need no statement and keep the
+    /// others. Two commands at once: both changes of different columns stay, and of two
+    /// replacements from one configuration exactly one applies.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario per acceptance criterion"
+    )]
+    fn board_changes_are_protected() {
+        let mut server = TestServer::start();
+        let owner = server.owner_id;
+        let agent = Agent {
+            sandbox: logged_in(&mut server, owner),
+        };
+        let other = Agent {
+            sandbox: logged_in(&mut server, owner),
+        };
+        for name in ["doing", "review", "qa", "test"] {
+            agent.ok(&["tag", "create", "--name", name]);
+        }
+        let created = agent.ok(&[
+            "board",
+            "create",
+            "--name",
+            "Ana's \"flow\"",
+            "--column-tag",
+            "doing",
+            "--column-tag",
+            "review",
+        ]);
+        let board = id(&created).to_string();
+        let show = || agent.ok(&["board", "show", &board]);
+        let read = show();
+        assert_eq!(read["base"], created["base"]);
+        assert_eq!(
+            agent.ok(&["board", "list"])["items"][0]["base"],
+            read["base"]
+        );
+        let base = |board: &Value| board["base"].to_string();
+        let replace = |agent: &Agent, tags: &[&str], base: Option<&str>| {
+            let mut args = vec!["board", "update", &board];
+            args.extend(tags.iter().flat_map(|tag| ["--column-tag", tag]));
+            args.extend(base.iter().flat_map(|base| ["--base", base]));
+            agent.run(&args)
+        };
+        let reads = format!("planner board show {board} --project {PROJECT}");
+
+        // Without --base: exit 2, what is missing and where to read it.
+        let problem = replace(&agent, &["qa"], None).refused(2, "VALIDATION_FAILED");
+        assert_eq!(
+            problem["errors"],
+            json!([{"field": "base", "code": "REQUIRED", "requirement": "FR-KBN-083"}])
+        );
+        let detail = problem["detail"].as_str().expect("detail");
+        assert!(
+            detail.contains("--base") && detail.contains(&reads),
+            "{detail}"
+        );
+        // What is no configuration is the server's to refuse.
+        replace(&agent, &["qa"], Some("x")).refused(2, "INVALID_REQUEST");
+
+        // `test` is added after the agent read the board: refused, and nothing changes.
+        other.ok(&["board", "add-column", &board, "--column-tag", "test"]);
+        let problem =
+            replace(&agent, &["review", "qa"], Some(&base(&read))).refused(6, "KBN_BOARD_CHANGED");
+        assert_eq!(
+            (&problem["status"], &problem["requirement"]),
+            (&json!(409), &json!("FR-KBN-068"))
+        );
+        let detail = problem["detail"].as_str().expect("detail");
+        assert!(
+            detail.contains("changed meanwhile") && detail.contains(&reads),
+            "{detail}"
+        );
+        let now = show();
+        assert_eq!(column_names(&now), ["doing", "review", "test"]);
+
+        // Read again; a WIP limit set meanwhile is no change of the board.
+        let doing = column_id(&now, "doing");
+        other.ok(&[
+            "board",
+            "wip-limit",
+            &board,
+            "--column",
+            &doing,
+            "--limit",
+            "2",
+        ]);
+        let saved = replace(&agent, &["review", "doing"], Some(&base(&now))).success();
+        assert_eq!(column_names(&saved), ["review", "doing"]);
+
+        // One column at a time, from what was read before: every other change is kept.
+        let review = column_id(&saved, "review");
+        other.ok(&["board", "add-column", &board, "--column-tag", "qa"]);
+        let moved = agent.ok(&[
+            "board",
+            "move-column",
+            &board,
+            "--column",
+            &doing,
+            "--anchor",
+            &review,
+            "--place",
+            "before",
+        ]);
+        assert_eq!(column_names(&moved), ["doing", "review", "qa"]);
+        let qa = column_id(&moved, "qa");
+        let removed = agent.ok(&["board", "remove-column", &board, "--column", &qa]);
+        assert_eq!(column_names(&removed), ["doing", "review"]);
+        let problem = agent
+            .run(&["board", "remove-column", &board, "--column", &qa])
+            .refused(5, "NOT_FOUND");
+        assert_eq!(problem["requirement"], "FR-KBN-070");
+        let open = id(&moved["columns"][0]).to_string();
+        let problem = agent
+            .run(&["board", "remove-column", &board, "--column", &open])
+            .refused(2, "VALIDATION_FAILED");
+        assert_eq!(problem["errors"][0]["code"], "NOT_SETTABLE");
+        agent
+            .run(&["board", "add-column", &board, "--column-tag", "doing"])
+            .refused(6, "KBN_DUPLICATE_COLUMN");
+        // FR-CLI-015.
+        let problem = agent
+            .run(&["board", "add-column", &board, "--column-tag", "nosuch"])
+            .refused(5, "NOT_FOUND");
+        let detail = problem["detail"].as_str().expect("detail");
+        assert!(detail.contains("planner tag list"), "{detail}");
+
+        // Two commands at once.
+        for i in 0..5 {
+            let start = base(&show());
+            let start = replace(&agent, &["doing", "review"], Some(&start)).success();
+            let review = column_id(&start, "review");
+            std::thread::scope(|scope| {
+                let add = scope
+                    .spawn(|| agent.run(&["board", "add-column", &board, "--column-tag", "qa"]));
+                let remove = scope
+                    .spawn(|| other.run(&["board", "remove-column", &board, "--column", &review]));
+                add.join().expect("add").success();
+                remove.join().expect("remove").success();
+            });
+            let now = show();
+            assert_eq!(column_names(&now), ["doing", "qa"], "#{i}");
+            let start = base(&now);
+            let codes = std::thread::scope(|scope| {
+                let first = scope.spawn(|| replace(&agent, &["doing"], Some(&start)));
+                let second = scope.spawn(|| replace(&other, &["test"], Some(&start)));
+                [first, second].map(|run| {
+                    let outcome = run.join().expect("update");
+                    if outcome.code != 0 {
+                        outcome.refused(6, "KBN_BOARD_CHANGED");
+                    }
+                    outcome.code
+                })
+            });
+            assert!(codes == [0, 6] || codes == [6, 0], "#{i}: {codes:?}");
+        }
+        drop(server);
+    }
 }

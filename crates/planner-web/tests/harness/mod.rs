@@ -644,9 +644,9 @@ pub fn script_all(s: &FakeServices, w: &World) {
     b.card_places.set_default(Ok(w.places.clone()));
     b.update_board.set_default(Ok(w.board.clone()));
     b.delete_board.set_default(Ok(()));
-    b.add_column.set_default(Ok(()));
-    b.remove_column.set_default(Ok(()));
-    b.place_column.set_default(Ok(()));
+    b.add_column.set_default(Ok(w.board.clone()));
+    b.remove_column.set_default(Ok(w.board.clone()));
+    b.place_column.set_default(Ok(w.board.clone()));
     b.move_card.set_default(Ok(w.detail.clone()));
     b.reorder_column.set_default(Ok(()));
     b.set_wip_limit.set_default(Ok(w.board.clone()));

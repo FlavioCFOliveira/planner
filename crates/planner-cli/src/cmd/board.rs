@@ -1,4 +1,5 @@
-//! `board`: list, show, cards, wip-limit, create, update, delete, move, reorder (FR-CLI-001,
+//! `board`: list, show, cards, wip-limit, create, update, add-column, remove-column, move-column,
+//! delete, move, reorder (FR-CLI-001,
 //! FR-KBN-*, UC-KBN-001; web-api.md Board column pages, Card move W12, board columns W13,
 //! column count and WIP limit W22, reorder to an end W23; filter options C24, WIP limit and
 //! reorder to an end C25).
@@ -7,17 +8,18 @@ use std::collections::BTreeMap;
 
 use clap::{Args, Subcommand};
 use planner_api_types::dto::{
-    BoardCreateRequest, BoardPatchRequest, CardMoveRequest, ColumnOrderRequest, ColumnPatchRequest,
-    Number,
+    BoardCreateRequest, BoardPatchRequest, CardMoveRequest, ColumnCreateRequest,
+    ColumnOrderRequest, ColumnPatchRequest, ColumnPlaceRequest, Number,
 };
+use serde_json::Value;
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, IntervalArgs, PageArgs, ProjectArg, WorkItemFilterArgs};
 use crate::cmd::designators::{Id16, Id32, TagArg, WipLimit};
 use crate::exit::Exit;
-use crate::limits::{CARD_SIDE, COLUMN_END, Choice};
-use crate::output::CliError;
+use crate::limits::{CARD_SIDE, COLUMN_END, COLUMN_SIDE, Choice};
+use crate::output::{CliError, DetailRewrite, DetailText};
 use crate::schema::{Meta, Sends};
 
 /// `planner board <verb>`.
@@ -29,6 +31,7 @@ pub enum BoardCommand {
     /// kind open, tag or closed, tag the column's whole Tag (id, name, value, color, desc) for a
     /// tag column, null for open and closed (FR-KBN-027), `wip_limit` the tag column's WIP limit
     /// or null, and `wip_exceeded` whether its unfiltered card count exceeds it (FR-KBN-037).
+    /// `base` is the board's configuration, which board update takes back unchanged as --base.
     List(ListArgs),
     /// Show a board: its columns, each with its count, WIP limit and first page of cards.
     ///
@@ -39,7 +42,8 @@ pub enum BoardCommand {
     /// cards: the first {page-limit-default} in card order, as a page whose total is count. While total is above
     /// 50, `planner board cards --column <ID> --offset 50` prints the following ones. Each card
     /// carries its Work Item's `assignee` ({id, display} or null) and its tags. The filter options select the cards of every column, open and closed included
-    /// (FR-KBN-034): see the `filter` convention of planner schema.
+    /// (FR-KBN-034): see the `filter` convention of planner schema. `base` is the board's
+    /// configuration, which board update takes back unchanged as --base.
     Show(Box<ShowArgs>),
     /// List the cards of one board column (a page), in card order.
     ///
@@ -56,8 +60,51 @@ pub enum BoardCommand {
     WipLimit(WipLimitArgs),
     /// Create a board: open, the given tag columns in order, closed (role owner).
     Create(CreateArgs),
-    /// Rename a board or replace its tag columns, in order (role owner).
+    /// Rename a board or replace its tag columns, in order (role owner); needs --base.
+    ///
+    /// To add, remove or move one column, use board add-column, board remove-column or board
+    /// move-column instead: they need no --base and keep every change made meanwhile to the other
+    /// columns.
+    ///
+    /// --base states the configuration the change starts from, so that it never overwrites a
+    /// change made meanwhile (FR-KBN-083). Every command that prints a board gives it in the
+    /// member `base`: read the board with `planner board show <ID>` or `planner board list`, decide,
+    /// then pass that JSON object unchanged. Example: `planner board update 2 --project p1
+    /// --base '{"name":"Delivery","tags":[3,5]}' --column-tag 5 --column-tag 8`. In a shell, write
+    /// a single quote of the name as `\u0027`.
+    ///
+    /// Without --base the update is refused with `VALIDATION_FAILED` (exit 2), field `base`,
+    /// `REQUIRED`. When the name, the tag columns or their order are no longer those of --base, it
+    /// is refused with `KBN_BOARD_CHANGED` (exit 6) and nothing changes (FR-KBN-068): read the
+    /// board again, decide again from what it now shows, then retry with its new `base`. Sending
+    /// the same --column-tag list with the new `base` undoes the change made meanwhile. A changed
+    /// WIP limit or a moved card is no change of the board.
     Update(UpdateArgs),
+    /// Add one tag column after the last one (role owner); prints the board.
+    ///
+    /// The other columns are kept as they are, changes made meanwhile included, so no --base is
+    /// needed (FR-KBN-084). A tag that already defines a column of the board is refused with
+    /// `KBN_DUPLICATE_COLUMN`. To place the new column elsewhere, take its id from the board printed
+    /// and run board move-column. In a refusal, field `tags` means --column-tag.
+    AddColumn(AddColumnArgs),
+    /// Remove one tag column (role owner), at once, without confirmation; prints the board.
+    ///
+    /// Its tag stays in the project and on its Work Items; an open Work Item with none of the
+    /// remaining column tags then shows in open (FR-KBN-049). The column's WIP limit goes with it.
+    /// The other columns are kept as they are, changes made meanwhile included, so no --base is
+    /// needed (FR-KBN-084). A column no longer on the board is `NOT_FOUND` (exit 5), requirement
+    /// FR-KBN-070: already removed, nothing to retry. The open or closed column is refused with
+    /// `VALIDATION_FAILED` (exit 2), field `column`, `NOT_SETTABLE`.
+    RemoveColumn(RemoveColumnArgs),
+    /// Move one tag column beside another (role owner); prints the board.
+    ///
+    /// The other columns keep their order, changes made meanwhile included, so no --base is
+    /// needed (FR-KBN-084). An --anchor that is --column itself, or no tag column of the board (open,
+    /// closed or a column removed meanwhile), sends the column last, which is no error: check the
+    /// order printed. A --column no longer on the board is `NOT_FOUND` (exit 5), requirement
+    /// FR-KBN-070. The open or closed column is refused with `VALIDATION_FAILED` (exit 2), field
+    /// `column`, `NOT_SETTABLE`. A move that changes no place records nothing.
+    MoveColumn(MoveColumnArgs),
     /// Delete a board (role owner).
     Delete(IdArgs),
     /// Move a card to another column; prints the moved Work Item.
@@ -203,6 +250,53 @@ pub struct UpdateArgs {
     /// Remove every intermediate column (sends an empty list).
     #[arg(long, conflicts_with = "column_tags")]
     clear_column_tags: bool,
+    /// The configuration the change starts from: the member `base` of the board as last read by
+    /// board show or board list, a JSON object, passed unchanged. The server refuses a change
+    /// without it (FR-KBN-083).
+    #[arg(long, value_name = "JSON")]
+    base: Option<String>,
+}
+
+/// `board add-column`.
+#[derive(Debug, Args)]
+pub struct AddColumnArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// Board id.
+    id: Id16,
+    /// Tag that defines the new column: its id or its name / `name::value`.
+    #[arg(long, value_name = "TAG")]
+    column_tag: TagArg,
+}
+
+/// `board remove-column`.
+#[derive(Debug, Args)]
+pub struct RemoveColumnArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// Board id.
+    id: Id16,
+    /// Column id of a tag column (board show lists the columns with their ids).
+    #[arg(long, value_name = "ID")]
+    column: Id16,
+}
+
+/// `board move-column`.
+#[derive(Debug, Args)]
+pub struct MoveColumnArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// Board id.
+    id: Id16,
+    /// Column id of the tag column to move (board show lists the columns with their ids).
+    #[arg(long, value_name = "ID")]
+    column: Id16,
+    /// Column id of the tag column to place it next to.
+    #[arg(long, value_name = "ID")]
+    anchor: Id16,
+    /// Side of --anchor.
+    #[arg(long, value_name = "PLACE", value_parser = COLUMN_SIDE)]
+    place: Choice,
 }
 
 /// `board move`.
@@ -327,6 +421,7 @@ pub const META: &[Meta] = &[
         output: "Board",
         sends: Sends::WriteBody,
         codes: &[
+            "KBN_BOARD_CHANGED",
             "KBN_NAME_TAKEN",
             "KBN_DUPLICATE_COLUMN",
             "KBN_TOO_MANY_COLUMNS",
@@ -334,6 +429,33 @@ pub const META: &[Meta] = &[
             "VALIDATION_FAILED",
         ],
         field_codes: &["REQUIRED", "TOO_LONG"],
+    },
+    Meta {
+        verb: "add-column",
+        output: "Board",
+        sends: Sends::WriteBody,
+        codes: &[
+            "KBN_DUPLICATE_COLUMN",
+            "KBN_TOO_MANY_COLUMNS",
+            "REFERENCE_NOT_FOUND",
+            "ID_SPACE_EXHAUSTED",
+            "VALIDATION_FAILED",
+        ],
+        field_codes: &["REQUIRED"],
+    },
+    Meta {
+        verb: "remove-column",
+        output: "Board",
+        sends: Sends::Write,
+        codes: &["KBN_POSITION_EXHAUSTED", "VALIDATION_FAILED"],
+        field_codes: &["NOT_SETTABLE"],
+    },
+    Meta {
+        verb: "move-column",
+        output: "Board",
+        sends: Sends::WriteBody,
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["REQUIRED", "MALFORMED", "NOT_SETTABLE"],
     },
     Meta {
         verb: "delete",
@@ -358,6 +480,30 @@ pub const META: &[Meta] = &[
     },
 ];
 
+/// The `detail` of the refusals of `--base` of `board update <id>` in `project` (FR-KBN-083): each
+/// names the command that reads the board.
+fn base_rewrites(project: &str, Id16(id): &Id16) -> [DetailRewrite; 2] {
+    let read = format!("planner board show {id} --project {project}");
+    [
+        DetailRewrite {
+            status: 409,
+            requirement: "FR-KBN-068",
+            detail: DetailText::Append(format!(
+                "; nothing was changed: run {read} to read the board again, decide again from what \
+                 it shows, then retry with its base as --base."
+            )),
+        },
+        DetailRewrite {
+            status: 400,
+            requirement: "FR-KBN-083",
+            detail: DetailText::Append(format!(
+                "; --base, the configuration that the change starts from, is required: run {read} \
+                 and pass the base it prints, unchanged, as --base."
+            )),
+        },
+    ]
+}
+
 /// Runs a `board` command. The tag ids of the filter options are resolved to their written forms
 /// first (C24); a 404 of a user or a tag that does not exist gets a `detail` naming the command that
 /// lists them (cli.md, Assignee arguments, Tag arguments).
@@ -366,8 +512,14 @@ pub fn run(command: BoardCommand, ctx: &Context) -> Result<Exit, CliError> {
         BoardCommand::Show(a) => Some((&a.project, &a.filter)),
         BoardCommand::Cards(a) => Some((&a.project, &a.filter)),
         BoardCommand::Create(CreateArgs { project, .. })
-        | BoardCommand::Update(UpdateArgs { project, .. }) => {
+        | BoardCommand::Update(UpdateArgs { project, .. })
+        | BoardCommand::AddColumn(AddColumnArgs { project, .. }) => {
             ctx.rewrite_failure_detail(args::tag_not_found_rewrite(&project.project, "FR-TAG-021"));
+            if let BoardCommand::Update(a) = &command {
+                for rewrite in base_rewrites(&project.project, &a.id) {
+                    ctx.rewrite_failure_detail(rewrite);
+                }
+            }
             None
         }
         _ => None,
@@ -441,11 +593,27 @@ pub(super) fn request(
             };
             ApiRequest::post(&["projects", &a.project.project, "boards"]).json(args::body(&body)?)
         }
-        BoardCommand::Update(a) => {
-            let tags: Vec<_> = a.column_tags.into_iter().map(TagArg::number).collect();
-            let tags = (a.clear_column_tags || !tags.is_empty()).then_some(tags);
-            let body = BoardPatchRequest { name: a.name, tags };
-            ApiRequest::patch(&board(&a.project, &a.id, &[])).json(args::body(&body)?)
+        BoardCommand::Update(a) => update_request(a)?,
+        BoardCommand::AddColumn(a) => {
+            let body = ColumnCreateRequest {
+                tag: Some(a.column_tag.number()),
+            };
+            ApiRequest::post(&board(&a.project, &a.id, &["columns"])).json(args::body(&body)?)
+        }
+        BoardCommand::RemoveColumn(a) => {
+            ApiRequest::delete(&board(&a.project, &a.id, &["columns", &a.column.0]))
+        }
+        BoardCommand::MoveColumn(a) => {
+            let body = ColumnPlaceRequest {
+                anchor: Some(a.anchor.number()),
+                place: Some(a.place.0),
+            };
+            ApiRequest::put(&board(
+                &a.project,
+                &a.id,
+                &["columns", &a.column.0, "place"],
+            ))
+            .json(args::body(&body)?)
         }
         BoardCommand::Delete(a) => ApiRequest::delete(&board(&a.project, &a.id, &[])),
         BoardCommand::Move(a) => {
@@ -477,6 +645,22 @@ pub(super) fn request(
             .json(args::body(&body)?)
         }
     })
+}
+
+/// The request of `board update`. `--base` goes as given, its JSON or, when it is none, its text:
+/// the server reads it and refuses what is no configuration (FR-KBN-083, FR-PLT-034).
+fn update_request(a: UpdateArgs) -> Result<ApiRequest, CliError> {
+    let tags: Vec<_> = a.column_tags.into_iter().map(TagArg::number).collect();
+    let mut body = args::body(&BoardPatchRequest {
+        name: a.name,
+        tags: (a.clear_column_tags || !tags.is_empty()).then_some(tags),
+        base: None,
+    })?;
+    if let (Some(base), Some(members)) = (a.base, body.as_object_mut()) {
+        let base = serde_json::from_str(&base).unwrap_or(Value::String(base));
+        members.insert("base".to_owned(), base);
+    }
+    Ok(ApiRequest::patch(&board(&a.project, &a.id, &[])).json(body))
 }
 
 /// `projects/{p}/boards/{id}[/{rest…}]`.
@@ -572,6 +756,33 @@ mod tests {
             ),
         ] {
             assert_eq!(board(args), Some(body), "{args:?}");
+        }
+    }
+
+    /// FR-KBN-083, FR-PLT-034: `--base` is sent as given, in the member `base`: its JSON, whatever
+    /// it holds, or its text when it is none; without the option there is no member.
+    #[test]
+    fn fr_kbn_083_the_base_is_sent_as_given() {
+        let body = |base: Option<&str>| {
+            let mut args = vec!["board", "update", "2", "--project", "p1", "--name", "B"];
+            args.extend(base.iter().flat_map(|base| ["--base", base]));
+            board_request(&args).body().cloned()
+        };
+        assert_eq!(body(None), Some(json!({"name": "B"})));
+        for (given, sent) in [
+            (
+                r#"{"name":"D\u0027s","tags":[3,"p::high"]}"#,
+                json!({"name": "D's", "tags": [3, "p::high"]}),
+            ),
+            (r#"{"id":2}"#, json!({"id": 2})),
+            ("null", json!(null)),
+            ("{name", json!("{name")),
+        ] {
+            assert_eq!(
+                body(Some(given)),
+                Some(json!({"name": "B", "base": sent})),
+                "{given}"
+            );
         }
     }
 

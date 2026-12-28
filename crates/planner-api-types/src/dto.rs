@@ -659,6 +659,23 @@ pub struct Board {
     pub name: String,
     /// `open`, the tag columns by position, `closed`.
     pub columns: Vec<BoardColumn>,
+    /// What a `PATCH` of the board passes back unchanged (FR-KBN-083).
+    pub base: BoardBase,
+}
+
+/// The configuration of a board that a change of its name or of its tag columns starts from
+/// (FR-KBN-068, FR-KBN-083): the `base` of every board returned, passed back unchanged as the
+/// `base` of a [`BoardPatchRequest`]. A response always has both members.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardBase {
+    /// The name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The ids of the tags of the tag columns, in column order; a request may also give a tag by
+    /// its written form (FR-TAG-021).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<Number>>,
 }
 
 /// `GET /projects/{p}/boards`.
@@ -713,6 +730,8 @@ pub struct BoardView {
     pub name: String,
     /// In board order: `open`, the tag columns by position, `closed`.
     pub columns: Vec<BoardViewColumn>,
+    /// What a `PATCH` of the board passes back unchanged (FR-KBN-083).
+    pub base: BoardBase,
 }
 
 /// The Sprint and Release filters of `GET /projects/{p}/gantt` (FR-VIEW-006), which takes no
@@ -741,8 +760,8 @@ pub struct BoardCreateRequest {
     pub tags: Vec<Number>,
 }
 
-/// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags) (FR-KBN-003, FR-KBN-022,
-/// FR-KBN-023). Response: [`Board`].
+/// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags, `base`) (FR-KBN-003,
+/// FR-KBN-022, FR-KBN-023, FR-KBN-083). Response: [`Board`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardPatchRequest {
@@ -753,6 +772,33 @@ pub struct BoardPatchRequest {
     /// column order (FR-TAG-021).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<Number>>,
+    /// The `base` of the board as last read; absent is refused with `REQUIRED`, and a board that
+    /// changed since with `KBN_BOARD_CHANGED` (FR-KBN-068, FR-KBN-083).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<BoardBase>,
+}
+
+/// `POST /projects/{p}/boards/{id}/columns` (`tag`) (FR-KBN-084). Response: 200 [`Board`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnCreateRequest {
+    /// The tag of the new column, by its id or its written form (FR-TAG-021).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<Number>,
+}
+
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`) (FR-KBN-070,
+/// FR-KBN-084). Response: 200 [`Board`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnPlaceRequest {
+    /// The id of the neighbour column; the column itself, or one that is no tag column of the
+    /// board, sends the column last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Number>,
+    /// `before` or `after` the `anchor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 /// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `to` column ids; optional `from`, `anchor`,

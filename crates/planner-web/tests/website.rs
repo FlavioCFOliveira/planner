@@ -3394,7 +3394,7 @@ async fn the_numbers_of_a_form_are_the_business_layers_to_refuse() {
     .await;
     let patch = app.services.boards().update_board.calls()[0].3.clone();
     assert_eq!(patch.tags, Some(vec!["x".to_owned()]));
-    assert_eq!(patch.base.expect("base").tags, ["y"]);
+    assert_eq!(patch.base.expect("base").tags, Some(vec!["y".to_owned()]));
     let app = App::scripted();
     app.send(
         Req::new(Method::PUT, "/projects/demo/boards/1/columns/2/place")
@@ -5921,8 +5921,8 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
     use planner_business_contracts::dto::BoardBase;
     let base = |name: &str, tags: &[u16]| {
         Some(BoardBase {
-            name: name.to_owned(),
-            tags: tags.iter().map(ToString::to_string).collect(),
+            name: Some(name.to_owned()),
+            tags: Some(tags.iter().map(ToString::to_string).collect()),
         })
     };
     let save = |form: &str| {

@@ -69,6 +69,9 @@
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET | [`boards::IBoardService::column_cards`] |
 //! | `/projects/{p}/boards/{id}` | PATCH | [`boards::IBoardService::update_board`] |
 //! | `/projects/{p}/boards/{id}` | DELETE | [`boards::IBoardService::delete_board`] |
+//! | `/projects/{p}/boards/{id}/columns` | POST | [`boards::IBoardService::add_column`] |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}` | DELETE | [`boards::IBoardService::remove_column`] |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/place` | PUT | [`boards::IBoardService::place_column`] |
 //! | `/projects/{p}/boards/{id}/moves` | POST | [`boards::IBoardService::move_card`] |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT | [`boards::IBoardService::reorder_column`] |
 //! | `/projects/{p}/gantt` | GET | [`views::IViewService::gantt`] |

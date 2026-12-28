@@ -69,6 +69,32 @@ fn fr_plt_034_no_value_is_refused_before_the_request() {
             "-1",
         ],
         &["board", "cards", "1", "--project", "p1", "--column", "-2"],
+        // FR-KBN-083: that the starting configuration is required is the server's rule.
+        &["board", "update", "1", "--project", "p1", "--name", "B"],
+        &[
+            "board",
+            "update",
+            "1",
+            "--project",
+            "p1",
+            "--name",
+            "B",
+            "--base",
+            "x",
+        ],
+        &[
+            "board",
+            "move-column",
+            "1",
+            "--project",
+            "p1",
+            "--column",
+            "2",
+            "--anchor",
+            "x",
+            "--place",
+            "up",
+        ],
         &[
             "board",
             "wip-limit",
@@ -426,6 +452,27 @@ fn repeatable_wi_usage_and_errors() {
     // A single --wi keeps one value per occurrence; board move's --wi is not repeatable.
     let usage = help(&["board", "move"]);
     assert!(!usage.contains("--wi <ID>..."), "{usage}");
+}
+
+/// FR-KBN-083, FR-KBN-084: the help of `board update` says where --base comes from, what a refusal
+/// asks for, and which commands need none; that of the changes of one column, that they need none.
+#[test]
+fn board_configuration_help_states_the_base() {
+    let update = help(&["board", "update"]);
+    for text in [
+        "--base <JSON>",
+        "planner board show <ID>",
+        "KBN_BOARD_CHANGED",
+        "decide again",
+        "board add-column, board remove-column or board move-column",
+    ] {
+        assert!(update.contains(text), "{text}: {update}");
+    }
+    for verb in ["add-column", "remove-column", "move-column"] {
+        let text = help(&["board", verb]);
+        assert!(text.contains("no --base is needed"), "{verb}: {text}");
+        assert!(!text.contains("--base <JSON>"), "{verb}: {text}");
+    }
 }
 
 /// FR-ACC-019: `member search` lists every active user, members included.
