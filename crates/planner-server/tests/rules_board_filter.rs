@@ -1387,6 +1387,21 @@ async fn fr_kbn_053_058_061_063_switcher_and_remembered_board() {
         recent.iter().map(|b| b.id.get()).collect::<Vec<_>>(),
         [ids[5], ids[2], ids[7], ids[1]]
     );
+    // FR-KBN-054, FR-PLT-006: the spaces around the text are no part of the search, and spaces alone are
+    // no search; `Recent` comes without a search only.
+    for (q, found, listed) in [
+        ("de", 2, 0),
+        (" de\u{a0}", 2, 0),
+        ("  ", 12, 2),
+        ("", 12, 2),
+    ] {
+        let got = switcher(vec![ids[5], ids[2]], Some(q)).await;
+        assert_eq!(
+            (got.boards.len(), got.recent.len()),
+            (found, listed),
+            "{q:?}"
+        );
+    }
     // 250 boards: the first 200 and `more`; a search finds the 250th.
     for i in 13..=250 {
         board(&env, &format!("b{i:03}"), &[]).await;

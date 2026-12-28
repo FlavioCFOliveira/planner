@@ -65,8 +65,8 @@ use super::boards::{
     board_return, current_board, current_list, not_found, redirect_to, split_query,
 };
 use super::extract::{
-    Fields, HX_CURRENT_URL, ListRequest, Web, WebError, WebPath, WebQuery, WebResult, WebState,
-    Write, page_input, parse_page,
+    Act, Fields, HX_CURRENT_URL, ListRequest, Web, WebError, WebPath, WebQuery, WebResult,
+    WebState, Write, page_input, parse_page,
 };
 use super::render::{
     empty, fragment, fragment_with, page, refresh, render_buffer, rendered, replace_url,
@@ -259,7 +259,8 @@ async fn new_form<S: IServices>(
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let parent = web.once(&query, "parent")?;
+    web.accept(&query, &["parent"], &[])?;
+    let parent = query.get("parent");
     let options = web
         .run(
             web.services
@@ -356,6 +357,7 @@ async fn bulk_fields<S: IServices>(
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
+    web.accept(&query, &[], &["kind"])?;
     let fields = web
         .run(
             web.services
@@ -382,7 +384,8 @@ async fn bulk_parents<S: IServices>(
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let text = web.once(&query, "q")?.unwrap_or_default();
+    web.accept(&query, &["q"], &["kind"])?;
+    let text = query.get("q").unwrap_or_default();
     let found = web
         .run(
             web.services
@@ -460,6 +463,11 @@ async fn detail<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
+    web.accept(
+        &query,
+        &[CHILDREN_PAGE, ACTIVITY, ACTIVITY_ORDER, ACTIVITY_PAGE],
+        &[],
+    )?;
     let children_page = web.page_of(&query, CHILDREN_PAGE)?;
     let at = activity_at(&web, &query)?;
     let item = web
@@ -679,6 +687,9 @@ enum Place {
 /// The parameter of [`Place`].
 const PLACE: &str = "place";
 
+/// The parameters of a request that state its [`Place`].
+const PLACES: &[&str] = &[PLACE, "drawer"];
+
 impl Place {
     /// The place that `form` or `query` states.
     fn of(form: &Fields, query: &Fields) -> Self {
@@ -839,15 +850,16 @@ impl Place {
 async fn delete<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     WebQuery(query): WebQuery,
-    Write { web, form }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
+    web.accept(&query, PLACES, &[])?;
     web.run(
         web.services
             .work_items()
             .delete_work_item(&web.caller, &p, id),
     )
     .await?;
-    Ok(match Place::of(&form, &query) {
+    Ok(match Place::of(&Fields::default(), &query) {
         Place::Drawer => empty(),
         Place::Page => redirect_to(&format!("/projects/{p}/workitems?state=open&order=desc")),
     })
@@ -919,6 +931,7 @@ async fn panel_section<S: IServices>(
     WebPath((p, id, section)): WebPath<(String, u32, String)>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
+    web.accept(&query, &["edit", PLACE], &[])?;
     let edit = query.get("edit") == Some("1");
     let section = PanelSection::from_name(&section)
         .filter(|section| !edit || section.has_form())
@@ -971,6 +984,7 @@ async fn close<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, PLACES, &[])?;
     web.run(
         web.services
             .work_items()
@@ -990,6 +1004,7 @@ async fn reopen<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, PLACES, &[])?;
     web.run(
         web.services
             .work_items()
@@ -1011,6 +1026,8 @@ async fn apply_tag<S: IServices>(
     headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&query, PLACES, &[])?;
+    web.accept(&form, PLACES, &[])?;
     let applied = web
         .run(
             web.services
@@ -1030,8 +1047,9 @@ async fn remove_tag<S: IServices>(
     WebQuery(query): WebQuery,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, form }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
+    web.accept(&query, PLACES, &[])?;
     let detail = web
         .run(
             web.services
@@ -1039,7 +1057,7 @@ async fn remove_tag<S: IServices>(
                 .remove_tag(&web.caller, &p, id, &tag),
         )
         .await?;
-    let cards = Place::of(&form, &query)
+    let cards = Place::of(&Fields::default(), &query)
         .cards(&web, &state, &headers, &p, id)
         .await;
     Ok(tags(&detail, &cards))
@@ -1085,13 +1103,14 @@ async fn link_search<S: IServices>(
     WebPath((p, id)): WebPath<(String, u32)>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let role = web
-        .once(&query, "role")?
+    web.accept(&query, &["role", "q"], &[])?;
+    let role = query
+        .get("role")
         .and_then(LinkRole::from_literal)
         .ok_or_else(|| {
             web.invalid("The parameter `role` is neither `blocked_by` nor `blocks`.".to_owned())
         })?;
-    let text = web.once(&query, "q")?.unwrap_or_default();
+    let text = query.get("q").unwrap_or_default();
     let Some(found) = web
         .run(
             web.services
@@ -1121,6 +1140,9 @@ async fn add_blocking<S: IServices>(
     WebQuery(query): WebQuery,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&query, &[SHOWN, PLACE], &[])?;
+    // `wiid` is the Work Item chosen in the form, which the address names.
+    web.accept(&form, &[SHOWN, "wiid"], &[])?;
     let shown = shown(
         &web,
         form.get(SHOWN).or_else(|| query.get(SHOWN)),
@@ -1141,8 +1163,9 @@ async fn add_blocking<S: IServices>(
 async fn remove_blocking<S: IServices>(
     WebPath((p, id, blocked_id)): WebPath<(String, u32, u32)>,
     WebQuery(query): WebQuery,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
+    web.accept(&query, &[SHOWN, PLACE], &[])?;
     let shown = shown(&web, query.get(SHOWN), id, blocked_id)?;
     web.run(
         web.services
@@ -1418,7 +1441,9 @@ async fn create_comment<S: IServices>(
 async fn comment_form<S: IServices>(
     web: Web<S>,
     WebPath((p, id)): WebPath<(String, u32)>,
+    WebQuery(query): WebQuery,
 ) -> WebResult {
+    web.accept(&query, &["drawer"], &[])?;
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
@@ -1448,8 +1473,10 @@ enum CommentPlace {
 }
 
 impl CommentPlace {
-    /// The place that `query` states; a malformed `page` is 400 `INVALID_REQUEST`.
+    /// The place that `query` states; a malformed `page`, or a name that states no place, is 400
+    /// `INVALID_REQUEST`.
     fn of<S: IServices>(web: &Web<S>, query: &Fields) -> Result<Self, WebError> {
+        web.accept(query, &["page", "drawer", PLACE], &[])?;
         Ok(match Place::of(&Fields::default(), query) {
             Place::Drawer => Self::Drawer(web.page_of(query, "page")?),
             Place::Page => Self::Page,
@@ -1555,7 +1582,7 @@ async fn delete_comment<S: IServices>(
     WebQuery(query): WebQuery,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     let place = CommentPlace::of(&web, &query)?;
     // The Work Item of the comment, which only the comment names.

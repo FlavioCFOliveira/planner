@@ -8,6 +8,7 @@
 //!   parse, or carries an unknown member, is refused with 400 `INVALID_REQUEST` without calling
 //!   a service; the parser's message is the problem `detail`. A body over the route's limit
 //!   (P5) stays 413 `PAYLOAD_TOO_LARGE`.
+//! * [`Api`] refuses in the same way a query string on a route that takes none ([`QUERY_ROUTES`]).
 
 use std::sync::Arc;
 
@@ -26,7 +27,29 @@ use planner_business_contracts::services::registry::IServices;
 use super::auth::ApiCaller;
 use crate::error::{ApiError, PresentationCode, PresentationRefusal, request_id_in};
 use crate::filter::{self, PageParams};
+use crate::http::p6_request_parsing::no_parameter;
 use crate::http::p7_request_id::RequestId;
+
+/// The routes, by method and template, that take a query string, read with [`ApiQuery`] or
+/// [`ApiFilterQuery`].
+pub const QUERY_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/v1/projects"),
+    ("GET", "/api/v1/projects/{p}/members"),
+    ("GET", "/api/v1/projects/{p}/user-search"),
+    ("GET", "/api/v1/projects/{p}/workitems"),
+    ("GET", "/api/v1/projects/{p}/workitems/{id}/comments"),
+    ("GET", "/api/v1/projects/{p}/tags"),
+    ("GET", "/api/v1/projects/{p}/sprints"),
+    ("GET", "/api/v1/projects/{p}/releases"),
+    ("GET", "/api/v1/projects/{p}/boards"),
+    ("GET", "/api/v1/projects/{p}/boards/{id}"),
+    (
+        "GET",
+        "/api/v1/projects/{p}/boards/{id}/columns/{column_id}/cards",
+    ),
+    ("GET", "/api/v1/projects/{p}/gantt"),
+    ("GET", "/api/v1/projects/{p}/audit"),
+];
 
 /// The result of an `/api/v1` handler.
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -96,6 +119,8 @@ impl<S: IServices> FromRequestParts<Arc<S>> for Api<S> {
     /// wiring defect (500).
     async fn from_request_parts(parts: &mut Parts, state: &Arc<S>) -> Result<Self, Response> {
         let ApiCaller(caller) = ApiCaller::from_request_parts(parts, state).await?;
+        no_parameter(parts, QUERY_ROUTES)
+            .map_err(|detail| invalid_request(detail, &parts.extensions))?;
         Ok(Self {
             services: Arc::clone(state),
             caller,

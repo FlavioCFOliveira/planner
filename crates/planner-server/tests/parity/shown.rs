@@ -372,7 +372,10 @@ fn work_item(html: &str) -> String {
                 .and_then(|badge| badge.split_once('>'))
                 .map(|(_, state)| state.to_lowercase()),
         ),
-        ("desc", text_between(html, "<div class=\"desc\">", "</div>")),
+        (
+            "desc",
+            text_between(html, "<div class=\"desc\" data-stored=\"desc\">", "</div>"),
+        ),
         ("parent", first_number(field("parent"), "/workitems/")),
         ("planstart", date_in(field("planstart"))),
         ("planend", date_in(field("planend"))),
@@ -502,7 +505,11 @@ fn comments(html: &str) -> Vec<Record> {
                     ),
                     (
                         "text",
-                        text_between(comment, "<div class=\"comment-text\">", "</div>"),
+                        text_between(
+                            comment,
+                            "<div class=\"comment-text\" data-stored=\"text\">",
+                            "</div>",
+                        ),
                     ),
                 ],
             })
@@ -515,7 +522,7 @@ fn audit_row(cells: &[&str]) -> Record {
     let cell = |at: usize| cells.get(at).copied().unwrap_or_default();
     let (what, changes) = cell(3).split_once("<ul").unwrap_or((cell(3), ""));
     let changes: Vec<String> = pieces(changes, "<li>", "</li>")
-        .map(|change| without_spaces(&text(change)))
+        .map(|change| one_line(&text(change)))
         .collect();
     Record {
         id: instant_in(cell(0)).unwrap_or_default(),
@@ -528,9 +535,10 @@ fn audit_row(cells: &[&str]) -> Record {
     }
 }
 
-/// `text` without its spaces: how a page sets the parts of a change apart is format.
-fn without_spaces(text: &str) -> String {
-    text.split_whitespace().collect()
+/// `text` with one space where it has any: that the parts of a change are apart is compared, not how
+/// far; the dot of a colour has a space on each side.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The attribute `name` of the tag `tag`.
@@ -970,7 +978,7 @@ fn audit_of(json: &Value) -> Record {
     let changes: Vec<String> = changes
         .unwrap_or_default()
         .iter()
-        .map(|change| without_spaces(&audit_change(change)))
+        .map(|change| one_line(&audit_change(change)))
         .collect();
     Record {
         id: instant(&json["createddt"]).unwrap_or_default(),

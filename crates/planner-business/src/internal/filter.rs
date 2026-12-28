@@ -26,7 +26,7 @@ use planner_domain::values::{ProjectName, TagName, TagValue};
 
 use crate::internal::calls;
 use crate::internal::designators::user_of_email;
-use crate::internal::input::is_digits;
+use crate::internal::input::{is_digits, trimmed};
 use crate::internal::outputs::{user_label, user_ref};
 use crate::internal::plumbing::central::users;
 use crate::internal::plumbing::project::{releases, sprints, work_items};
@@ -954,6 +954,27 @@ fn release_conditions(op: FilterOp, values: &[Value]) -> Vec<Condition> {
             _ => None,
         })
         .collect()
+}
+
+/// The search of a list of choices by their [`label`], the suggestions of the filter bar, the tags
+/// and the boards alike: a label is found when it contains the text [`trimmed`], ignoring letter
+/// case; every label is, without a search (FR-VIEW-047, FR-KBN-054, FR-KBN-076, FR-VIEW-095).
+#[derive(Debug, Default)]
+pub struct LabelSearch(Option<String>);
+
+impl LabelSearch {
+    /// The search for `text`.
+    pub fn new(text: Option<&str>) -> Self {
+        Self(trimmed(text).map(str::to_lowercase))
+    }
+
+    /// Whether the search finds `label`.
+    #[must_use]
+    pub fn finds(&self, label: &str) -> bool {
+        self.0
+            .as_deref()
+            .is_none_or(|text| label.to_lowercase().contains(text))
+    }
 }
 
 /// The label of a value as the filter bar shows it and the suggestions match it: a user by

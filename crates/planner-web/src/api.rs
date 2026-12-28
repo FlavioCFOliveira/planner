@@ -21,7 +21,7 @@
 //! | `/projects` | GET |
 //! | `/projects/{p}` | GET, PATCH |
 //! | `/projects/{p}/members` | GET, POST |
-//! | `/projects/{p}/members/{user_id}` | PATCH, DELETE |
+//! | `/projects/{p}/members/{user}` | PATCH, DELETE |
 //! | `/projects/{p}/user-search` | GET |
 //! | `/projects/{p}/workitems` | GET, POST |
 //! | `/projects/{p}/workitems/bulk` | POST |

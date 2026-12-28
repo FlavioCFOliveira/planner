@@ -169,6 +169,16 @@ pub struct TagRow<'a> {
     pub tag: &'a Tag,
 }
 
+/// `fragments/tag_matches.html`: the answer to the search of a list of tags, `GET
+/// /projects/{p}/tag-search` (`q`): the ids of the tags found, whose entries `planner.js` shows
+/// (FR-KBN-076, FR-VIEW-073, FR-VIEW-095, LA36).
+#[derive(Debug, Template)]
+#[template(path = "fragments/tag_matches.html")]
+pub struct TagMatches<'a> {
+    /// The tags that the search finds.
+    pub tags: &'a [Tag],
+}
+
 /// `fragments/tag_form.html`: the create form of `…/tags/new` (`tag` = `None`) and the edit
 /// form of `…/tags/{id}/edit`, which takes the place of the tag's row: name, value, colour,
 /// desc (FR-TAG-002, FR-TAG-009). The colour is a colour well with the "No colour" checkbox
@@ -193,7 +203,7 @@ impl TagForm<'_> {
     }
 }
 
-crate::render_size!(TagsPage<'_>, TagRow<'_>, TagForm<'_>);
+crate::render_size!(TagsPage<'_>, TagRow<'_>, TagMatches<'_>, TagForm<'_>);
 
 #[cfg(test)]
 mod tests {

@@ -634,7 +634,10 @@ pub fn script_all(s: &FakeServices, w: &World) {
     b.new_board_tags.set_default(Ok(w.new_board_tags.clone()));
     let tag_column = w.board.columns.iter().find(|c| c.tag.is_some());
     b.creation_column
-        .set_default(Ok(tag_column.expect("a tag column").clone()));
+        .set_default(Ok(planner_business_contracts::dto::CreationColumn {
+            column: tag_column.expect("a tag column").clone(),
+            kinds: planner_domain::enums::WorkItemKind::ALL.to_vec(),
+        }));
     b.column_cards
         .set_default(Ok(planner_business_contracts::dto::ColumnCardsView {
             page: w.column_cards.clone(),
@@ -659,6 +662,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.gantt.set_default(Ok(w.gantt.clone()));
     v.filter_options.set_default(Ok(w.options.clone()));
     v.tag_options.set_default(Ok(w.tag_options.clone()));
+    v.search_tags.set_default(Ok(w.tag_options.clone()));
     v.bulk_edit_options.set_default(Ok(w.bulk_options.clone()));
     v.assignee_options
         .set_default(Ok(w.assignee_options.clone()));

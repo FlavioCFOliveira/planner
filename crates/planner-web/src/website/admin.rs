@@ -33,7 +33,7 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::extract::{
-    PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
+    Act, PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
 };
 use super::identity::profile_patch;
 use super::render::{fragment, page, refresh};
@@ -133,7 +133,7 @@ async fn delete_project<S: IServices>(
     WebPath(p): WebPath<String>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     web.run(web.services.projects().delete_project(&web.caller, &p))
         .await?;
@@ -275,10 +275,7 @@ async fn set_photo<S: IServices>(
 }
 
 /// `DELETE /admin/users/{id}/photo`: the photo fragment.
-async fn remove_photo<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn remove_photo<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let profile = web
         .run(web.services.identity().remove_user_photo(&web.caller, id))
         .await?;
@@ -297,10 +294,7 @@ fn user_row<S: IServices>(web: &Web<S>, view: &AdminUserView) -> Response {
 }
 
 /// `POST /admin/users/{id}/deactivate`: the user row.
-async fn deactivate<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn deactivate<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let view = web
         .run(web.services.identity().deactivate_user(&web.caller, id))
         .await?;
@@ -308,10 +302,7 @@ async fn deactivate<S: IServices>(
 }
 
 /// `POST /admin/users/{id}/reactivate`: the user row.
-async fn reactivate<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn reactivate<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let view = web
         .run(web.services.identity().reactivate_user(&web.caller, id))
         .await?;
@@ -319,10 +310,7 @@ async fn reactivate<S: IServices>(
 }
 
 /// `PUT /admin/users/{id}/admin`: the user row.
-async fn grant_admin<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn grant_admin<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let view = web
         .run(web.services.access().grant_admin(&web.caller, id))
         .await?;
@@ -330,10 +318,7 @@ async fn grant_admin<S: IServices>(
 }
 
 /// `DELETE /admin/users/{id}/admin`: the user row.
-async fn remove_admin<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn remove_admin<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let view = web
         .run(web.services.access().remove_admin(&web.caller, id))
         .await?;

@@ -89,11 +89,9 @@ expression: "html::normalise(&out)"
 <button type="button" class="btn board-switcher-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Switch board"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span><span class="board-switcher-name">B</span><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
 <div class="dropdown-menu dropdown-menu-scrollable board-switcher-menu">
 <div class="board-switcher-search">
-<input type="search" class="form-control form-control-sm" data-board-search placeholder="Search boards" aria-label="Search boards" autocomplete="off">
+<input type="search" class="form-control form-control-sm" data-board-search placeholder="Search boards" aria-label="Search boards" autocomplete="off" name="q" hx-get="/projects/demo/boards/switcher?current=1" hx-trigger="input changed delay:250ms" hx-target="#board-switcher-items" hx-swap="innerHTML" hx-sync="this:replace">
 </div>
-<div id="board-switcher-items"><div data-board-group>
-<h6 class="dropdown-header">All boards</h6></div>
-<div class="dropdown-item-text text-secondary" data-board-empty>No matching boards</div></div>
+<div id="board-switcher-items"><div class="dropdown-item-text text-secondary">No matching boards</div></div>
 <div class="dropdown-divider"></div><a class="dropdown-item" href="/projects/demo/boards?all=1"><span class="icon ti ti-list-details dropdown-item-icon" aria-hidden="true"></span>All boards</a>
 </div>
 </div><form novalidate class="filter-bar" method="get" action="/projects/demo/boards/1" data-filter-bar data-filter-values-url="/projects/demo/filter-values?view=board">

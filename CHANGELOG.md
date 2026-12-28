@@ -96,6 +96,15 @@ See also [Removed](#removed).
 
 #### Other changes
 
+- WEB API and WEBSITE: a query parameter that a route does not have is refused with 400
+  `INVALID_REQUEST` on every route. The WEB API ignored it on the routes that take none, and the
+  WEBSITE on some of its pages; a page also took the first of a parameter given twice, and an upload
+  of a photo any other field (FR-PLT-034, FR-PLT-035).
+- WEBSITE: the search of the board switcher always asks the server, whatever the number of boards, and
+  shows the `Recent` boards only without a search (FR-KBN-053, FR-KBN-054, FR-KBN-058).
+- WEBSITE: the search of the tag lists, in the drawer, on the Work Item page and in the bulk edit,
+  asks the server, a quarter of a second after the typing stops (FR-KBN-076, FR-VIEW-073,
+  FR-VIEW-095).
 - WEBSITE, WEB API and CLI: an Epic or a Feature sent to a closed Sprint, or an Issue sent to a
   released Release, is refused for its kind (`SPR_KIND_NOT_ALLOWED`, `REL_KIND_NOT_ALLOWED`) in
   every operation. The creation, the edit and the bulk edit named the closed Sprint or the released
@@ -187,6 +196,14 @@ See also [Removed](#removed).
 
 ### Fixed
 
+- WEBSITE: a column dragged beside one that someone else had removed, and a card moved while someone
+  else changed the order of the cards, stayed where they were dropped until the page was loaded again;
+  the board now takes the order that the server gives (FR-KBN-043, FR-KBN-070).
+- WEBSITE: a space after the text no longer hides a board in the board switcher (FR-KBN-054).
+- WEBSITE: a draft kept after a save no longer says that the stored text changed when the text saved
+  ended in U+FEFF or U+0085 (FR-KBN-078).
+- WEBSITE: the parts of a change in the audit log are apart: `state planned → active`, not
+  `stateplanned→active`.
 - WEBSITE: after a card is moved, the board shows what was stored: the columns that hold the card,
   its place and its tags, and the count and WIP limit state of every column. It was wrong for a
   Work Item with the tags of several columns, for a move out of `closed` and on a filtered board

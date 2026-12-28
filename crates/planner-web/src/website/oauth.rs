@@ -24,11 +24,12 @@ use planner_business_contracts::services::authentication::IAuthenticationService
 use planner_business_contracts::services::registry::IServices;
 
 use super::auth::LoginBucket;
+use super::auth::invalid;
 use super::extract::{
-    CSRF_FIELD, WWW_AUTHENTICATE_SESSION, WebError, WebQuery, WebState, Write, is_htmx,
+    CSRF_FIELD, WWW_AUTHENTICATE_SESSION, WebError, WebQuery, WebState, Write, check_names, is_htmx,
 };
 use super::render;
-use crate::error::{PresentationCode, PresentationRefusal, request_id_in};
+use crate::error::request_id_in;
 use crate::http::p8_cookies;
 use crate::templates::layout::Login;
 use crate::templates::oauth::{
@@ -172,13 +173,11 @@ async fn result<S: IServices>(
     WebQuery(query): WebQuery,
     parts: Parts,
 ) -> Response {
+    if let Err(detail) = check_names(&query, &["outcome", "device_id"], &[]) {
+        return invalid(detail, &parts);
+    }
     let Some(outcome) = query.get("outcome").and_then(LoginOutcome::parse) else {
-        return WebError::presentation_for(
-            PresentationRefusal::new(PresentationCode::InvalidRequest)
-                .with_detail("The outcome does not parse."),
-            &parts,
-        )
-        .into_response();
+        return invalid("The outcome does not parse.".to_owned(), &parts);
     };
     match state
         .services

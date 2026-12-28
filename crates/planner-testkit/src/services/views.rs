@@ -30,6 +30,11 @@ fake_service! {
             parent: Option<&str> => Option<String>,
         ) -> CreationOptions;
         fn tag_options(caller: &Caller => Caller, project: &str => String) -> TagOptions;
+        fn search_tags(
+            caller: &Caller => Caller,
+            project: &str => String,
+            q: Option<&str> => Option<String>,
+        ) -> TagOptions;
         fn bulk_edit_options(
             caller: &Caller => Caller,
             project: &str => String,

@@ -2,10 +2,10 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BoardColumnSummary, BoardConfiguration, BoardPatch, BoardReadInput, BoardSummary,
-    BoardSwitcher, BoardTagOptions, BoardView, CardMoveInput, CardPageInput, CardPlacesView,
-    ColumnCardsView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, FilterInput, NewBoardInput,
-    NewColumnInput, PageInput, RememberedBoard, ResultPage, WorkItemDetail,
+    BoardConfiguration, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardTagOptions,
+    BoardView, CardMoveInput, CardPageInput, CardPlacesView, ColumnCardsView, ColumnOrderInput,
+    ColumnPatch, ColumnPlaceInput, CreationColumn, FilterInput, NewBoardInput, NewColumnInput,
+    PageInput, RememberedBoard, ResultPage, WorkItemDetail,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
@@ -36,7 +36,7 @@ fake_service! {
             project: &str => String,
             id: u16 => u16,
             column_id: u16 => u16,
-        ) -> BoardColumnSummary;
+        ) -> CreationColumn;
         fn board_configuration(
             caller: &Caller => Caller,
             project: &str => String,

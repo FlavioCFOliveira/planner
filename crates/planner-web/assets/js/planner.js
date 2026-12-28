@@ -321,24 +321,33 @@
    g.hidden = !any;
   });
  }
+ // The answer l to a move or a reorder of the card of w (FR-KBN-007, FR-KBN-015, FR-KBN-043). The card
+ // stays where the user put it until then; undo: puts it back, refused; by: takes the focus when the
+ // alert is closed. 204: the change is stored, and only the board itself can tell the order. Without
+ // an answer it may be stored too
+ function told(w, l, undo, by) {
+  var n = rev;
+  moves.set(w, n);
+  l.then(function (r) {
+   if (!good(r)) { undo(); return refused(r, by); }
+   return (r.status === 204 ? Promise.reject() : r.text()).then(function (h) { landed(w, parse(h), n); }, function () { dirty.add(w); refresh(); });
+  }, function () { undo(); dirty.add(w); });
+ }
  // The card of the Work Item w is where the user dropped it until the server answers with where its
  // cards are now (FR-KBN-004 to FR-KBN-006, FR-KBN-019, BR-KBN-003) and with the counts and WIP state
  // of the columns (FR-KBN-035, FR-KBN-037), under the filter of the page; the board then shows
- // that, and nothing is worked out here. y: the answer; n: the number of the move. With another
- // write sent since, the board is read again too, once all have ended: the answers can come in
- // another order than the changes they tell of
+ // that, and nothing is worked out here. y: the answer; n: the number of the move. The board is
+ // read again too, once every write has ended: the answer tells of this card alone, and someone else
+ // may have changed the others
  function landed(w, y, n) {
-  var b = d.querySelector(".board"), f = d.activeElement && d.activeElement.closest(CARD), l;
+  var b = d.querySelector(".board"), f = d.activeElement && d.activeElement.closest(CARD);
   if (drag) { late.push(function () { landed(w, y, n); }); return; }
-  if (rev !== n) dirty.add(w);
+  dirty.add(w);
   if (moves.get(w) !== n) { refresh(); return; } // the answer to its last move tells
   moves.delete(w);
   f = f && f.dataset.wiid === w ? where(f) : null;
   if (act && act.dataset.wiid === w && act.isConnected) at = where(act);
-  l = [].slice.call(y.querySelectorAll("[data-card-places] > [data-column-id]"));
-  if (l.map(function (c) { return c.dataset.columnId; }).join() !==
-   [].map.call(b.querySelectorAll(":scope > .board-column"), function (c) { return c.dataset.columnId; }).join()) dirty.add(w);
-  l.forEach(function (p) {
+  y.querySelectorAll("[data-card-places] > [data-column-id]").forEach(function (p) {
    var c = b.querySelector(':scope > [data-column-id="' + CSS.escape(p.dataset.columnId) + '"]');
    if (!c) return;
    c.querySelector("[data-column-count]").replaceWith(p.querySelector("[data-column-count]"));
@@ -416,7 +425,7 @@
   showTags(k.fragment, tagOf(p));
  });
  function end(e) {
-  var s = drag, f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST", w, l, i, n;
+  var s = drag, f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST", w = e.item.dataset.wiid, l, i;
   // Not moved: the card is back in f, with the tags of f if a drawer write changed it meanwhile
   function undo() { back(s); showTags(s.item, tagOf(s.item)); }
   if (dragDone() || !s) return; // FR-KBN-051: a drag cancelled by Esc sends nothing
@@ -425,7 +434,6 @@
    t.querySelectorAll(":scope > [data-wiid]").forEach(function (c) { b.append("wiid", c.dataset.wiid); });
    u = t.dataset.orderUrl; m = "PUT";
   } else {
-   w = e.item.dataset.wiid;
    b.append("wiid", w);
    b.append("from", f.dataset.columnId);
    b.append("to", t.dataset.columnId);
@@ -439,30 +447,54 @@
    u = t.dataset.moveUrl;
    unsure(w);
   }
-  l = send(u, m, b);
-  if (w) moves.set(w, n = rev);
-  l.then(function (r) {
-   if (!good(r)) { undo(); return refused(r, s.item); }
-   if (f === t) return;
-   // 204: the move is stored, and only the board itself can tell where the card is
-   return (r.status === 204 ? Promise.reject() : r.text()).then(function (h) { landed(w, parse(h), n); }, function () { dirty.add(w); refresh(); });
-  }, undo);
+  told(w, send(u, m, b), undo, s.item);
+ }
+ function columns(b) { return [].slice.call(b.querySelectorAll(":scope > .board-column")); }
+ // Gives the board the columns ids of the server, in that order: a column it no longer has goes, and
+ // each of the others keeps its element, its scroll and the focus in it. False when the page has not
+ // exactly these columns, so that the rest of the board has to be read again
+ function arrange(ids) {
+  var b = d.querySelector(".board"), f = d.activeElement, all = true, next;
+  columns(b).forEach(function (c) { if (ids.indexOf(c.dataset.columnId) < 0) { c.remove(); all = false; } });
+  next = columns(b)[0] || null;
+  ids.forEach(function (id) {
+   var c = columns(b).find(function (x) { return x.dataset.columnId === id; }), l, top;
+   if (!c) { all = false; return; }
+   if (c === next) { next = c.nextElementSibling; return; }
+   l = c.querySelector(":scope > .board-cards"); top = l.scrollTop;
+   b.insertBefore(c, next);
+   l.scrollTop = top;
+  });
+  if (f && f !== d.activeElement && f.isConnected) f.focus({ preventScroll: true });
+  return all;
  }
  // Column drag (FR-KBN-047, FR-KBN-070): the owner's PUT of the place of the dragged column alone,
- // immediately before the tag column on its right, else after the one on its left
+ // immediately before the tag column on its right, else after the one on its left. The column stays where it was
+ // dropped until the server answers with the columns of the board in their order, which the page then
+ // takes; a later drag has the last word. When the columns are not those of the page, the
+ // cards of the others changed too, and the board is read again
+ var colMove = 0;
  function colEnd(e) {
-  var s = drag, c = e.item, n = c.nextElementSibling, p = c.previousElementSibling, f = new URLSearchParams();
+  var s = drag, c = e.item, n = c.nextElementSibling, p = c.previousElementSibling, f = new URLSearchParams(), k, m;
   if (dragDone() || !s || e.oldIndex === e.newIndex) return;
   if (n && n.matches("[data-place-url]")) { f.append("anchor", n.dataset.columnId); f.append("place", "before"); }
   else if (p && p.matches("[data-place-url]")) { f.append("anchor", p.dataset.columnId); f.append("place", "after"); }
   else return back(s);
-  send(c.dataset.placeUrl, "PUT", f).then(function (r) {
-   if (r.status === 204) return;
+  k = send(c.dataset.placeUrl, "PUT", f);
+  m = colMove = rev;
+  k.then(function (r) {
+   if (good(r)) return r.text().then(function (h) { ordered(parse(h), m); }, function () { dirty.add(""); refresh(); });
    back(s);
    return refused(r, c.querySelector('.board-column-header [data-bs-toggle="dropdown"]'));
-  }, function () { back(s); });
+  }, function () { back(s); dirty.add(""); });
  }
- // data-move-url only when can_move (LA29); data-place-url only for the owner (FR-KBN-047)
+ function ordered(y, n) {
+  if (drag) { late.push(function () { ordered(y, n); }); return; }
+  if (colMove === n && !arrange([].map.call(y.querySelectorAll("[data-column-order] > [data-column-id]"), function (c) { return c.dataset.columnId; }))) dirty.add("");
+  if (rev !== n) dirty.add("");
+  refresh();
+ }
+ // data-move-url only when can_move (LA29); data-place-url only with can_configure (FR-KBN-047)
  function bind(r) {
   var l, b;
   if (!r.querySelectorAll || !window.Sortable) return;
@@ -625,23 +657,18 @@
   if (s.matches("form")) l.querySelectorAll('[name="wip_limit"]').forEach(function (i) { i.defaultValue = i.value; });
  });
 
- // Move to start / Move to end (FR-KBN-043): on 204 the card goes to the top of the loaded list,
- // after its last loaded card when the column has no next page, else out of the loaded cards
+ // Move to start / Move to end (FR-KBN-043): the card goes where the answer says it is, as after a
+ // drag to another column
  function moveTo(b) {
   var c = b.closest(CARD), l = c && c.parentElement, p = b.dataset.cardMove, f = new URLSearchParams(),
    D = window.tabler && window.tabler.Dropdown, t = c && c.querySelector('[data-bs-toggle="dropdown"]');
   if (!l || !l.dataset.orderUrl || (p !== "start" && p !== "end")) return;
   if (t && D && D.getInstance(t)) D.getInstance(t).hide();
+  c.focus({ preventScroll: true });
   f.append("wiid", c.dataset.wiid);
   f.append("place", p);
-  send(l.dataset.orderUrl, "PUT", f).then(function (r) {
-   var a;
-   if (r.status !== 204) return refused(r, c);
-   if (p === "start") l.insertBefore(c, l.querySelector(":scope > [data-wiid]"));
-   else if (l.querySelector(":scope > .pager")) c.remove();
-   else { a = l.querySelectorAll(":scope > [data-wiid]"); if (a[a.length - 1] !== c) a[a.length - 1].after(c); }
-   if (c.isConnected) c.focus({ preventScroll: true });
-  }, function () { /* nothing changed on the page */ });
+  unsure(c.dataset.wiid);
+  told(c.dataset.wiid, send(l.dataset.orderUrl, "PUT", f), function () { /* the card did not move */ }, c);
  }
  d.addEventListener("click", function (e) {
   var b = e.target.closest ? e.target.closest("[data-column-collapse], [data-board-focus], [data-card-move]") : null, c, k, on;
@@ -1010,13 +1037,36 @@
   htmx.ajax(i.checked ? "PUT" : "DELETE", i.dataset.tagUrl, { source: r, target: r.querySelector("#wi-panel-tags-shown"),
    swap: "innerHTML", values: page() ? { place: "page" } : { drawer: "1" }, tag: i, on: i.checked });
  });
+ // The search of a list of tags l: the server compares the text, and the script shows the entries that
+ // its answer names (LA36). tagsFound: by list, n: the number of the last search, whose answer alone
+ // counts; t: its timer; ids: the tags of the answer, null for all, without a text or an answer
+ var tagsFound = new WeakMap();
  function tagSearch(l) {
-  var q = l.querySelector("[data-tags-search]").value.trim().toLowerCase(), any = false, z = l.querySelector("[data-tags-empty]");
-  l.querySelectorAll("[data-tag-name]").forEach(function (t) {
-   t.hidden = t.hasAttribute("data-tag-off") || t.dataset.tagName.toLowerCase().indexOf(q) < 0;
-   if (!t.hidden) any = true;
+  var i = l.querySelector("[data-tags-search]"), s = tagsFound.get(l) || { n: 0, ids: null }, n = ++s.n, u;
+  tagsFound.set(l, s);
+  clearTimeout(s.t);
+  function show(ids) { s.ids = ids; tagsShow(l); }
+  if (!i.value) { show(null); return; }
+  u = new URL(i.dataset.url, location.href);
+  u.searchParams.set("q", i.value);
+  s.t = setTimeout(function () {
+   get(u).then(function (r) { return good(r) ? r.text() : null; }).catch(function () { return null; }).then(function (h) {
+    if (n !== s.n) return;
+    show(h === null ? null : new Set([].map.call(parse(h).querySelectorAll("[data-tags-found] > [data-tag-id]"), function (t) { return t.dataset.tagId; })));
+   });
+  }, 250);
+ }
+ // data-tag-off: a tag that the bulk edit does not offer for the rows selected (bulkSync)
+ function tagsShow(l) {
+  var ids = (tagsFound.get(l) || { ids: null }).ids, any = false;
+  l.querySelectorAll(".form-check").forEach(function (t) {
+   var i = t.querySelector("input"), off = t.hasAttribute("data-tag-off") || (!!ids && !ids.has(i.value));
+   // The answer came with the focus already on an entry that it hides
+   if (off && i === d.activeElement) l.querySelector("[data-tags-search]").focus({ preventScroll: true });
+   t.hidden = off;
+   if (!off) any = true;
   });
-  if (z) z.hidden = any;
+  l.querySelector("[data-tags-empty]").hidden = any;
  }
  function tagList(l, on) {
   var b = d.querySelector('[data-tags-toggle][aria-controls="' + l.id + '"]'), i = l.querySelector("[data-tags-search]"), a = l.contains(d.activeElement);
@@ -1140,14 +1190,21 @@
   dwrite(k, n, c);
  }
  // FR-KBN-078: the text k.t was saved. What the draft holds beyond it was typed after the submit, in
- // the same Work Item opened again, and stays a draft whose base is the text now stored
+ // the same Work Item opened again, and stays a draft whose base is the text now stored, which the
+ // answer c.text gives (data-stored)
  function settle(c, k) {
-  var fresh = /\.comment$/.test(k.f), o = dread(k.f), u = cur(), p = u && u.p, rest, x, f, y, h;
+  var fresh = /\.comment$/.test(k.f), o = dread(k.f), u = cur(), p = u && u.p, rest, x, f, y, h, z = null;
+  function now(n) {
+   var e;
+   z = z || parse(c.text);
+   e = z.querySelector('[data-stored="' + n + '"]');
+   return e ? norm(e.textContent) : ""; // an empty description is not shown as one
+  }
   if (o && fresh) rest = !!o.text && o.text[0] !== k.t.text;
   else if (o) {
    Object.keys(k.t).forEach(function (n) {
     if (!o[n]) return;
-    if (o[n][0] === k.t[n]) delete o[n]; else o[n][1] = k.t[n].trim(); // the server trims (FR-PLT-006)
+    if (o[n][0] === k.t[n]) delete o[n]; else o[n][1] = now(n);
    });
    rest = Object.keys(o).some(function (n) { return n !== "page"; });
   }
@@ -1161,7 +1218,7 @@
   if (!f) { c.target = x; return; }
   c.target = p; c.swap = "none";
   if (fresh && page()) return; // update() brings the comment, around the form
-  y = parse(c.text).getElementById(x.id);
+  y = (z || parse(c.text)).getElementById(x.id);
   if (!y) return;
   if (fresh) {
    [x, y].forEach(function (z, i) {
@@ -1176,7 +1233,7 @@
   texts(f).forEach(function (i) {
    if (!(i.name in k.t)) return;
    h = norm(i.value) === k.t[i.name];
-   i.defaultValue = k.t[i.name].trim();
+   i.defaultValue = now(i.name);
    if (h) i.value = i.defaultValue;
   });
   f.querySelector("[data-draft-changed]").hidden = true;
@@ -1324,7 +1381,8 @@
  });
  // Board refresh (FR-KBN-079; architecture.md, Board refresh): with the drawer closed and no write
  // or drag in progress, the page's own address, filter included, is read again, and the columns
- // that the Work Items of dirty entered or left take the server's markup; the list takes it whole
+ // that the Work Items of dirty entered or left, or whose cards are others or in another order, take
+ // the server's markup; the list takes it whole
  // (FR-VIEW-060)
  var reading = false;
  function refresh() {
@@ -1351,14 +1409,21 @@
  // drawer or a dialog open: the next closing tries again
  function renew(ids, y) {
   var b = d.querySelector(".board"), f = d.activeElement, spot = null, key = null, cs, ns, k;
-  function cols(x) { return x ? [].slice.call(x.querySelectorAll(":scope > .board-column")) : []; }
+  function cols(x) { return x ? columns(x) : []; }
   function name(c) { return c.dataset.columnId; }
   function total(c) { return c.querySelector("[data-column-count]").dataset.count; }
   function has(l, w) { return !!l.querySelector(':scope > [data-wiid="' + CSS.escape(w) + '"]'); }
+  function wiids(x) { return [].map.call(x.querySelectorAll(":scope > [data-wiid]"), function (c) { return c.dataset.wiid; }); }
+  // The list l shows the cards of m, the first ones of the server, in their order, as far as both go:
+  // l can hold more, loaded since, and m one that l only loads next
+  function alike(l, m) {
+   var a = wiids(l), z = wiids(m), n = Math.min(a.length, z.length);
+   return a.slice(0, n).join() === z.slice(0, n).join() && (a.length >= z.length || !!pagerIn(l)) && (a.length <= z.length || !!pagerIn(m));
+  }
+  function pagerIn(x) { return x.querySelector(":scope > .pager"); }
   // The Work Items of ids are all deleted, and the cards of l begin with those of m: only the count
   // changed, and the cards loaded after the first page stay
   function kept(l, m) {
-   function wiids(x) { return [].map.call(x.querySelectorAll(":scope > [data-wiid]"), function (c) { return c.dataset.wiid; }); }
    var a = wiids(l), z = wiids(m);
    return Array.from(ids).every(function (w) { return gone.has(w); }) && (a.length === z.length || (a.length > z.length && !!m.querySelector(":scope > .pager"))) &&
     z.every(function (w, i) { return w === a[i]; });
@@ -1366,6 +1431,13 @@
   cs = cols(b); ns = cols(y);
   if (cs.map(name).join() !== ns.map(name).join()) {
    if (act || dialogOpen()) return false;
+   if (ns.every(function (c) { return cs.map(name).indexOf(name(c)) >= 0; })) {
+    // The columns left are all on the page: it takes their order and loses the others
+    arrange(ns.map(name));
+    cs = cols(b);
+   }
+  }
+  if (cs.map(name).join() !== ns.map(name).join()) {
    try { sessionStorage.setItem(rkey(b), Math.round(b.scrollLeft) + (at ? " " + at.w : "")); } catch (x) { /* the board starts at its first column */ }
    location.reload();
    return true;
@@ -1375,6 +1447,7 @@
     h = c.querySelector(g), j = n.querySelector(g), same = total(c) === total(n), more = !!m.querySelector(":scope > .pager"), top = l.scrollTop, t = !same;
    // Gone from a response that has more cards, with the same count: it is beyond the cards read
    ids.forEach(function (w) { if (has(l, w) !== has(m, w) && !(has(l, w) && same && more)) t = true; });
+   if (!alike(l, m)) t = true;
    if (!t) {
     l.querySelectorAll(":scope > [data-unsure]").forEach(function (x) { if (has(m, x.dataset.wiid)) x.removeAttribute("data-unsure"); });
     return;
@@ -1535,13 +1608,13 @@
    });
    w.querySelectorAll("[data-bulk-tags]").forEach(function (g) {
     var b = id(g.dataset.bulkTags), c = [];
-    g.querySelectorAll("[data-tag-name]").forEach(function (t) {
+    g.querySelectorAll(".form-check").forEach(function (t) {
      var i = t.querySelector("input");
      i.disabled = g.dataset.bulkTags === "remove_tags" && !tags.has(i.value);
      t.toggleAttribute("data-tag-off", i.disabled);
      if (i.checked && !i.disabled) c.push(t.querySelector(".form-check-label").firstElementChild.cloneNode(true));
     });
-    tagSearch(g);
+    tagsShow(g);
     if (c.length) b.replaceChildren.apply(b, c); else b.textContent = "No change";
    });
    any = [].some.call(w.querySelectorAll("select, [data-bulk-tags] input[type=checkbox]"), function (c) {
@@ -1850,28 +1923,30 @@
   if (t) { t.focus({ preventScroll: true }); t.scrollIntoView({ block: "nearest", inline: "nearest" }); }
  });
 
- // Board switcher (FR-KBN-053, FR-KBN-054): the search hides the board items whose name does not
- // contain the typed text, ignoring letter case; with more than 200 boards the input carries
- // hx-get and the server searches instead
- function vis(n) { return !n.closest("[hidden]"); }
- function boardSearch(i) {
-  var m = i.closest(".dropdown-menu"), q = i.value.toLowerCase(), any = false, z;
-  if (!m || i.hasAttribute("hx-get")) return;
-  m.querySelectorAll("[data-board-group]").forEach(function (g) {
-   var n = 0;
-   g.querySelectorAll(".dropdown-item").forEach(function (a) {
-    var h = (a.dataset.boardName || a.textContent).toLowerCase().indexOf(q) < 0;
-    a.hidden = h;
-    if (!h) n++;
-   });
-   g.hidden = !n;
-   if (n) any = true;
-  });
-  z = m.querySelector("[data-board-empty]");
-  if (z) z.hidden = any;
+ // Board switcher (FR-KBN-053, FR-KBN-054): the server searches, and the script chooses nothing of the
+ // list. sought: the text whose boards the list shows, by input; chose: Enter or Down pressed before
+ // the boards of the text typed came
+ var sought = new WeakMap(), chose = null;
+ // Down goes to the first item, Enter opens the first board
+ function boardKey(i, k) {
+  var t = i.closest(".dropdown-menu").querySelector(k === "Enter" ? "[data-board-group] .dropdown-item" : ".dropdown-item");
+  if (!t) return;
+  if (k === "Enter") t.click(); else t.focus();
  }
  d.addEventListener("input", function (e) {
-  if (e.target.matches && e.target.matches("[data-board-search]")) boardSearch(e.target);
+  if (e.target.matches && e.target.matches("[data-board-search]")) chose = null;
+ });
+ d.addEventListener("htmx:config:request", function (e) {
+  var c = e.detail && e.detail.ctx, s = c && c.sourceElement;
+  if (s && s.matches("[data-board-search]")) c.sought = s.value;
+ });
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx, k = chose;
+  if (!c || c.sought === undefined || !c.response || c.response.status >= 400) return;
+  sought.set(c.sourceElement, c.sought);
+  if (!k || c.sourceElement.value !== c.sought) return;
+  chose = null;
+  boardKey(c.sourceElement, k);
  });
  d.addEventListener("shown.bs.dropdown", function (e) {
   var w = e.target.closest && e.target.closest("[data-board-switcher]"), i = w && w.querySelector("[data-board-search]");
@@ -1879,18 +1954,15 @@
  });
  d.addEventListener("hidden.bs.dropdown", function (e) {
   var w = e.target.closest && e.target.closest("[data-board-switcher]"), i = w && w.querySelector("[data-board-search]");
-  if (i && i.value && !i.hasAttribute("hx-get")) { i.value = ""; boardSearch(i); }
+  chose = null;
+  if (i && i.value) { i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); }
  });
- // Bootstrap's dropdown keys ignore an input: Down goes to the first shown item, Enter opens the
- // first shown board
+ // Bootstrap's dropdown keys ignore an input
  d.addEventListener("keydown", function (e) {
-  var i = e.target, m, l;
+  var i = e.target;
   if (!i.matches || !i.matches("[data-board-search]") || (e.key !== "ArrowDown" && e.key !== "Enter")) return;
-  m = i.closest(".dropdown-menu");
-  l = [].filter.call(m.querySelectorAll(e.key === "Enter" ? "[data-board-group] .dropdown-item" : ".dropdown-item"), vis);
-  if (!l.length) return;
   e.preventDefault();
-  if (e.key === "Enter") l[0].click(); else l[0].focus();
+  if ((sought.get(i) || "") === i.value) boardKey(i, e.key); else chose = e.key;
  });
 
  // Filter bar (FR-VIEW-035…048, FR-VIEW-047): form[data-filter-bar] with token pills in

@@ -13,7 +13,7 @@
 //! absent or undecryptable pre-login cookie is passed as absent, and the Identity unit refuses
 //! it with `AUTH_LOGIN_INVALID`. `/auth/login` and `/auth/callback` pass the login bucket of
 //! the client IP first (P2, 429 `RATE_LIMITED`); `/auth/logout` is a state-changing request and
-//! passes the CSRF checks of [`Write`]. A refusal is rendered by [`WebError`].
+//! passes the CSRF checks of [`Act`]. A refusal is rendered by [`WebError`].
 
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
@@ -26,9 +26,9 @@ use planner_business_contracts::services::authentication::IAuthenticationService
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::registry::IServices;
 
-use super::extract::{WebError, WebQuery, WebState, Write, is_htmx};
+use super::extract::{Act, WebError, WebQuery, WebState, check_names, is_htmx};
 use super::render;
-use crate::error::request_id_in;
+use crate::error::{PresentationCode, PresentationRefusal, request_id_in};
 use crate::http::p1_client_address::ClientInfo;
 use crate::http::p8_cookies;
 
@@ -66,6 +66,9 @@ async fn login<S: IServices>(
     WebQuery(query): WebQuery,
     parts: Parts,
 ) -> Response {
+    if let Err(detail) = check_names(&query, &["return"], &[]) {
+        return invalid(detail, &parts);
+    }
     // The raw `return` value; the Identity unit keeps only a consent page path (FR-AUTH-031).
     let return_to = query.get("return").map(str::to_owned);
     match state
@@ -131,7 +134,7 @@ async fn callback<S: IServices>(
 
 /// `POST /auth/logout`: the Authentication unit deletes the session; the cookie is expired and
 /// the browser is sent to `/` with 303 (security.md, WEBSITE sessions).
-async fn logout<S: IServices>(Write { web, .. }: Write<S>) -> Response {
+async fn logout<S: IServices>(Act(web): Act<S>) -> Response {
     match web.services.authentication().logout(&web.caller).await {
         Ok(()) => (
             p8_cookies::expire_session_cookie(),
@@ -140,6 +143,12 @@ async fn logout<S: IServices>(Write { web, .. }: Write<S>) -> Response {
             .into_response(),
         Err(error) => WebError::business(error, web.request_id, web.htmx).into_response(),
     }
+}
+
+/// The 400 `INVALID_REQUEST` of a request without a session (P6), rendered.
+pub(super) fn invalid(detail: String, parts: &Parts) -> Response {
+    let refusal = PresentationRefusal::new(PresentationCode::InvalidRequest).with_detail(detail);
+    WebError::presentation_for(refusal, parts).into_response()
 }
 
 /// A business refusal of a request without a session, rendered.

@@ -8,8 +8,9 @@
 //! built from the filter is its canonical form ([`crate::filter`], FR-VIEW-048). The card lists
 //! carry the move and order URLs in the `data-*` attributes `planner.js` reads, rendered only
 //! when the caller may move cards (`can_move`, LA29), so `SortableJS` is enabled only then.
-//! Board configuration controls (configure, create and remove lists, WIP limits, column drag)
-//! follow `ProjectContext::can_manage_settings` (FR-KBN-016, FR-KBN-047…049).
+//! The controls that configure the board (configure, create a list or a board) follow
+//! `ProjectContext::can_manage_settings` (FR-KBN-016, FR-KBN-048), and those of one column (drag, WIP
+//! limit, removal) its `BoardColumnView::can_configure` (FR-KBN-036, FR-KBN-047, FR-KBN-049).
 
 use std::fmt;
 
@@ -245,8 +246,8 @@ impl BoardPage<'_> {
 /// `fragments/board_switcher.html`: the items of the board switcher, `Recent` (when given) then
 /// `All boards`, the current board marked, each linking with the canonical filter `query`
 /// (FR-KBN-053…058). Included by `board.html`; the response to `GET
-/// /projects/{p}/boards/switcher` (`q`, `current`, the filter) when the project has more than
-/// 200 boards (FR-KBN-054).
+/// /projects/{p}/boards/switcher` (`q`, `current`, the filter), which every search asks
+/// (FR-KBN-054).
 #[derive(Debug, Template)]
 #[template(path = "fragments/board_switcher.html")]
 pub struct BoardSwitcherItems<'a> {
@@ -349,6 +350,15 @@ pub struct CardPlaces<'a> {
     pub places: &'a CardPlacesView,
 }
 
+/// `fragments/column_order.html`: the answer to the drag of a column: the columns of the board, in
+/// order, which `planner.js` gives the page (FR-KBN-047, FR-KBN-070, LA36).
+#[derive(Debug, Template)]
+#[template(path = "fragments/column_order.html")]
+pub struct ColumnOrder<'a> {
+    /// Every column of the board, in board order.
+    pub columns: &'a [BoardColumnSummary],
+}
+
 /// `fragments/column_header.html`: the header of a column: collapse button, title, count
 /// (`n` or `n/limit`, red and stated in text when the WIP limit is exceeded), "+", which opens
 /// the dialog of [`ColumnItemNew`], and for the owner the list actions (FR-KBN-035…037,
@@ -394,6 +404,8 @@ pub struct ColumnItemNew<'a> {
     pub project: &'a ProjectContext,
     /// The column, `open` or a tag column.
     pub column: &'a BoardColumnSummary,
+    /// The kinds that may be created there.
+    pub kinds: &'a [WorkItemKind],
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }
@@ -445,6 +457,7 @@ crate::render_size!(
     CardBody<'_>,
     ColumnCards<'_>,
     CardPlaces<'_>,
+    ColumnOrder<'_>,
     ColumnHeader<'_>,
     ColumnNew<'_>,
     ColumnItemNew<'_>,

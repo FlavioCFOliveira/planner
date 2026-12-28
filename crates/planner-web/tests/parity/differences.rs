@@ -11,7 +11,7 @@
 use crate::cases::{
     ABOVE_16_BITS, ABSENT, BEYOND_64_BITS, BEYOND_THE_LAST, CHOSEN, CLEARED, Case, EMAIL, EMPTY,
     EMPTY_TEXT, EXPONENT, FRACTION, LEFT_OUT, NEGATIVE, NOT_A_NUMBER, NOTHING_SENT, PADDED, SIGNED,
-    SPACES, TOO_BIG, TWICE, UNKNOWN, VALID, ZERO,
+    SPACES, TOO_BIG, TWICE, VALID, ZERO,
 };
 
 /// What of an outcome is compared.
@@ -401,7 +401,6 @@ pub const ALLOWED: &[Difference] = &[
         fields: &[],
         variants: &[
             VALID,
-            UNKNOWN,
             "another name",
             SIGNED,
             ZERO,

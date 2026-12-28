@@ -8,6 +8,12 @@
 
 mod common;
 mod harness;
+#[path = "parity/routes.rs"]
+#[allow(
+    dead_code,
+    reason = "the routes of the WEB API are read by the parity tests"
+)]
+mod routes;
 
 use std::time::Duration;
 
@@ -282,6 +288,12 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
         false,
     ),
     (
+        "/projects/demo/tag-search?q=bug",
+        Shape::Fragment,
+        "data-tag-id=\"1\"",
+        false,
+    ),
+    (
         "/projects/demo/gantt",
         Shape::Page,
         "Sign-in with the identity provider",
@@ -472,6 +484,8 @@ fn list_of(app: &App, path: &str, total: u32) {
                 filter: planner_business_contracts::dto::AppliedFilter::default(),
                 open: total,
                 closed: 0,
+                all: total,
+                empty: None,
             },
         ),
         "/projects/demo/tags" => answer!(s.tags().list_tags, w.tags),
@@ -670,6 +684,8 @@ async fn the_work_item_list_has_one_canonical_address_per_page() {
         filter: sprint_filter(3),
         open: total,
         closed: 0,
+        all: total,
+        empty: Some(planner_business_contracts::dto::EmptyList::Filter),
     };
     for (query, location) in [
         ("sprint=3&order=desc&page=2", None),
@@ -734,6 +750,8 @@ fn item_lists(app: &App, children: u32, activity: u32) {
             filter: planner_business_contracts::dto::AppliedFilter::default(),
             open: children,
             closed: 0,
+            all: children,
+            empty: None,
         });
     items.work_item_activity.push_ok(activity_of(activity));
 }
@@ -905,15 +923,22 @@ const PLANNING_PAGES: [(&str, PlanningTarget); 2] = [
 ];
 
 /// FR-SPR-030, FR-SPR-033, FR-REL-027: the page of a Sprint or a Release asks once for all its
-/// Work Items and shows them whole; the Work Item list, which is paged, is not read, and a page
-/// parameter means nothing.
+/// Work Items and shows them whole; the Work Item list, which is paged, is not read, and the page
+/// takes no page parameter.
 #[tokio::test]
 async fn fr_spr_033_fr_rel_027_an_item_page_shows_every_work_item() {
     for (path, target) in PLANNING_PAGES {
-        for uri in [path.to_owned(), format!("{path}?page=2")] {
+        let app = App::scripted();
+        let paged = format!("{path}?page=2");
+        let response = app.send(Req::get(&paged).session()).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, &paged);
+        assert_no_operation(&app.services, &paged);
+        {
+            let uri = path.to_owned();
             let app = App::scripted();
             app.services.views().planning_items.push_ok(PlanningItems {
                 completed: common::planning_tasks(1_000, 201),
+                progress: Some(common::progress(201, 201)),
                 ..PlanningItems::default()
             });
             let response = app.send(Req::get(&uri).session()).await;
@@ -1779,7 +1804,7 @@ fn write_routes() -> Vec<Write> {
             Method::PUT,
             "/projects/demo/boards/1/columns/2/place",
             "anchor=3&place=after",
-            NoContent,
+            Fragment("data-column-order"),
             |s, e| {
                 s.boards().place_column.push_err(e);
             },
@@ -2674,16 +2699,12 @@ async fn the_csrf_token_is_handed_to_the_authentication_unit() {
                 .form("desc=x"),
             None,
         ),
-        // DELETE: the header only; a csrf_token in the query string is not read.
+        // DELETE: the header only.
         (
             Req::new(Method::DELETE, "/projects/demo/members/3")
                 .web_write()
                 .header("x-csrf-token", "HEADER"),
             Some("HEADER"),
-        ),
-        (
-            Req::new(Method::DELETE, "/projects/demo/members/3?csrf_token=QUERY").web_write(),
-            None,
         ),
         // The photo upload: the multipart field.
         (
@@ -2693,6 +2714,20 @@ async fn the_csrf_token_is_handed_to_the_authentication_unit() {
             Some("MULTIPART"),
         ),
     ];
+    // One in the query string is not read, and is a parameter that the route does not have.
+    let app = App::scripted();
+    let in_query = "/projects/demo/members/3?csrf_token=QUERY";
+    let response = app
+        .send(Req::new(Method::DELETE, in_query).web_write())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let asked = app
+        .services
+        .authentication()
+        .authenticate_session_write
+        .calls();
+    assert_eq!(asked[0].1, None);
+    assert_no_operation(&app.services, in_query);
     for (request, token) in cases {
         let app = App::scripted();
         let response = app.send(request).await;
@@ -3815,6 +3850,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/workitems/{id}/panel",
     "/projects/{p}/workitems/{id}/panel/{section}",
     "/projects/{p}/filter-values",
+    "/projects/{p}/tag-search",
     "/users/{id}",
     "/users/{id}/photo",
     "/profile/edit",
@@ -5244,8 +5280,8 @@ async fn fr_kbn_053_055_the_switcher_search_keeps_the_filter() {
     let switcher = app.services.boards().board_switcher.calls();
     assert_eq!(
         (switcher[0].2.clone(), switcher[0].3.as_deref()),
-        (Vec::<u16>::new(), Some("Su")),
-        "no Recent section with a search"
+        (vec![2, 3], Some("Su")),
+        "the business layer decides whether the recent boards show"
     );
     assert!(
         response
@@ -5255,7 +5291,14 @@ async fn fr_kbn_053_055_the_switcher_search_keeps_the_filter() {
         response.text()
     );
     assert!(response.text().contains(r#"aria-current="true""#));
-    // Without a search: the Recent section from the cookie.
+    // The text goes as typed, spaces included, and so does the rest without one.
+    let app = App::scripted();
+    let spaced = Req::get("/projects/demo/boards/switcher?current=1&q=%20Su%20");
+    app.send(spaced.session().htmx()).await;
+    assert_eq!(
+        app.services.boards().board_switcher.calls()[0].3.as_deref(),
+        Some(" Su ")
+    );
     let app = App::scripted();
     app.send(
         Req::get("/projects/demo/boards/switcher?current=1")
@@ -5301,6 +5344,64 @@ async fn fr_view_047_the_filter_values_fragment() {
         assert_html(&response, StatusCode::BAD_REQUEST, &what);
         assert!(response.text().contains("INVALID_REQUEST"), "{what}");
         assert_no_operation(&app.services, &what);
+    }
+}
+
+/// FR-KBN-076, FR-VIEW-073, FR-VIEW-095 (web-api.md WEBSITE routes, `/projects/{p}/tag-search`): the
+/// text goes to the business layer as typed, the answer names the tags that it finds and no other,
+/// and its refusal is shown; an unknown or repeated parameter is 400 with no operation.
+#[tokio::test]
+async fn fr_kbn_076_the_search_of_the_tags_is_the_business_layers() {
+    use planner_business_contracts::dto::TagOptions;
+    let search = "/projects/demo/tag-search";
+    let tags = common::World::new(common::Variant::Typical)
+        .tag_options
+        .tags;
+    for (query, text, found) in [
+        ("?q=%20Pri%20", Some(" Pri "), &tags[1..2]),
+        ("?q=zzz", Some("zzz"), &[]),
+        ("?q=", Some(""), &tags[..]),
+        ("", None, &tags[..]),
+    ] {
+        let app = App::scripted();
+        app.services.views().search_tags.push_ok(TagOptions {
+            tags: found.to_vec(),
+        });
+        let uri = format!("{search}{query}");
+        let response = app.send(Req::get(&uri).session().htmx()).await;
+        assert_html(&response, StatusCode::OK, &uri);
+        let calls = app.services.views().search_tags.calls();
+        assert_eq!((calls[0].1.as_str(), calls[0].2.as_deref()), ("demo", text));
+        for tag in &tags {
+            assert_eq!(
+                response
+                    .text()
+                    .contains(&format!("data-tag-id=\"{}\"", tag.id.get())),
+                found.contains(tag),
+                "{uri}: {tag:?}"
+            );
+        }
+    }
+    for (kind, code, status) in [
+        (ErrorKind::Forbidden, Code::Forbidden, StatusCode::FORBIDDEN),
+        (ErrorKind::NotFound, Code::NotFound, StatusCode::NOT_FOUND),
+    ] {
+        let app = App::scripted();
+        app.services.views().search_tags.push_err(error(kind, code));
+        let response = app
+            .send(Req::get(&format!("{search}?q=a")).session().htmx())
+            .await;
+        assert_html(&response, status, code.as_str());
+        assert!(response.text().contains(code.as_str()), "{code}");
+    }
+    for query in ["?q=a&limit=5", "?q=a&q=b"] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("{search}{query}")).session().htmx())
+            .await;
+        assert_html(&response, StatusCode::BAD_REQUEST, query);
+        assert!(response.text().contains("INVALID_REQUEST"), "{query}");
+        assert_no_operation(&app.services, query);
     }
 }
 
@@ -5680,7 +5781,12 @@ async fn fr_kbn_042_create_from_a_column() {
     assert_eq!((calls[0].2, calls[0].3), (1, 2));
     let app = App::scripted();
     let open = common::World::new(common::Variant::Typical).board.columns[0].clone();
-    app.services.boards().creation_column.push_ok(open);
+    app.services.boards().creation_column.push_ok(
+        planner_business_contracts::dto::CreationColumn {
+            column: open,
+            kinds: vec![planner_domain::enums::WorkItemKind::Spike],
+        },
+    );
     let response = app
         .send(
             Req::get("/projects/demo/boards/1/columns/1/new")
@@ -5690,6 +5796,12 @@ async fn fr_kbn_042_create_from_a_column() {
         .await;
     assert_html(&response, StatusCode::OK, "open form");
     assert!(!response.text().contains(r#"name="tag""#), "open: no tag");
+    assert_eq!(
+        response.text().matches("<option value=").count(),
+        2,
+        "the empty choice and the kind given: {}",
+        response.text()
+    );
     // Which columns take a Work Item is the business layer's.
     let app = App::scripted();
     app.services
@@ -5985,7 +6097,8 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
 
 /// FR-KBN-047…049, FR-KBN-070 (web-api.md WEBSITE routes): `Create list` and `Remove list` name
 /// their own column and answer 200 with `HX-Redirect` to the board as shown; the drag names the
-/// column and its neighbour and answers 204, with and without `HX-Request`.
+/// column and its neighbour and answers the columns in the order of the business layer, with and
+/// without `HX-Request`.
 #[tokio::test]
 async fn fr_kbn_070_each_column_write_names_its_own_column() {
     let shown = format!("{ORIGIN}/projects/demo/boards/1?sprint=3");
@@ -6065,7 +6178,20 @@ async fn fr_kbn_070_each_column_write_names_its_own_column() {
             request = request.htmx();
         }
         let response = app.send(request).await;
-        assert_eq!(response.status, StatusCode::NO_CONTENT, "htmx {htmx}");
+        assert_html(&response, StatusCode::OK, "order");
+        let order: Vec<&str> = response
+            .text()
+            .split("data-column-id=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let board = common::World::new(common::Variant::Typical).board;
+        let given: Vec<String> = board
+            .columns
+            .iter()
+            .map(|c| c.id.get().to_string())
+            .collect();
+        assert_eq!(order, given, "htmx {htmx}");
         let calls = app.services.boards().place_column.calls();
         let (_, _, board, column, input) = &calls[0];
         assert_eq!((*board, *column), (1, 2));
@@ -6101,7 +6227,330 @@ async fn fr_kbn_070_a_missing_column_is_named_in_the_refusal() {
     }
 }
 
-/// The card move, outside a board page, and the card order answer 204 with `HX-Request` and without it, so
+/// FR-KBN-043, LA36: `Move to start` and `Move to end` from the page of the board answer where the
+/// business layer says the card is, under the filter of the page, as a move does; the order of a
+/// drag, which names no card apart, and a request from elsewhere, 204.
+#[tokio::test]
+async fn fr_kbn_043_a_card_sent_to_an_end_answers_its_place() {
+    let path = "/projects/demo/boards/1/columns/2/order";
+    let shown = format!("{ORIGIN}/projects/demo/boards/1?tag=bug");
+    for (form, current, places) in [
+        ("wiid=10&place=end", Some(shown.as_str()), 1),
+        ("wiid=10&wiid=11", Some(shown.as_str()), 0),
+        ("wiid=10&place=end", None, 0),
+    ] {
+        let app = App::scripted();
+        let mut request = Req::new(Method::PUT, path).web_write().form(form);
+        if let Some(current) = current {
+            request = request.header("hx-current-url", current);
+        }
+        let response = app.send(request).await;
+        let calls = app.services.boards().card_places.calls();
+        assert_eq!(calls.len(), places, "{form} {current:?}");
+        let Some(call) = calls.first() else {
+            assert_eq!(response.status, StatusCode::NO_CONTENT, "{form}");
+            continue;
+        };
+        assert_html(&response, StatusCode::OK, form);
+        assert!(response.text().contains("data-card-places"));
+        assert_eq!((call.2, call.3), (1, 10));
+        assert_eq!(call.4.pairs, [("tag".to_owned(), "bug".to_owned())]);
+    }
+}
+
+/// The routes whose query string is the filter: the business layer reads every name of it, and refuses
+/// one that it does not know. The switcher asks for it leniently (FR-KBN-063).
+const FILTERED: [&str; 4] = [
+    "/projects/{}/workitems",
+    "/projects/{}/boards/switcher",
+    "/projects/{}/boards/{}",
+    "/projects/{}/boards/{}/columns/{}/cards",
+];
+
+/// The routes that another party calls, whose unknown parameters OAuth 2.0 says to ignore (RFC 6749,
+/// 3.1 and 4.1.2).
+const OF_ANOTHER_PARTY: [&str; 2] = ["/oauth/authorize", "/auth/callback"];
+
+/// The address of the route `path`, whose parameters have no name.
+fn address_of(path: &str) -> String {
+    let mut before = "";
+    path.split('/')
+        .map(|segment| {
+            let value = match (segment, before) {
+                ("{}", "projects") => "demo",
+                ("{}", "panel") => "main",
+                ("{}", _) => "1",
+                _ => segment,
+            };
+            before = segment;
+            value
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// D12, D13 of the presentation audit; web-api.md WEBSITE routes, Request bodies (P6): every route
+/// of the WEBSITE, read from its source, refuses a parameter, and every write a field, that it does
+/// not have, before any operation.
+#[tokio::test]
+async fn every_route_refuses_what_it_does_not_have() {
+    let mut checked = 0;
+    for route in routes::website() {
+        let method = Method::from_bytes(route.method.as_bytes()).expect("a method");
+        let address = address_of(&route.path);
+        if OF_ANOTHER_PARTY.contains(&route.path.as_str()) {
+            continue;
+        }
+        let request = |uri: &str| {
+            let request = Req::new(method.clone(), uri)
+                .web_write()
+                .header("x-csrf-token", CSRF);
+            match (&method, route.path.ends_with("/photo")) {
+                (&Method::GET | &Method::DELETE, _) => request,
+                (_, true) => request.photo(b"x", None),
+                _ => request.form(""),
+            }
+        };
+        let mut tried = Vec::new();
+        if method != Method::GET || !FILTERED.contains(&route.path.as_str()) {
+            let uri = format!("{address}?zzz=1");
+            tried.push((format!("{route} query"), request(&uri)));
+        }
+        if !matches!(method, Method::GET | Method::DELETE) {
+            let mut body = Req::new(method.clone(), &address)
+                .web_write()
+                .header("x-csrf-token", CSRF);
+            body = if route.path.ends_with("/photo") {
+                multipart_of(body, &[("photo", "x"), ("zzz", "1")])
+            } else {
+                body.form("zzz=1")
+            };
+            tried.push((format!("{route} body"), body));
+        }
+        for (what, request) in tried {
+            let app = App::scripted();
+            let response = app.send(request).await;
+            assert_html(&response, StatusCode::BAD_REQUEST, &what);
+            assert!(response.text().contains("INVALID_REQUEST"), "{what}");
+            assert_no_operation(&app.services, &what);
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "{checked}");
+}
+
+/// `request` with a multipart body of `parts`.
+fn multipart_of(request: Req, parts: &[(&str, &str)]) -> Req {
+    use std::fmt::Write as _;
+    let mut body = String::new();
+    for (name, value) in parts {
+        write!(
+            body,
+            "--X\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        )
+        .expect("write");
+    }
+    body.push_str("--X--\r\n");
+    request
+        .header("content-type", "multipart/form-data; boundary=X")
+        .body(Body::from(body))
+}
+
+/// The same for a parameter that takes one value, given twice, on every route that takes a query
+/// string ([`QUERY_ROUTES`]) or none of its own; and for the parts of a photo.
+#[tokio::test]
+async fn every_route_refuses_a_parameter_given_twice() {
+    use planner_web::website::extract::QUERY_ROUTES;
+    let single = |method: &str, path: &str| -> &'static [&'static str] {
+        match (method, path) {
+            // None, `kind`, which repeats, and the filter, whose keys do.
+            (
+                "GET",
+                "/projects" | "/projects/{p}/workitems/bulk/fields" | "/projects/{p}/boards/{id}",
+            ) => &[],
+            (
+                "GET",
+                "/projects/{p}/user-search"
+                | "/admin/user-search"
+                | "/projects/{p}/workitems/bulk/parents"
+                | "/projects/{p}/tag-search",
+            ) => &["q"],
+            ("GET", "/projects/{p}/workitems/new") => &["parent"],
+            ("GET", "/projects/{p}/workitems/{id}") => &[
+                "children_page",
+                "activity",
+                "activity_order",
+                "activity_page",
+            ],
+            ("GET", "/projects/{p}/workitems/{id}/panel/{section}") => &["edit", "place"],
+            (_, "/projects/{p}/workitems/{id}/blocks/{blocked_id}") => &["shown", "place"],
+            ("GET", "/projects/{p}/workitems/{id}/links/search") => &["role", "q"],
+            ("GET", "/projects/{p}/workitems/{id}/comments/new") => &["drawer"],
+            (_, "/projects/{p}/comments/{id}" | "/projects/{p}/comments/{id}/edit") => {
+                &["page", "drawer", "place"]
+            }
+            ("GET", "/projects/{p}/boards") => &["all", "page", "order"],
+            ("GET", "/projects/{p}/boards/switcher") => &["q", "current"],
+            ("GET", "/projects/{p}/boards/{id}/columns/{column_id}/cards") => &["offset"],
+            ("GET", "/projects/{p}/gantt") => &["sprint", "release"],
+            ("GET", "/projects/{p}/filter-values") => &["view", "field", "op", "q"],
+            ("DELETE", "/projects/{p}/workitems/{id}")
+            | (_, "/projects/{p}/workitems/{id}/tags/{tag_id}") => &["place", "drawer"],
+            _ => &["page", "order"],
+        }
+    };
+    for (method, path) in QUERY_ROUTES {
+        for name in single(method, path) {
+            let route = routes::key(method, path);
+            let uri = format!("{}?{name}=1&{name}=1", address_of(&route.path));
+            let app = App::scripted();
+            let request = Req::new(Method::from_bytes(method.as_bytes()).expect("method"), &uri)
+                .web_write()
+                .header("x-csrf-token", CSRF);
+            let request = match *method {
+                "GET" | "DELETE" => request,
+                _ => request.form(""),
+            };
+            let what = format!("{method} {uri}");
+            let response = app.send(request).await;
+            assert_html(&response, StatusCode::BAD_REQUEST, &what);
+            assert!(response.text().contains("INVALID_REQUEST"), "{what}");
+            assert_no_operation(&app.services, &what);
+        }
+    }
+    for uri in [
+        "/auth/login?return=/a&return=/b",
+        "/oauth/result?outcome=completed&device_id=a&device_id=b",
+    ] {
+        let app = App::scripted();
+        let response = app.send(Req::get(uri)).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, uri);
+        assert_no_operation(&app.services, uri);
+    }
+    for path in ["/profile/photo", "/admin/users/3/photo"] {
+        for parts in [
+            [("photo", "a"), ("photo", "b")],
+            [("csrf_token", CSRF), ("csrf_token", CSRF)],
+        ] {
+            let app = App::scripted();
+            let request = Req::new(Method::PUT, path)
+                .web_write()
+                .header("x-csrf-token", CSRF);
+            let response = app.send(multipart_of(request, &parts)).await;
+            assert_html(&response, StatusCode::BAD_REQUEST, path);
+            assert_no_operation(&app.services, path);
+        }
+    }
+}
+
+/// Every parameter that the pages, the forms and `planner.js` send is one that its route takes.
+#[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one line per address")]
+async fn every_address_of_the_website_is_taken() {
+    for (method, uri) in [
+        (
+            Method::GET,
+            "/projects/demo/workitems/10/comments/new?drawer=1",
+        ),
+        (Method::GET, "/projects/demo/workitems/10/comments?page=1"),
+        (Method::GET, "/projects/demo/comments/1/edit?drawer=1"),
+        (
+            Method::GET,
+            "/projects/demo/comments/1/edit?page=2&drawer=1",
+        ),
+        (Method::GET, "/projects/demo/comments/1/edit?place=page"),
+        (
+            Method::GET,
+            "/projects/demo/workitems/10/panel/main?edit=1&place=page",
+        ),
+        (
+            Method::GET,
+            "/projects/demo/workitems/10/panel/tags?place=page",
+        ),
+        (Method::GET, "/projects/demo/workitems/new?parent=10"),
+        (
+            Method::GET,
+            "/projects/demo/workitems/bulk/fields?kind=task&kind=epic",
+        ),
+        (
+            Method::GET,
+            "/projects/demo/workitems/bulk/parents?q=a&kind=task&kind=epic",
+        ),
+        (
+            Method::GET,
+            "/projects/demo/workitems/10/links/search?role=blocks&q=a",
+        ),
+        (Method::DELETE, "/projects/demo/workitems/10?drawer=1"),
+        (Method::DELETE, "/projects/demo/workitems/10?place=page"),
+        (
+            Method::DELETE,
+            "/projects/demo/workitems/10/tags/1?place=page",
+        ),
+        (
+            Method::DELETE,
+            "/projects/demo/workitems/10/tags/1?drawer=1",
+        ),
+        (
+            Method::DELETE,
+            "/projects/demo/workitems/10/blocks/11?shown=10&place=page",
+        ),
+        (Method::DELETE, "/projects/demo/comments/1?page=2&drawer=1"),
+    ] {
+        let app = App::scripted();
+        let request = Req::new(method.clone(), uri)
+            .web_write()
+            .header("x-csrf-token", CSRF);
+        let response = app.send(request).await;
+        assert!(
+            response.status.is_success(),
+            "{method} {uri}: {} {}",
+            response.status,
+            response.text()
+        );
+    }
+    for (method, uri, form) in [
+        (
+            Method::PUT,
+            "/projects/demo/workitems/10/tags/1",
+            "drawer=1",
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/workitems/10/tags/1",
+            "place=page",
+        ),
+        (
+            Method::POST,
+            "/projects/demo/workitems/10/close",
+            "csrf_token=x&drawer=1",
+        ),
+        (
+            Method::POST,
+            "/projects/demo/workitems/10/reopen",
+            "csrf_token=x&place=page",
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/workitems/11/blocks/10?shown=10&place=page",
+            "csrf_token=x&wiid=11",
+        ),
+    ] {
+        let app = App::scripted();
+        let request = Req::new(method.clone(), uri)
+            .web_write()
+            .header("x-csrf-token", CSRF)
+            .form(form);
+        let response = app.send(request).await;
+        assert!(
+            response.status.is_success(),
+            "{method} {uri} {form}: {} {}",
+            response.status,
+            response.text()
+        );
+    }
+}
+
+/// The card move, outside a board page, and the card order of a drag answer 204 with `HX-Request` and without it, so
 /// `planner.js` may send the header to get the error fragment of a refusal.
 #[tokio::test]
 async fn card_writes_answer_204_with_and_without_htmx() {
@@ -6202,6 +6651,8 @@ async fn fr_view_062_a_new_project_at_the_navigation_address() {
             filter: open_filter(),
             open: 0,
             closed: 0,
+            all: 0,
+            empty: Some(planner_business_contracts::dto::EmptyList::Project),
         },
     );
     let response = app.send(Req::get(NAV_LIST).session()).await;

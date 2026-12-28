@@ -1206,8 +1206,11 @@ fn the_searches_of_the_barriers_find_every_form() {
 const REFUSALS: &str = "refusals built by planner-web";
 const RIGHTS: &str = "rights computed by planner-web";
 const CONDITIONS: &str = "states and kinds tested by a template";
+const COMBINED: &str = "rights combined with a fact by planner-web";
+const NUMBERS: &str = "numbers typed in the messages of planner-web";
 const FILTER_WORDS: &str = "words of the filter in planner-web";
 const CLI_RULES: &str = "rules in planner-cli";
+const CLI_NUMBERS: &str = "numbers and filter values typed in planner-cli";
 const SCRIPT_RULES: &str = "rules in planner.js";
 
 /// Fails with what `check` found besides its `exceptions`, and with an exception that it no longer
@@ -1459,6 +1462,150 @@ fn no_template_tests_a_state_or_a_kind() {
     );
 }
 
+/// Whether `part`, a part of a condition of a template, asks for something that an object of the data
+/// has or has not: `let Some(…) = a.b`, `a.b.is_some()`, `a.b.is_none()`. A variable of the page and
+/// a method of its own (`self.…`) are no fact of the data.
+fn asks_for_a_fact(part: &str) -> bool {
+    let part = part.trim().trim_start_matches('!');
+    let path = part
+        .strip_prefix("let ")
+        .and_then(|rest| rest.split_once('='))
+        .filter(|(pattern, _)| pattern.contains("Some(") || pattern.contains("None"))
+        .map(|(_, path)| path)
+        .or_else(|| part.strip_suffix(".is_some()"))
+        .or_else(|| part.strip_suffix(".is_none()"))
+        .map(|path| path.trim().trim_start_matches('&'));
+    path.is_some_and(|path| path.contains('.') && !path.starts_with("self."))
+}
+
+/// The rights of the caller on the project (`project.can_…`) that `template` combines with a fact of
+/// one object, in one condition or in one inside the other: together they are a right on that object,
+/// which the business layer gives.
+fn rights_combined(template: &str) -> Vec<String> {
+    let is_right = |part: &str| part.contains("project.can_");
+    // Each open condition: whether it, or its other branch, asks for a right and for a fact.
+    let mut open: Vec<(bool, bool, String)> = Vec::new();
+    let mut found = Vec::new();
+    for tag in between(template, "{%", "%}").0 {
+        let tag = tag.trim_matches(['-', '+', '~', ' ', '\n']);
+        if tag.starts_with("endif") || tag.starts_with("endmatch") {
+            open.pop();
+            continue;
+        }
+        let other = ["else if ", "elif "]
+            .iter()
+            .find_map(|word| tag.strip_prefix(word));
+        let Some(condition) = other.or_else(|| {
+            tag.strip_prefix("if ")
+                .or_else(|| tag.strip_prefix("match "))
+        }) else {
+            continue;
+        };
+        if other.is_some() {
+            open.pop();
+        }
+        let parts: Vec<&str> = condition
+            .split("&&")
+            .flat_map(|part| part.split("||"))
+            .collect();
+        let right = parts.iter().any(|part| is_right(part));
+        let fact = parts.iter().any(|part| asks_for_a_fact(part))
+            || (tag.starts_with("match ")
+                && condition.contains('.')
+                && !condition.contains("self."));
+        if right && fact {
+            found.push(condition.to_owned());
+        }
+        found.extend(
+            open.iter()
+                .filter(|(outer_right, outer_fact, _)| {
+                    (right && *outer_fact) || (fact && *outer_right)
+                })
+                .map(|(_, _, outer)| format!("{condition} inside {outer}")),
+        );
+        open.push((right, fact, condition.to_owned()));
+    }
+    found
+}
+
+/// The rights (`can_…`) that the Rust source `text` joins to something else with `&&` or `||`.
+fn rights_joined(text: &str) -> Vec<String> {
+    let toks = tokens(text);
+    let joins = |at: usize| {
+        matches!(
+            (toks.get(at), toks.get(at + 1)),
+            (Some(Token::Punct('&')), Some(Token::Punct('&')))
+                | (Some(Token::Punct('|')), Some(Token::Punct('|')))
+        )
+    };
+    toks.iter()
+        .enumerate()
+        .filter_map(|(at, tok)| match tok {
+            Token::Ident(right) if right.starts_with("can_") => Some((at, right)),
+            _ => None,
+        })
+        .filter(|(at, _)| {
+            // The start of the path that the right ends, with a `!` before it.
+            let start = (0..*at)
+                .rev()
+                .find(|i| !matches!(toks[*i], Token::Ident(_) | Token::Punct('.' | '!')))
+                .unwrap_or(0);
+            joins(at + 1) || (start > 0 && joins(start - 1))
+        })
+        .map(|(_, right)| right.clone())
+        .collect()
+}
+
+/// CLAUDE.md, Layers; layered-architecture.md LA29: a right on one object, such as a column of a
+/// board, is the business layer's: no application makes it of the right on the project and of what
+/// the object is.
+#[test]
+fn the_applications_combine_no_right_with_a_fact() {
+    let mut found = BTreeSet::new();
+    for (path, text) in templates() {
+        found.extend(
+            rights_combined(&text)
+                .into_iter()
+                .map(|condition| format!("{condition} in {path}")),
+        );
+    }
+    for (path, text) in production_sources("planner-web") {
+        found.extend(
+            rights_joined(&text)
+                .into_iter()
+                .map(|right| format!("{right} in {path}")),
+        );
+    }
+    judge(COMBINED, &found, &[]);
+}
+
+/// The sentences of `text`, its literals with a space, that hold a number above 1, which is then the
+/// value of a rule: 0 and 1 are where a count starts.
+fn numbers_typed(text: &str) -> Vec<String> {
+    literals(text)
+        .into_iter()
+        .filter(|literal| literal.contains(' '))
+        .filter(|literal| {
+            literal
+                .split(|c: char| !(c.is_ascii_digit() || c == ',' || c == '_'))
+                .map(|word| word.replace([',', '_'], ""))
+                .any(|word| word.parse::<u64>().is_ok_and(|number| number > 1))
+        })
+        .collect()
+}
+
+/// layered-architecture.md LA36: a message that names a limit is built from the constant of the
+/// business layer.
+#[test]
+fn the_messages_of_the_website_hold_no_number_typed_by_hand() {
+    let found = production_sources("planner-web")
+        .iter()
+        .filter(|(path, _)| path == "templates/messages.rs")
+        .flat_map(|(_, text)| numbers_typed(text))
+        .collect();
+    judge(NUMBERS, &found, &[]);
+}
+
 /// The special values of the Work Item filter (FR-VIEW-036 to FR-VIEW-040).
 const SPECIAL_VALUES: [&str; 6] = ["None", "Any", "Me", "Current", "Unreleased", "Released"];
 
@@ -1602,6 +1749,59 @@ fn the_lists_of_the_cli_come_from_the_api_types() {
         .filter(|list| !list.starts_with("limits::"))
         .collect();
     assert!(others.is_empty(), "lists that the CLI holds: {others:?}");
+}
+
+/// The numbers of `text` that a word makes the value of a rule: `first 20`, `30 days`, `2 MiB`.
+fn measures_typed(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let is_number = |word: &str| {
+        let word = word.trim_matches(|c: char| c.is_ascii_punctuation());
+        !word.is_empty()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, ',' | '_'))
+    };
+    let is_one_of = |word: &str, list: &[&str]| {
+        list.contains(&word.trim_matches(|c: char| c.is_ascii_punctuation()))
+    };
+    words
+        .windows(2)
+        .filter(|pair| {
+            (is_number(pair[0])
+                && is_one_of(pair[1], &["day", "days", "MiB", "matches", "results"]))
+                || (is_number(pair[1]) && is_one_of(pair[0], &["first", "most"]))
+        })
+        .map(|pair| pair.join(" "))
+        .collect()
+}
+
+/// layered-architecture.md LA36: the numbers of the help and of `planner schema`, and the special
+/// values of a filter option, come from `planner-api-types`. The help of a command is written in
+/// comments, those of `cmd/`; elsewhere a text shown is a literal.
+#[test]
+fn the_cli_types_no_number_and_no_value_of_the_filter() {
+    let mut found = BTreeSet::new();
+    for (path, text) in production_sources("planner-cli") {
+        let shown = if path.starts_with("cmd/") {
+            text.clone()
+        } else {
+            literals(&text).join("\n")
+        };
+        found.extend(
+            measures_typed(&shown)
+                .into_iter()
+                .map(|measure| format!("{measure} in {path}")),
+        );
+        if path == "schema.rs" {
+            found.extend(
+                literals(&text)
+                    .into_iter()
+                    .filter(|literal| SPECIAL_VALUES.contains(&literal.as_str()))
+                    .map(|word| format!("{word:?} in {path}")),
+            );
+        }
+    }
+    judge(CLI_NUMBERS, &found, &[]);
 }
 
 /// The words of the domain in the script `text`, quoted alone as the script compares them; and the
@@ -1752,6 +1952,46 @@ fn the_searches_of_the_applications_and_the_clients_find_every_form() {
         assert_eq!(script_rules(text).len(), 1, "{text}");
     }
     assert!(script_rules("// \"issue\"\nc.classList.add(\"active\"); x(\"an issue\");").is_empty());
+}
+
+#[test]
+fn the_searches_of_rights_and_numbers_find_every_form() {
+    let none: Vec<String> = Vec::new();
+    for text in [
+        "{%- if project.can_manage_settings && column.tag.is_some() %}",
+        "{% if !column.tag.is_none() && project.can_manage_settings +%}",
+        "{% if project.can_write %}<b>{% if let Some(t) = column.tag %}{% endif %}{% endif %}",
+        "{% if let Some(t) = column.tag %}<b>{%- if project.can_write %}{% endif %}{% endif %}",
+        "{% if a.b.is_none() %}{% else %}{% if project.can_write %}{% endif %}{% endif %}",
+    ] {
+        assert_eq!(rights_combined(text).len(), 1, "{text}");
+    }
+    for text in [
+        "{% if column.can_configure && column.tag.is_some() %}{% endif %}",
+        "{% if project.can_write %}{% endif %}{% if let Some(t) = column.tag %}{% endif %}",
+        "{% if let Some(why) = self.empty() %}{% if project.can_write %}{% endif %}{% endif %}",
+        "{% if project.can_write || project.can_manage_settings %}{% endif %}",
+    ] {
+        assert_eq!(rights_combined(text), none, "{text}");
+    }
+    for text in [
+        "if self.project.can_write && self.column.tag.is_some() {}",
+        "let x = column.tag.is_some() && !project.can_write;",
+        "return a || b.can_x;",
+    ] {
+        assert_eq!(rights_joined(text).len(), 1, "{text}");
+    }
+    for text in ["if p.can_write { a && b }", "S { can_x: a.can_x, y: &b }"] {
+        assert_eq!(rights_joined(text), none, "{text}");
+    }
+    assert_eq!(
+        numbers_typed("f(\"at most 50 columns\"); g(\"from 1 to {}\"); h(\"FR-KBN-024\"); // 20 x"),
+        ["at most 50 columns"]
+    );
+    assert_eq!(
+        measures_typed("the first 20 matches, 30 days; over 2 MiB. {n} days, exit 5"),
+        ["first 20", "20 matches,", "30 days;", "2 MiB."]
+    );
 }
 
 #[test]

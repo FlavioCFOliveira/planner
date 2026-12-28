@@ -32,9 +32,9 @@
 <div class="form-label" id="wi-bulk-{{ n }}-label">{{ list.label() }}</div>
 <button type="button" class="form-select wi-bulk-tags" id="wi-bulk-{{ n }}" data-tags-toggle aria-expanded="false" aria-controls="wi-bulk-{{ n }}-list" aria-labelledby="wi-bulk-{{ n }}-label wi-bulk-{{ n }}" data-error-for="{{ n }}">No change</button>
 <div class="wi-panel-tags-list mt-2" id="wi-bulk-{{ n }}-list" role="group" aria-labelledby="wi-bulk-{{ n }}-label" hidden data-bulk-tags="{{ n }}">
-<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search>
+<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search data-url="/projects/{{ p }}/tag-search">
 {%- for t in tags.tags %}
-<label class="form-check" data-tag-name="{% call m::tag_name(t) %}{% endcall %}"><input type="checkbox" class="form-check-input" name="{{ n }}" value="{{ t.id.get() }}" autocomplete="off"><span class="form-check-label">{% call m::tag(t) %}{% endcall %}</span></label>
+<label class="form-check"><input type="checkbox" class="form-check-input" name="{{ n }}" value="{{ t.id.get() }}" autocomplete="off"><span class="form-check-label">{% call m::tag(t) %}{% endcall %}</span></label>
 {%- endfor %}
 <p class="text-secondary mb-0" data-tags-empty{% if !tags.tags.is_empty() +%} hidden{% endif %}>No tags match</p>
 </div>

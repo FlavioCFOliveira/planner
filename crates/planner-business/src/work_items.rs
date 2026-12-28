@@ -7,11 +7,12 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    ActivityInput, ActivityItem, ActivityShow, BulkEditFields, BulkEditInput, BulkEditParents,
-    BulkEditResult, FilterMode, FilterView, LinkRole, NewWorkItemInput, ParentTitle, ReleaseOption,
-    ResultPage, SprintOption, TagApplication, WorkItemActivityView, WorkItemCandidates,
-    WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView,
-    WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemView,
+    ActivityInput, ActivityItem, ActivityShow, AppliedFilter, BulkEditFields, BulkEditInput,
+    BulkEditParents, BulkEditResult, EmptyList, FilterMode, FilterView, LinkRole, NewWorkItemInput,
+    ParentTitle, ReleaseOption, ResultPage, SprintOption, TagApplication, WorkItemActivityView,
+    WorkItemCandidates, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
+    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemState,
+    WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code};
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -262,6 +263,10 @@ where
         // Both totals come from one snapshot, so the open ones are among all of them.
         None => (counted, page.total.saturating_sub(counted)),
     };
+    let empty = page
+        .items
+        .is_empty()
+        .then(|| why_empty(&resolved.applied, applied, (open, closed)));
     let items = row_views::<B, R, P>(
         &mut *tx,
         (central, repositories),
@@ -280,7 +285,29 @@ where
         filter: resolved.applied,
         open,
         closed,
+        all: open.saturating_add(closed),
+        empty,
     })
+}
+
+/// Why a page of the list under `filter`, whose `state` token asks for `state`, has no row, with
+/// `open` and `closed` Work Items under its other tokens (FR-VIEW-062). A project without Work
+/// Items is one also under `state` `=` `open` alone, which the navigation entry of the list carries
+/// (FR-VIEW-055).
+fn why_empty(
+    filter: &AppliedFilter,
+    state: Option<WorkItemState>,
+    (open, closed): (u32, u32),
+) -> EmptyList {
+    let open_only =
+        filter.search.is_none() && filter.tokens.len() == 1 && state == Some(WorkItemState::Open);
+    if open == 0 && closed == 0 && (open_only || filter.is_empty()) {
+        EmptyList::Project
+    } else if open_only && closed > 0 {
+        EmptyList::Open
+    } else {
+        EmptyList::Filter
+    }
 }
 
 /// The row of the Work Item `id` in `tx`: the permission check, the Work Item (`NOT_FOUND` when
@@ -484,6 +511,7 @@ where
         },
         comments: page.comments,
         changes: page.entries,
+        all: page.comments.saturating_add(page.entries),
         names,
     })
 }

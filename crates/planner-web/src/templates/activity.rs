@@ -604,6 +604,7 @@ pub struct Activity<'a> {
     total: u32,
     comments: u32,
     changes: u32,
+    all: u32,
 }
 
 impl<'a> Activity<'a> {
@@ -641,6 +642,7 @@ impl<'a> Activity<'a> {
             total: view.page.total,
             comments: view.comments,
             changes: view.changes,
+            all: view.all,
         }
     }
 
@@ -659,7 +661,7 @@ impl<'a> Activity<'a> {
     pub fn shows(&self) -> [ShowLink<'a>; 3] {
         let (comments, changes) = (u64::from(self.comments), u64::from(self.changes));
         [
-            ("All activity", comments + changes, ActivityShow::All),
+            ("All activity", u64::from(self.all), ActivityShow::All),
             ("Comments", comments, ActivityShow::Comments),
             ("History", changes, ActivityShow::History),
         ]

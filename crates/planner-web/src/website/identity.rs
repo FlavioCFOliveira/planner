@@ -29,7 +29,7 @@ use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::extract::{
-    Fields, PhotoWrite, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
+    Act, Fields, PhotoWrite, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
 };
 use super::render::{CONTENT_SECURITY_POLICY, fragment, page};
 use crate::http::p5_body_limit::PHOTO_BODY_LIMIT;
@@ -176,7 +176,7 @@ async fn set_photo<S: IServices>(PhotoWrite { web, photo }: PhotoWrite<S>) -> We
 }
 
 /// `DELETE /profile/photo`: the photo fragment.
-async fn remove_photo<S: IServices>(Write { web, .. }: Write<S>) -> WebResult {
+async fn remove_photo<S: IServices>(Act(web): Act<S>) -> WebResult {
     let profile = web
         .run(web.services.identity().remove_own_photo(&web.caller))
         .await?;
@@ -215,10 +215,7 @@ async fn tokens<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> Web
 }
 
 /// `POST /tokens/{id}/revoke`: the token row, revoked (FR-AUTH-004).
-async fn revoke_token<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn revoke_token<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let token = web
         .run(web.services.authentication().revoke_token(&web.caller, id))
         .await?;

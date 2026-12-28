@@ -7,7 +7,7 @@ use std::sync::Arc;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AdminUserView, MIN_SEARCH_CHARS, MemberPatch, NewMemberInput, PageInput, ProjectMember,
-    ResultPage, UserInput, UserRef, UserSearchResult,
+    ResultPage, USER_SEARCH_RESULTS, UserInput, UserRef, UserSearchResult,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -38,12 +38,9 @@ use crate::internal::refusal::{
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::{OpError, TxRunner};
 
-/// The rows a user search returns at most: 20 results and one more to know whether more exist
+/// The rows a user search returns at most: its results and one more to know whether more exist
 /// (web-api.md User search; FR-ACC-020).
-const SEARCH_ROWS: u16 = 21;
-
-/// The results a user search shows (FR-ACC-020).
-const SEARCH_RESULTS: usize = 20;
+const SEARCH_ROWS: u16 = USER_SEARCH_RESULTS + 1;
 
 /// The Access unit (LA2 naming: `IAccessService` / `AccessService`), over the data source `D`,
 /// the clock `C` and the central repositories `R` (layered-architecture.md, Business units).
@@ -148,8 +145,9 @@ where
         let mut rows = calls::search_users::<B, R::Users>(self.central.users(), &search)
             .await
             .map_err(from_op)?;
-        let more = rows.len() > SEARCH_RESULTS;
-        rows.truncate(SEARCH_RESULTS);
+        let shown = usize::from(USER_SEARCH_RESULTS);
+        let more = rows.len() > shown;
+        rows.truncate(shown);
         Ok(UserSearchResult {
             items: rows
                 .into_iter()

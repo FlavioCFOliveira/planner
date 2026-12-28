@@ -24,7 +24,9 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
-use super::extract::{Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, deleted_from};
+use super::extract::{
+    Act, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
+};
 use super::render::{fragment, page, refresh, see_other};
 use crate::templates::projects::{
     MemberRow, Members, ProjectDesc, ProjectDescForm, ProjectPage, Projects, UserSearch,
@@ -242,7 +244,7 @@ async fn remove_member<S: IServices>(
     WebPath((p, user)): WebPath<(String, String)>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     let user = member(&web, &user)?;
     web.run(web.services.access().remove_member(&web.caller, &p, &user))

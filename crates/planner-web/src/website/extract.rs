@@ -51,6 +51,7 @@ use crate::error::{
 };
 use crate::http::p2_rate_limit::RateLimits;
 use crate::http::p4_origin::{PublicOrigin, origin_allowed};
+use crate::http::p6_request_parsing::no_parameter;
 use crate::http::p7_request_id::{RequestId, RequestLog};
 use crate::http::p8_cookies::{self, CookieKeys};
 use crate::templates::layout::{
@@ -505,19 +506,7 @@ impl<S: IServices> Web<S> {
         single: &[&str],
         repeated: &[&str],
     ) -> Result<(), WebError> {
-        for (at, (name, _)) in fields.0.iter().enumerate() {
-            let name = name.as_str();
-            if repeated.contains(&name) {
-                continue;
-            }
-            if name != CSRF_FIELD && !single.contains(&name) {
-                return Err(self.invalid(format!("The field `{name}` does not exist here.")));
-            }
-            if fields.0[..at].iter().any(|(earlier, _)| earlier == name) {
-                return Err(self.invalid(format!("The field `{name}` is given more than once.")));
-            }
-        }
-        Ok(())
+        check_names(fields, single, repeated).map_err(|detail| self.invalid(detail))
     }
 
     /// The value of the parameter `name` of `query`, given at most once.
@@ -585,6 +574,74 @@ impl<S: IServices> Web<S> {
         ))
     }
 }
+
+/// The check of [`Web::accept`], also for a route without a session.
+///
+/// # Errors
+///
+/// The detail of the 400 `INVALID_REQUEST`, which names the field (P6).
+pub(super) fn check_names(
+    fields: &Fields,
+    single: &[&str],
+    repeated: &[&str],
+) -> Result<(), String> {
+    for (at, (name, _)) in fields.0.iter().enumerate() {
+        let name = name.as_str();
+        if repeated.contains(&name) {
+            continue;
+        }
+        if name != CSRF_FIELD && !single.contains(&name) {
+            return Err(format!("The field `{name}` does not exist here."));
+        }
+        if fields.0[..at].iter().any(|(earlier, _)| earlier == name) {
+            return Err(format!("The field `{name}` is given more than once."));
+        }
+    }
+    Ok(())
+}
+
+/// The routes, by method and template, that take a query string: their handlers read it with
+/// [`WebQuery`] and refuse a name they do not have. Every other route takes none, and
+/// [`Web`] and [`Write`] refuse any parameter there (web-api.md WEBSITE routes, Request bodies; P6).
+pub const QUERY_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/projects"),
+    ("GET", "/projects/{p}/members"),
+    ("GET", "/projects/{p}/user-search"),
+    ("GET", "/projects/{p}/workitems"),
+    ("GET", "/projects/{p}/workitems/new"),
+    ("GET", "/projects/{p}/workitems/bulk/fields"),
+    ("GET", "/projects/{p}/workitems/bulk/parents"),
+    ("GET", "/projects/{p}/workitems/{id}"),
+    ("DELETE", "/projects/{p}/workitems/{id}"),
+    ("GET", "/projects/{p}/workitems/{id}/panel/{section}"),
+    ("PUT", "/projects/{p}/workitems/{id}/tags/{tag_id}"),
+    ("DELETE", "/projects/{p}/workitems/{id}/tags/{tag_id}"),
+    ("PUT", "/projects/{p}/workitems/{id}/blocks/{blocked_id}"),
+    ("DELETE", "/projects/{p}/workitems/{id}/blocks/{blocked_id}"),
+    ("GET", "/projects/{p}/workitems/{id}/links/search"),
+    ("GET", "/projects/{p}/workitems/{id}/comments"),
+    ("GET", "/projects/{p}/workitems/{id}/comments/new"),
+    ("GET", "/projects/{p}/comments/{id}"),
+    ("PATCH", "/projects/{p}/comments/{id}"),
+    ("DELETE", "/projects/{p}/comments/{id}"),
+    ("GET", "/projects/{p}/comments/{id}/edit"),
+    ("GET", "/projects/{p}/boards"),
+    ("GET", "/projects/{p}/boards/switcher"),
+    ("GET", "/projects/{p}/boards/{id}"),
+    ("GET", "/projects/{p}/boards/{id}/columns/{column_id}/cards"),
+    ("GET", "/projects/{p}/gantt"),
+    ("GET", "/projects/{p}/audit"),
+    ("GET", "/projects/{p}/filter-values"),
+    ("GET", "/projects/{p}/tag-search"),
+    ("GET", "/projects/{p}/tags"),
+    ("GET", "/projects/{p}/sprints"),
+    ("GET", "/projects/{p}/releases"),
+    ("GET", "/tokens"),
+    ("GET", "/admin/projects"),
+    ("GET", "/admin/user-search"),
+    ("GET", "/admin/users"),
+    ("GET", "/admin/audit"),
+];
 
 /// The page number that `text` states: 1 when empty, a number too large for `u32` as the
 /// largest, so beyond the last page of any list; `None` for `0` or a non-digit (web-api.md List
@@ -703,12 +760,13 @@ impl<S: IServices> FromRequestParts<WebState<S>> for Web<S> {
     }
 }
 
-/// The [`Web`] of an authentication result, or the response that refuses it.
+/// The [`Web`] of an authentication result, or the response that refuses it; a parameter on a
+/// route that takes none is 400 `INVALID_REQUEST` (P6).
 #[allow(
     clippy::result_large_err,
     reason = "the rejection is the response axum sends, as for its own extractors"
 )]
-fn session<S>(
+fn session<S: IServices>(
     state: &WebState<S>,
     parts: &Parts,
     authenticated: Result<Option<(Caller, CallerContext)>, BusinessError>,
@@ -718,7 +776,7 @@ fn session<S>(
     match authenticated {
         Ok(Some((caller, ctx))) => {
             RequestLog::record_caller_in(&parts.extensions, &caller);
-            Ok(Web {
+            let web = Web {
                 services: Arc::clone(&state.services),
                 caller,
                 ctx: PageCaller::new(ctx),
@@ -727,7 +785,10 @@ fn session<S>(
                 route: WebRoute::of(parts),
                 switcher_request: None,
                 shown: parts.extensions.get().cloned(),
-            })
+            };
+            no_parameter(parts, QUERY_ROUTES)
+                .map_err(|detail| web.invalid(detail).into_response())?;
+            Ok(web)
         }
         Ok(None) => Err(unauthenticated(&parts.headers, &state.site.public_origin)),
         Err(error) => Err(WebError::business(error, request_id, htmx).into_response()),
@@ -811,6 +872,21 @@ impl<S: IServices> FromRequest<WebState<S>> for Write<S> {
     }
 }
 
+/// An authenticated state-changing WEBSITE request without a field of its own: a field that comes with
+/// it, the synchronizer token aside, is 400 `INVALID_REQUEST` (P6).
+pub struct Act<S>(pub Web<S>);
+
+impl<S: IServices> FromRequest<WebState<S>> for Act<S> {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &WebState<S>) -> Result<Self, Response> {
+        let Write { web, form } = Write::from_request(request, state).await?;
+        web.accept(&form, &[], &[])
+            .map_err(IntoResponse::into_response)?;
+        Ok(Self(web))
+    }
+}
+
 /// The form field of the photo file (web-api.md WEBSITE routes, Request bodies).
 pub const PHOTO_FIELD: &str = "photo";
 
@@ -818,7 +894,8 @@ pub const PHOTO_FIELD: &str = "photo";
 /// `photo` and, unless the `X-CSRF-Token` header carries it, the `csrf_token` field. P4 runs
 /// before the body is read; the body limit of the photo routes is P5's. The file is passed to
 /// the Identity unit as is (empty when the field is absent): size, format and decoding are
-/// business (layered-architecture.md, Placement of existing mechanisms).
+/// business (layered-architecture.md, Placement of existing mechanisms). Another part, or a second
+/// one of these two, is 400 `INVALID_REQUEST`, as in a form ([`Web::accept`]).
 pub struct PhotoWrite<S> {
     /// The authenticated request.
     pub web: Web<S>,
@@ -842,12 +919,16 @@ impl<S: IServices> FromRequest<WebState<S>> for PhotoWrite<S> {
             })?;
         let mut photo = PhotoInput::default();
         let mut csrf = None;
+        let mut names = Fields::default();
         loop {
             let field = match multipart.next_field().await {
                 Ok(Some(field)) => field,
                 Ok(None) => break,
                 Err(error) => return Err(multipart_refused(&error, &parts)),
             };
+            names
+                .0
+                .push((field.name().unwrap_or_default().to_owned(), String::new()));
             match field.name() {
                 Some(PHOTO_FIELD) => match field.bytes().await {
                     Ok(bytes) => photo.content = bytes.to_vec(),
@@ -861,6 +942,8 @@ impl<S: IServices> FromRequest<WebState<S>> for PhotoWrite<S> {
             }
         }
         let web = authenticate_write(state, &parts, csrf.as_deref()).await?;
+        web.accept(&names, &[PHOTO_FIELD], &[])
+            .map_err(IntoResponse::into_response)?;
         Ok(Self { web, photo })
     }
 }

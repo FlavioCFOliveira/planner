@@ -270,6 +270,23 @@ pub struct WorkItemRowsView {
     pub open: u32,
     /// The closed Work Items under the applied filter without its `state` token.
     pub closed: u32,
+    /// The Work Items under the applied filter without its `state` token: `open` and `closed`
+    /// together (FR-VIEW-052).
+    pub all: u32,
+    /// Why the page has no row; `None` when it has rows (FR-VIEW-062).
+    pub empty: Option<EmptyList>,
+}
+
+/// Why a page of the Work Item list has no row (FR-VIEW-062).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyList {
+    /// The project has no Work Item: no filter, or the token `state` `=` `open` alone, which the
+    /// navigation entry of the list carries (FR-VIEW-055).
+    Project,
+    /// Every Work Item is closed, and the filter asks for the open ones only.
+    Open,
+    /// No Work Item satisfies the filter.
+    Filter,
 }
 
 /// Item of the comment list of one Work Item, `ResultPage<CommentView>`
@@ -333,6 +350,8 @@ pub struct WorkItemActivityView {
     pub comments: u32,
     /// The audit entries of the Work Item, whatever `show`.
     pub changes: u32,
+    /// The comments and the audit entries together, whatever `show` (FR-VIEW-081).
+    pub all: u32,
     /// The names of what the entries of the page refer to.
     pub names: ActivityNames,
 }
@@ -457,6 +476,16 @@ pub struct CreationOptions {
     pub releases: Vec<ReleaseOption>,
     /// Who may be assigned, as [`AssigneeOptions::members`] (FR-WI-038).
     pub assignees: Vec<UserRef>,
+}
+
+/// The column of a board from which a Work Item is created, and what may be created there
+/// (FR-KBN-042).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreationColumn {
+    /// The column, as the board list gives it.
+    pub column: BoardColumnSummary,
+    /// The kinds of the new Work Item, in FR-WI-001 order (FR-WI-005).
+    pub kinds: Vec<WorkItemKind>,
 }
 
 /// Every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and
@@ -649,6 +678,9 @@ pub struct BoardColumnView {
     /// `can_write`, and the column is not `closed`: a Work Item may be created from the column
     /// (LA29; FR-KBN-042).
     pub can_create: bool,
+    /// The caller may configure the board, and this is a tag column: its place, its WIP limit and
+    /// its removal (LA29; FR-KBN-016, FR-KBN-036, FR-KBN-047, FR-KBN-049).
+    pub can_configure: bool,
     /// The column's first page in card order, under the filter; `total` = `count`. A
     /// following page is a `ResultPage<BoardCardView>` alone (FR-KBN-004…006, FR-KBN-015,
     /// FR-KBN-034; web-api.md Board column pages).
@@ -665,9 +697,13 @@ pub struct BoardSwitcher {
     /// True when other boards match beyond the first 200 (FR-KBN-054).
     pub more: bool,
     /// The recent boards given that still name a board of the project, in the given order, at
-    /// most 4; empty unless the project has more than 10 boards (FR-KBN-058).
+    /// most [`RECENT_BOARDS`]; empty with a search, and unless the project has more than 10 boards
+    /// (FR-KBN-058).
     pub recent: Vec<BoardRef>,
 }
+
+/// The most recent boards the switcher lists (FR-KBN-058).
+pub const RECENT_BOARDS: usize = 4;
 
 /// A board as the switcher lists it (FR-KBN-053).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -930,6 +966,16 @@ pub enum SpecialValue {
 }
 
 impl SpecialValue {
+    /// Every special value.
+    pub const ALL: [Self; 6] = [
+        Self::None,
+        Self::Any,
+        Self::Me,
+        Self::Current,
+        Self::Unreleased,
+        Self::Released,
+    ];
+
     /// The literal (`None`, `Any`, `Me`, `Current`, `Unreleased`, `Released`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -952,16 +998,7 @@ impl SpecialValue {
     /// The special value written exactly `text`, letter case included.
     #[must_use]
     pub fn from_literal(text: &str) -> Option<Self> {
-        [
-            Self::None,
-            Self::Any,
-            Self::Me,
-            Self::Current,
-            Self::Unreleased,
-            Self::Released,
-        ]
-        .into_iter()
-        .find(|v| v.as_str() == text)
+        Self::ALL.into_iter().find(|v| v.as_str() == text)
     }
 }
 
@@ -1242,6 +1279,8 @@ pub struct PlanningItems {
     pub ongoing: Vec<PlanningItem>,
     /// "Completed": closed, with or without an assignee.
     pub completed: Vec<PlanningItem>,
+    /// The open Work Items: those of the first two groups (FR-SPR-035).
+    pub open: u32,
     /// The progress over the three groups; `None` without a Work Item (FR-SPR-034).
     pub progress: Option<Progress>,
 }
@@ -1631,6 +1670,9 @@ pub const MAX_BULK_ITEMS: u32 = 100;
 
 /// The fewest characters of a user search term (FR-ACC-020, FR-ACC-021).
 pub const MIN_SEARCH_CHARS: usize = 2;
+
+/// The results a user search shows, at most (FR-ACC-020).
+pub const USER_SEARCH_RESULTS: u16 = 20;
 
 /// The most bytes of a photo file, 2 MiB (FR-IDN-006).
 pub const MAX_PHOTO_BYTES: usize = 2_097_152;

@@ -8,6 +8,12 @@
 
 mod common;
 mod harness;
+#[path = "parity/routes.rs"]
+#[allow(
+    dead_code,
+    reason = "the routes of the WEBSITE are read by its own tests"
+)]
+mod routes;
 
 use std::time::Duration;
 
@@ -2635,4 +2641,44 @@ async fn fr_kbn_084_a_column_write_answers_the_board() {
         (place.anchor.as_deref(), place.place.as_deref()),
         (Some("3"), Some("before"))
     );
+}
+
+/// FR-PLT-034, FR-PLT-035 (web-api.md Status mapping, P6): every route, read from the source, refuses
+/// a parameter that it does not have before any operation, as the WEBSITE does; on the reads whose
+/// parameters are the filter, the business layer refuses it.
+#[tokio::test]
+async fn every_route_refuses_a_parameter_it_does_not_have() {
+    const FILTERED: [&str; 3] = [
+        "/projects/{}/workitems",
+        "/projects/{}/boards/{}",
+        "/projects/{}/boards/{}/columns/{}/cards",
+    ];
+    let mut checked = 0;
+    for route in routes::web_api() {
+        let is_filtered = route.method == "GET" && FILTERED.contains(&route.path.as_str());
+        if is_filtered || route.path == "/oauth/token" {
+            continue;
+        }
+        let address = route
+            .path
+            .replacen("/projects/{}", "/projects/demo", 1)
+            .replace("{}", "1");
+        let method = Method::from_bytes(route.method.as_bytes()).expect("a method");
+        let app = App::scripted();
+        let mut request = Req::new(method.clone(), &format!("/api/v1{address}?zzz=1")).bearer();
+        if !matches!(method, Method::GET | Method::DELETE) {
+            request = request.json("{}");
+        }
+        let response = app.send(request).await;
+        assert_eq!(
+            response.status,
+            StatusCode::BAD_REQUEST,
+            "{route}: {}",
+            response.text()
+        );
+        assert!(response.text().contains("INVALID_REQUEST"), "{route}");
+        assert_no_operation(&app.services, &route.to_string());
+        checked += 1;
+    }
+    assert!(checked > 50, "{checked}");
 }

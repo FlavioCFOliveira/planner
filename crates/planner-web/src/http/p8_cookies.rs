@@ -27,6 +27,7 @@
 
 use axum::http::HeaderMap;
 use axum_extra::extract::cookie::{Cookie, CookieJar, Key, PrivateCookieJar, SameSite};
+use planner_business_contracts::dto::RECENT_BOARDS;
 
 /// The session cookie's name (security.md, WEBSITE sessions).
 pub const SESSION_COOKIE: &str = "__Host-planner_session";
@@ -54,8 +55,8 @@ pub const BOARD_MAX_AGE_SECS: i64 = 31_536_000;
 pub const BOARD_MAX_VALUE: usize = 2048;
 
 /// The number of boards the `r` part of the remembered-board cookie keeps (security.md,
-/// Remembered-board cookie, Value).
-pub const BOARD_RECENT: usize = 3;
+/// Remembered-board cookie, Value): with the board shown, those that the switcher lists.
+pub const BOARD_RECENT: usize = RECENT_BOARDS - 1;
 
 /// The keys of the pre-login cookie: `PLANNER_COOKIE_KEY` and, during a rotation,
 /// `PLANNER_COOKIE_KEY_PREVIOUS`, used for decryption only.
