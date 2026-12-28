@@ -9,8 +9,61 @@ reported by `planner --version` and `planner-server --version`.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+Work Item assignees, GitLab-style Kanban boards, Work Item list and Work Item page, a filter shared by
+the list and the boards, bulk edit, and numbered pagination. The WEB API and the CLI have breaking
+changes: upgrade the server and every CLI together. The server migrates every project database at its
+first start; take a backup before. Release notes, with the upgrade steps:
+[docs/releases/v0.2.0.md](docs/releases/v0.2.0.md).
+
 ### Added
 
+- WEBSITE, WEB API and CLI: a Work Item can have an assignee: a user who holds the `owner` or
+  `member` role in the project. It can be given when the Work Item is created, and changed or cleared
+  at any moment, also on a closed Work Item. A user who loses the role or is deactivated stays the
+  assignee until someone changes it. The WEB API takes and gives `assignee`, a user id or an e-mail
+  address on input; the CLI has `planner wi assign`, `planner wi unassign` and
+  `planner wi create --assignee`. A user who cannot be assigned is refused with
+  `WI_ASSIGNEE_INELIGIBLE` (FR-WI-027 to FR-WI-038, FR-ACC-026).
+- WEBSITE, WEB API and CLI: one filter for the Work Item list and the Kanban boards, by assignee, tag,
+  Sprint, Release, kind and parent, by state on the list, and by a free text in the title. A field can
+  be, not be or be one of the values given, and special values such as `None`, `Any`, `Me`, `Current`,
+  `Unreleased` and `Released` are read. The WEBSITE has a filter bar as in GitLab, and keeps the
+  filter in the address of the page; the WEB API takes `<field>`, `not[<field>]`, `or[<field>]` and
+  `search`; the CLI takes `--<field>`, `--not-<field>`, `--or-<field>` and `--search` in
+  `planner wi list`, `planner board show` and `planner board cards` (FR-VIEW-035 to FR-VIEW-048,
+  FR-KBN-034).
+- WEBSITE, WEB API and CLI: a tag column of a Kanban board can have a WIP limit, a whole number from 1
+  to 65,535. It is advisory: a column above it is highlighted and nothing is refused. Every column
+  gives the number of its cards. `PATCH …/boards/{id}/columns/{column_id}` and
+  `planner board wip-limit` set and clear it (FR-KBN-035 to FR-KBN-039).
+- WEBSITE: Kanban boards work as in GitLab: a board switcher with a search and the recent boards;
+  columns that collapse, that are moved by dragging their header and that load more cards on scroll;
+  `Create list` and `Remove list`, which change only that column and keep the changes made meanwhile
+  to the others; a focus mode; cards that can be reached and moved between with the keyboard; a
+  choice of a tag on a card that filters by it; and Esc, which cancels a drag. The browser remembers,
+  for each project, the last board and its filter, and `Boards` opens it (FR-KBN-040, FR-KBN-041,
+  FR-KBN-045 to FR-KBN-064, FR-KBN-070).
+- WEBSITE: choosing a card of a board opens its Work Item in a drawer beside the board: its parent,
+  title, state, description, progress, assignee, tags, planned end, Sprint, Release and comments, and
+  a notice when an open Issue blocks it. The assignee, the Sprint, the Release and the tags are saved
+  as soon as they are chosen; the other fields each have their own `Save`, and only what was changed
+  is saved. Text not saved is kept as a draft in the browser until the user signs out. When the drawer
+  closes, the board follows the changes with no reload. It can be used with the keyboard alone, and
+  fills the window on a phone (FR-KBN-044, FR-KBN-052, FR-KBN-073 to FR-KBN-082).
+- WEBSITE: a `+` at the top of every board column except `closed` creates a Work Item in that column,
+  in a dialog with the mandatory fields only: kind, title and description (FR-KBN-042, FR-KBN-066,
+  FR-KBN-067).
+- WEB API and CLI: a Work Item can be created with its tags, `tags` and `planner wi create --tag`, all
+  or nothing (FR-WI-039); a card can be sent to the start or the end of its column, `wiid` with
+  `place`, and `planner board reorder --place` (FR-KBN-043).
+- WEBSITE, WEB API and CLI: the list of the members of a project gives the e-mail address of each
+  (FR-ACC-027).
+- WEBSITE: every form has a `Cancel` action, and closing or reopening a Work Item, activating or
+  closing a Sprint, releasing a Release, making a user an administrator, reactivating a user and
+  signing out ask for a confirmation. The role of a member is saved with `Save`, no longer when it is
+  selected (FR-PLT-011 to FR-PLT-022).
 - WEBSITE: `Bulk edit` in the Work Item list changes several Work Items at once, as in GitLab:
   state, assignee, tags to add and to remove, Sprint, Release and parent. Each Work Item follows
   its own rules: one that is refused does not prevent the others, stays selected and is listed with
@@ -44,6 +97,12 @@ reported by `planner --version` and `planner-server --version`.
 
 See also [Removed](#removed).
 
+- **Breaking (WEB API):** the parameter `title` of the Work Item list is now `search`; `title` is
+  refused with 400 `VALIDATION_FAILED`, `UNKNOWN_FIELD`. `planner wi list --title` is still read, as
+  `--search`, where `#` and digits select the Work Item of that id (FR-VIEW-041).
+- **Breaking (WEB API and CLI):** a filter of the Work Item list or of a board that names a Sprint, a
+  Release or a parent that the project does not have is refused with 404 `NOT_FOUND`, with
+  `filter_value`, instead of giving an empty result (FR-VIEW-045).
 - **Breaking (WEB API and CLI):** assigning several Work Items to a Sprint or a Release, or taking
   them out, does what it can instead of all or nothing. The WEB API answers 200 with `outcome`
   (`all`, `some`, `none`), `changed`, `unchanged`, `replaced_tags` and `refused`, also when Work
@@ -66,8 +125,8 @@ See also [Removed](#removed).
   (FR-TAG-021, FR-WI-039).
 - **Breaking (WEB API):** a value that is not the number its field takes is refused with
   `VALIDATION_FAILED`, which names the field, instead of `INVALID_REQUEST`; the text of a number, such
-  as `"12"`, is accepted. `wip_limit` too, where an empty text clears the limit, and `sprint` and
-  `release` of the Gantt chart (FR-PLT-036, FR-KBN-036, FR-VIEW-006).
+  as `"12"`, is accepted. So it is for `sprint` and `release` of the Gantt chart (FR-PLT-036,
+  FR-VIEW-006).
 - **Breaking (CLI):** the CLI sends every value as given and the server judges it: a kind, a state, a
   role, an id or a limit that is not valid ends with `VALIDATION_FAILED` instead of `USAGE`, still with
   exit code 2. A caller who lacks the permission is told so first, also when the tag given does not
@@ -83,10 +142,9 @@ See also [Removed](#removed).
   FR-VIEW-101, FR-VIEW-102, FR-CLI-024).
 - **Breaking (WEB API):** `null` for a member that cannot be cleared is refused with
   `VALIDATION_FAILED`, `REQUIRED` on that member, as an empty text is. It was ignored, with the answer of
-  a success: `kind`, `title` and `desc` of a Work Item, `text` of a comment, `name` of a tag, `name`,
-  `startdt` and `enddt` of a Sprint, `name` of a Release, `name` and `base` of a board, and `state` of
-  the bulk edit, which refuses the whole operation. A member left out still changes nothing, and `null`
-  still clears the others (FR-PLT-038, FR-VIEW-102).
+  a success: `role` of a member of a project, `kind`, `title` and `desc` of a Work Item, `text` of a
+  comment, `name` of a tag, `name`, `startdt` and `enddt` of a Sprint, and `name` of a Release and of a
+  board. A member left out still changes nothing, and `null` still clears the others (FR-PLT-038).
 - **Breaking (WEB API):** every paged list, the cards of a board column included, is read by
   `limit` (1 to 200, default 50) and `offset` (default 0), and answers
   `{"items", "total", "limit", "offset"}`. An `offset` at or beyond `total` gives no items and
@@ -94,29 +152,23 @@ See also [Removed](#removed).
 - **Breaking (WEB API):** a `limit` that is not a whole number is refused with
   `VALIDATION_FAILED` instead of `INVALID_REQUEST`. Every refused `limit` or `offset` is an
   `errors` entry with the `value` given and the requirement FR-PLT-024.
-- **Breaking (WEB API):** a column order that gives `wiids` together with `wiid` or `place` is
-  refused with `VALIDATION_FAILED` on `wiids` instead of `INVALID_REQUEST`, as on the WEBSITE
-  (FR-KBN-043).
 - **Breaking (CLI):** every command that returns a paged list takes `--limit` and `--offset`, and
   outputs `items`, `total`, `limit` and `offset` (FR-CLI-022).
 
 #### Other changes
 
-- Local development environment: `dev/compose.yaml` runs MariaDB only. The identity provider is the
-  quality environment's, with a client and accounts asked of its administrator
-  ([CONTRIBUTING.md](CONTRIBUTING.md#local-environment)). The automatic tests still start their own.
+- Local development environment: `dev/compose.yaml` runs MariaDB only, no longer Keycloak. The identity
+  provider is the quality environment's, with a client and accounts asked of its administrator
+  ([CONTRIBUTING.md](CONTRIBUTING.md#local-environment)). The automatic tests start their own.
+- The image builds with `lld`, which the `Dockerfile` installs; a build on aarch64 Linux outside the
+  image needs it on the machine.
 - WEB API and WEBSITE: a query parameter that a route does not have is refused with 400
   `INVALID_REQUEST` on every route. The WEB API ignored it on the routes that take none, and the
   WEBSITE on some of its pages; a page also took the first of a parameter given twice, and an upload
   of a photo any other field (FR-PLT-034, FR-PLT-035).
-- WEBSITE: the search of the board switcher always asks the server, whatever the number of boards, and
-  shows the `Recent` boards only without a search (FR-KBN-053, FR-KBN-054, FR-KBN-058).
-- WEBSITE: the search of the tag lists, in the drawer, on the Work Item page and in the bulk edit,
-  asks the server, a quarter of a second after the typing stops (FR-KBN-076, FR-VIEW-073,
-  FR-VIEW-095).
 - WEBSITE, WEB API and CLI: an Epic or a Feature sent to a closed Sprint, or an Issue sent to a
   released Release, is refused for its kind (`SPR_KIND_NOT_ALLOWED`, `REL_KIND_NOT_ALLOWED`) in
-  every operation. The creation, the edit and the bulk edit named the closed Sprint or the released
+  every operation. The creation and the edit named the closed Sprint or the released
   Release instead (FR-SPR-011, FR-REL-007).
 - WEB API: the `detail` of `ID_SPACE_EXHAUSTED` names what cannot be created, such as "a new Work
   Item", instead of a database table.
@@ -131,46 +183,17 @@ See also [Removed](#removed).
   buttons. Deleting the board is confirmed in the same dialog. After `Save` the board is shown as
   saved, with its filter and its horizontal position; after `Create list` the new column is in view
   (FR-KBN-066, FR-KBN-067, FR-KBN-069).
-- WEBSITE: the `+` at the top of a board column opens the form that creates a Work Item in a
-  dialog over the page, no longer inside the column, with the mandatory fields only: kind, title
-  and description. The other fields are set afterwards, by editing the Work Item. The dialog
-  closes and shows errors as the other board dialogs do (FR-KBN-042, FR-KBN-066, FR-KBN-067).
 - WEBSITE: the board dialogs show every tag as a coloured label, as on the cards: the tags offered
   and the tag chosen in `Create list`, `Configure` and the form that creates a board, and the tag
   of the column in the title of the dialog that creates a Work Item (FR-KBN-072).
-- WEBSITE: on a Kanban board, choosing the card whose Work Item is shown in the drawer, by click or
-  with Enter, closes the drawer. Another card still replaces its content (FR-KBN-044, FR-KBN-052).
-- WEBSITE: the board drawer shows what is needed to follow a Work Item from the board, in a fixed
-  order and with names in the place of ids: its parent, title, state, description, progress,
-  assignee, tags, planned end, Sprint, Release and comments, and a notice when an open Issue blocks
-  it. The planned start, the start date-time and the choice of the parent are under `More details`.
-  Blocking links and the list of children stay on the item page, one click away (FR-KBN-073 to
-  FR-KBN-075).
-- WEBSITE: in the board drawer, the assignee, the Sprint, the Release and the tags are saved as soon
-  as they are chosen, and several tags can be chosen in a row from a list with a search. The title
-  and description, the dates and the parent are edited in place, with `Save` and `Cancel`. Only what
-  you changed is saved, so a new title does not undo a description that someone else saved in the
-  meantime (FR-KBN-076, FR-KBN-077).
-- WEBSITE: text typed in the board drawer and not saved is no longer lost when the drawer closes,
-  shows another card or the page is left: it is kept as a draft in the browser and shown again with
-  the Work Item. Signing out removes your drafts from that browser. If the browser cannot keep a
-  draft, planner asks before it discards the text (FR-KBN-078).
-- WEBSITE: when the board drawer closes, the cards move to the columns that match the changes made
-  in it, and the counts follow, with no need to reload the board. The filter is kept (FR-KBN-079).
-- WEBSITE: the board drawer grows with the window, from 400 to 672 pixels, and fills it on a phone.
-  It opens at once and says that it is loading; a load that fails can be tried again in place
-  (FR-KBN-080, FR-KBN-081).
-- WEBSITE: the board drawer can be used with the keyboard alone: the focus enters it when it opens,
-  Shift+Tab goes back to the card with the drawer still open, and closing it returns the focus to
-  the card (FR-KBN-082).
 - WEBSITE: the Work Item list takes the whole page, as the boards do. Each Work Item is a row with
   its main fields only: kind, title, id, Sprint, planned end, tags, open blocking Issues and
   assignee. `Open`, `Closed` and `All` show their counts and switch the list, one control switches
   between the newest and the oldest first, and the order is kept when the filter changes. Choosing
   a row opens the Work Item in the same drawer as on a board; the row follows each change at once,
   and the list and its counts when the drawer closes. `New Work Item` opens in a dialog, and
-  `Work Items` in the navigation opens the list on the open Work Items, the newest first. The WEB
-  API and the CLI do not change (FR-VIEW-049 to FR-VIEW-064).
+  `Work Items` in the navigation opens the list on the open Work Items, the newest first
+  (FR-VIEW-049 to FR-VIEW-064).
 - WEBSITE: the Work Item page takes the whole width of the window and shows everything about the
   Work Item: description, details, children with their progress, blocking links and activity, in
   up to three columns, with the details always in view. `Edit`, `Close`, `Reopen` and `Delete` are
@@ -187,35 +210,26 @@ See also [Removed](#removed).
   FR-VIEW-078).
 - WEBSITE: the form that adds a comment opens with the type `NOTE` chosen, on the item page and in
   the board drawer, so a plain comment needs only its text (FR-CMT-015).
-- WEBSITE: dragging a column, `Create list` and `Remove list` change only that column, so a change
-  made to the other columns in the meantime is kept (FR-KBN-070). `Save` in the configuration of
-  a board that has changed since the form was opened is refused (FR-KBN-068).
 - Dependencies updated to their newest versions, except `tokio` (1.54.2; 1.55.0 has an open
   regression), `testcontainers` (0.28.0, tests only; a licence of 0.29 is not allowed) and `rsa`
   (0.9.10, required by `openidconnect` 4.1.0).
 - WEBSITE: a refusal names what caused it, as the WEB API does: the open children, the blocking
   Issues, the closed Sprint, the role needed and the others, by their id (FR-PLT-010, FR-PLT-034).
-- WEBSITE, WEB API and CLI: a WIP limit is a whole number in digits, as in every other field: `+5`,
-  `1e2` and `5.0`, which were accepted, are refused with `MALFORMED`; so is a number beyond 64 bits,
-  which was `OUT_OF_RANGE` (FR-KBN-036, FR-PLT-036).
-- WEBSITE: an address with `no_assignee`, a parameter that only the WEB API ever had, is refused as an
-  unknown field of the filter; `assignee=none` is still read (FR-VIEW-036, FR-VIEW-046).
 
 ### Removed
 
 - **Breaking (WEB API and CLI):** keyset pagination: the `after` parameter, the `next` member, the
   `--after` option and the error code `BOARD_CURSOR_STALE`.
-- WEBSITE: on the Work Item page, the form that edited all the fields together and the `Assign`
-  form, replaced by editing in place (FR-VIEW-073).
+- WEBSITE: on the Work Item page, the form that edited all the fields together, replaced by editing in
+  place (FR-VIEW-073).
 
 ### Fixed
 
-- WEBSITE: a WIP limit that is not a number, such as `5-`, is refused, and the limit stays. The browser
-  sent an empty text in its place, which removed the limit. An e-mail address of a profile is sent as
-  typed; the browser rewrote one with letters such as `ü` in its domain (FR-KBN-036, FR-PLT-034).
-- WEBSITE: the bulk edit, the deletion of a comment and the list of comments of the drawer give the
-  refusal that the WEB API gives, with the same role named, also to a user without a role and in a
-  project that does not exist (FR-PLT-034, FR-ACC-024).
+- WEBSITE: an e-mail address of a profile is sent as typed; the browser rewrote one with letters such as
+  `ü` in its domain (FR-PLT-034).
+- WEBSITE: the deletion of a comment and the list of comments give the refusal that the WEB API gives,
+  with the same role named, also to a user without a role and in a project that does not exist
+  (FR-PLT-034, FR-ACC-024).
 - WEBSITE: an `order` with spaces around it in the address of a list is kept by the links of its pages,
   and the Work Item list applies it, as the WEB API does (FR-PLT-034).
 - CLI: a tab or a line break in a value that goes into an address, such as the tag of `planner wi tag`,
@@ -225,31 +239,19 @@ See also [Removed](#removed).
   after 9999-12-31 is refused in every field that takes a date, with `VALIDATION_FAILED` and
   `OUT_OF_RANGE`, instead of an internal error. The refusal names the field and states the dates
   accepted, in the new member `accepted` on the WEB API and the CLI (FR-PLT-037).
-- WEBSITE: the values suggested for `parent` in the filter bar are the Work Items that the same text
-  finds in the list: `#abc` and `#+5` are searched in the titles, and only `#` and digits is an id
-  (FR-VIEW-041).
 - WEBSITE, WEB API and CLI: naming cards in the order that they already have no longer writes an entry
   in the audit log (FR-KBN-025, FR-AUD-017).
 - WEBSITE: `New Work Item` with a parent that admits no child says which kinds admit one (FR-WI-016).
 - WEB API: the project read or changed has its own name in the answer, also when the address has spaces
   around it, and so do the addresses given in `Location`; on the WEBSITE, those it sends the browser to.
-- WEBSITE: a column dragged beside one that someone else had removed, and a card moved while someone
-  else changed the order of the cards, stayed where they were dropped until the page was loaded again;
-  the board now takes the order that the server gives (FR-KBN-043, FR-KBN-070).
-- WEBSITE: a space after the text no longer hides a board in the board switcher (FR-KBN-054).
-- WEBSITE: a draft kept after a save no longer says that the stored text changed when the text saved
-  ended in U+FEFF or U+0085 (FR-KBN-078).
+- WEBSITE: a card moved while someone else changed the order of the cards stayed where it was dropped
+  until the page was loaded again; the board now takes the order that the server gives (FR-KBN-043).
 - WEBSITE: the parts of a change in the audit log are apart: `state planned → active`, not
   `stateplanned→active`.
-- WEBSITE: after a card is moved, the board shows what was stored: the columns that hold the card,
-  its place and its tags, and the count and WIP limit state of every column. It was wrong for a
-  Work Item with the tags of several columns, for a move out of `closed` and on a filtered board
-  (FR-KBN-004 to FR-KBN-006, FR-KBN-019, FR-KBN-034, FR-KBN-035, FR-KBN-037).
-- WEBSITE: confirmation dialogs opened in the board drawer can be used by mouse and touch, and Esc
-  closes only the dialog.
-- WEBSITE: an error of a change made in the board drawer is shown in the drawer, no longer at the
-  top of the page, where it could go unseen.
-- WEBSITE: a double click on `Add comment`, on the item page or in the board drawer, no longer stores
+- WEBSITE: after a card is moved, the board shows what was stored: the columns that hold the card, its
+  place and its tags. It was wrong for a Work Item with the tags of several columns, for a move out of
+  `closed` and on a filtered board (FR-KBN-004 to FR-KBN-006, FR-KBN-019, FR-KBN-034).
+- WEBSITE: a double click on `Add comment` no longer stores
   the comment twice. The confirm button of every form that saves without a page load now waits for
   the answer.
 - WEBSITE: a start date-time on the exact minute, such as 09:15, is accepted. It was refused, and
@@ -259,19 +261,18 @@ See also [Removed](#removed).
   theme.
 - WEBSITE: on the pages of a Sprint and of a Release, the table no longer makes the page scroll
   sideways on a phone, and a long name without spaces wraps in the heading.
-- WEBSITE: on a Kanban board, the lists keep filling the window when an alert above them opens or
-  closes; a refused drag shows its error instead of a whole page inside the board page; a WIP
-  limit set or cleared changes the colour of its column at once; the focus returns to the control
-  that opened a dialog; and the configuration offers only the tags that have no column yet, with
-  buttons named after their tag for screen readers.
-- WEBSITE: a double click on the confirm button of a dialog sends one request; dropping a card on a
-  column that is no longer on the board says so; the focus returns to the user menu when the sign
-  out dialog is dismissed, and to the card or the column when the alert of a refused drag is
-  closed. The `NOT_FOUND` of a column that is not on the board cites a requirement on card moves
-  and column orders, in the WEB API too (UC-KBN-001, FR-KBN-025).
+- WEBSITE: a refused drag on a Kanban board shows its error instead of a whole page inside the board
+  page.
+- WEBSITE: a double click on the confirm button of a dialog sends one request, and dropping a card on a
+  column that is no longer on the board says so. The `NOT_FOUND` of a column that is not on the board
+  cites a requirement on card moves and column orders, in the WEB API too (UC-KBN-001, FR-KBN-025).
 
 ### Security
 
+- WEBSITE: with OpenID Connect Discovery, an ID token signed with a symmetric algorithm (HS256, HS384
+  or HS512) is always refused, also when the identity provider advertises it. The algorithms accepted
+  are RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 and EdDSA, among those advertised; with
+  endpoints configured by hand, where only RS256 was accepted, all of them are (FR-IDN-024).
 - WEBSITE: a cookie named `%5F%5FHost-planner_session`, which a sibling subdomain can set, is no
   longer read as the session cookie `__Host-planner_session` (`cookie` 0.18.4).
 - WEB API: a refresh credential that was already replaced revokes its token whatever the `DEVICE-ID`
