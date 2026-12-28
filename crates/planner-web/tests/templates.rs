@@ -17,9 +17,10 @@ use askama::Template;
 use common::{CSRF, REQUEST_ID, Variant, World, XSS, at};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
-    ActivityItem, ActivityNames, ActivityShow, AppliedFilter, BoardColumnSummary, FilterField,
-    FilterOp, FilterValue, GanttRow, GanttView, PlanningItems, PlanningTarget, ProjectContext,
-    UserCard, WorkItemPageView, WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemTree,
+    ActivityItem, ActivityNames, ActivityShow, AppliedFilter, BoardColumnSummary, BoardTagOption,
+    BoardTagOptions, CardPlacesView, FilterField, FilterOp, FilterValue, GanttRow, GanttView,
+    PlanningItems, PlanningTarget, ProjectContext, UserCard, WorkItemPageView, WorkItemRowView,
+    WorkItemRowsView, WorkItemState, WorkItemTree,
 };
 use planner_domain::entities::{AuditChange, AuditValue, Tag};
 use planner_domain::enums::{BoardColumnKind, WorkItemKind};
@@ -408,7 +409,7 @@ fn strs(v: &[String]) -> Vec<&str> {
 /// `can_move` adds the move and order URLs and `Move to start` / `Move to end` on each card;
 /// `can_manage_settings` (the owner, FR-KBN-016) adds Configure, `Create list`, `Create new
 /// board` and, on each tag column, the drag URL, the WIP limit form and the `Remove list`
-/// confirmation, which names that column only (FR-KBN-070); `can_write` adds the "+" of every column but `closed`.
+/// confirmation, which names that column only (FR-KBN-070); `can_create` of a column adds its "+".
 #[test]
 fn board_flags_drive_the_controls() {
     let w = world(Variant::Typical);
@@ -454,12 +455,14 @@ fn board_flags_drive_the_controls() {
         "the fixture has a closed column"
     );
     let (move_urls, owner, writer) = (strs(&move_urls), strs(&owner), strs(&writer));
-    let page = |[can_move, can_manage_settings, can_write]: [bool; 3]| {
+    let page = |[can_move, can_manage_settings, can_create]: [bool; 3]| {
         let mut board = w.board_view.clone();
         board.can_move = can_move;
+        for column in &mut board.columns {
+            column.can_create &= can_create;
+        }
         let mut project = w.project.clone();
         project.can_manage_settings = can_manage_settings;
-        project.can_write = can_write;
         render(
             "board",
             &BoardPage {
@@ -1498,6 +1501,7 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
     // A tag list page shorter than the options: the controls follow the options.
     let options = &m.tag_options;
     assert_eq!(options.tags.len(), 50);
+    let choices = |columns| common::board_tags(&options.tags, columns);
     let dom = render(
         "wi_panel_field",
         &WorkItemPanelField {
@@ -1529,7 +1533,7 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
         "board_new",
         &BoardNew {
             project: &w.project,
-            tags: options,
+            tags: &choices(&[]),
             csrf_token: CSRF,
         },
     );
@@ -1539,7 +1543,7 @@ fn tag_options_feed_apply_a_tag_and_the_board_forms() {
         &BoardConfig {
             project: &w.project,
             board: &w.board,
-            tags: options,
+            tags: &choices(&w.board.columns),
             csrf_token: CSRF,
         },
     );
@@ -1629,7 +1633,7 @@ fn tag_pills_follow_a17() {
         "board_new",
         &BoardNew {
             project: &w.project,
-            tags: &w.tag_options,
+            tags: &w.new_board_tags,
             csrf_token: CSRF,
         },
     );
@@ -3279,7 +3283,7 @@ fn boards_resolve_name_and_the_tags_anchor() {
             "board_new",
             &BoardNew {
                 project: &w.project,
-                tags: &w.tag_options,
+                tags: &w.new_board_tags,
                 csrf_token: CSRF,
             },
         );
@@ -3301,7 +3305,7 @@ fn boards_resolve_name_and_the_tags_anchor() {
             &BoardConfig {
                 project: &w.project,
                 board: &w.board,
-                tags: &w.tag_options,
+                tags: &w.board_tags,
                 csrf_token: CSRF,
             },
         );
@@ -4010,13 +4014,13 @@ fn column_new_dom(w: &World) -> Dom {
         &t::boards::ColumnNew {
             project: &w.project,
             board: &w.board,
-            tags: &w.tag_options,
+            tags: &w.board_tags,
             csrf_token: CSRF,
         },
     )
 }
 
-/// True for a column that offers the create control: all but `closed` (FR-KBN-042).
+/// True for a column the create form is opened from: all but `closed` (FR-KBN-042).
 fn takes_items(column: &BoardColumnSummary) -> bool {
     column.kind != BoardColumnKind::Closed
 }
@@ -4089,12 +4093,16 @@ fn fr_kbn_042_the_create_control_of_a_column_opens_the_dialog_slot() {
         let mut project = w.project.clone();
         project.can_manage_settings = can_manage_settings;
         project.can_write = can_write;
+        let mut board = w.board_view.clone();
+        for column in &mut board.columns {
+            column.can_create &= can_write;
+        }
         let dom = render(
             "board",
             &BoardPage {
                 caller: &w.caller,
                 project: &project,
-                board: &w.board_view,
+                board: &board,
             },
         );
         let slots = with_any_attr(&dom, "data-dialog-slot");
@@ -4140,18 +4148,17 @@ fn fr_kbn_072_the_board_dialogs_offer_tags_as_pills() {
             "board_new",
             &BoardNew {
                 project: &w.project,
-                tags: &w.tag_options,
+                tags: &w.new_board_tags,
                 csrf_token: CSRF,
             },
         );
-        let columns = w.board.columns.as_slice();
-        for (name, dom, id, label, columns, required) in [
+        for (name, dom, id, label, tags, required) in [
             (
                 "column_new",
                 column_new_dom(w),
                 "column-new-tag",
                 "Tag of the new list",
-                columns,
+                &w.board_tags,
                 true,
             ),
             (
@@ -4159,7 +4166,7 @@ fn fr_kbn_072_the_board_dialogs_offer_tags_as_pills() {
                 board_config_dom(w),
                 "board-column-tag",
                 "Tag of the new column",
-                columns,
+                &w.board_tags,
                 false,
             ),
             (
@@ -4167,7 +4174,7 @@ fn fr_kbn_072_the_board_dialogs_offer_tags_as_pills() {
                 new,
                 "board-column-tag",
                 "Tag of the new column",
-                t::boards::NO_COLUMNS,
+                &w.new_board_tags,
                 false,
             ),
         ] {
@@ -4184,11 +4191,7 @@ fn fr_kbn_072_the_board_dialogs_offer_tags_as_pills() {
             ] {
                 assert_eq!(attr(&picker, key).as_deref(), Some(want), "{name}: {key}");
             }
-            let any = w
-                .tag_options
-                .tags
-                .iter()
-                .any(|tag| !t::boards::on_board(columns, tag));
+            let any = tags.any_offered;
             let shown = if any {
                 "Choose a tag"
             } else {
@@ -4222,23 +4225,17 @@ fn fr_kbn_072_the_board_dialogs_offer_tags_as_pills() {
             let list = by_id(&dom, &attr(&picker, "aria-controls").expect("a list"));
             assert_eq!(attr(&list, "role").as_deref(), Some("listbox"), "{name}");
             assert_eq!(attr(&list, "popover").as_deref(), Some("manual"), "{name}");
-            options_are_pills(name, &dom, &list, &w.tag_options.tags, columns);
+            options_are_pills(name, &dom, &list, tags);
         }
     }
 }
 
 /// Asserts that `list` has one option per tag of `tags`, in order: a pill, named after the written
-/// form of the tag, and hidden when the tag defines one of `columns`.
-fn options_are_pills(
-    name: &str,
-    dom: &Dom,
-    list: &Node,
-    tags: &[Tag],
-    columns: &[BoardColumnSummary],
-) {
+/// form of the tag, and hidden when the tag is not offered.
+fn options_are_pills(name: &str, dom: &Dom, list: &Node, tags: &BoardTagOptions) {
     let options = with_attr_in(list, "data-tag-option");
-    assert_eq!(options.len(), tags.len(), "{name}");
-    for (option, tag) in options.iter().zip(tags) {
+    assert_eq!(options.len(), tags.tags.len(), "{name}");
+    for (option, BoardTagOption { tag, offered }) in options.iter().zip(&tags.tags) {
         let written = written_form(tag);
         for (key, want) in [
             ("role", "option"),
@@ -4249,8 +4246,8 @@ fn options_are_pills(
             assert_eq!(attr(option, key).as_deref(), Some(want), "{name}: {key}");
         }
         assert_eq!(
-            attr(option, "hidden").is_some(),
-            t::boards::on_board(columns, tag),
+            attr(option, "hidden").is_none(),
+            *offered,
             "{name}: {written}"
         );
         let pills: Vec<Node> = with_class(dom, "planner-tag")
@@ -4267,10 +4264,14 @@ fn options_are_pills(
 #[test]
 fn fr_kbn_072_the_picker_states_that_no_tag_is_left() {
     let w = world(Variant::Typical);
-    let mut tags = w.tag_options.clone();
-    tags.tags
-        .retain(|tag| t::boards::on_board(&w.board.columns, tag));
-    assert!(!tags.tags.is_empty(), "the board has tag columns");
+    let used: Vec<Tag> = w
+        .board
+        .columns
+        .iter()
+        .filter_map(|c| c.tag.clone())
+        .collect();
+    assert!(!used.is_empty(), "the board has tag columns");
+    let tags = common::board_tags(&used, &w.board.columns);
     let dom = render(
         "column_new",
         &t::boards::ColumnNew {
@@ -4295,7 +4296,7 @@ fn board_config_dom(w: &World) -> Dom {
         &BoardConfig {
             project: &w.project,
             board: &w.board,
-            tags: &w.tag_options,
+            tags: &w.board_tags,
             csrf_token: CSRF,
         },
     )
@@ -4313,7 +4314,7 @@ fn fr_kbn_066_067_the_board_forms_are_dialogs() {
             "board_new",
             &BoardNew {
                 project: &w.project,
-                tags: &w.tag_options,
+                tags: &w.new_board_tags,
                 csrf_token: CSRF,
             },
         );
@@ -4439,7 +4440,7 @@ fn the_rows_of_the_board_columns_have_a_handle_and_remove() {
         "board_new",
         &BoardNew {
             project: &w.project,
-            tags: &w.tag_options,
+            tags: &w.new_board_tags,
             csrf_token: CSRF,
         },
     );
@@ -5128,36 +5129,18 @@ fn fr_kbn_040_a_card_hides_the_tag_of_its_own_column() {
     );
 }
 
-/// FR-KBN-040, FR-KBN-008 (architecture.md, Board page, Card tags): a tag column holds the link
-/// of its tag, as its cards render it but shown, for `planner.js` to add to the cards of a Work
-/// Item moved there; `open` and `closed` hold none, nor does any column without `can_move`.
+/// FR-KBN-019, FR-KBN-035, FR-KBN-037, FR-KBN-040, FR-KBN-050 (architecture.md, Board page,
+/// Move): the answer to a card move holds, per column of the board, the count as its header has
+/// it, the end line of a list that is not empty, and, in the columns that show the card, the card
+/// as the board page renders it there, the tag of the column hidden, after the card named.
 #[test]
-fn fr_kbn_040_a_tag_column_holds_the_link_of_its_tag_for_a_move() {
+fn the_answer_to_a_move_is_what_the_board_page_would_show() {
     let w = world(Variant::Typical);
-    let link = |a: &Node| (attr(a, "data-card-tag"), attr(a, "href"), text(a));
-    for (column, _) in board_columns(&board_dom(w)) {
-        let templates = with_attr_in(&column, "data-tag-link");
-        let Some(tag_id) = attr(&column, "data-tag-id") else {
-            assert!(templates.is_empty());
-            continue;
-        };
-        assert_eq!(templates.len(), 1);
-        assert_eq!(html::tag(&templates[0]).as_deref(), Some("template"));
-        let links = with_attr_in(&templates[0], "data-card-tag");
-        assert_eq!(links.len(), 1);
-        assert!(attr(&links[0], "hidden").is_none());
-        assert_eq!(attr(&links[0], "data-card-tag"), Some(tag_id.clone()));
-        let on_card = with_attr_in(&column, "data-card-tag")
-            .into_iter()
-            .find(|a| {
-                attr(a, "data-card-tag") == Some(tag_id.clone()) && attr(a, "hidden").is_some()
-            })
-            .expect("a card's own tag");
-        assert_eq!(link(&links[0]), link(&on_card));
-    }
     let mut view = w.board_view.clone();
-    view.can_move = false;
-    let dom = render(
+    for column in &mut view.columns {
+        column.cards.items = vec![w.card.clone()];
+    }
+    let page = render(
         "board",
         &BoardPage {
             caller: &w.caller,
@@ -5165,7 +5148,73 @@ fn fr_kbn_040_a_tag_column_holds_the_link_of_its_tag_for_a_move() {
             board: &view,
         },
     );
-    assert!(with_any_attr(&dom, "data-tag-link").is_empty());
+    let markup = |node: &Node| {
+        let mut elements = Vec::new();
+        html::walk(node, &mut |n| elements.push((html::tag(n), html::attrs(n))));
+        (elements, text(node))
+    };
+    let answer = |places: &CardPlacesView| {
+        render(
+            "card_places",
+            &t::boards::CardPlaces {
+                project: &w.project,
+                board_id: view.id.get(),
+                places,
+            },
+        )
+    };
+    let dom = answer(&w.places);
+    let sections = elements(&dom, "section");
+    let columns = board_columns(&page);
+    assert_eq!(sections.len(), columns.len());
+    let after: Vec<Option<String>> = sections
+        .iter()
+        .map(|s| {
+            with_attr_in(s, "data-after")
+                .first()
+                .map(|list| attr(list, "data-after").unwrap_or_default())
+        })
+        .collect();
+    assert_eq!(
+        after,
+        [None, Some(String::new()), Some("7".to_owned()), None]
+    );
+    for ((section, (column, _)), after) in sections.iter().zip(&columns).zip(&after) {
+        assert_eq!(
+            attr(section, "data-column-id"),
+            attr(column, "data-column-id")
+        );
+        let over = |node: &Node| {
+            attr(node, "class").is_some_and(|c| c.split(' ').any(|c| c == "is-wip-exceeded"))
+        };
+        assert_eq!(over(section), over(column));
+        let count = |node: &Node| markup(&with_attr_in(node, "data-column-count")[0]);
+        assert_eq!(count(section), count(column));
+        let card = |node: &Node| -> Vec<_> {
+            with_attr_in(node, "data-panel-url")
+                .iter()
+                .map(markup)
+                .collect()
+        };
+        if after.is_some() {
+            assert_eq!(card(section), card(column));
+        } else {
+            assert_eq!(card(section), []);
+        }
+    }
+    assert_eq!(
+        with_class(&dom, "board-cards-end").len(),
+        sections.len(),
+        "every column has cards"
+    );
+    let mut empty = w.places.clone();
+    for column in &mut empty.columns {
+        column.count = 0;
+        column.place = None;
+    }
+    let dom = answer(&empty);
+    assert!(with_class(&dom, "board-cards-end").is_empty());
+    assert!(with_any_attr(&dom, "data-panel-url").is_empty());
 }
 
 /// FR-KBN-050 (architecture.md, Board page): a column page that more cards follow ends with

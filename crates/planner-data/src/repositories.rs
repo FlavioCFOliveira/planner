@@ -1018,6 +1018,20 @@ pub trait IBoardCardRepository<B: IDataBackend>:
         limit: u16,
     ) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, DataError>> + Send;
 
+    /// At most `limit` cards of the column of `card`, from the place of `card` upwards: `card`
+    /// itself first, then the ones before it in `(position, work_item_id)` order, the nearest
+    /// first, each with its Work Item and only when it matches `query`. One statement over the
+    /// range of the column in `ix_board_cards_order` (the place of a card on a filtered board,
+    /// FR-KBN-034). Plain read. Refuses `limit` = 0 and an invalid query (LA19).
+    fn page_up_to(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        card: &BoardCard,
+        query: &WorkItemQuery,
+        limit: u16,
+    ) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, DataError>> + Send;
+
     /// The number of cards of each of `columns`, under `query` when given (the cards whose Work
     /// Item matches it), in ascending column id, a column without such cards absent: one
     /// `GROUP BY column_id` statement (FR-KBN-035, FR-KBN-037). Plain read. Refuses an invalid

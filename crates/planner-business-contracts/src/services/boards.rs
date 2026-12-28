@@ -5,9 +5,10 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    BoardCardView, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardView,
-    CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, FilterInput,
-    NewBoardInput, NewColumnInput, PageInput, RememberedBoard, ResultPage, WorkItemDetail,
+    BoardColumnSummary, BoardConfiguration, BoardPatch, BoardReadInput, BoardSummary,
+    BoardSwitcher, BoardTagOptions, BoardView, CardMoveInput, CardPageInput, CardPlacesView,
+    ColumnCardsView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, FilterInput, NewBoardInput,
+    NewColumnInput, PageInput, RememberedBoard, ResultPage, WorkItemDetail,
 };
 use crate::error::BusinessError;
 
@@ -48,32 +49,42 @@ pub trait IBoardService: Send + Sync {
         input: &BoardReadInput,
     ) -> impl Future<Output = Result<BoardView, BusinessError>> + Send;
 
-    /// One board as the board list gives it: its columns, each tag column with its whole tag
-    /// (FR-KBN-001, FR-KBN-027; business-outputs.md Board read). Level **R**; a board absent from
-    /// the project is `NOT_FOUND`. Read by the create form of a column
-    /// (`GET /projects/{p}/boards/{id}/columns/{column_id}/new`, WEBSITE; FR-KBN-042), whose
-    /// level **W** comes from `IProjectService::write_context`.
-    fn board_summary(
+    /// The column of a board from which a Work Item is created, as the board list gives it: a
+    /// column that takes new Work Items, so not `closed` (FR-KBN-042); any other one, or a board
+    /// absent from the project, is `NOT_FOUND`. Level **W**.
+    /// `GET /projects/{p}/boards/{id}/columns/{column_id}/new` (WEBSITE).
+    fn creation_column(
         &self,
         caller: &Caller,
         project: &str,
         id: u16,
-    ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
+        column_id: u16,
+    ) -> impl Future<Output = Result<BoardColumnSummary, BusinessError>> + Send;
 
-    /// The board with its columns, for the configuration form, refused with `FORBIDDEN`
-    /// unless the caller may configure it: the form has the level and role of the write
-    /// (FR-KBN-016, FR-KBN-023; web-api.md WEBSITE routes, Forms).
-    /// `GET /projects/{p}/boards/{id}/edit`.
+    /// The board with its columns and the tags it may still take, for the configuration form and
+    /// for `Create list`, refused with `FORBIDDEN` unless the caller may configure it: the forms
+    /// have the level and role of the write (FR-KBN-016, FR-KBN-020, FR-KBN-023, FR-KBN-048,
+    /// FR-KBN-066; web-api.md WEBSITE routes, Forms). `GET /projects/{p}/boards/{id}/edit`,
+    /// `GET /projects/{p}/boards/{id}/columns/new` (WEBSITE).
     fn board_configuration(
         &self,
         caller: &Caller,
         project: &str,
         id: u16,
-    ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<BoardConfiguration, BusinessError>> + Send;
+
+    /// The tags a new board may take, every one of them offered (FR-KBN-003, FR-KBN-066). Level
+    /// **W**, role `owner`. `GET /projects/{p}/boards/new` (WEBSITE).
+    fn new_board_tags(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> impl Future<Output = Result<BoardTagOptions, BusinessError>> + Send;
 
     /// A card page of a column, by `limit` and `offset` in card order under the filter; `total`
-    /// is the column's count (FR-KBN-015, FR-KBN-034, FR-KBN-035, FR-KBN-040, FR-KBN-050,
-    /// FR-PLT-033; web-api.md Board column pages).
+    /// is the column's count; with the applied filter and the right to move cards (FR-KBN-015,
+    /// FR-KBN-034, FR-KBN-035, FR-KBN-040, FR-KBN-050, FR-PLT-033; web-api.md Board column
+    /// pages).
     /// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards`.
     fn column_cards(
         &self,
@@ -82,7 +93,21 @@ pub trait IBoardService: Send + Sync {
         id: u16,
         column_id: u16,
         input: &CardPageInput,
-    ) -> impl Future<Output = Result<ResultPage<BoardCardView>, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<ColumnCardsView, BusinessError>> + Send;
+
+    /// Where the cards of the Work Item `wiid` are on the board under the filter, and the count
+    /// and WIP state of every column, in one consistent read: what the board shows after a card
+    /// move (FR-KBN-004…006, FR-KBN-034, FR-KBN-035, FR-KBN-037, FR-KBN-040, BR-KBN-003). A Work
+    /// Item absent from the project is `NOT_FOUND`. Level **R**. Read by
+    /// `POST /projects/{p}/boards/{id}/moves` (WEBSITE) after [`Self::move_card`].
+    fn card_places(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u16,
+        wiid: u32,
+        filter: &FilterInput,
+    ) -> impl Future<Output = Result<CardPlacesView, BusinessError>> + Send;
 
     /// Renames a board or sets its ordered tag columns (FR-KBN-003, FR-KBN-016, FR-KBN-020,
     /// FR-KBN-022…024). With `base`, a board that no longer has that configuration is refused

@@ -15,11 +15,11 @@ use std::time::Duration;
 
 use planner_business_contracts::dto::{
     ActivityInput, ActivityItem, ActivityShow, BoardBase, BoardPatch, BoardReadInput,
-    CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch,
-    FilterInput, GanttFilterInput, NewBoardInput, NewColumnInput, NewCommentInput, NewReleaseInput,
-    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, PlanningItem, PlanningItems,
-    PlanningTarget, ReleaseInput, ReleasePatch, SprintPatch, TagPatch, WorkItemListInput,
-    WorkItemPatch,
+    CardColumnView, CardMoveInput, CardPageInput, CardPlace, CardPlacesView, ColumnOrderInput,
+    ColumnPatch, ColumnPlaceInput, CommentPatch, FilterInput, GanttFilterInput, NewBoardInput,
+    NewColumnInput, NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput,
+    NewWorkItemInput, PageInput, PlanningItem, PlanningItems, PlanningTarget, ReleaseInput,
+    ReleasePatch, SprintPatch, TagPatch, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -96,6 +96,7 @@ impl Proj {
             )
             .await
             .expect("column cards")
+            .page
             .items
             .iter()
             .map(|c| c.item.id.get())
@@ -1917,7 +1918,7 @@ async fn fr_aud_014_tag_edit_and_delete_entries_with_card_maintenance() {
             .board_configuration(&p.owner_c(), p.name, board.id.get())
             .await
             .expect("conf");
-    assert_eq!(conf.columns.len(), 2);
+    assert_eq!(conf.board.columns.len(), 2);
     assert_eq!(p.column(board.id.get(), open).await, vec![task]);
 }
 
@@ -2378,9 +2379,10 @@ async fn fr_kbn_068_a_stale_configuration_is_refused() {
         );
     }
     let now = unit
-        .board_summary(&p.owner_c(), p.name, id)
+        .board_configuration(&p.owner_c(), p.name, id)
         .await
-        .expect("read");
+        .expect("read")
+        .board;
     assert_eq!(now, board);
     assert_eq!(p.log().await.len(), start);
     // The right is checked first.
@@ -2460,9 +2462,10 @@ async fn fr_kbn_070_one_column_changes_at_a_time() {
     let board = p.board("Main", vec![a, b]).await;
     let id = board.id.get();
     let read = async || {
-        unit.board_summary(&owner, p.name, id)
+        unit.board_configuration(&owner, p.name, id)
             .await
             .expect("read board")
+            .board
     };
     let of = |board: &planner_business_contracts::dto::BoardSummary, tag: u16| {
         col(
@@ -2583,32 +2586,273 @@ async fn fr_kbn_070_one_column_changes_at_a_time() {
     assert_eq!(p.log().await.len(), recorded);
 }
 
-/// The board as the board list gives it, for any reader (business-outputs.md Board read).
+/// FR-KBN-042: a Work Item is created from every column but `closed`, by who may write; the
+/// column is the item of the board list, and the board page offers the control where the form
+/// is given.
 #[tokio::test]
-async fn fr_kbn_027_board_summary_is_the_item_of_the_board_list() {
+async fn fr_kbn_042_every_column_but_closed_takes_new_work_items() {
     let p = Proj::new().await;
     let unit = p.w.boards_unit();
     let tag = p.tag("a", None).await;
-    p.board("First", vec![]).await;
     let board = p.board("Main", vec![tag]).await;
     let id = board.id.get();
-    let summary = unit
-        .board_summary(&p.viewer_c(), p.name, id)
-        .await
-        .expect("viewer reads");
-    let list = unit
-        .list_boards(&p.viewer_c(), p.name, &PageInput::default())
-        .await
-        .expect("list");
-    assert_eq!(list.total, 2);
-    assert_eq!(list.items[1], summary);
-    assert_eq!(summary, board);
-    assert_code(
-        unit.board_summary(&p.viewer_c(), p.name, 99).await,
-        Code::NotFound,
-    );
+    for column in &board.columns {
+        let read = unit
+            .creation_column(&p.member_c(), p.name, id, column.id.get())
+            .await;
+        if column.kind == BoardColumnKind::Closed {
+            assert_code(read, Code::NotFound);
+        } else {
+            assert_eq!(&read.expect("takes Work Items"), column);
+        }
+    }
+    let open = col(&board, BoardColumnKind::Open).get();
+    for (board, column) in [(id, 999), (99, open)] {
+        assert_code(
+            unit.creation_column(&p.member_c(), p.name, board, column)
+                .await,
+            Code::NotFound,
+        );
+    }
     assert_role_refusal(
-        unit.board_summary(&p.outsider_c(), p.name, id).await,
+        unit.creation_column(&p.viewer_c(), p.name, id, open).await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+    for (caller, want) in [
+        (p.member_c(), [true, true, false]),
+        (p.viewer_c(), [false, false, false]),
+    ] {
+        let view = unit
+            .get_board(&caller, p.name, id, &BoardReadInput::default())
+            .await
+            .expect("board");
+        let got: Vec<bool> = view.columns.iter().map(|c| c.can_create).collect();
+        assert_eq!(got, want);
+    }
+}
+
+/// FR-KBN-020, FR-KBN-066: the configuration offers every tag of the project that defines no
+/// column of the board, a new board every tag; both are the owner's (FR-KBN-016).
+#[tokio::test]
+async fn fr_kbn_066_the_board_forms_offer_the_tags_without_a_column() {
+    let p = Proj::new().await;
+    let unit = p.w.boards_unit();
+    let none = unit
+        .new_board_tags(&p.owner_c(), p.name)
+        .await
+        .expect("no tag yet");
+    assert!(none.tags.is_empty() && !none.any_offered);
+    let (a, b) = (p.tag("a", None).await, p.tag("b", None).await);
+    let some = p.board("Some", vec![b]).await;
+    let all = p.board("All", vec![b, a]).await;
+    let offered = |tags: &planner_business_contracts::dto::BoardTagOptions| {
+        let tags: Vec<(u16, bool)> = tags
+            .tags
+            .iter()
+            .map(|option| (option.tag.id.get(), option.offered))
+            .collect();
+        tags
+    };
+    let new = unit
+        .new_board_tags(&p.owner_c(), p.name)
+        .await
+        .expect("new board");
+    assert_eq!(offered(&new), [(a, true), (b, true)]);
+    assert!(new.any_offered);
+    for (board, want, any) in [
+        (&some, [(a, true), (b, false)], true),
+        (&all, [(a, false), (b, false)], false),
+    ] {
+        let form = unit
+            .board_configuration(&p.owner_c(), p.name, board.id.get())
+            .await
+            .expect("configuration");
+        assert_eq!(&form.board, board);
+        assert_eq!(offered(&form.tags), want);
+        assert_eq!(form.tags.any_offered, any);
+    }
+    assert_role_refusal(
+        unit.new_board_tags(&p.member_c(), p.name).await,
+        Some(Role::Member),
+        Role::Owner,
+    );
+}
+
+/// The two forms of a reorder together are one refusal, whatever the client sent
+/// (FR-KBN-025, FR-KBN-043; web-api.md Board column pages).
+#[tokio::test]
+async fn fr_kbn_043_the_two_forms_of_a_reorder_are_exclusive() {
+    let p = Proj::new().await;
+    let board = p.board("Main", vec![]).await;
+    let open = col(&board, BoardColumnKind::Open);
+    let (a, b) = (p.wi("task", "A").await, p.wi("task", "B").await);
+    for (wiids, wiid, place, fields) in [
+        (vec![b, a], Some(a), Some("end"), vec!["wiids"]),
+        (vec![b, a], None, Some("start"), vec!["wiids", "wiid"]),
+        (vec![b], Some(b), None, vec!["wiids", "place"]),
+    ] {
+        let input = ColumnOrderInput {
+            wiids,
+            wiid,
+            place: place.map(str::to_owned),
+        };
+        let error = assert_code(
+            p.w.boards_unit()
+                .reorder_column(&p.member_c(), p.name, board.id.get(), open.get(), &input)
+                .await,
+            Code::ValidationFailed,
+        );
+        let got: Vec<&str> = error.errors().iter().map(|e| &*e.field).collect();
+        assert_eq!(got, fields, "{input:?}");
+        assert_eq!(p.column(board.id.get(), open).await, [a, b]);
+    }
+}
+
+/// What a board read says of the cards of `wiid`: the output that `card_places` must give under
+/// the same filter.
+fn places_in(
+    view: &planner_business_contracts::dto::BoardView,
+    wiid: u32,
+) -> planner_business_contracts::dto::CardPlacesView {
+    let at = |column: &planner_business_contracts::dto::BoardColumnView| {
+        column
+            .cards
+            .items
+            .iter()
+            .position(|c| c.item.id.get() == wiid)
+    };
+    CardPlacesView {
+        columns: view
+            .columns
+            .iter()
+            .map(|c| CardColumnView {
+                id: c.id,
+                kind: c.kind,
+                count: c.count,
+                wip_limit: c.wip_limit,
+                wip_exceeded: c.wip_exceeded,
+                place: at(c).map(|i| CardPlace {
+                    after: i.checked_sub(1).map(|i| c.cards.items[i].item.id),
+                }),
+            })
+            .collect(),
+        card: view
+            .columns
+            .iter()
+            .find_map(|c| at(c).map(|i| c.cards.items[i].clone())),
+        filter: view.filter.clone(),
+        can_move: view.can_move,
+    }
+}
+
+/// FR-KBN-004…006, FR-KBN-019, FR-KBN-034, FR-KBN-035, FR-KBN-037, BR-KBN-003: after each move,
+/// `card_places` says of the card and of the columns what the board read says, without a filter
+/// and with one that the move makes the card leave.
+#[tokio::test]
+async fn br_kbn_003_the_places_of_a_card_are_those_of_the_board_read() {
+    let p = Proj::new().await;
+    let unit = p.w.boards_unit();
+    let (doing, review) = (p.tag("doing", None).await, p.tag("review", None).await);
+    let board = p.board("Main", vec![doing, review]).await;
+    let id = board.id.get();
+    let ids: Vec<u16> = board.columns.iter().map(|c| c.id.get()).collect();
+    let [open, in_doing, in_review, closed] = ids[..] else {
+        panic!("four columns");
+    };
+    for title in ["o1", "o2"] {
+        p.wi("task", title).await;
+    }
+    let (r1, r2) = (p.wi("task", "r1").await, p.wi("task", "r2").await);
+    for wi in [r1, r2] {
+        p.apply(wi, review).await;
+    }
+    let card = p.wi("task", "card").await;
+    p.apply(card, doing).await;
+    p.apply(card, review).await;
+    unit.set_wip_limit(
+        &p.owner_c(),
+        p.name,
+        id,
+        in_review,
+        &ColumnPatch {
+            wip_limit: Some(Some("2".to_owned())),
+        },
+    )
+    .await
+    .expect("limit");
+    let filters = [
+        vec![],
+        vec![("tag".to_owned(), "doing".to_owned())],
+        vec![("search".to_owned(), "r".to_owned())],
+    ];
+    // (from, to, neighbour), then the columns that show the card without a filter.
+    for (from, to, anchor, shown) in [
+        (in_doing, closed, None, vec![closed]),
+        (closed, open, None, vec![in_review]),
+        (in_review, in_doing, None, vec![in_doing]),
+        (in_doing, in_review, Some((r1, "after")), vec![in_review]),
+        (in_review, open, Some((1, "before")), vec![open]),
+        (open, in_doing, None, vec![in_doing]),
+    ] {
+        unit.move_card(
+            &p.member_c(),
+            p.name,
+            id,
+            &CardMoveInput {
+                wiid: Some(card),
+                from: Some(from),
+                to: Some(to),
+                anchor: anchor.map(|(wiid, _)| wiid),
+                place: anchor.map(|(_, place)| place.to_owned()),
+            },
+        )
+        .await
+        .expect("move");
+        for pairs in &filters {
+            let filter = FilterInput {
+                pairs: pairs.clone(),
+            };
+            let read = BoardReadInput {
+                filter: filter.clone(),
+                ..BoardReadInput::default()
+            };
+            let view = unit
+                .get_board(&p.member_c(), p.name, id, &read)
+                .await
+                .expect("board");
+            let places = unit
+                .card_places(&p.member_c(), p.name, id, card, &filter)
+                .await
+                .expect("places");
+            assert_eq!(places, places_in(&view, card), "{from} to {to}, {pairs:?}");
+            if pairs.is_empty() {
+                let got: Vec<u16> = places
+                    .columns
+                    .iter()
+                    .filter(|c| c.place.is_some())
+                    .map(|c| c.id.get())
+                    .collect();
+                assert_eq!(got, shown, "{from} to {to}");
+            }
+        }
+    }
+    let none = FilterInput::default();
+    let viewer = unit
+        .card_places(&p.viewer_c(), p.name, id, card, &none)
+        .await
+        .expect("a viewer reads");
+    assert!(!viewer.can_move);
+    for (board, wiid) in [(99, card), (id, 999), (id, 0)] {
+        assert_code(
+            unit.card_places(&p.member_c(), p.name, board, wiid, &none)
+                .await,
+            Code::NotFound,
+        );
+    }
+    assert_role_refusal(
+        unit.card_places(&p.outsider_c(), p.name, id, card, &none)
+            .await,
         None,
         Role::Viewer,
     );
@@ -2646,7 +2890,8 @@ async fn fr_plt_033_card_pages_by_offset_and_their_total() {
                     },
                 )
                 .await
-                .expect("cards");
+                .expect("cards")
+                .page;
             let expected: Vec<u32> = all.iter().copied().skip(offset).take(2).collect();
             let got: Vec<u32> = page.items.iter().map(|c| c.item.id.get()).collect();
             assert_eq!(got, expected, "offset {offset}");

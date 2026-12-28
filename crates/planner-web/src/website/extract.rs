@@ -564,7 +564,7 @@ pub fn parse_page(text: &str) -> Option<u32> {
 #[must_use]
 pub fn page_input(page: u32, order: Option<String>) -> PageInput {
     PageInput {
-        limit: Some(pagination::PAGE_SIZE.to_string()),
+        limit: None,
         offset: Some(pagination::page_offset(page).to_string()),
         order,
     }
@@ -1086,7 +1086,7 @@ mod tests {
         assert_eq!(
             page_input(3, Some("desc".to_owned())),
             PageInput {
-                limit: Some("50".to_owned()),
+                limit: None,
                 offset: Some("100".to_owned()),
                 order: Some("desc".to_owned()),
             }

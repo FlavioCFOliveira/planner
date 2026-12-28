@@ -720,7 +720,8 @@ async fn fr_view_037_041_fr_kbn_034_br_kbn_006_filtered_board_and_list() {
             },
         )
         .await
-        .expect("page");
+        .expect("page")
+        .page;
     assert_eq!(
         page.items
             .iter()
@@ -1458,7 +1459,7 @@ async fn fr_kbn_016_036_043_access_over_http() {
     let (status, body) = json(
         client
             .api(Method::PATCH, &format!("{base}/columns/{col}"), &owner)
-            .json(&json!({"wip_limit": "4"}))
+            .json(&json!({"wip_limit": true}))
             .send()
             .await
             .expect("patch"),

@@ -952,9 +952,10 @@ async fn board_column_changes_race() {
         assert_one_of("one column each", i, pair, &[("ok", "ok")]);
         tally.add(pair.0, pair.1);
         board = boards
-            .board_summary(owner, P, id)
+            .board_configuration(owner, P, id)
             .await
-            .expect("read board");
+            .expect("read board")
+            .board;
         let kinds: Vec<BoardColumnKind> = board.columns.iter().map(|c| c.kind).collect();
         assert_eq!(
             kinds,

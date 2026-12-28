@@ -357,6 +357,43 @@ async fn card_page_joins_work_items_and_an_offset_at_the_end_gives_an_empty_page
         .expect("page after the last card");
     assert_eq!(after_last, []);
 
+    // Backwards from a card, itself first; two cards of one position go by id; the query leaves
+    // cards out, the first one included.
+    cards
+        .update(None, &p, &BoardCard::new(open, w[2], 2))
+        .await
+        .expect("the same position as w[1]");
+    for (at, position, query, want) in [
+        (w[2], 2, all.clone(), vec![w[2], w[1]]),
+        (w[1], 2, all.clone(), vec![w[1], w[0]]),
+        (w[0], 1, all.clone(), vec![w[0]]),
+        (
+            w[2],
+            2,
+            WorkItemQuery {
+                search: Some(Search::Id(w[0])),
+                ..WorkItemQuery::default()
+            },
+            vec![w[0]],
+        ),
+    ] {
+        let card = BoardCard::new(open, at, position);
+        let found = cards
+            .page_up_to(None, &p, &card, &query, 2)
+            .await
+            .expect("page up to a card");
+        let ids: Vec<WorkItemId> = found.iter().map(|(card, _)| card.wiid()).collect();
+        assert_eq!(ids, want, "{at:?} {query:?}");
+        assert!(found.iter().all(|(card, item)| card.wiid() == item.id));
+    }
+    assert!(
+        cards
+            .page_up_to(None, &p, &BoardCard::new(open, w[0], 1), &all, 0)
+            .await
+            .is_err(),
+        "no page of 0 (LA19)"
+    );
+
     // Inferred source (FR-KBN-029): the columns among the board's holding the card.
     let mut tx = env.begin().await;
     let holding = cards

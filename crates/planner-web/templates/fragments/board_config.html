@@ -2,7 +2,8 @@
 {#- The configuration dialog of a board (FR-KBN-066 to FR-KBN-069; architecture.md, Board page,
     Form dialogs), loaded into a `[data-dialog-slot]` and shown by `planner.js`. Two steps, one
     shown at a time: the form, and the confirmation of the deletion (FR-PLT-019), whose Cancel
-    goes back to the form as the user left it. `base`, `base_name` and `base_tag` are the board
+    goes back to the form as the user left it. `columns` states that the `tag` fields are
+    the whole list of tag columns, also when there is none. `base`, `base_name` and `base_tag` are the board
     the form was opened with, which no script changes: the server refuses a save when the board
     has changed since (FR-KBN-068). -#}
 <div class="modal modal-blur fade" id="board-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="board-dialog-title" aria-hidden="true" data-bs-backdrop="static">
@@ -10,6 +11,7 @@
 <form novalidate class="modal-content board-form" data-dialog-step="form" data-board-reload="keep" hx-patch="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <input type="hidden" name="context" value="board">
+<input type="hidden" name="columns" value="1">
 <input type="hidden" name="base" value="1">
 <input type="hidden" name="base_name" value="{{ board.name.as_str() }}">
 {%- for column in board.columns %}
@@ -38,7 +40,7 @@
 {%- endfor %}
 </ol>
 <div class="text-secondary mb-3">closed</div>
-{% call m::tag_col_add(tags.tags, board.columns) %}{% endcall %}
+{% call m::tag_col_add(tags) %}{% endcall %}
 </div>
 <div class="modal-footer">
 <button type="button" class="btn btn-ghost-danger me-auto" data-dialog-show="delete">Delete this board</button>

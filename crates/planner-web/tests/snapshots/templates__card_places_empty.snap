@@ -1,0 +1,5 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div data-card-places><section data-column-id="1"><span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span><ul data-column-end></ul></section><section data-column-id="2"><span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span><ul data-column-end></ul></section></div>

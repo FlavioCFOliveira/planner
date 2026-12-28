@@ -2014,6 +2014,39 @@ impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
         })
     }
 
+    async fn page_up_to(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        card: &BoardCard,
+        query: &WorkItemQuery,
+        limit: u16,
+    ) -> Result<Vec<(BoardCard, WorkItem)>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, limit)?;
+        check_query(query)?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            let place = (card.position(), card.wiid());
+            let mut cards: Vec<BoardCard> = db
+                .board_cards
+                .rows
+                .values()
+                .filter(|c| {
+                    c.column() == card.column()
+                        && (c.position(), c.wiid()) <= place
+                        && card_query_matches(db, c, query)
+                })
+                .copied()
+                .collect();
+            cards.sort_by_key(|c| std::cmp::Reverse((c.position(), c.wiid())));
+            Ok(interval(cards, 0, limit)
+                .into_iter()
+                .filter_map(|c| db.work_items.rows.get(&c.wiid()).map(|w| (c, w.clone())))
+                .collect())
+        })
+    }
+
     async fn count_by_column(
         &self,
         tx: Option<&mut Tx<'_>>,

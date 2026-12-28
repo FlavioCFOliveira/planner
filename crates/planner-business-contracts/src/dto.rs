@@ -441,11 +441,11 @@ pub struct AssigneeOptions {
 }
 
 /// Every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and
-/// the tag columns of the board create and configuration forms (FR-TAG-005, FR-KBN-003,
-/// FR-KBN-023). The tag and board list pages are paged instead.
+/// the bulk edit (FR-TAG-005). The tag list page is paged instead; the board forms take
+/// [`BoardTagOptions`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagOptions {
-    /// Every tag of the project (FR-TAG-005, FR-KBN-003, FR-KBN-023).
+    /// Every tag of the project (FR-TAG-005).
     pub tags: Vec<Tag>,
 }
 
@@ -479,6 +479,56 @@ pub struct ReleaseOption {
 // ---------------------------------------------------------------------------------------------
 // Board read
 // ---------------------------------------------------------------------------------------------
+
+/// A card page read of a column (FR-KBN-050, FR-PLT-033; business-outputs.md Board read).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnCardsView {
+    /// The cards of the interval, in card order; `total` is the column's count under the filter.
+    pub page: ResultPage<BoardCardView>,
+    /// The applied filter, for every URL of the cards and of the next page (FR-KBN-034).
+    pub filter: AppliedFilter,
+    /// The caller may move and reorder cards, as [`BoardView::can_move`].
+    pub can_move: bool,
+}
+
+/// Where the cards of one Work Item are on a board, under a filter, and what every column of the
+/// board then counts: what the board shows after a move of the card (FR-KBN-004…006, FR-KBN-019,
+/// FR-KBN-034, FR-KBN-035, FR-KBN-037, BR-KBN-003).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardPlacesView {
+    /// Every column of the board, in board order.
+    pub columns: Vec<CardColumnView>,
+    /// The card, the same in each column that shows it; `None` when none does.
+    pub card: Option<BoardCardView>,
+    /// The applied filter, for the tag links of the card (FR-KBN-041).
+    pub filter: AppliedFilter,
+    /// The caller may move and reorder cards, as [`BoardView::can_move`].
+    pub can_move: bool,
+}
+
+/// One column of a [`CardPlacesView`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardColumnView {
+    /// The column id.
+    pub id: BoardColumnId,
+    /// The column kind.
+    pub kind: BoardColumnKind,
+    /// As [`BoardColumnView::count`].
+    pub count: u32,
+    /// As [`BoardColumnView::wip_limit`].
+    pub wip_limit: Option<WipLimit>,
+    /// As [`BoardColumnView::wip_exceeded`].
+    pub wip_exceeded: bool,
+    /// The place of the card in the column; `None` when the column does not show it.
+    pub place: Option<CardPlace>,
+}
+
+/// The place of a card in the order of a column under a filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardPlace {
+    /// The card right before it, by `wiid`; `None` when it is the first one.
+    pub after: Option<WorkItemId>,
+}
 
 /// The board read.
 ///
@@ -517,6 +567,9 @@ pub struct BoardColumnView {
     pub wip_limit: Option<WipLimit>,
     /// `count` > `wip_limit`; `false` without a limit (FR-KBN-037).
     pub wip_exceeded: bool,
+    /// `can_write`, and the column is not `closed`: a Work Item may be created from the column
+    /// (LA29; FR-KBN-042).
+    pub can_create: bool,
     /// The column's first page in card order, under the filter; `total` = `count`. A
     /// following page is a `ResultPage<BoardCardView>` alone (FR-KBN-004…006, FR-KBN-015,
     /// FR-KBN-034; web-api.md Board column pages).
@@ -1400,6 +1453,10 @@ pub struct LoginSession {
 // the request carries; the business layer parses them (web-api.md WEBSITE routes, Request
 // bodies). Path parameters are passed to the operations as primitives, not as DTOs.
 
+/// The elements of a page of a list when the request gives no `limit`, and of every page of the
+/// WEBSITE (web-api.md Pagination, List pages; FR-PLT-024).
+pub const DEFAULT_PAGE_LIMIT: u16 = 50;
+
 /// The page parameters of a list as the request carries them, as text: `limit`, `offset`,
 /// `order` (web-api.md W3, Pagination; LA10). `None` when absent; an empty value is `Some("")`.
 ///
@@ -1729,12 +1786,41 @@ pub struct BoardPatch {
     /// The name (FR-KBN-022).
     pub name: Option<String>,
     /// The tag ids of the intermediate columns, in the new column order (FR-KBN-003,
-    /// FR-KBN-020, FR-KBN-023, FR-KBN-024).
+    /// FR-KBN-020, FR-KBN-023, FR-KBN-024); `None` leaves the columns as they are, an empty list
+    /// removes every tag column.
     pub tags: Option<Vec<u16>>,
     /// The board as the WEBSITE's configuration form was opened with it: the change is refused
     /// with `KBN_BOARD_CHANGED` when the board differs (FR-KBN-068). `None`, always so from the
     /// WEB API: no check (FR-KBN-071).
     pub base: Option<BoardBase>,
+}
+
+/// The configuration form of a board: the board, and the tags its columns are chosen from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardConfiguration {
+    /// The board.
+    pub board: BoardSummary,
+    /// Every tag of the project, those that define a column of the board not offered.
+    pub tags: BoardTagOptions,
+}
+
+/// The tags from which the tag columns of a board are chosen (FR-KBN-003, FR-KBN-020,
+/// FR-KBN-066).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardTagOptions {
+    /// Every tag of the project, unpaged, in the order of [`TagOptions`].
+    pub tags: Vec<BoardTagOption>,
+    /// At least one of `tags` is offered.
+    pub any_offered: bool,
+}
+
+/// One tag of a [`BoardTagOptions`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardTagOption {
+    /// The tag.
+    pub tag: Tag,
+    /// The tag may still define a column: none of the board does (FR-KBN-020).
+    pub offered: bool,
 }
 
 /// The configuration of a board that a change starts from (FR-KBN-068).

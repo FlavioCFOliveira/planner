@@ -156,6 +156,7 @@ macro_rules! every_template {
                 page: &w.column_cards,
                 filter: &w.board_view.filter, following: false, can_move: w.board_view.can_move,
             };
+            card_places, true => |w| t::boards::CardPlaces { project: &w.project, board_id: w.board_view.id.get(), places: &w.places };
             column_header, false => |w| t::boards::ColumnHeader {
                 project: &w.project,
                 board_id: w.board_view.id.get(),
@@ -176,7 +177,7 @@ macro_rules! every_template {
                 current: Some(w.board_view.id.get()),
                 query: &w.board_query,
             };
-            column_new, false => |w| t::boards::ColumnNew { project: &w.project, board: &w.board, tags: &w.tag_options, csrf_token: $crate::common::CSRF };
+            column_new, false => |w| t::boards::ColumnNew { project: &w.project, board: &w.board, tags: &w.board_tags, csrf_token: $crate::common::CSRF };
             column_item_new, false => |w| t::boards::ColumnItemNew {
                 project: &w.project,
                 column: w.board.columns.iter().find(|c| c.tag.is_some()).unwrap_or(&w.board.columns[0]),
@@ -187,8 +188,8 @@ macro_rules! every_template {
                 op: w.suggestion_op,
                 suggestions: &w.suggestions,
             };
-            board_new, false => |w| t::boards::BoardNew { project: &w.project, tags: &w.tag_options, csrf_token: $crate::common::CSRF };
-            board_config, true => |w| t::boards::BoardConfig { project: &w.project, board: &w.board, tags: &w.tag_options, csrf_token: $crate::common::CSRF };
+            board_new, false => |w| t::boards::BoardNew { project: &w.project, tags: &w.new_board_tags, csrf_token: $crate::common::CSRF };
+            board_config, true => |w| t::boards::BoardConfig { project: &w.project, board: &w.board, tags: &w.board_tags, csrf_token: $crate::common::CSRF };
             gantt, true => |w| t::gantt::GanttPage {
                 caller: &w.caller,
                 project: &w.project,

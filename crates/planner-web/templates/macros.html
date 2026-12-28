@@ -147,18 +147,25 @@
 <div class="visually-hidden" role="status" aria-live="polite" data-col-status></div>
 {%- endmacro -%}
 
+{#- The count of a board column, `n` or `n/limit`, red and stated in text over the WIP limit
+    (FR-KBN-035, FR-KBN-037): in its header, and in the answer to a card move, which replaces it.
+    `data-count` lets `planner.js` tell a column that changed from one that did not. -#}
+{%- macro column_count(column) -%}
+<span class="board-column-count{% if column.wip_exceeded +%} text-danger{% endif %}" data-column-count data-count="{{ column.count }}"><span data-count-value>{{ column.count }}{% if let Some(limit) = column.wip_limit %}/{{ limit.get() }}{% endif %}</span><span class="visually-hidden" data-wip-exceeded{% if !column.wip_exceeded +%} hidden{% endif %}>WIP limit exceeded</span></span>
+{%- endmacro -%}
+
 {#- A tag picker (FR-KBN-072; architecture.md, Board page, Tag picker): a select-only combobox
     (WAI-ARIA APG) that shows its tags as pills, which a `<select>` cannot. The button `id` is the
     control: it keeps the focus and holds the id of the chosen tag in its `value`. Its list has
-    one option per tag of `tags`, in their order; those that define one of `columns` are hidden,
-    since a board form does not offer them (FR-KBN-066). `planner.js` opens and closes the list
+    one option per tag of `tags` (`BoardTagOptions`), in their order; those not offered are hidden
+    (FR-KBN-066). `planner.js` opens and closes the list
     and shows the pill of the chosen option in the button, a copy of the one rendered here
     (architecture.md A17, One macro). The written form of a tag is the accessible name of its
     option, and part of that of the button, after `label`. With a `field`, the choice is required
     and sent as that field, empty when there is none. The errors of the field `tags` go to the
     button. The parts are siblings, so that the button can be a part of an `.input-group`. -#}
-{%- macro tag_picker(id, label, field, tags, columns) -%}
-{%- let any = crate::templates::boards::any_offered(columns, tags) -%}
+{%- macro tag_picker(id, label, field, tags) -%}
+{%- let any = tags.any_offered -%}
 {%- let prompt = "Choose a tag" -%}
 {%- let none = "No tags available" -%}
 <button type="button" class="form-select tag-picker" id="{{ id }}" value="" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="{{ id }}-list" aria-label="{{ label }}, {%+ if any %}{{ prompt }}{% else %}{{ none }}{% endif %}" aria-disabled="{% if any %}false{% else %}true{% endif %}"{% if !field.is_empty() +%} aria-required="true" data-dialog-focus{% endif +%} data-error-for="tags" data-tag-picker data-label="{{ label }}" data-prompt="{{ prompt }}" data-none="{{ none }}">{% if any %}{{ prompt }}{% else %}{{ none }}{% endif %}</button>
@@ -166,18 +173,18 @@
 <input type="hidden" id="{{ id }}-value" name="{{ field }}" value="">
 {%- endif -%}
 <div class="dropdown-menu tag-picker-list" id="{{ id }}-list" popover="manual" role="listbox" aria-label="{{ label }}">
-{%- for t in tags %}<div class="dropdown-item" id="{{ id }}-{{ t.id.get() }}" role="option" aria-selected="false" aria-label="{% call tag_name(t) %}{% endcall %}" data-tag-option="{{ t.id.get() }}"{% if crate::templates::boards::on_board(columns, t) +%} hidden{% endif %}>{% call tag(t) %}{% endcall %}</div>{% endfor -%}
+{%- for option in tags.tags %}{% let t = option.tag %}<div class="dropdown-item" id="{{ id }}-{{ t.id.get() }}" role="option" aria-selected="false" aria-label="{% call tag_name(t) %}{% endcall %}" data-tag-option="{{ t.id.get() }}"{% if !option.offered +%} hidden{% endif %}>{% call tag(t) %}{% endcall %}</div>{% endfor -%}
 </div>
 {%- endmacro -%}
 
 {#- The "add a tag column" control of a board form: the tag picker, whose choice is not sent, and,
-    per tag of `tags`, the `<template>` of its column item, pill included, which `planner.js`
+    per tag of `tags` (`BoardTagOptions`), the `<template>` of its column item, pill included, which `planner.js`
     clones into the `data-tag-cols` list (architecture.md A17, One macro). It offers the tag of a
     removed column again. `data-add-message` is what it shows on the picker when "Add column" is
     chosen without a tag. -#}
-{%- macro tag_col_add(tags, columns) -%}
-<div class="input-group mb-3">{% call tag_picker("board-column-tag", "Tag of the new column", "", tags, columns) %}{% endcall %}<button type="button" class="btn" data-col="add" data-add-message="Choose a tag to add.">Add column</button></div>
-{%- for t in tags %}<template data-tag-tpl="{{ t.id.get() }}">{% call tag_col_item(t) %}{% endcall %}</template>{% endfor -%}
+{%- macro tag_col_add(tags) -%}
+<div class="input-group mb-3">{% call tag_picker("board-column-tag", "Tag of the new column", "", tags) %}{% endcall %}<button type="button" class="btn" data-col="add" data-add-message="Choose a tag to add.">Add column</button></div>
+{%- for option in tags.tags %}{% let t = option.tag %}<template data-tag-tpl="{{ t.id.get() }}">{% call tag_col_item(t) %}{% endcall %}</template>{% endfor -%}
 {%- endmacro -%}
 
 {#- The kind of a new Work Item, with the definitions of the kinds (FR-WI-001): the select
