@@ -1273,7 +1273,7 @@ fn fr_cli_014_015_a_tag_is_sent_as_given_and_its_404_names_the_tag_list() {
 
     let detail = json!({"id": 5, "tags": []});
     for (tag, segment) in [
-        ("prioridade::1-critica", "prioridade::1-critica"),
+        ("prioridade::1-critica", "prioridade%3A%3A1-critica"),
         ("12", "12"),
         ("70000", "70000"),
     ] {
