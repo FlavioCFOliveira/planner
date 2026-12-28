@@ -16,7 +16,6 @@
 //! an accepted one never makes another be refused, and the reason left is the one that stands.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::str::FromStr;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
@@ -258,7 +257,7 @@ impl Changes {
     clippy::option_option,
     reason = "as a PATCH: omitted is unchanged, null clears (web-api.md Representation)"
 )]
-fn change<T: FromStr>(
+fn change<T: TryFrom<u64>>(
     fields: &mut Fields,
     field: &'static str,
     value: Option<&Option<String>>,

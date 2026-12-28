@@ -66,6 +66,15 @@ pub const ALLOWED: &[Difference] = &[
         website: r#"shows ["51""#,
         web_api: "shows [] of 70",
     },
+    Difference {
+        id: "FR-VIEW-046",
+        why: "a deprecated alias of the WEB API, which the WEBSITE never had: there it is a field that \
+              the filter does not have (FR-VIEW-036)",
+        aspect: Aspect::Result,
+        cases: &["filter: of nobody, by the old parameter"],
+        website: "[no_assignee UNKNOWN_FIELD FR-VIEW-036]",
+        web_api: "of 69",
+    },
 ];
 
 /// The deviations still to correct.

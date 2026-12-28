@@ -2553,6 +2553,78 @@ async fn fr_auth_039_040_053_070_refresh_rotation_reuse_and_expiry() {
     );
 }
 
+/// FR-AUTH-010, FR-AUTH-040, FR-AUTH-053: a refresh credential, current or replaced, from the
+/// device of the token or from another. A replaced one revokes the token from either, once, with
+/// the audit entry of FR-AUD-016; a current one from another device changes nothing; and another
+/// device is told the same in both cases.
+#[tokio::test]
+async fn fr_auth_053_a_replaced_refresh_credential_revokes_whatever_the_device() {
+    for (replaced, device, answer, revoked) in [
+        (false, DEV, None, false),
+        (false, DEV2, Some(Code::DeviceMismatch), false),
+        (true, DEV, Some(Code::RefreshReused), true),
+        (true, DEV2, Some(Code::DeviceMismatch), true),
+    ] {
+        let what = format!("replaced {replaced}, on {device}");
+        let p = Proj::new().await;
+        let auth = p.w.authentication();
+        let first = cli_login(&p.w, &p.member_c(), DEV, "login").await;
+        let r1 = first.refresh_token.clone().expect("refresh");
+        let second = auth
+            .refresh(&refresh_input(&r1, DEV))
+            .await
+            .expect("the first refresh");
+        let r2 = second.refresh_token.clone().expect("refresh");
+        let before = token_entries(&p.w).await;
+        let sent = if replaced { &r1 } else { &r2 };
+        let result = auth.refresh(&refresh_input(sent, device)).await;
+        match answer {
+            None => drop(result.expect("refreshed")),
+            Some(code) => {
+                let error = assert_code(result, code);
+                if code == Code::DeviceMismatch {
+                    // Nothing in it tells a replaced credential from a current one.
+                    assert_eq!(error.requirement(), Some("FR-AUTH-010"), "{what}");
+                    assert_eq!(
+                        error.detail(),
+                        "The DEVICE-ID differs from the token's device.",
+                        "{what}"
+                    );
+                    assert_eq!(error.extension(), None, "{what}");
+                }
+            }
+        }
+        let token = tokens_of(&p.w, p.member).await[0].clone();
+        assert_eq!(token.revoked(), revoked, "{what}");
+        let entries = token_entries(&p.w).await.split_off(before.len());
+        let expected = if revoked {
+            vec![(
+                AuditAction::Modify,
+                token.id.get(),
+                p.member,
+                DEV.to_owned(),
+            )]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(entries, expected, "{what}");
+
+        // Presented again: refused, and the token is revoked once.
+        if revoked {
+            let again = match device {
+                DEV => Code::TokenRevoked,
+                _ => Code::DeviceMismatch,
+            };
+            assert_code(auth.refresh(&refresh_input(&r1, device)).await, again);
+            assert_code(
+                auth.refresh(&refresh_input(&r2, DEV)).await,
+                Code::TokenRevoked,
+            );
+            assert_eq!(token_entries(&p.w).await.len(), before.len() + 1, "{what}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn fr_auth_059_a_setup_token_lives_365_days_without_refresh() {
     let p = Proj::new().await;

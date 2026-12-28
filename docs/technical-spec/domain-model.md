@@ -83,6 +83,9 @@ impl WorkItemKind {
     pub fn common_parent_kinds(kinds: &[WorkItemKind]) -> Vec<WorkItemKind>; // those that all of `kinds` may have as parent; FR-VIEW-096
     pub fn allowed_child_kinds(self) -> Vec<WorkItemKind>;               // those that may have it as parent; FR-VIEW-076
     pub const fn longest_parent_chain(self) -> u8;                       // the most ancestors it can have; BR-WI-014
+    pub fn parent_kinds() -> Vec<WorkItemKind>;                          // those that admit a child; FR-WI-016
+    pub const fn may_block(self) -> bool;                                // FR-WI-009
+    pub fn blocking_kinds() -> Vec<WorkItemKind>;                        // those that may block
     pub const fn may_join_sprint(self) -> bool;                          // FR-SPR-011
     pub const fn may_join_release(self) -> bool;                         // FR-REL-007
 }
@@ -248,6 +251,7 @@ pub struct Sprint {
 | `set_dates(startdt, enddt)` | Sets both dates. Refuses a closed Sprint and `enddt` < `startdt`. | FR-SPR-017, FR-SPR-022 |
 | `activate()` | `planned → active`; refuses any other current state. | FR-SPR-007 |
 | `close()` | `active → closed`; refuses any other current state. | FR-SPR-007 |
+| `is_closed()`, `can_edit()`, `can_activate()`, `can_close()`, `can_delete()` | What the state allows. The methods above, the refusal of the deletion and the flags of `SprintView` all ask these (rmp #302). | FR-SPR-007, FR-SPR-022, FR-SPR-023 |
 
 | Invariant | Source | Where |
 |-----------|--------|-------|
@@ -276,6 +280,7 @@ pub struct Release {
 | `NewRelease::new(name, desc, plandt)` | Always unreleased: takes no `releaseddt`. | FR-REL-004, FR-REL-010, FR-REL-011, FR-REL-013, DM6 |
 | `rename(name)`, `set_desc(desc)`, `set_plandt(plandt)` | Refuse a released Release. | FR-REL-019 |
 | `release(date)` | `releaseddt` = `date`. Refuses a released Release. | FR-REL-013, FR-REL-019 |
+| `is_released()`, `can_edit()`, `can_release()`, `can_delete()` | As for a Sprint, for the methods, the deletion and the flags of `ReleaseView` (rmp #302). | FR-REL-019, FR-REL-020 |
 
 | Invariant | Source | Where |
 |-----------|--------|-------|
@@ -499,6 +504,7 @@ pub struct AuthCode { code_hash: CredentialHash, user: UserId, kind: TokenKind, 
 | `NewToken::login(user, deviceid, access_hash, at)` | `kind` `Login`; `issueddt` = `refresheddt` = `at`; `access_expiresdt` = `at` + 8 h; `expiresdt` = `at` + 30 days; not revoked. The business layer creates the first `NewRefreshCredential` (`issueddt` = `at`) in the same transaction. | FR-AUTH-002, FR-AUTH-009, FR-AUTH-025, FR-AUTH-026, FR-AUTH-049 |
 | `NewToken::setup(user, deviceid, access_hash, at)` | `kind` `SetupToken`; `issueddt` = `refresheddt` = `at`; `access_expiresdt` = `expiresdt` = `at` + 365 days. | FR-AUTH-058, FR-AUTH-059 |
 | `refresh(access_hash, at)` | New `access_hash`; `access_expiresdt` = `at` + 8 h; `refresheddt` = `at`; `expiresdt` = `at` + 30 days. Refuses a `SetupToken`, a revoked token, and `at` ≥ `expiresdt`. | FR-AUTH-039, FR-AUTH-040, FR-AUTH-049, FR-AUTH-059 |
+| `is_expired(now)`, `is_access_expired(now)`, `AuthCode::is_expired(now)` | Expired from the moment `now` reaches the expiry: the only comparisons of an expiry in the server, but the SQL ones (rmp #302). | FR-AUTH-002, FR-AUTH-026, FR-AUTH-041, FR-AUTH-052 |
 | `revoke()` | `revoked` = true. Refuses a revoked token. Deactivation revokes only the user's tokens not yet revoked, so FR-AUTH-028 never refuses it. | FR-AUTH-004, FR-AUTH-028, FR-AUTH-043, FR-IDN-012 |
 | `RefreshCredential::replace()` | `replaced` = true. Refuses a replaced credential: its reuse is detected by the business layer before (FR-AUTH-053). | FR-AUTH-039 |
 | `NewAuthCode::new(…, at)` | `createddt` = `at`, `expiresdt` = `at` + 10 min, not used. | FR-AUTH-052 |

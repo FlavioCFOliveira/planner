@@ -4,6 +4,7 @@
 
 mod support;
 
+use planner_business::internal::input::{whole, wip_limit};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BulkEditInput, CardMoveInput, ColumnOrderInput, FilterInput, GanttFilterInput, NewBoardInput,
@@ -18,6 +19,7 @@ use planner_business_contracts::services::work_items::IWorkItemService as _;
 use planner_domain::enums::Role;
 use planner_domain::ids::SprintId;
 use planner_domain::time::UtcDateTimeMs;
+use planner_domain::values::WipLimit;
 use support::*;
 
 /// Every refused field, with its code and its requirement.
@@ -515,4 +517,38 @@ async fn fr_cli_018_an_email_in_the_filter_is_for_the_tokens() {
     );
     let outsider = p.token_c(p.outsider).await;
     assert_role_refusal(list(&outsider, &[unknown]).await, None, Role::Viewer);
+}
+
+/// FR-KBN-036, FR-PLT-036: a WIP limit is a whole number written as in every other field, from 1 to
+/// the largest.
+#[test]
+fn fr_kbn_036_a_wip_limit_is_read_as_every_other_number() {
+    for (text, limit) in [("1", 1), ("007", 7), ("65535", 65_535)] {
+        assert_eq!(wip_limit(text).map(WipLimit::get), Ok(limit), "{text}");
+        assert_eq!(whole::<u32>(text), Some(u32::from(limit)), "{text}");
+    }
+    for text in [
+        "+5",
+        "1e2",
+        "5.0",
+        "1.5",
+        "abc",
+        "",
+        "-",
+        "--1",
+        "0x1",
+        "1 2",
+        " 5",
+        // What JSON gives with an exponent.
+        "9223372036854775808",
+        "-9223372036854775808",
+        "99999999999999999999",
+    ] {
+        assert_eq!(wip_limit(text), Err(FieldCode::Malformed), "{text}");
+        assert_eq!(whole::<u32>(text), None, "{text}");
+    }
+    for text in ["0", "-0", "-1", "65536", "9223372036854775807"] {
+        assert_eq!(wip_limit(text), Err(FieldCode::OutOfRange), "{text}");
+        assert_eq!(whole::<u16>(text).filter(|n| *n > 0), None, "{text}");
+    }
 }

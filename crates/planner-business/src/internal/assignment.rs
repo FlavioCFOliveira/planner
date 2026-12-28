@@ -9,7 +9,7 @@
 
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
 use planner_domain::entities::{Release, Sprint};
-use planner_domain::enums::{SprintState, WorkItemKind};
+use planner_domain::enums::WorkItemKind;
 
 use crate::internal::refusal::conflict;
 use crate::internal::tx_runner::OpError;
@@ -36,7 +36,7 @@ impl From<&Sprint> for End {
     fn from(sprint: &Sprint) -> Self {
         Self {
             id: sprint.id.get(),
-            frozen: sprint_closed(Some(sprint)),
+            frozen: sprint.is_closed(),
         }
     }
 }
@@ -45,7 +45,7 @@ impl From<&Release> for End {
     fn from(release: &Release) -> Self {
         Self {
             id: release.id.get(),
-            frozen: release_released(Some(release)),
+            frozen: release.is_released(),
         }
     }
 }
@@ -203,18 +203,6 @@ pub fn check_release(
         current.map(End::from),
         target.map(End::from),
     )
-}
-
-/// Whether `sprint` is closed (FR-SPR-020, FR-CLS-006).
-#[must_use]
-pub fn sprint_closed(sprint: Option<&Sprint>) -> bool {
-    sprint.is_some_and(|s| s.state() == SprintState::Closed)
-}
-
-/// Whether `release` is released (FR-REL-015, FR-CLS-006).
-#[must_use]
-pub fn release_released(release: Option<&Release>) -> bool {
-    release.is_some_and(|r| r.releaseddt().is_some())
 }
 
 /// The closed Sprint and the released Release among `sprint` and `release`, those of one Work

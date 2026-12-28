@@ -64,28 +64,13 @@ pub fn user(user: UserRef) -> User {
 /// A date as `YYYY-MM-DD` (W4).
 #[must_use]
 pub fn date(date: UtcDate) -> String {
-    let date = date.get();
-    format!(
-        "{:04}-{:02}-{:02}",
-        date.year(),
-        u8::from(date.month()),
-        date.day()
-    )
+    date.format()
 }
 
 /// A date-time as `YYYY-MM-DDTHH:MM:SSZ`, whole seconds (W4; web-api.md Representation).
 #[must_use]
 pub fn datetime(datetime: UtcDateTime) -> String {
-    let datetime = datetime.get();
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        datetime.year(),
-        u8::from(datetime.month()),
-        datetime.day(),
-        datetime.hour(),
-        datetime.minute(),
-        datetime.second()
-    )
+    datetime.format()
 }
 
 /// A date-time of FR-PLT-009 as `YYYY-MM-DDTHH:MM:SS.sssZ`, always three fractional digits

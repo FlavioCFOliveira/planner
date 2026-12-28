@@ -120,7 +120,9 @@ pub fn of_extension(extension: &ErrorExtension) -> Names<'_> {
             child_kind,
             allowed_parent_kinds,
         } => [
-            named("Its kind", Values::Kinds(slice::from_ref(child_kind))),
+            child_kind
+                .as_ref()
+                .and_then(|kind| named("Its kind", Values::Kinds(slice::from_ref(kind)))),
             named(
                 "Kinds allowed as parent",
                 Values::Kinds(allowed_parent_kinds),
@@ -293,14 +295,21 @@ mod tests {
             ),
             (
                 E::ParentNotAllowed {
-                    child_kind: WorkItemKind::Task,
+                    child_kind: Some(WorkItemKind::Task),
                     allowed_parent_kinds: vec![WorkItemKind::UserStory, WorkItemKind::Task],
                 },
                 "Its kind: task. Kinds allowed as parent: userstory, task.",
             ),
             (
                 E::ParentNotAllowed {
-                    child_kind: WorkItemKind::Epic,
+                    child_kind: None,
+                    allowed_parent_kinds: vec![WorkItemKind::Epic, WorkItemKind::Feature],
+                },
+                "Kinds allowed as parent: epic, feature.",
+            ),
+            (
+                E::ParentNotAllowed {
+                    child_kind: Some(WorkItemKind::Epic),
                     allowed_parent_kinds: Vec::new(),
                 },
                 "Its kind: epic. Kinds allowed as parent: none.",

@@ -1056,12 +1056,44 @@ impl Sprint {
         self.state
     }
 
-    /// Refuses an edit of a closed Sprint (FR-SPR-022).
+    /// Whether the Sprint is closed: its fields and its assignments are frozen (FR-SPR-020,
+    /// FR-SPR-022, FR-CLS-006).
+    #[must_use]
+    pub const fn is_closed(&self) -> bool {
+        matches!(self.state, SprintState::Closed)
+    }
+
+    /// Whether its state allows an edit (FR-SPR-022).
+    #[must_use]
+    pub const fn can_edit(&self) -> bool {
+        !self.is_closed()
+    }
+
+    /// Whether its state allows [`Sprint::activate`] (FR-SPR-007).
+    #[must_use]
+    pub const fn can_activate(&self) -> bool {
+        matches!(self.state, SprintState::Planned)
+    }
+
+    /// Whether its state allows [`Sprint::close`] (FR-SPR-007).
+    #[must_use]
+    pub const fn can_close(&self) -> bool {
+        matches!(self.state, SprintState::Active)
+    }
+
+    /// Whether its state allows its deletion (FR-SPR-023). That no Work Item is assigned to it
+    /// (FR-SPR-021) is checked by the business layer.
+    #[must_use]
+    pub const fn can_delete(&self) -> bool {
+        !self.is_closed()
+    }
+
+    /// Refuses an edit that the state does not allow.
     const fn check_editable(&self) -> Result<(), EntityError> {
-        if matches!(self.state, SprintState::Closed) {
-            Err(EntityError::SprintFrozen)
-        } else {
+        if self.can_edit() {
             Ok(())
+        } else {
+            Err(EntityError::SprintFrozen)
         }
     }
 
@@ -1093,22 +1125,16 @@ impl Sprint {
     /// `planned → active` (FR-SPR-007). Any other current state is refused. At most one active
     /// Sprint (FR-SPR-008) is enforced by the database.
     pub const fn activate(&mut self) -> Result<(), EntityError> {
-        self.transition(SprintState::Planned, SprintState::Active)
+        self.transition(self.can_activate(), SprintState::Active)
     }
 
     /// `active → closed` (FR-SPR-007). Any other current state is refused. Closing requires
     /// every assigned Work Item to be closed (FR-SPR-009), checked by the business layer.
     pub const fn close(&mut self) -> Result<(), EntityError> {
-        self.transition(SprintState::Active, SprintState::Closed)
+        self.transition(self.can_close(), SprintState::Closed)
     }
 
-    const fn transition(&mut self, from: SprintState, to: SprintState) -> Result<(), EntityError> {
-        // `PartialEq` is not `const`; compare the variants by pattern.
-        let allowed = matches!(
-            (self.state, from),
-            (SprintState::Planned, SprintState::Planned)
-                | (SprintState::Active, SprintState::Active)
-        );
+    const fn transition(&mut self, allowed: bool, to: SprintState) -> Result<(), EntityError> {
         if allowed {
             self.state = to;
             Ok(())
@@ -1226,12 +1252,38 @@ impl Release {
         self.releaseddt
     }
 
-    /// Refuses an edit of a released Release (FR-REL-019).
+    /// Whether the Release is released (FR-REL-004): its fields and its assignments are frozen
+    /// (FR-REL-015, FR-REL-019, FR-CLS-006).
+    #[must_use]
+    pub const fn is_released(&self) -> bool {
+        self.releaseddt.is_some()
+    }
+
+    /// Whether its state allows an edit (FR-REL-019).
+    #[must_use]
+    pub const fn can_edit(&self) -> bool {
+        !self.is_released()
+    }
+
+    /// Whether its state allows [`Release::release`] (FR-REL-019).
+    #[must_use]
+    pub const fn can_release(&self) -> bool {
+        !self.is_released()
+    }
+
+    /// Whether its state allows its deletion (FR-REL-020). That no Work Item is assigned to it
+    /// (FR-REL-016) is checked by the business layer.
+    #[must_use]
+    pub const fn can_delete(&self) -> bool {
+        !self.is_released()
+    }
+
+    /// Refuses an edit that the state does not allow.
     const fn check_editable(&self) -> Result<(), EntityError> {
-        if self.releaseddt.is_some() {
-            Err(EntityError::ReleaseAlreadyReleased)
-        } else {
+        if self.can_edit() {
             Ok(())
+        } else {
+            Err(EntityError::ReleaseAlreadyReleased)
         }
     }
 
@@ -1263,8 +1315,8 @@ impl Release {
     /// Work Item check (FR-REL-005) and `date` ≤ current UTC date (FR-REL-018) are checked by
     /// the business layer.
     pub const fn release(&mut self, date: UtcDate) -> Result<(), EntityError> {
-        if let Err(e) = self.check_editable() {
-            return Err(e);
+        if !self.can_release() {
+            return Err(EntityError::ReleaseAlreadyReleased);
         }
         self.releaseddt = Some(date);
         Ok(())
@@ -2989,11 +3041,24 @@ impl Token {
         self.revoked
     }
 
-    /// Whether the token is active at `now`: neither revoked nor expired (FR-AUTH-041). A
-    /// token is expired from the moment `now` reaches its `expiresdt`.
+    /// Whether the token, and with it its current refresh credential, is expired at `now`: from
+    /// the moment `now` reaches its `expiresdt` (FR-AUTH-026, FR-AUTH-059).
+    #[must_use]
+    pub fn is_expired(&self, now: UtcDateTime) -> bool {
+        self.expiresdt <= now
+    }
+
+    /// Whether its access credential is expired at `now`: from the moment `now` reaches its
+    /// `access_expiresdt` (FR-AUTH-002, FR-AUTH-059), and with an expired token (FR-AUTH-041).
+    #[must_use]
+    pub fn is_access_expired(&self, now: UtcDateTime) -> bool {
+        self.access_expiresdt <= now || self.is_expired(now)
+    }
+
+    /// Whether the token is active at `now`: neither revoked nor expired (FR-AUTH-041).
     #[must_use]
     pub fn is_active(&self, now: UtcDateTime) -> bool {
-        !self.revoked && now < self.expiresdt
+        !self.revoked && !self.is_expired(now)
     }
 
     /// The last use the token list shows: `refresheddt` for a `login` token, none for a setup
@@ -3021,7 +3086,7 @@ impl Token {
         if self.revoked {
             return Err(EntityError::TokenRefreshRevoked);
         }
-        if at >= self.expiresdt {
+        if self.is_expired(at) {
             return Err(EntityError::TokenRefreshExpired);
         }
         let access_expiresdt = after(at, ACCESS_LIFETIME)?;
@@ -3352,13 +3417,20 @@ impl AuthCode {
         self.token
     }
 
+    /// Whether the code is expired at `now`: from the moment `now` reaches its `expiresdt`
+    /// (FR-AUTH-052).
+    #[must_use]
+    pub fn is_expired(&self, now: UtcDateTime) -> bool {
+        self.expiresdt <= now
+    }
+
     /// Redeems the code at `at`: `used` = true. Refuses a used code and `at` at or after
     /// `expiresdt` (FR-AUTH-052).
     pub fn redeem(&mut self, at: UtcDateTime) -> Result<(), EntityError> {
         if self.used {
             return Err(EntityError::AuthCodeUsed);
         }
-        if at >= self.expiresdt {
+        if self.is_expired(at) {
             return Err(EntityError::AuthCodeExpired);
         }
         self.used = true;

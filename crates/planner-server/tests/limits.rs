@@ -4,6 +4,7 @@
 use planner_api_types::limits;
 use planner_business::internal::filter;
 use planner_business::internal::input::page_request;
+use planner_business::internal::outputs::NAMELESS_PREFIX;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     DEFAULT_PAGE_LIMIT, FilterField, FilterInput, FilterMode, FilterOp, FilterView, MAX_BULK_ITEMS,
@@ -14,7 +15,10 @@ use planner_domain::entities::{LOGIN_CODE_LIFETIME, MAX_TAG_COLUMNS, REFRESH_LIF
 use planner_domain::enums::{CommentKind, Role, WorkItemKind};
 use planner_domain::ids::UserId;
 use planner_domain::time::UtcDate;
-use planner_domain::values::{SessionIdHash, TagName, TagValue, Title, WipLimit};
+use planner_domain::values::{
+    CliDeviceId, Credential, SessionIdHash, TagName, TagValue, Title, WipLimit,
+};
+use planner_web::templates::filters::user_name;
 
 #[test]
 fn the_limits_shown_by_the_clients_are_those_applied() {
@@ -23,6 +27,8 @@ fn the_limits_shown_by_the_clients_are_those_applied() {
     assert_eq!(limits::DATE_FIRST, UtcDate::MIN.format());
     assert_eq!(limits::DATE_LAST, UtcDate::MAX.format());
     assert_eq!(limits::WIP_LIMIT_MAX, WipLimit::MAX);
+    assert_eq!(limits::DEVICE_ID_LEN, CliDeviceId::LEN);
+    assert_eq!(limits::CREDENTIAL_BODY_LEN, Credential::BODY_LEN);
     assert_eq!(limits::BOARD_TAG_COLUMNS_MAX, MAX_TAG_COLUMNS);
     assert_eq!(limits::TITLE_MAX, Title::MAX);
     assert_eq!(limits::TAG_TEXT_MAX, TagName::MAX);
@@ -71,6 +77,17 @@ fn the_special_values_shown_by_the_clients_are_those_accepted() {
         limits::FILTER_SPECIAL_VALUES.len(),
         "an entry of no field"
     );
+    assert_eq!(limits::FILTER_NO_ASSIGNEE, SpecialValue::None.as_str());
+}
+
+/// FR-IDN-030: a user without a name is shown by the text by which users are ordered and matched.
+#[test]
+fn a_user_without_a_name_is_shown_as_it_is_ordered() {
+    assert_eq!(
+        user_name(None, 7).to_string(),
+        format!("{NAMELESS_PREFIX}7")
+    );
+    assert_eq!(user_name(Some("Ana"), 7).to_string(), "Ana");
 }
 
 #[test]

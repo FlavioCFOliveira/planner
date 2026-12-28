@@ -657,7 +657,7 @@ fn without_tests(text: &str) -> &str {
 
 /// Refusal codes of a rule that several operations share, with the one file of
 /// `planner-business/src` that raises them, so that the rule is written once.
-const REFUSAL_DOORS: [(&str, &[&str]); 2] = [
+const REFUSAL_DOORS: [(&str, &[&str]); 3] = [
     (
         "internal/assignment.rs",
         &[
@@ -671,6 +671,7 @@ const REFUSAL_DOORS: [(&str, &[&str]); 2] = [
         "internal/last_holders.rs",
         &["AccLastOwner", "AccLastAdmin"],
     ),
+    ("internal/refusal.rs", &["WiParentNotAllowed"]),
 ];
 
 /// The codes of `codes` that `text` names.
@@ -685,7 +686,8 @@ fn codes_named(text: &str, codes: &[&'static str]) -> BTreeSet<&'static str> {
 
 /// CLAUDE.md, Layers: each rule is written once. Which Work Item may join or leave a Sprint or a
 /// Release (FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015), and who may not be the last to leave
-/// (FR-ACC-014, FR-ACC-016, FR-IDN-018, FR-IDN-020), are each decided in one file.
+/// (FR-ACC-014, FR-ACC-016, FR-IDN-018, FR-IDN-020), are each decided in one file; what the refusal
+/// of a parent names (FR-WI-016) is built in one.
 #[test]
 fn the_refusals_of_a_shared_rule_are_raised_in_one_file() {
     let sources = production_sources("planner-business");
@@ -1797,14 +1799,12 @@ fn the_cli_types_no_number_and_no_value_of_the_filter() {
                 .into_iter()
                 .map(|measure| format!("{measure} in {path}")),
         );
-        if path == "schema.rs" {
-            found.extend(
-                literals(&text)
-                    .into_iter()
-                    .filter(|literal| SPECIAL_VALUES.contains(&literal.as_str()))
-                    .map(|word| format!("{word:?} in {path}")),
-            );
-        }
+        found.extend(
+            literals(&text)
+                .into_iter()
+                .filter(|literal| SPECIAL_VALUES.contains(&literal.as_str()))
+                .map(|word| format!("{word:?} in {path}")),
+        );
     }
     judge(CLI_NUMBERS, &found, &[]);
 }
@@ -2174,4 +2174,148 @@ fn the_searches_of_the_second_audit_find_every_form() {
         echoed_addresses(".route(\"/projects/{p}/tags\", x) format!(\"/projects/{}{rest}\", name)"),
         0
     );
+}
+
+/// The comparisons of an expiry in `text`: `<`, `>`, `<=` or `>=` beside a value whose name ends in
+/// `expiresdt`, a field or its getter.
+fn expiries_compared(text: &str) -> usize {
+    let toks = tokens(text);
+    let compares = |i: usize| {
+        matches!(toks.get(i), Some(Token::Punct('<' | '>')))
+            || (matches!(toks.get(i), Some(Token::Punct('=')))
+                && i.checked_sub(1)
+                    .is_some_and(|before| matches!(toks[before], Token::Punct('<' | '>'))))
+    };
+    let is_expiry =
+        |token: &Token| matches!(token, Token::Ident(name) if name.ends_with("expiresdt"));
+    (0..toks.len())
+        .filter(|i| is_expiry(&toks[*i]))
+        .filter(|&i| {
+            let mut after = i + 1;
+            if matches!(toks.get(after), Some(Token::Punct('('))) {
+                after += 2;
+            }
+            // Back over the path to the value: `self.`, `token.`.
+            let mut first = i;
+            while first >= 2
+                && matches!(toks[first - 1], Token::Punct('.'))
+                && matches!(toks[first - 2], Token::Ident(_))
+            {
+                first -= 2;
+            }
+            compares(after) || first.checked_sub(1).is_some_and(compares)
+        })
+        .count()
+}
+
+/// How often `text` has each of `forms`, its layout and its comments left out.
+fn forms_in(text: &str, forms: &[&str]) -> usize {
+    let code: String = text
+        .lines()
+        .map(|line| line.split("//").next().unwrap_or_default())
+        .flat_map(str::split_whitespace)
+        .collect();
+    forms.iter().map(|form| code.matches(form).count()).sum()
+}
+
+/// What tells, from the stored fields, that a Sprint is closed or that a Release is released.
+const FROZEN_STATES: [&str; 3] = [
+    "SprintState::",
+    "releaseddt().is_some()",
+    "releaseddt().is_none()",
+];
+
+/// The texts of the refusals that every unit takes from `internal/refusal.rs`.
+const SHARED_REFUSALS: [&str; 5] = [
+    "The project does not exist.",
+    "The caller's level or role does not permit this operation.",
+    "Internal error.",
+    "No user has user id",
+    "The Release is released.",
+];
+
+/// CLAUDE.md, Layers: each rule written once (#302). When something expires (FR-AUTH-002,
+/// FR-AUTH-026, FR-AUTH-052), which kind blocks (FR-WI-009), what a closed Sprint or a released
+/// Release allows (FR-SPR-007, FR-SPR-022, FR-SPR-023, FR-REL-019, FR-REL-020), the text of a shared
+/// refusal, and the name of a user without one (FR-IDN-030).
+#[test]
+fn the_rules_corrected_by_the_audit_of_the_rules_are_written_once() {
+    let mut found = BTreeSet::new();
+    for (path, text) in production_sources("planner-business") {
+        if expiries_compared(&text) > 0 {
+            found.insert(format!("an expiry compared in planner-business/src/{path}"));
+        }
+        // The tree of the Overview page leaves the Issues out for another rule, FR-VIEW-021.
+        if path != "views.rs" && forms_in(&text, &["WorkItemKind::Issue"]) > 0 {
+            found.insert(format!(
+                "the kind that blocks in planner-business/src/{path}"
+            ));
+        }
+        // The Gantt chart draws a Release that has a date to show.
+        if path != "views.rs" && forms_in(&text, &FROZEN_STATES) > 0 {
+            found.insert(format!("a frozen state in planner-business/src/{path}"));
+        }
+        if path != "internal/refusal.rs" {
+            for literal in literals(&text) {
+                if SHARED_REFUSALS
+                    .iter()
+                    .any(|shared| literal.starts_with(shared))
+                {
+                    found.insert(format!("{literal:?} in planner-business/src/{path}"));
+                }
+            }
+        }
+    }
+    let entities = production_sources("planner-domain")
+        .into_iter()
+        .find(|(path, _)| path == "entities.rs")
+        .map(|(_, text)| text)
+        .expect("the entities");
+    // `Token::is_expired`, `Token::is_access_expired` and `AuthCode::is_expired`.
+    assert_eq!(expiries_compared(&entities), 3, "the expiries compared");
+    let closed = forms_in(&entities, &["(self.state,SprintState::Closed)"]);
+    let released = forms_in(
+        &entities,
+        &["self.releaseddt.is_some()", "self.releaseddt.is_none()"],
+    );
+    assert_eq!((closed, released), (1, 1), "is_closed and is_released");
+    let shown = production_sources("planner-web")
+        .into_iter()
+        .chain(templates());
+    for (path, text) in shown {
+        if path != "templates/filters.rs" && forms_in(&text, &["User#"]) > 0 {
+            found.insert(format!(
+                "the name of a user without one in planner-web, {path}"
+            ));
+        }
+    }
+    judge("rules outside their one place", &found, &[]);
+}
+
+#[test]
+fn the_searches_of_the_audit_of_the_rules_find_every_form() {
+    for text in [
+        "if token.expiresdt() <= now {}",
+        "if t.access_expiresdt() < now {}",
+        "at >= self.expiresdt",
+        "now < code.expiresdt()",
+    ] {
+        assert_eq!(expiries_compared(text), 1, "{text}");
+    }
+    for text in [
+        "expiresdt: token.expiresdt(),",
+        "let left = token.access_expiresdt().get() - now;",
+        "let expiresdt = after(at, REFRESH_LIFETIME)?;",
+        "// token.expiresdt() <= now",
+    ] {
+        assert_eq!(expiries_compared(text), 0, "{text}");
+    }
+    assert_eq!(
+        forms_in(
+            "s.state()\n == SprintState::Closed || r\n .releaseddt()\n .is_some()",
+            &FROZEN_STATES
+        ),
+        2
+    );
+    assert_eq!(forms_in("// SprintState::Closed", &FROZEN_STATES), 0);
 }

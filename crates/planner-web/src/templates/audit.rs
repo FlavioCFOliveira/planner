@@ -14,10 +14,9 @@ use askama::Template;
 use planner_business_contracts::dto::{AuditEntryView, ProjectContext, ResultPage};
 use planner_domain::entities::{AuditEntry, AuditValue, ChangeDetail};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, ProjectAuditEntity};
-use planner_domain::time::UtcDateTime;
 use planner_domain::values::Color;
 
-use super::filters;
+use super::filters::{self, DateTimeText};
 use super::layout::PageCaller;
 use super::pagination::{ListAddress, ListAt, PageBlock};
 
@@ -137,26 +136,12 @@ fn change_value(value: &AuditValue) -> ChangeValue {
         AuditValue::Text(text) => text.clone(),
         AuditValue::Literal(literal) => (*literal).to_owned(),
         AuditValue::Date(date) => date.format(),
-        AuditValue::DateTime(at) => display_datetime(*at),
+        AuditValue::DateTime(at) => DateTimeText::from(*at).to_string(),
         // Milliseconds truncated to the second, never rounded (FR-PLT-008).
-        AuditValue::DateTimeMs(at) => display_datetime(at.to_whole_seconds()),
+        AuditValue::DateTimeMs(at) => DateTimeText::from(at.to_whole_seconds()).to_string(),
         AuditValue::Color(color) => return ChangeValue::Color(*color),
     };
     ChangeValue::Text(text)
-}
-
-/// `YYYY-MM-DD HH:MM:SS UTC` (FR-PLT-008).
-fn display_datetime(at: UtcDateTime) -> String {
-    let at = at.get();
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
-        at.year(),
-        u8::from(at.month()),
-        at.day(),
-        at.hour(),
-        at.minute(),
-        at.second()
-    )
 }
 
 /// The rendered changes of `entry`, one line per change, in the entry's order; empty for a

@@ -87,6 +87,15 @@ impl WorkItemKind {
             .collect()
     }
 
+    /// The kinds that may be a parent at all under BR-WI-014, in FR-WI-001 order.
+    #[must_use]
+    pub fn parent_kinds() -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|kind| !kind.allowed_child_kinds().is_empty())
+            .collect()
+    }
+
     /// Whether a Work Item of this kind may have a parent of kind `parent` (BR-WI-014,
     /// BR-WI-016). Epics, Issues, Defects, Refactorings and Spikes never have a parent.
     #[must_use]
@@ -131,6 +140,15 @@ impl WorkItemKind {
     #[must_use]
     pub const fn may_block(self) -> bool {
         matches!(self, Self::Issue)
+    }
+
+    /// The kinds that may block others ([`WorkItemKind::may_block`]), in FR-WI-001 order.
+    #[must_use]
+    pub fn blocking_kinds() -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|kind| kind.may_block())
+            .collect()
     }
 
     /// Whether a Work Item of this kind may be assigned to a Sprint (FR-SPR-011): every kind
