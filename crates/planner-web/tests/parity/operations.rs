@@ -1,0 +1,932 @@
+//! The operations offered by both applications, and the routes offered by one only.
+//!
+//! **To add a route** offered by both: add an [`Operation`] to [`operations`], with the business
+//! method it asks and its fields; `cases.rs` makes the cases. A route of one application only goes
+//! to [`ONE_PATH_ONLY`], with the requirement that says so.
+
+use crate::cases::{
+    EMPTY, EMPTY_AMONG_OTHERS, Extra, FRACTION, NEGATIVE, NOT_A_NUMBER, NOTHING_SENT, OTHER,
+    REPEATED, SPACES, TOO_BIG, TWICE, UNKNOWN,
+};
+
+/// One operation offered by both applications under the same method and path (`/api/v1` before it
+/// on the WEB API).
+pub struct Operation {
+    /// Its name in the failure messages and in `differences.rs`.
+    pub name: &'static str,
+    /// The HTTP method.
+    pub method: &'static str,
+    /// The path, with the names of the WEBSITE for its parameters.
+    pub route: &'static str,
+    /// The ids of the path, in order, those of the typical fixture.
+    pub ids: &'static [u32],
+    /// The business method the WEBSITE asks, `unit.method`.
+    pub website: &'static str,
+    /// The business method the WEB API asks.
+    pub web_api: &'static str,
+    /// What the request carries.
+    pub input: Input,
+    /// Requests that the kinds of the fields do not give.
+    pub extra: Vec<Extra>,
+    /// Members of the business input that stay empty when every field is sent, as `{:?}` writes
+    /// them, by requirement.
+    pub left_empty: &'static [&'static str],
+    /// A query string the WEBSITE needs to draw its answer.
+    pub website_needs: &'static str,
+    /// The WEBSITE takes the id from an entity it reads first, always that of the fixture: other
+    /// ids are not tried.
+    pub fixture_id: bool,
+}
+
+/// What a request carries besides its path.
+pub enum Input {
+    /// Nothing.
+    Nothing,
+    /// The fields of a form and of a JSON body.
+    Fields(Vec<Field>),
+    /// A form and a JSON body whose requests are all in [`Operation::extra`], a valid one first.
+    ByHand,
+    /// The parameters of a query string.
+    Query(Vec<Field>),
+    /// The page of a list.
+    Pages,
+    /// The filter of a list, and its page.
+    FilteredPages,
+    /// The filter of a board.
+    Filter,
+    /// The filter of the cards of a column, and their offset.
+    FilteredCards,
+}
+
+/// One field of a form, of a JSON body or of a query string.
+#[derive(Clone)]
+pub struct Field {
+    /// Its name in the form.
+    pub form: &'static str,
+    /// Its name in the JSON body.
+    pub json: &'static str,
+    /// A valid value.
+    pub valid: &'static str,
+    /// What it holds, which gives its cases.
+    pub kind: Kind,
+}
+
+/// What a field holds.
+#[derive(Clone)]
+pub enum Kind {
+    /// A text, with other texts worth trying.
+    Text {
+        /// Whether an empty value clears it (`null` in JSON).
+        clears: bool,
+        /// Other values, passed on as given.
+        also: &'static [&'static str],
+    },
+    /// A whole number up to this one.
+    Number(u32),
+    /// A user: an id, or on the WEB API an e-mail address.
+    User,
+    /// Several whole numbers up to this one: a repeated form field, a JSON array.
+    Numbers(u32),
+    /// A number that the business layer reads from its text.
+    NumberAsText,
+}
+
+const fn field(name: &'static str, valid: &'static str, kind: Kind) -> Field {
+    Field {
+        form: name,
+        json: name,
+        valid,
+        kind,
+    }
+}
+
+/// A text that cannot be cleared.
+const fn text(name: &'static str, valid: &'static str) -> Field {
+    text_or(name, valid, &[])
+}
+
+/// A text that cannot be cleared, with other values to try.
+const fn text_or(name: &'static str, valid: &'static str, also: &'static [&'static str]) -> Field {
+    field(
+        name,
+        valid,
+        Kind::Text {
+            clears: false,
+            also,
+        },
+    )
+}
+
+/// A text that an empty value clears, with other values to try.
+const fn optional(name: &'static str, valid: &'static str, also: &'static [&'static str]) -> Field {
+    field(name, valid, Kind::Text { clears: true, also })
+}
+
+/// The id of a Work Item or of a user.
+const fn id32(name: &'static str, valid: &'static str) -> Field {
+    field(name, valid, Kind::Number(u32::MAX))
+}
+
+/// The id of a Sprint, a Release, a board or a column.
+const fn id16(name: &'static str, valid: &'static str) -> Field {
+    field(name, valid, Kind::Number(65_535))
+}
+
+/// The form field `tag`, repeated, and the JSON member `tags`.
+const fn tags(max: u32) -> Field {
+    Field {
+        form: "tag",
+        json: "tags",
+        valid: "3",
+        kind: Kind::Numbers(max),
+    }
+}
+
+/// Values of a date.
+const DATES: &[&str] = &["2026-02-30", "07/12/2026", "2026-12-07T00:00:00Z"];
+
+/// Values of `starteddt`: without `Z`, with 1 to 4 fractional digits, with an offset, with spaces
+/// inside, a date alone.
+const DATE_TIMES: &[&str] = &[
+    "2026-12-07T10:11:12",
+    "2026-12-07T10:11",
+    "2026-12-07T10:11:12.2Z",
+    "2026-12-07T10:11:12.25Z",
+    "2026-12-07T10:11:12.250Z",
+    "2026-12-07T10:11:12.2501Z",
+    "2026-12-07T10:11:12.250",
+    "2026-12-07T10:11:12+01:00",
+    "2026-12-07 10:11:12",
+    "2026-12-07",
+];
+
+/// An operation without input that asks `business` through both applications.
+fn operation(
+    name: &'static str,
+    (method, route): (&'static str, &'static str),
+    ids: &'static [u32],
+    business: &'static str,
+) -> Operation {
+    Operation {
+        name,
+        method,
+        route,
+        ids,
+        website: business,
+        web_api: business,
+        input: Input::Nothing,
+        extra: Vec::new(),
+        left_empty: &[],
+        website_needs: "",
+        fixture_id: false,
+    }
+}
+
+impl Operation {
+    /// Another business method on the WEBSITE, which reads more for its page; the inputs are
+    /// compared all the same.
+    fn website_asks(self, website: &'static str) -> Self {
+        Self { website, ..self }
+    }
+
+    fn input(self, input: Input) -> Self {
+        Self { input, ..self }
+    }
+
+    fn fields(self, fields: Vec<Field>) -> Self {
+        self.input(Input::Fields(fields))
+    }
+
+    fn extra(self, extra: Vec<Extra>) -> Self {
+        Self { extra, ..self }
+    }
+}
+
+/// Every operation offered by both applications.
+#[allow(clippy::too_many_lines, reason = "one table, one row per operation")]
+pub fn operations() -> Vec<Operation> {
+    vec![
+        // Projects and members.
+        operation(
+            "List projects",
+            ("GET", "/projects"),
+            &[],
+            "projects.list_projects",
+        )
+        .website_asks("projects.project_switcher"),
+        operation(
+            "Read a project",
+            ("GET", "/projects/{p}"),
+            &[],
+            "projects.get_settings",
+        ),
+        operation(
+            "Edit a project",
+            ("PATCH", "/projects/{p}"),
+            &[],
+            "projects.update_settings",
+        )
+        .fields(vec![optional("desc", "A project.", &[])]),
+        operation(
+            "List members",
+            ("GET", "/projects/{p}/members"),
+            &[],
+            "access.list_members",
+        )
+        .input(Input::Pages),
+        operation(
+            "Add a member",
+            ("POST", "/projects/{p}/members"),
+            &[],
+            "access.add_member",
+        )
+        .fields(vec![
+            field("user", "3", Kind::User),
+            text_or("role", "member", &["Owner", "admin"]),
+        ]),
+        operation(
+            "Change the role of a member",
+            ("PATCH", "/projects/{p}/members/{user_id}"),
+            &[3],
+            "access.update_member",
+        )
+        .fields(vec![text_or("role", "viewer", &["Owner", "admin"])]),
+        operation(
+            "Remove a member",
+            ("DELETE", "/projects/{p}/members/{user_id}"),
+            &[3],
+            "access.remove_member",
+        ),
+        operation(
+            "Search users",
+            ("GET", "/projects/{p}/user-search"),
+            &[],
+            "access.search_project_users",
+        )
+        .input(Input::Query(vec![text_or(
+            "q",
+            "ana",
+            &["a", "%", "ana silva"],
+        )])),
+        // Users.
+        operation(
+            "Read a user",
+            ("GET", "/users/{id}"),
+            &[3],
+            "identity.user_card",
+        ),
+        operation(
+            "Read a photo",
+            ("GET", "/users/{id}/photo"),
+            &[3],
+            "identity.user_photo",
+        )
+        .extra(vec![Extra::no_photo()]),
+        // Work Items.
+        operation(
+            "List Work Items",
+            ("GET", "/projects/{p}/workitems"),
+            &[],
+            "work_items.list_work_items",
+        )
+        .website_asks("work_items.list_work_item_rows")
+        .input(Input::FilteredPages),
+        operation(
+            "Create a Work Item",
+            ("POST", "/projects/{p}/workitems"),
+            &[],
+            "work_items.create_work_item",
+        )
+        .fields(vec![
+            text_or("kind", "task", &["Task", "bug"]),
+            text("title", "Pay by card"),
+            text("desc", "As agreed."),
+            id32("parent", "11"),
+            optional("planstart", "2026-12-07", DATES),
+            optional("planend", "2026-12-08", DATES),
+            optional("starteddt", "2026-12-07T10:11:12Z", DATE_TIMES),
+            id16("sprint", "2"),
+            id16("release", "1"),
+            field("assignee", "2", Kind::User),
+            tags(u32::MAX),
+        ]),
+        operation(
+            "Read a Work Item",
+            ("GET", "/projects/{p}/workitems/{id}"),
+            &[10],
+            "work_items.get_work_item",
+        )
+        .website_asks("work_items.work_item_page"),
+        operation(
+            "Edit a Work Item",
+            ("PATCH", "/projects/{p}/workitems/{id}"),
+            &[10],
+            "work_items.update_work_item",
+        )
+        .fields(vec![
+            text_or("kind", "task", &["Task", "bug"]),
+            text("title", "Pay by card"),
+            text("desc", "As agreed."),
+            id32("parent", "11"),
+            optional("planstart", "2026-12-07", DATES),
+            optional("planend", "2026-12-08", DATES),
+            optional("starteddt", "2026-12-07T10:11:12Z", DATE_TIMES),
+            id16("sprint", "2"),
+            id16("release", "1"),
+            field("assignee", "2", Kind::User),
+        ])
+        .extra(vec![
+            Extra::body(
+                "starteddt",
+                "the stored value without its milliseconds",
+                "starteddt=2026-12-01T09:00:00&starteddt_stored=2026-12-01T09:00:00.750Z",
+                r#"{"starteddt":"2026-12-01T09:00:00"}"#,
+            ),
+            Extra::body(
+                "starteddt",
+                "another value than the one stored",
+                "starteddt=2026-12-01T09:00:01&starteddt_stored=2026-12-01T09:00:00.750Z",
+                r#"{"starteddt":"2026-12-01T09:00:01"}"#,
+            ),
+        ]),
+        operation(
+            "Delete a Work Item",
+            ("DELETE", "/projects/{p}/workitems/{id}"),
+            &[10],
+            "work_items.delete_work_item",
+        ),
+        operation(
+            "Close a Work Item",
+            ("POST", "/projects/{p}/workitems/{id}/close"),
+            &[10],
+            "work_items.close_work_item",
+        ),
+        operation(
+            "Reopen a Work Item",
+            ("POST", "/projects/{p}/workitems/{id}/reopen"),
+            &[10],
+            "work_items.reopen_work_item",
+        ),
+        operation(
+            "Apply a tag",
+            ("PUT", "/projects/{p}/workitems/{id}/tags/{tag_id}"),
+            &[10, 3],
+            "work_items.apply_tag",
+        ),
+        operation(
+            "Remove a tag",
+            ("DELETE", "/projects/{p}/workitems/{id}/tags/{tag_id}"),
+            &[10, 3],
+            "work_items.remove_tag",
+        ),
+        // The WEBSITE says which of the two Work Items its page shows.
+        Operation {
+            website_needs: "shown=10",
+            fixture_id: true,
+            ..operation(
+                "Add a blocking link",
+                ("PUT", "/projects/{p}/workitems/{id}/blocks/{blocked_id}"),
+                &[10, 12],
+                "work_items.add_blocking",
+            )
+        },
+        Operation {
+            website_needs: "shown=10",
+            fixture_id: true,
+            ..operation(
+                "Remove a blocking link",
+                ("DELETE", "/projects/{p}/workitems/{id}/blocks/{blocked_id}"),
+                &[10, 12],
+                "work_items.remove_blocking",
+            )
+        },
+        // Comments.
+        Operation {
+            fixture_id: true,
+            ..operation(
+                "List comments",
+                ("GET", "/projects/{p}/workitems/{id}/comments"),
+                &[10],
+                "comments.list_comments",
+            )
+            .input(Input::Pages)
+        },
+        operation(
+            "Create a comment",
+            ("POST", "/projects/{p}/workitems/{id}/comments"),
+            &[10],
+            "comments.create_comment",
+        )
+        .fields(vec![
+            text_or("kind", "NOTE", &["note", "OTHER"]),
+            text("text", "Done."),
+        ]),
+        operation(
+            "Read a comment",
+            ("GET", "/projects/{p}/comments/{id}"),
+            &[1],
+            "comments.get_comment",
+        ),
+        operation(
+            "Edit a comment",
+            ("PATCH", "/projects/{p}/comments/{id}"),
+            &[1],
+            "comments.update_comment",
+        )
+        .fields(vec![text("text", "Done.")]),
+        operation(
+            "Delete a comment",
+            ("DELETE", "/projects/{p}/comments/{id}"),
+            &[1],
+            "comments.delete_comment",
+        ),
+        // Tags.
+        operation(
+            "List tags",
+            ("GET", "/projects/{p}/tags"),
+            &[],
+            "tags.list_tags",
+        )
+        .input(Input::Pages),
+        operation(
+            "Create a tag",
+            ("POST", "/projects/{p}/tags"),
+            &[],
+            "tags.create_tag",
+        )
+        .fields(tag_fields())
+        .extra(vec![no_colour()]),
+        operation(
+            "Read a tag",
+            ("GET", "/projects/{p}/tags/{id}"),
+            &[3],
+            "tags.get_tag",
+        ),
+        operation(
+            "Edit a tag",
+            ("PATCH", "/projects/{p}/tags/{id}"),
+            &[3],
+            "tags.update_tag",
+        )
+        .fields(tag_fields())
+        .extra(vec![no_colour()]),
+        operation(
+            "Delete a tag",
+            ("DELETE", "/projects/{p}/tags/{id}"),
+            &[3],
+            "tags.delete_tag",
+        ),
+        // Sprints.
+        operation(
+            "List Sprints",
+            ("GET", "/projects/{p}/sprints"),
+            &[],
+            "sprints.list_sprints",
+        )
+        .input(Input::Pages),
+        operation(
+            "Create a Sprint",
+            ("POST", "/projects/{p}/sprints"),
+            &[],
+            "sprints.create_sprint",
+        )
+        .fields(sprint_fields()),
+        operation(
+            "Read a Sprint",
+            ("GET", "/projects/{p}/sprints/{id}"),
+            &[2],
+            "sprints.get_sprint",
+        ),
+        operation(
+            "Edit a Sprint",
+            ("PATCH", "/projects/{p}/sprints/{id}"),
+            &[2],
+            "sprints.update_sprint",
+        )
+        .fields(sprint_fields()),
+        operation(
+            "Delete a Sprint",
+            ("DELETE", "/projects/{p}/sprints/{id}"),
+            &[2],
+            "sprints.delete_sprint",
+        ),
+        operation(
+            "Activate a Sprint",
+            ("POST", "/projects/{p}/sprints/{id}/activate"),
+            &[2],
+            "sprints.activate_sprint",
+        ),
+        operation(
+            "Close a Sprint",
+            ("POST", "/projects/{p}/sprints/{id}/close"),
+            &[2],
+            "sprints.close_sprint",
+        ),
+        // Releases.
+        operation(
+            "List Releases",
+            ("GET", "/projects/{p}/releases"),
+            &[],
+            "releases.list_releases",
+        )
+        .input(Input::Pages),
+        operation(
+            "Create a Release",
+            ("POST", "/projects/{p}/releases"),
+            &[],
+            "releases.create_release",
+        )
+        .fields(release_fields()),
+        operation(
+            "Read a Release",
+            ("GET", "/projects/{p}/releases/{id}"),
+            &[1],
+            "releases.get_release",
+        ),
+        operation(
+            "Edit a Release",
+            ("PATCH", "/projects/{p}/releases/{id}"),
+            &[1],
+            "releases.update_release",
+        )
+        .fields(release_fields()),
+        operation(
+            "Delete a Release",
+            ("DELETE", "/projects/{p}/releases/{id}"),
+            &[1],
+            "releases.delete_release",
+        ),
+        operation(
+            "Release a Release",
+            ("POST", "/projects/{p}/releases/{id}/release"),
+            &[1],
+            "releases.release_release",
+        )
+        .fields(vec![text_or("releaseddt", "2026-12-07", DATES)]),
+        // Boards.
+        operation(
+            "List boards",
+            ("GET", "/projects/{p}/boards"),
+            &[],
+            "boards.list_boards",
+        )
+        .input(Input::Pages),
+        operation(
+            "Create a board",
+            ("POST", "/projects/{p}/boards"),
+            &[],
+            "boards.create_board",
+        )
+        .fields(vec![text("name", "Delivery"), tags(65_535)]),
+        operation(
+            "Read a board",
+            ("GET", "/projects/{p}/boards/{id}"),
+            &[1],
+            "boards.get_board",
+        )
+        .input(Input::Filter),
+        Operation {
+            // What the board had when its form was opened: only the WEBSITE states it
+            // (FR-KBN-071).
+            left_empty: &["base: None"],
+            ..operation(
+                "Edit a board",
+                ("PATCH", "/projects/{p}/boards/{id}"),
+                &[1],
+                "boards.update_board",
+            )
+            .fields(vec![text("name", "Delivery"), tags(65_535)])
+            .extra(vec![Extra::body(
+                "base",
+                "the form states the board it was opened with",
+                "name=Delivery&tag=3&base=1&base_name=Old&base_tag=2",
+                r#"{"name":"Delivery","tags":[3]}"#,
+            )])
+        },
+        operation(
+            "Delete a board",
+            ("DELETE", "/projects/{p}/boards/{id}"),
+            &[1],
+            "boards.delete_board",
+        ),
+        operation(
+            "List the cards of a column",
+            ("GET", "/projects/{p}/boards/{id}/columns/{column_id}/cards"),
+            &[1, 2],
+            "boards.column_cards",
+        )
+        .input(Input::FilteredCards),
+        operation(
+            "Set a WIP limit",
+            ("PATCH", "/projects/{p}/boards/{id}/columns/{column_id}"),
+            &[1, 2],
+            "boards.set_wip_limit",
+        )
+        .fields(vec![field("wip_limit", "5", Kind::NumberAsText)]),
+        operation(
+            "Move a card",
+            ("POST", "/projects/{p}/boards/{id}/moves"),
+            &[1],
+            "boards.move_card",
+        )
+        .fields(vec![
+            id32("wiid", "10"),
+            id16("from", "1"),
+            id16("to", "2"),
+            id32("anchor", "11"),
+            text_or("place", "after", &["AFTER", "start"]),
+        ]),
+        operation(
+            "Reorder a column",
+            ("PUT", "/projects/{p}/boards/{id}/columns/{column_id}/order"),
+            &[1, 2],
+            "boards.reorder_column",
+        )
+        .input(Input::ByHand)
+        .extra(reorder_requests()),
+        // Views.
+        operation(
+            "Read the Gantt chart",
+            ("GET", "/projects/{p}/gantt"),
+            &[],
+            "views.gantt",
+        )
+        .input(Input::Query(vec![
+            id16("sprint", "2"),
+            id16("release", "1"),
+        ])),
+        operation(
+            "Read the audit log",
+            ("GET", "/projects/{p}/audit"),
+            &[],
+            "audit.project_audit",
+        )
+        .input(Input::Pages),
+    ]
+}
+
+fn tag_fields() -> Vec<Field> {
+    vec![
+        text_or("name", "bug", &["Bug", "a b"]),
+        optional("value", "high", &["High"]),
+        optional("color", "#1122aa", &["#1122AA", "red"]),
+        optional("desc", "A defect.", &[]),
+    ]
+}
+
+/// The checkbox "No colour" of the tag form, beside a colour well that always holds one.
+fn no_colour() -> Extra {
+    Extra::body(
+        "color",
+        "no colour chosen",
+        "name=bug&color=%231122aa&color_none=1",
+        r#"{"name":"bug","color":null}"#,
+    )
+}
+
+fn sprint_fields() -> Vec<Field> {
+    vec![
+        text("name", "Sprint 15"),
+        optional("goal", "Parity.", &[]),
+        text_or("startdt", "2026-12-07", DATES),
+        text_or("enddt", "2026-12-18", DATES),
+    ]
+}
+
+fn release_fields() -> Vec<Field> {
+    vec![
+        text("name", "1.0.0"),
+        optional("desc", "The first one.", &[]),
+        optional("plandt", "2026-12-07", DATES),
+        optional("releaseddt", "2026-12-08", DATES),
+    ]
+}
+
+/// The two forms of the reorder, alone and mixed: several cards in their new order, or one card
+/// and an end. The form field `wiid` serves both; the JSON body has `wiids` and `wiid`.
+#[allow(clippy::too_many_lines, reason = "one table, one row per request")]
+fn reorder_requests() -> Vec<Extra> {
+    [
+        (
+            "wiid",
+            "several cards",
+            "wiid=12&wiid=10",
+            r#"{"wiids":[12,10]}"#,
+        ),
+        ("(body)", NOTHING_SENT, "", "{}"),
+        ("wiid", TWICE, "wiid=10&wiid=10", r#"{"wiids":[10,10]}"#),
+        ("wiid", "one card", "wiid=10", r#"{"wiids":[10]}"#),
+        ("wiid", "one card, as `wiid`", "wiid=10", r#"{"wiid":10}"#),
+        ("wiid", EMPTY, "wiid=", r#"{"wiids":[]}"#),
+        (
+            "wiid",
+            EMPTY_AMONG_OTHERS,
+            "wiid=10&wiid=",
+            r#"{"wiids":[10,null]}"#,
+        ),
+        ("wiid", NOT_A_NUMBER, "wiid=abc", r#"{"wiids":["abc"]}"#),
+        ("wiid", FRACTION, "wiid=1.5", r#"{"wiids":[1.5]}"#),
+        ("wiid", NEGATIVE, "wiid=-1", r#"{"wiids":[-1]}"#),
+        (
+            "wiid",
+            TOO_BIG,
+            "wiid=4294967296",
+            r#"{"wiids":[4294967296]}"#,
+        ),
+        (
+            "wiid and place",
+            "one card to an end",
+            "wiid=10&place=end",
+            r#"{"wiid":10,"place":"end"}"#,
+        ),
+        (
+            "wiid and place",
+            EMPTY,
+            "wiid=&place=end",
+            r#"{"wiid":null,"place":"end"}"#,
+        ),
+        (
+            "wiid and place",
+            NOT_A_NUMBER,
+            "wiid=abc&place=end",
+            r#"{"wiid":"abc","place":"end"}"#,
+        ),
+        (
+            "wiid and place",
+            TOO_BIG,
+            "wiid=4294967296&place=end",
+            r#"{"wiid":4294967296,"place":"end"}"#,
+        ),
+        (
+            "wiid and place",
+            "several cards and an end",
+            "wiid=10&wiid=12&place=start",
+            r#"{"wiids":[10,12],"place":"start"}"#,
+        ),
+        (
+            "wiid and place",
+            "several cards and an empty place",
+            "wiid=10&wiid=12&place=",
+            r#"{"wiids":[10,12],"place":""}"#,
+        ),
+        (
+            "place",
+            "without a card",
+            "place=start",
+            r#"{"place":"start"}"#,
+        ),
+        (
+            "place",
+            EMPTY,
+            "wiid=10&place=",
+            r#"{"wiid":10,"place":""}"#,
+        ),
+        (
+            "place",
+            SPACES,
+            "wiid=10&place=%20%20",
+            r#"{"wiid":10,"place":"  "}"#,
+        ),
+        (
+            "place",
+            "another value",
+            "wiid=10&place=START",
+            r#"{"wiid":10,"place":"START"}"#,
+        ),
+        (
+            "place",
+            REPEATED,
+            "wiid=10&place=start&place=end",
+            r#"{"wiid":10,"place":"start","place":"end"}"#,
+        ),
+        (
+            OTHER,
+            UNKNOWN,
+            "wiid=10&bogus=1",
+            r#"{"wiids":[10],"bogus":1}"#,
+        ),
+    ]
+    .into_iter()
+    .map(|(field, variant, form, json)| Extra::body(field, variant, form, json))
+    .collect()
+}
+
+/// Routes that one application only offers.
+pub struct OnePathOnly {
+    /// Offered by the WEB API; else by the WEBSITE.
+    pub web_api: bool,
+    /// The requirement, or why the route is no operation of its own.
+    pub requirement: &'static str,
+    /// The routes: method and path.
+    pub routes: &'static [(&'static str, &'static str)],
+}
+
+/// Every route that one application only offers.
+pub const ONE_PATH_ONLY: &[OnePathOnly] = &[
+    OnePathOnly {
+        web_api: true,
+        requirement: "FR-SPR-029, FR-REL-026: the bulk assignment",
+        routes: &[
+            ("POST", "/projects/{p}/sprints/{id}/assign"),
+            ("POST", "/projects/{p}/sprints/{id}/unassign"),
+            ("POST", "/projects/{p}/releases/{id}/assign"),
+            ("POST", "/projects/{p}/releases/{id}/unassign"),
+        ],
+    },
+    OnePathOnly {
+        web_api: true,
+        requirement: "FR-AUTH-042, FR-AUTH-064: the token in use",
+        routes: &[
+            ("GET", "/me"),
+            ("DELETE", "/me/token"),
+            ("POST", "/oauth/token"),
+        ],
+    },
+    OnePathOnly {
+        web_api: false,
+        requirement: "FR-AUTH-030: signing in and out, and the consent page",
+        routes: &[
+            ("GET", "/auth/login"),
+            ("GET", "/auth/callback"),
+            ("POST", "/auth/logout"),
+            ("GET", "/oauth/authorize"),
+            ("POST", "/oauth/authorize"),
+            ("GET", "/oauth/result"),
+        ],
+    },
+    OnePathOnly {
+        web_api: false,
+        requirement: "FR-CLI-006: administration, own profile and tokens, and the home page",
+        routes: &[
+            ("GET", "/"),
+            ("GET", "/profile"),
+            ("PATCH", "/profile"),
+            ("GET", "/profile/edit"),
+            ("PUT", "/profile/photo"),
+            ("DELETE", "/profile/photo"),
+            ("GET", "/tokens"),
+            ("POST", "/tokens/{id}/revoke"),
+            ("GET", "/admin/projects"),
+            ("POST", "/admin/projects"),
+            ("GET", "/admin/projects/new"),
+            ("DELETE", "/admin/projects/{p}"),
+            ("GET", "/admin/user-search"),
+            ("GET", "/admin/users"),
+            ("GET", "/admin/users/{id}"),
+            ("PATCH", "/admin/users/{id}"),
+            ("GET", "/admin/users/{id}/edit"),
+            ("PUT", "/admin/users/{id}/photo"),
+            ("DELETE", "/admin/users/{id}/photo"),
+            ("POST", "/admin/users/{id}/deactivate"),
+            ("POST", "/admin/users/{id}/reactivate"),
+            ("PUT", "/admin/users/{id}/admin"),
+            ("DELETE", "/admin/users/{id}/admin"),
+            ("GET", "/admin/audit"),
+        ],
+    },
+    OnePathOnly {
+        web_api: false,
+        requirement: "FR-VIEW-064, FR-VIEW-095: the bulk edit",
+        routes: &[
+            ("GET", "/projects/{p}/workitems/bulk"),
+            ("POST", "/projects/{p}/workitems/bulk"),
+            ("GET", "/projects/{p}/workitems/bulk/parents"),
+        ],
+    },
+    OnePathOnly {
+        web_api: false,
+        requirement: "FR-KBN-070, FR-KBN-071: one column of a board at a time",
+        routes: &[
+            ("POST", "/projects/{p}/boards/{id}/columns"),
+            ("DELETE", "/projects/{p}/boards/{id}/columns/{column_id}"),
+            ("PUT", "/projects/{p}/boards/{id}/columns/{column_id}/place"),
+        ],
+    },
+    OnePathOnly {
+        web_api: false,
+        requirement: "presentation: the forms, sections and searches of the pages; the write that \
+                      follows is an operation above",
+        routes: &[
+            ("GET", "/projects/{p}/edit"),
+            ("GET", "/projects/{p}/workitems/new"),
+            ("GET", "/projects/{p}/workitems/{id}/panel"),
+            ("GET", "/projects/{p}/workitems/{id}/panel/{section}"),
+            ("GET", "/projects/{p}/workitems/{id}/links/new"),
+            ("GET", "/projects/{p}/workitems/{id}/links/search"),
+            ("GET", "/projects/{p}/workitems/{id}/comments/new"),
+            ("GET", "/projects/{p}/comments/{id}/edit"),
+            ("GET", "/projects/{p}/tags/new"),
+            ("GET", "/projects/{p}/tags/{id}/edit"),
+            ("GET", "/projects/{p}/sprints/new"),
+            ("GET", "/projects/{p}/sprints/{id}/edit"),
+            ("GET", "/projects/{p}/releases/new"),
+            ("GET", "/projects/{p}/releases/{id}/edit"),
+            ("GET", "/projects/{p}/boards/new"),
+            ("GET", "/projects/{p}/boards/switcher"),
+            ("GET", "/projects/{p}/boards/{id}/edit"),
+            ("GET", "/projects/{p}/boards/{id}/columns/new"),
+            ("GET", "/projects/{p}/boards/{id}/columns/{column_id}/new"),
+            ("GET", "/projects/{p}/filter-values"),
+        ],
+    },
+];
