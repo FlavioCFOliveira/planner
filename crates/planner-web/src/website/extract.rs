@@ -602,7 +602,7 @@ pub(super) fn check_names(
 
 /// The routes, by method and template, that take a query string: their handlers read it with
 /// [`WebQuery`] and refuse a name they do not have. Every other route takes none, and
-/// [`session`] refuses any parameter there (web-api.md WEBSITE routes, Request bodies; P6).
+/// [`Web`] and [`Write`] refuse any parameter there (web-api.md WEBSITE routes, Request bodies; P6).
 pub const QUERY_ROUTES: &[(&str, &str)] = &[
     ("GET", "/projects"),
     ("GET", "/projects/{p}/members"),

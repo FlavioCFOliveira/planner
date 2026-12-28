@@ -13,7 +13,7 @@
 //! absent or undecryptable pre-login cookie is passed as absent, and the Identity unit refuses
 //! it with `AUTH_LOGIN_INVALID`. `/auth/login` and `/auth/callback` pass the login bucket of
 //! the client IP first (P2, 429 `RATE_LIMITED`); `/auth/logout` is a state-changing request and
-//! passes the CSRF checks of [`Write`]. A refusal is rendered by [`WebError`].
+//! passes the CSRF checks of [`Act`]. A refusal is rendered by [`WebError`].
 
 use axum::Router;
 use axum::extract::{FromRequestParts, State};
