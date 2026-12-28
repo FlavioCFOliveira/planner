@@ -60,6 +60,14 @@ const ODD_VALUES: [&str; 8] = [
 /// The arguments that the CLI uses itself: where it writes a file.
 const LOCAL: [&str; 1] = ["--out"];
 
+/// The option that takes JSON, which goes on as the JSON it is: a number as JSON writes it.
+const JSON_OPTION: &str = "--base";
+
+/// The JSON that `value` is.
+fn as_json(value: &str) -> Value {
+    serde_json::from_str(value).unwrap_or_default()
+}
+
 /// The places of the values in the arguments of `command`: after an option, or alone.
 fn values_of(command: &[String]) -> Vec<usize> {
     (2..command.len())
@@ -102,9 +110,9 @@ fn every_value_goes_to_the_server_as_given() {
         let command: Vec<String> =
             serde_json::from_value(row["command"].clone()).expect("a list of texts");
         for at in values_of(&command) {
-            let before = &command[at - 1];
+            let before = command[at - 1].clone();
             let argument = if before.starts_with("--") {
-                before
+                before.as_str()
             } else {
                 "an argument"
             };
@@ -141,7 +149,10 @@ fn every_value_goes_to_the_server_as_given() {
                     request.check_address().is_ok()
                         && (in_path
                             || address.query_pairs().any(|(_, value)| value == odd)
-                            || request.body().is_some_and(|body| holds(body, odd)))
+                            || request.body().is_some_and(|body| {
+                                holds(body, odd)
+                                    || argument == JSON_OPTION && body["base"] == as_json(odd)
+                            }))
                 });
                 if !carried {
                     problems.push(format!("{arguments:?} does not send {odd:?}"));
