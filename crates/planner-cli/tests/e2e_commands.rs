@@ -499,8 +499,31 @@ mod e2e {
             &tag_col,
             "--clear",
         ]);
-        let board = agent.ok_p(&["board", "update", &board_id, "--name", "Flow 2"]);
+        let base = view["base"].to_string();
+        let board = agent.ok_p(&[
+            "board", "update", &board_id, "--name", "Flow 2", "--base", &base,
+        ]);
         assert_eq!(board["name"], "Flow 2");
+        // FR-KBN-084: one column at a time, without --base; each prints the board.
+        let spare = id(&agent.ok_p(&["tag", "create", "--name", "spare"]));
+        let added = agent.ok_p(&["board", "add-column", &board_id, "--column-tag", "spare"]);
+        let spare_col = id(&added["columns"][2]);
+        assert_eq!(added["columns"][2]["tag"]["name"], "spare", "{added}");
+        let moved = agent.ok_p(&[
+            "board",
+            "move-column",
+            &board_id,
+            "--column",
+            &spare_col,
+            "--anchor",
+            &tag_col,
+            "--place",
+            "before",
+        ]);
+        assert_eq!(id(&moved["columns"][1]), spare_col, "{moved}");
+        let removed = agent.ok_p(&["board", "remove-column", &board_id, "--column", &spare_col]);
+        assert_eq!(removed["base"], board["base"], "{removed}");
+        assert_eq!(agent.ok_p(&["tag", "delete", &spare]), json!({}));
 
         // gantt
         let gantt = agent.ok_p(&["gantt", "show"]);

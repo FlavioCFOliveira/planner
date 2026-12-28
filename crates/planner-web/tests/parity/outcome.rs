@@ -309,7 +309,7 @@ business! {
     releases: list_releases create_release get_release update_release delete_release
         release_release;
     boards: list_boards create_board get_board column_cards update_board delete_board move_card
-        reorder_column set_wip_limit;
+        reorder_column set_wip_limit add_column remove_column place_column;
     views: gantt;
     audit: project_audit;
 }

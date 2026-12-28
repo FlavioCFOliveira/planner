@@ -441,9 +441,11 @@ fn fr_kbn_070_move_places_the_column_beside_its_neighbour() {
         (1, 3, Place::Before, [2, 1, 3, 4]),
         (1, 3, Place::After, [2, 3, 1, 4]),
         (1, 4, Place::After, [2, 3, 4, 1]),
-        // Already there, or its own neighbour: its place is kept.
+        // Already there: its place is kept.
         (2, 1, Place::After, [1, 2, 3, 4]),
-        (2, 2, Place::Before, [1, 2, 3, 4]),
+        // Its own neighbour: last (FR-KBN-084).
+        (2, 2, Place::Before, [1, 3, 4, 2]),
+        (4, 4, Place::After, [1, 2, 3, 4]),
     ] {
         let mut b = board(4);
         let moved_columns = b.move_tag_column(col(column), col(anchor), place).unwrap();

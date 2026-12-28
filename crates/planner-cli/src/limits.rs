@@ -112,6 +112,13 @@ pub const CARD_SIDE: Listed = listed(&limits::CARD_SIDES, |side| match side {
     _ => "",
 });
 
+/// The parser of the side of the `--anchor` of a column move.
+pub const COLUMN_SIDE: Listed = listed(&limits::CARD_SIDES, |side| match side {
+    "before" => "Immediately before the anchor column",
+    "after" => "Immediately after the anchor column",
+    _ => "",
+});
+
 /// The parser of the end of a column in a reorder.
 pub const COLUMN_END: Listed = listed(&limits::COLUMN_ENDS, |end| match end {
     "start" => "First in the column",
@@ -234,6 +241,7 @@ mod tests {
             ROLE,
             ORDER,
             CARD_SIDE,
+            COLUMN_SIDE,
             COLUMN_END,
             COMMENT_KIND,
         ] {

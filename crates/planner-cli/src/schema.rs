@@ -425,7 +425,7 @@ const TOKEN_CODES: &[TokenCode] = &[
 const FIELD_CODES: &[(&str, &str)] = &[
     (
         "REQUIRED",
-        "A required value is missing, or text is empty after trimming; an empty --user of member add",
+        "A required value is missing, or text is empty after trimming; an empty --user of member add; the starting configuration of board update, --base (field base, FR-KBN-083)",
     ),
     (
         "TOO_LONG",
@@ -457,7 +457,7 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "NOT_SETTABLE",
-        "The field cannot be set by this operation: board wip-limit on the open or the closed column (field wip_limit, FR-KBN-036)",
+        "The field cannot be set by this operation: board wip-limit on the open or the closed column (field wip_limit, FR-KBN-036), board remove-column and board move-column of one of them (field column, FR-KBN-002)",
     ),
     (
         "OPERATOR_NOT_ALLOWED",
@@ -855,6 +855,12 @@ const API_CODES: &[ApiCode] = &[
         409,
         None,
         "A Work Item has at most one tag of each name, simple or scoped, whatever the value. wi create: requirement FR-TAG-017, two tags to apply have the same name; conflicting_tags lists the written form of each; nothing is created. tag update: requirement FR-TAG-018, with the new name a Work Item would have two tags of that name; conflicting_items lists the ids of every such Work Item, open and closed, ascending; nothing changes: remove one of the two tags from each first",
+    ),
+    api(
+        "KBN_BOARD_CHANGED",
+        409,
+        Some("FR-KBN-068"),
+        "board update: the board's name, its tag columns or their order are no longer those of --base, because someone changed them meanwhile; nothing changed; run planner board show, decide again from what it shows, then retry with its base (the same columns with the new base undo that change)",
     ),
     api(
         "KBN_DUPLICATE_COLUMN",
@@ -1668,8 +1674,9 @@ fn stderr_convention() -> String {
          carry {entries}; {failures}; {others}; each named in the meaning of its code in \
          api_codes) and exit appended; its detail is replaced only for an authentication \
          failure (it names the command to run), for a user e-mail address that matches no active \
-         user (it names planner member search or planner member list) and for a tag that does \
-         not exist (it names planner tag list). A local failure is {{title, \
+         user (it names planner member search or planner member list), for a tag that does not \
+         exist (it names planner tag list) and for a board update without --base or over a board \
+         that changed (it names planner board show). A local failure is {{title, \
          detail, code, exit}} with a code of local_codes and no status; a usage failure's \
          detail names the most specific --help and, for a command group or subcommand that \
          does not exist, the valid names, and, for a positional argument given as an option, \
@@ -1904,7 +1911,16 @@ fn shapes() -> Value {
             "wip_limit": "integer|null (the tag column's WIP limit, 1 to {wip-limit-max}; null without one and for open and closed)",
             "wip_exceeded": "boolean (the column's unfiltered card count exceeds wip_limit; false without one)",
         },
-        "Board": { "id": "integer", "name": "string", "columns": "[BoardColumn]" },
+        "Board": {
+            "id": "integer",
+            "name": "string",
+            "columns": "[BoardColumn]",
+            "base": "BoardBase (pass it unchanged as board update --base)",
+        },
+        "BoardBase": {
+            "name": "string",
+            "tags": "[integer] (the tag ids of the tag columns, in order)",
+        },
         "Card": { "(WorkItem)": "every member of WorkItem", "tags": "[Tag]" },
         "BoardViewColumn": {
             "id": "integer",
@@ -1915,7 +1931,12 @@ fn shapes() -> Value {
             "wip_exceeded": "boolean (count > wip_limit; false without one)",
             "cards": "Page<Card> (the first {page-limit-default} cards; board cards --column <ID> --offset {page-limit-default} prints the following ones)",
         },
-        "BoardView": { "id": "integer", "name": "string", "columns": "[BoardViewColumn]" },
+        "BoardView": {
+            "id": "integer",
+            "name": "string",
+            "columns": "[BoardViewColumn]",
+            "base": "BoardBase (pass it unchanged as board update --base)",
+        },
         "Gantt": {
             "axis": "{start: date, days: integer, month_labels: [{day: integer, date: date}]}|null",
             "rows": "[{wiid, title, plan: Span|null, plan_marker: integer|null, history: {span: Span, open: boolean}|null, close_marker: integer|null}]",
@@ -2191,6 +2212,7 @@ mod tests {
             (&["tag", "delete"], "tag"),
             (&["board", "create"], "--column-tag"),
             (&["board", "update"], "--column-tag"),
+            (&["board", "add-column"], "--column-tag"),
         ] {
             let arg = argument_doc(command_doc(&doc, path), name);
             assert_eq!(arg["type"], "TAG", "{path:?} {name}");

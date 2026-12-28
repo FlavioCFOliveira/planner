@@ -68,20 +68,20 @@ fake_service! {
             project: &str => String,
             id: u16 => u16,
             input: &NewColumnInput => NewColumnInput,
-        ) -> ();
+        ) -> BoardSummary;
         fn remove_column(
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
             column_id: u16 => u16,
-        ) -> ();
+        ) -> BoardSummary;
         fn place_column(
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
             column_id: u16 => u16,
             input: &ColumnPlaceInput => ColumnPlaceInput,
-        ) -> ();
+        ) -> BoardSummary;
         fn delete_board(caller: &Caller => Caller, project: &str => String, id: u16 => u16) -> ();
         fn move_card(
             caller: &Caller => Caller,

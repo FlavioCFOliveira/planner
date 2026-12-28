@@ -1973,9 +1973,9 @@ pub struct BoardPatch {
     /// (FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024, FR-TAG-021); `None` leaves the columns as they are, an empty list
     /// removes every tag column.
     pub tags: Option<Vec<String>>,
-    /// The board as the WEBSITE's configuration form was opened with it: the change is refused
-    /// with `KBN_BOARD_CHANGED` when the board differs (FR-KBN-068). `None`, always so from the
-    /// WEB API: no check (FR-KBN-071).
+    /// The configuration the change started from: required with `name` or `tags` (`REQUIRED`,
+    /// FR-KBN-083); a board that no longer has it is refused with `KBN_BOARD_CHANGED`
+    /// (FR-KBN-068).
     pub base: Option<BoardBase>,
 }
 
@@ -2007,29 +2007,61 @@ pub struct BoardTagOption {
     pub offered: bool,
 }
 
-/// The configuration of a board that a change starts from (FR-KBN-068).
+/// The configuration of a board that a change starts from (FR-KBN-068, FR-KBN-083): given with
+/// every board ([`BoardSummary::base`], [`BoardView::base`]) and passed back unchanged. Both
+/// members are required.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardBase {
     /// The name.
-    pub name: String,
-    /// The tag ids of the tag columns, in column order.
-    pub tags: Vec<String>,
+    pub name: Option<String>,
+    /// The tags of the tag columns, by id or by written form (FR-TAG-021), in column order.
+    pub tags: Option<Vec<String>>,
 }
 
-/// `POST /projects/{p}/boards/{id}/columns` (`tag`; WEBSITE): the tag column that `Create list`
-/// adds (FR-KBN-048, FR-KBN-070).
+impl BoardBase {
+    /// The configuration of a board named `name` with columns of the kinds `columns`.
+    fn of(name: &Name200, columns: impl Iterator<Item = BoardColumnKind>) -> Self {
+        Self {
+            name: Some(name.as_str().to_owned()),
+            tags: Some(
+                columns
+                    .filter_map(|kind| kind.tag_id().map(|tag| tag.get().to_string()))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+impl BoardSummary {
+    /// The configuration that a change of this board starts from (FR-KBN-083).
+    #[must_use]
+    pub fn base(&self) -> BoardBase {
+        BoardBase::of(&self.name, self.columns.iter().map(|c| c.kind))
+    }
+}
+
+impl BoardView {
+    /// The configuration that a change of this board starts from (FR-KBN-083).
+    #[must_use]
+    pub fn base(&self) -> BoardBase {
+        BoardBase::of(&self.name, self.columns.iter().map(|c| c.kind))
+    }
+}
+
+/// `POST /projects/{p}/boards/{id}/columns` (`tag`): the tag column added after the last one, on
+/// the WEBSITE by `Create list` (FR-KBN-048, FR-KBN-070, FR-KBN-084).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewColumnInput {
     /// The tag, by id or by written form (FR-TAG-021); absent or empty is refused with `REQUIRED` on `tags`.
     pub tag: Option<String>,
 }
 
-/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`; WEBSITE): the
-/// new place of a tag column (FR-KBN-047, FR-KBN-070). Both members are required.
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`): the new place
+/// of a tag column (FR-KBN-047, FR-KBN-070, FR-KBN-084). Both members are required.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ColumnPlaceInput {
-    /// The neighbour, by column id; one that is no tag column of the board sends the column
-    /// after the last one.
+    /// The neighbour, by column id; the column itself, or one that is no tag column of the
+    /// board, sends the column after the last one.
     pub anchor: Option<String>,
     /// `before` or `after` the `anchor`.
     pub place: Option<String>,

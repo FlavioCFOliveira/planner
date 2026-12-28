@@ -121,7 +121,7 @@ pub fn no_tags(given: Vec<String>, requirement: &'static str) -> BusinessError {
 /// The id of the tag that `given` names, by a plain read in `tx` when given: only digits are an
 /// `id`, which may be that of no tag; anything else is a written form, matched exactly, `None`
 /// when no tag has it.
-async fn tag_id<B, P>(
+pub async fn tag_id<B, P>(
     tx: Option<&mut B::Tx<'_>>,
     repositories: &P,
     project: &ProjectName,

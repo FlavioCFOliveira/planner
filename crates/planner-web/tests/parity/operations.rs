@@ -587,8 +587,8 @@ pub fn operations() -> Vec<Operation> {
         )
         .input(Input::Filter),
         Operation {
-            // What the board had when its form was opened: only the WEBSITE states it
-            // (FR-KBN-071).
+            // The configuration that the change started from has its requests below; without it,
+            // the request goes on to business, which refuses it (FR-KBN-083).
             left_empty: &["base: None"],
             ..operation(
                 "Edit a board",
@@ -597,13 +597,37 @@ pub fn operations() -> Vec<Operation> {
                 "boards.update_board",
             )
             .fields(vec![text("name", "Delivery"), tags()])
-            .extra(vec![Extra::body(
-                "base",
-                "the form states the board it was opened with",
-                "name=Delivery&tag=3&base=1&base_name=Old&base_tag=2",
-                r#"{"name":"Delivery","tags":[3]}"#,
-            )])
+            .extra(base_requests())
         },
+        operation(
+            "Add a column to a board",
+            ("POST", "/projects/{p}/boards/{id}/columns"),
+            &[1],
+            "boards.add_column",
+        )
+        .fields(vec![id16("tag", "3")])
+        .extra(vec![Extra::body(
+            "tag",
+            "by written form",
+            "tag=p%3A%3Ahigh",
+            r#"{"tag":"p::high"}"#,
+        )]),
+        operation(
+            "Remove a column of a board",
+            ("DELETE", "/projects/{p}/boards/{id}/columns/{column_id}"),
+            &[1, 2],
+            "boards.remove_column",
+        ),
+        operation(
+            "Move a column of a board",
+            ("PUT", "/projects/{p}/boards/{id}/columns/{column_id}/place"),
+            &[1, 2],
+            "boards.place_column",
+        )
+        .fields(vec![
+            id16("anchor", "3"),
+            text_or("place", "before", &["after", "BEFORE", "start"]),
+        ]),
         operation(
             "Delete a board",
             ("DELETE", "/projects/{p}/boards/{id}"),
@@ -813,6 +837,35 @@ fn reorder_requests() -> Vec<Extra> {
     .collect()
 }
 
+/// The configuration that a change of a board started from (FR-KBN-083).
+fn base_requests() -> Vec<Extra> {
+    [
+        (
+            "as the board was read",
+            "name=Delivery&tag=3&base=1&base_name=Old&base_tag=2",
+            r#"{"name":"Delivery","tags":[3],"base":{"name":"Old","tags":[2]}}"#,
+        ),
+        (
+            "a board without tag columns",
+            "name=Delivery&base=1&base_name=Old",
+            r#"{"name":"Delivery","base":{"name":"Old","tags":[]}}"#,
+        ),
+        (
+            "without the name",
+            "name=Delivery&base=1&base_tag=2",
+            r#"{"name":"Delivery","base":{"tags":[2]}}"#,
+        ),
+        (
+            "a tag by its written form, an empty one and no number",
+            "name=Delivery&base=1&base_name=Old&base_tag=p%3A%3Ahigh&base_tag=&base_tag=-1",
+            r#"{"name":"Delivery","base":{"name":"Old","tags":["p::high","",-1]}}"#,
+        ),
+    ]
+    .into_iter()
+    .map(|(variant, form, json)| Extra::body("base", variant, form, json))
+    .collect()
+}
+
 /// Routes that one application only offers.
 pub struct OnePathOnly {
     /// Offered by the WEB API; else by the WEBSITE.
@@ -894,15 +947,6 @@ pub const ONE_PATH_ONLY: &[OnePathOnly] = &[
             ("POST", "/projects/{p}/workitems/bulk"),
             ("GET", "/projects/{p}/workitems/bulk/fields"),
             ("GET", "/projects/{p}/workitems/bulk/parents"),
-        ],
-    },
-    OnePathOnly {
-        web_api: false,
-        requirement: "FR-KBN-070, FR-KBN-071: one column of a board at a time",
-        routes: &[
-            ("POST", "/projects/{p}/boards/{id}/columns"),
-            ("DELETE", "/projects/{p}/boards/{id}/columns/{column_id}"),
-            ("PUT", "/projects/{p}/boards/{id}/columns/{column_id}/place"),
         ],
     },
     OnePathOnly {
