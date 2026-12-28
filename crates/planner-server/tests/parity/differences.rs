@@ -1,9 +1,7 @@
 //! The differences between the WEBSITE and the WEB API that the test accepts.
 //!
 //! * [`ALLOWED`]: those of FR-PLT-035; each one gives its requirement.
-//! * [`PENDING_MERGE`]: deviations that work in hand corrects; each one gives its number in the
-//!   layer audit, or `N1` to `N5`, those of level 1. **It is emptied when that work is merged.**
-//! * [`KNOWN`]: deviations that this test found and that nobody corrects yet, `L1` and on.
+//! * [`KNOWN`]: deviations still to correct, each with the task that corrects it.
 //!
 //! An entry that no longer differs fails the test until it is taken out.
 
@@ -35,7 +33,7 @@ impl Aspect {
 
 /// A difference accepted for some cases.
 pub struct Difference {
-    /// The requirement, or the number of the deviation.
+    /// The requirement, or the task that corrects the deviation.
     pub id: &'static str,
     /// What differs, for the reader.
     #[allow(dead_code, reason = "documentation of the entry")]
@@ -44,8 +42,6 @@ pub struct Difference {
     pub aspect: Aspect,
     /// The cases, by name.
     pub cases: &'static [&'static str],
-    /// Every case that the WEB API refuses with one of these codes, naming data.
-    pub codes: &'static [&'static str],
     /// A part of what the WEBSITE does.
     pub website: &'static str,
     /// A part of what the WEB API does.
@@ -59,7 +55,6 @@ pub const ALLOWED: &[Difference] = &[
         why: "an administrator who acts through a token has only the roles held in projects",
         aspect: Aspect::Result,
         cases: &["read a Work Item as an administrator without a role"],
-        codes: &[],
         website: "shows A userstory",
         web_api: "refused 403 FORBIDDEN (FR-ACC-024)",
     },
@@ -68,14 +63,10 @@ pub const ALLOWED: &[Difference] = &[
         why: "a page beyond the last: the WEBSITE shows the last one, the WEB API an empty one",
         aspect: Aspect::Result,
         cases: &["list Work Items: beyond the last page"],
-        codes: &[],
         website: r#"shows ["51""#,
         web_api: "shows [] of 70",
     },
 ];
 
-/// The deviations that the work on the main branch corrects (#295): empty it at the merge.
-pub const PENDING_MERGE: &[Difference] = &[];
-
-/// The deviations that this test found and that are still to correct.
+/// The deviations still to correct.
 pub const KNOWN: &[Difference] = &[];

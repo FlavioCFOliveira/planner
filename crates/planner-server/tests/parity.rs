@@ -8,13 +8,14 @@
 //! | File | Holds |
 //! |------|-------|
 //! | `parity/cases.rs` | the starting state and the table of cases: **add a new one here** |
-//! | `parity/differences.rs` | the differences accepted: by requirement, pending, or to be corrected |
+//! | `parity/differences.rs` | the differences accepted: by requirement, or to be corrected |
 //! | `parity/outcome.rs` | how a request is sent, and what it did |
 //! | `parity/projects.rs` | the two projects: their rows, compared and put back after each case |
 //!
 //! Level 1 (`planner-web/tests/parity.rs`) has every operation and every form of each field, over
 //! fake services. This level has every shared write once, and what only the business layer decides:
-//! the order of the refusals, the permissions, the states and the kinds.
+//! the order of the refusals, the permissions, the states and the kinds. A write that both
+//! applications offer and that no case makes with success fails the test.
 
 #[path = "../src/config.rs"]
 #[allow(dead_code)]
@@ -36,14 +37,18 @@ mod differences;
 mod outcome;
 #[path = "parity/projects.rs"]
 mod projects;
+// The reader of the routes of level 1: a source file, no dependency between the crates.
+#[path = "../../planner-web/tests/parity/routes.rs"]
+mod routes;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use cases::{Case, cases};
-use differences::{ALLOWED, Aspect, Difference, KNOWN, PENDING_MERGE};
+use differences::{ALLOWED, Aspect, Difference, KNOWN};
 use outcome::{Application, Clients, Outcome, compare_data};
 use projects::Projects;
+use routes::Route;
 
 /// The two outcomes of a case.
 struct Compared {
@@ -70,7 +75,6 @@ impl Compared {
     /// Whether `entry` declares a difference of this case.
     fn declared_by(&self, entry: &Difference) -> bool {
         entry.cases.contains(&self.case.name)
-            || (entry.codes.contains(&self.web_api.code.as_str()) && self.web_api.names_data())
     }
 
     /// The case and both results in `aspect`.
@@ -152,6 +156,44 @@ fn problem(one: &Compared, aspect: Aspect, entries: &[&'static Difference]) -> O
     }
 }
 
+/// Whether `request`, of a case, goes to `route`.
+fn goes_to(request: &cases::Request, route: &Route) -> bool {
+    let address = format!("/projects/p{}", request.path.trim_end_matches('/'));
+    let mut segments = address.split('/');
+    let mut parts = route.path.split('/');
+    request.method == route.method
+        && parts
+            .by_ref()
+            .all(|part| segments.next().is_some_and(|s| part == "{}" || part == s))
+        && segments.next().is_none()
+}
+
+/// Every write that both applications offer has a case that is accepted and changes rows.
+#[test]
+fn every_shared_write_has_an_accepted_case() {
+    let web_api = routes::web_api();
+    let shared: Vec<Route> = routes::website()
+        .into_iter()
+        .filter(|route| route.method != "GET" && web_api.contains(route))
+        .collect();
+    assert!(shared.len() > 30, "the shared writes: {shared:?}");
+    let cases = cases();
+    let without: Vec<String> = shared
+        .iter()
+        .filter(|route| {
+            !cases
+                .iter()
+                .any(|case| case.expect == cases::CHANGES && goes_to(&case.web_api, route))
+        })
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        without.is_empty(),
+        "no accepted case for:\n  {}\nAdd one with `CHANGES` to tests/parity/cases.rs.",
+        without.join("\n  ")
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_website_and_the_web_api_give_the_same_result_and_the_same_refusal() {
     let start = Instant::now();
@@ -166,8 +208,7 @@ async fn the_website_and_the_web_api_give_the_same_result_and_the_same_refusal()
     projects.close().await;
     env.stop().await;
 
-    let entries: Vec<&'static Difference> =
-        ALLOWED.iter().chain(PENDING_MERGE).chain(KNOWN).collect();
+    let entries: Vec<&'static Difference> = ALLOWED.iter().chain(KNOWN).collect();
     let mut problems = Vec::new();
     let mut differing = BTreeMap::<&str, usize>::new();
     for one in &compared {
@@ -193,13 +234,9 @@ async fn the_website_and_the_web_api_give_the_same_result_and_the_same_refusal()
 
     let names: BTreeSet<&str> = compared.iter().map(|one| one.case.name).collect();
     assert_eq!(names.len(), compared.len(), "each case has its own name");
-    let codes: BTreeSet<&str> = compared.iter().map(|o| o.web_api.code.as_str()).collect();
     for entry in &entries {
         for name in entry.cases.iter().filter(|name| !names.contains(*name)) {
             problems.push(format!("{}: there is no case `{name}`", entry.id));
-        }
-        for code in entry.codes.iter().filter(|code| !codes.contains(*code)) {
-            problems.push(format!("{}: no case is refused with `{code}`", entry.id));
         }
     }
 

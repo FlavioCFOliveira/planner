@@ -201,7 +201,7 @@ pub struct Case {
 }
 
 /// The results of the writes that are accepted.
-const CHANGES: &str = "accepted, changes rows";
+pub const CHANGES: &str = "accepted, changes rows";
 const NO_CHANGE: &str = "accepted, changes nothing";
 
 /// A write.

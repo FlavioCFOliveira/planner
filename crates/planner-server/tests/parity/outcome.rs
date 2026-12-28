@@ -69,11 +69,6 @@ impl Outcome {
             Aspect::DataNamed => &self.named,
         }
     }
-
-    /// Whether a refusal of the WEB API names data, compared with that of the WEBSITE.
-    pub const fn names_data(&self) -> bool {
-        !self.data.is_empty() && !self.named.is_empty()
-    }
 }
 
 impl fmt::Display for Request {

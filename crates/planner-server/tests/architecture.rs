@@ -18,8 +18,6 @@
 //!   state or kind, only the address writer holds the vocabulary of the filter, and the clients, the
 //!   CLI and `planner.js`, refuse no value and hold no list or limit of their own.
 //!
-//! [`PENDING_MERGE`] holds what these checks still find and work in hand takes out.
-//!
 //! External-crate bans are enforced by `cargo deny check bans` (`deny.toml`); TOQ-028 confirmed
 //! that cargo-deny 0.22.0 accepts workspace members as `wrappers`.
 
@@ -1205,11 +1203,6 @@ fn the_searches_of_the_barriers_find_every_form() {
     );
 }
 
-/// What the checks below still find and the work on the main branch takes out (#295): the number
-/// in the layer audit, the check and the finding. **It is emptied when that work is merged**; an
-/// entry that is no longer found fails its check.
-const PENDING_MERGE: &[(&str, &str, &str)] = &[];
-
 const REFUSALS: &str = "refusals built by planner-web";
 const RIGHTS: &str = "rights computed by planner-web";
 const CONDITIONS: &str = "states and kinds tested by a template";
@@ -1217,14 +1210,10 @@ const FILTER_WORDS: &str = "words of the filter in planner-web";
 const CLI_RULES: &str = "rules in planner-cli";
 const SCRIPT_RULES: &str = "rules in planner.js";
 
-/// Fails with what `check` found, besides its `exceptions` and the entries of [`PENDING_MERGE`],
-/// and with those that it no longer finds.
+/// Fails with what `check` found besides its `exceptions`, and with an exception that it no longer
+/// finds.
 fn judge(check: &str, found: &BTreeSet<String>, exceptions: &[&str]) {
-    let pending = PENDING_MERGE
-        .iter()
-        .filter(|(_, of, _)| *of == check)
-        .map(|(_, _, finding)| *finding);
-    let known: BTreeSet<&str> = exceptions.iter().copied().chain(pending).collect();
+    let known: BTreeSet<&str> = exceptions.iter().copied().collect();
     let mut problems: Vec<String> = found
         .iter()
         .filter(|finding| !known.contains(finding.as_str()))
@@ -1515,7 +1504,7 @@ fn the_applications_hold_no_word_of_the_filter() {
 }
 
 /// The rules of values in `text`, a source of the CLI: an argument whose parser can refuse a value,
-/// a list of values typed by hand, and the separator of a tag. A
+/// a list of values or a limit typed by hand, and the separator of a tag. A
 /// `value_parser` that is a constant is a list of `planner-api-types`.
 fn client_rules(text: &str) -> BTreeSet<&'static str> {
     let toks = tokens(text);
@@ -1538,6 +1527,15 @@ fn client_rules(text: &str) -> BTreeSet<&'static str> {
     if literals(text).iter().any(|literal| literal == "::") {
         found.insert("the written form of a tag");
     }
+    // The help is written in comments too.
+    let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | ':');
+    if text
+        .split(|c: char| !is_part(c) && c != ',')
+        .map(|word| word.trim_matches([',', '.', ':']).replace([',', '_'], ""))
+        .any(|word| ["50", "200", "65535"].contains(&word.as_str()))
+    {
+        found.insert("a limit typed by hand");
+    }
     found
 }
 
@@ -1554,7 +1552,59 @@ fn the_commands_of_the_cli_hold_no_rule_of_a_value() {
                 .map(move |rule| format!("{rule} in {path}"))
         })
         .collect();
-    judge(CLI_RULES, &found, &[]);
+    judge(
+        CLI_RULES,
+        &found,
+        &[
+            // The comment of a type, which no help shows.
+            "a limit typed by hand in cmd/args.rs",
+            // To correct: the help of `board show` writes the page size, 50, instead of
+            // `{page-limit-default}`.
+            "a limit typed by hand in cmd/board.rs",
+        ],
+    );
+}
+
+/// The lists that `text` makes a parser of, each by the start of its first argument: the calls of
+/// `listed` besides its definition.
+fn lists_shown(text: &str) -> Vec<String> {
+    let toks = tokens(text);
+    toks.iter()
+        .enumerate()
+        .filter(|(at, tok)| {
+            **tok == Token::Ident("listed".to_owned())
+                && (*at == 0 || toks[at - 1] != Token::Ident("fn".to_owned()))
+                && toks.get(at + 1) == Some(&Token::Punct('('))
+        })
+        .map(|(at, _)| match &toks[at + 2..] {
+            [
+                Token::Punct('&'),
+                Token::Ident(module),
+                Token::PathSep,
+                Token::Ident(list),
+                ..,
+            ] => {
+                format!("{module}::{list}")
+            }
+            _ => "a list typed by hand".to_owned(),
+        })
+        .collect()
+}
+
+/// layered-architecture.md LA36: every list that the CLI shows is one of `planner-api-types`, which
+/// `limits.rs` compares with the business layer.
+#[test]
+fn the_lists_of_the_cli_come_from_the_api_types() {
+    let shown: Vec<String> = production_sources("planner-cli")
+        .iter()
+        .flat_map(|(_, text)| lists_shown(text))
+        .collect();
+    assert!(shown.len() >= 7, "the lists of the CLI: {shown:?}");
+    let others: Vec<&String> = shown
+        .iter()
+        .filter(|list| !list.starts_with("limits::"))
+        .collect();
+    assert!(others.is_empty(), "lists that the CLI holds: {others:?}");
 }
 
 /// The words of the domain in the script `text`, quoted alone as the script compares them; and the
@@ -1681,10 +1731,21 @@ fn the_searches_of_the_applications_and_the_clients_find_every_form() {
         "#[arg(value_parser = [\"a\", \"b\"])] x: T",
         "#[derive(Debug, ValueEnum)] enum Kind {}",
         "text.split_once(\"::\")",
+        "/// Title, 1 to 200 characters.\ntitle: String",
+        "const MAX: u32 = 65_535;",
+        "\"a whole number up to 65,535\"",
     ] {
         assert_eq!(client_rules(text).len(), 1, "{text}");
     }
     assert!(client_rules("#[arg(long, value_parser = CARD_SIDE)] x: T").is_empty());
+    assert!(client_rules("/// FR-VIEW-050, up to {page-limit-max}, 1.50 or 2005").is_empty());
+
+    assert_eq!(
+        lists_shown(
+            "const fn listed(x: X) {} const A: L = listed(&limits::ROLES, f); listed(&[\"a\"], f)"
+        ),
+        ["limits::ROLES", "a list typed by hand"]
+    );
 
     for text in [
         "if (k === \"issue\") x();",
