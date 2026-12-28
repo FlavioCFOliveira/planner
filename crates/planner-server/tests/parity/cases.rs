@@ -196,6 +196,8 @@ pub struct Case {
     pub web_api: Request,
     /// What is compared of an accepted read; `None` for a write.
     pub shown: Option<Shown>,
+    /// The Work Item whose update the database fails, in both projects.
+    pub failing: Option<u32>,
     /// A part of the result, in both.
     pub expect: &'static str,
 }
@@ -220,6 +222,7 @@ fn write(
         website: request.clone(),
         web_api: request,
         shown: None,
+        failing: None,
         expect,
     }
 }
@@ -244,6 +247,7 @@ fn read(
         website: request(website),
         web_api: request(web_api),
         shown: Some(shown),
+        failing: None,
         expect,
     }
 }
@@ -252,6 +256,12 @@ impl Case {
     /// After this request, made in both projects.
     fn after(mut self, who: Who, request: impl Into<String>, body: Value) -> Self {
         self.first.push((who, request.into(), body));
+        self
+    }
+
+    /// While the database fails every update of the Work Item `wiid`.
+    fn failing_at(mut self, wiid: u32) -> Self {
+        self.failing = Some(wiid);
         self
     }
 
@@ -392,6 +402,7 @@ pub fn cases() -> Vec<Case> {
         releases(),
         boards(),
         changes_of_boards(),
+        moves_of_columns(),
         cards(),
         bulk_edits(),
         bulk_assignments(),
@@ -893,11 +904,16 @@ fn changes_of_boards() -> Vec<Case> {
     let remove = |name, who, column: u32, expect| {
         write(name, who, format!("DELETE /boards/{BOARD}/columns/{column}"), Value::Null, expect)
     };
-    let place = |name, who, column: u32, body: Value, expect| {
-        write(name, who, format!("PUT /boards/{BOARD}/columns/{column}/place"), body, expect)
-    };
     let other = |name: &str, tags: Value| json!({"name": name, "tags": tags});
+    // FR-KBN-024: a board with 50 tag columns, and one tag more.
+    let mut full = add("add a column: the fifty-first", Owner, json!({"tag": 51}),
+        "KBN_TOO_MANY_COLUMNS (FR-KBN-024)");
+    for id in SPARE + 1..=51 {
+        full = full.after(Member, "POST /tags", json!({"name": format!("column-{id}")}));
+    }
+    let fifty: Vec<u32> = (1..=50).collect();
     vec![
+        full.after(Owner, board.clone(), json!({"tags": fifty, "base": base()})),
         edit("change board: name and columns", Owner, json!({"name": "Other", "tags": [REVIEW, BUG],
             "base": base()}), CHANGES),
         edit("change board: nothing", Owner, json!({}), NO_CHANGE),
@@ -926,6 +942,10 @@ fn changes_of_boards() -> Vec<Case> {
         edit("change board: only a WIP limit changed", Owner, json!({"name": "Other", "base": base()}),
             CHANGES)
             .after(Owner, format!("PATCH /boards/{BOARD}/columns/{C_DOING}"), json!({"wip_limit": 3})),
+        edit("change board: only a card moved", Owner, json!({"name": "Other", "tags": [REVIEW, DOING],
+            "base": base()}), CHANGES)
+            .after(Member, format!("POST /boards/{BOARD}/moves"), json!({"wiid": FREE, "from": C_DOING,
+                "to": C_REVIEW})),
         edit("change board: it changed, and a tag that is not there", Owner, json!({"tags": [NOBODY],
             "base": other("Old", json!([]))}), "KBN_BOARD_CHANGED"),
         edit("change board: it changed, and a tag given twice", Owner, json!({"tags": [BUG, BUG],
@@ -949,6 +969,16 @@ fn changes_of_boards() -> Vec<Case> {
         remove("remove a column: already removed", Owner, C_DOING, "NOT_FOUND (FR-KBN-070)")
             .after(Owner, format!("DELETE /boards/{BOARD}/columns/{C_DOING}"), Value::Null),
         remove("remove a column: as a member", Member, C_DOING, "FORBIDDEN"),
+    ]
+}
+
+/// The moves of one column (FR-KBN-070, FR-KBN-084).
+#[rustfmt::skip]
+fn moves_of_columns() -> Vec<Case> {
+    let place = |name, who, column: u32, body: Value, expect| {
+        write(name, who, format!("PUT /boards/{BOARD}/columns/{column}/place"), body, expect)
+    };
+    vec![
         place("move a column: after", Owner, C_DOING, json!({"anchor": C_REVIEW, "place": "after"}), CHANGES),
         place("move a column: before", Owner, C_REVIEW, json!({"anchor": C_DOING, "place": "before"}),
             CHANGES),
@@ -958,6 +988,13 @@ fn changes_of_boards() -> Vec<Case> {
             CHANGES),
         place("move a column: beside open", Owner, C_DOING, json!({"anchor": C_OPEN, "place": "after"}),
             CHANGES),
+        place("move a column: beside closed", Owner, C_DOING, json!({"anchor": C_CLOSED, "place": "before"}),
+            CHANGES),
+        // Of `doing`, `review` and `bug`, the first is gone: `review` goes after `bug`.
+        place("move a column: beside one that was removed", Owner, C_REVIEW, json!({"anchor": C_DOING,
+            "place": "before"}), CHANGES)
+            .after(Owner, format!("POST /boards/{BOARD}/columns"), json!({"tag": BUG}))
+            .after(Owner, format!("DELETE /boards/{BOARD}/columns/{C_DOING}"), Value::Null),
         place("move a column: beside one that is not there", Owner, C_DOING, json!({"anchor": NOBODY,
             "place": "after"}), CHANGES),
         place("move a column: one that is not there", Owner, NOBODY, json!({"anchor": C_DOING,
@@ -965,6 +1002,12 @@ fn changes_of_boards() -> Vec<Case> {
         place("move a column: open", Owner, C_OPEN, json!({"anchor": C_DOING, "place": "after"}),
             "[column NOT_SETTABLE"),
         place("move a column: nothing said", Owner, C_DOING, json!({}), "[anchor REQUIRED"),
+        place("move a column: an empty neighbour", Owner, C_DOING, json!({"anchor": "", "place": "after"}),
+            "[anchor REQUIRED FR-KBN-070]"),
+        place("move a column: an empty side", Owner, C_DOING, json!({"anchor": C_REVIEW, "place": ""}),
+            "[place MALFORMED FR-KBN-070]"),
+        place("move a column: an empty neighbour and an empty side", Owner, C_DOING, json!({"anchor": "",
+            "place": ""}), "[anchor REQUIRED FR-KBN-070, place MALFORMED FR-KBN-070]"),
         place("move a column: a wrong neighbour and a wrong side", Owner, C_DOING, json!({"anchor": "abc",
             "place": "up"}), "[anchor MALFORMED"),
         place("move a column: as a member", Member, C_DOING, json!({"anchor": C_REVIEW, "place": "after"}),
@@ -989,6 +1032,17 @@ fn bulk_edits() -> Vec<Case> {
         bulk("bulk edit: clear every field", Member, json!({"wiids": [TASK, FREE], "assignee": null,
             "sprint": null, "release": null, "parent": null}),
             "2 accepted, refused []; accepted, changes rows"),
+        // Whatever the Sprint or the Release is: see `unassignments`.
+        bulk("bulk edit: clear the Sprint", Member, json!({"wiids": [TASK, FREE], "sprint": null}),
+            "2 accepted, refused []; accepted, changes rows"),
+        bulk("bulk edit: clear the Release", Member, json!({"wiids": [TASK, FREE], "release": null}),
+            "2 accepted, refused []; accepted, changes rows"),
+        // web-api.md, Bulk edit: what was done before a failure of the server, and what was not.
+        bulk("bulk edit: the server fails in the middle", Member, json!({"wiids": [STORY, DONE, FREE,
+            REVIEWED, PLAIN, LAST], "state": "closed"}), r##"2 accepted, refused [#3 CLS_OPEN_CHILDREN (BR-CLS-001) names ["#4"]], failed at #12 INTERNAL () names [], not reached ["#14", "#70"]; accepted, changes rows"##)
+            .failing_at(REVIEWED),
+        bulk("bulk edit: the server fails at the first", Member, json!({"wiids": [REVIEWED, FREE],
+            "state": "closed"}), "refused 500 INTERNAL").failing_at(REVIEWED),
         bulk("bulk edit: an Epic among Tasks to a Sprint", Member, json!({"wiids": [FREE, EPIC, PLAIN],
             "sprint": ACTIVE}), "2 accepted, refused [#1 SPR_KIND_NOT_ALLOWED"),
         bulk("bulk edit: an Issue to a Release", Member, json!({"wiids": [FREE_ISSUE, FREE],
@@ -1090,6 +1144,26 @@ fn bulk_assignments() -> Vec<Case> {
             vec![FREE], "0 accepted, refused [#11 REL_ASSIGNMENT_FROZEN"),
         same("take out of a Release", Member, "release", None, release(PLANNED, "unassign"), vec![TASK, FREE],
             "2 accepted, refused []; accepted, changes rows"),
+    ]
+}
+
+/// The one thing that the bulk unassignment does and the bulk edit that clears the field does not: it
+/// refuses a Work Item of another Sprint or Release than the one it names (FR-SPR-026, FR-REL-023).
+/// Only the WEB API offers it (FR-SPR-029, FR-REL-026), so these are sent to it alone; the bulk edit
+/// of both applications takes the same Work Items out (`bulk edit: clear the Sprint`, `the Release`).
+#[rustfmt::skip]
+pub fn unassignments() -> Vec<Case> {
+    let out_of = |name, field: &str, path: String, expect| {
+        let wiids = [TASK, FREE];
+        write(name, Member, "POST /workitems/bulk", json!({"wiids": wiids, field: null}), expect)
+            .against(format!("POST {path}"), json!({"wiids": wiids}))
+    };
+    vec![
+        out_of("take out of a Sprint: one of another", "sprint", format!("/sprints/{EMPTY_SPRINT}/unassign"),
+            "1 accepted, refused [#4 SPR_NOT_ASSIGNED (FR-SPR-026) names []]; accepted, changes nothing"),
+        out_of("take out of a Release: one of another", "release",
+            format!("/releases/{EMPTY_RELEASE}/unassign"),
+            "1 accepted, refused [#4 REL_NOT_ASSIGNED (FR-REL-023) names []]; accepted, changes nothing"),
     ]
 }
 
