@@ -6,8 +6,8 @@ use planner_business::internal::filter;
 use planner_business::internal::input::page_request;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    DEFAULT_PAGE_LIMIT, FilterInput, FilterMode, FilterView, MAX_PAGE_LIMIT, MIN_SEARCH_CHARS,
-    PageInput,
+    DEFAULT_PAGE_LIMIT, FilterInput, FilterMode, FilterView, MAX_BULK_ITEMS, MAX_PAGE_LIMIT,
+    MIN_SEARCH_CHARS, PageInput,
 };
 use planner_domain::entities::{LOGIN_CODE_LIFETIME, MAX_TAG_COLUMNS};
 use planner_domain::enums::{CommentKind, Role, WorkItemKind};
@@ -24,6 +24,7 @@ fn the_limits_shown_by_the_clients_are_those_applied() {
     assert_eq!(limits::TAG_TEXT_MAX, TagName::MAX);
     assert_eq!(limits::TAG_TEXT_MAX, TagValue::MAX);
     assert_eq!(limits::SEARCH_TERM_MIN, MIN_SEARCH_CHARS);
+    assert_eq!(limits::BULK_ITEMS_MAX, MAX_BULK_ITEMS);
     assert_eq!(limits::FILTER_TOKENS_MAX, filter::MAX_TOKENS);
     assert_eq!(limits::FILTER_VALUES_MAX, filter::MAX_VALUES);
     assert_eq!(

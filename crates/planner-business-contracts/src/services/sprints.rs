@@ -4,7 +4,7 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    BulkAssignmentInput, BulkAssignmentResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
+    BulkAssignmentInput, BulkEditResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
     SprintView,
 };
 use crate::error::BusinessError;
@@ -77,24 +77,26 @@ pub trait ISprintService: Send + Sync {
         id: u16,
     ) -> impl Future<Output = Result<SprintView, BusinessError>> + Send;
 
-    /// Assigns several Work Items to the Sprint in one all-or-nothing operation; one already in
-    /// it is accepted unchanged (FR-SPR-025, FR-SPR-027…029; web-api.md Bulk assignment). A
-    /// refusal is `SPR_BULK_REFUSED` with `failures`. `POST /projects/{p}/sprints/{id}/assign`.
+    /// Assigns several Work Items to the Sprint: the bulk edit whose one change is that Sprint
+    /// (FR-SPR-025, FR-SPR-027…029). A Sprint that does not exist is `NOT_FOUND`.
+    /// `POST /projects/{p}/sprints/{id}/assign`.
     fn assign(
         &self,
         caller: &Caller,
         project: &str,
         id: u16,
         input: &BulkAssignmentInput,
-    ) -> impl Future<Output = Result<BulkAssignmentResult, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<BulkEditResult, BusinessError>> + Send;
 
-    /// Unassigns several Work Items from the Sprint in one all-or-nothing operation; each must
-    /// be assigned to it (FR-SPR-026…029). `POST /projects/{p}/sprints/{id}/unassign`.
+    /// Unassigns several Work Items from the Sprint: the bulk edit that clears it, except that a Work
+    /// Item assigned to another Sprint is refused on its own with `SPR_NOT_ASSIGNED` (FR-SPR-026…029).
+    /// A Sprint that does not exist is `NOT_FOUND`.
+    /// `POST /projects/{p}/sprints/{id}/unassign`.
     fn unassign(
         &self,
         caller: &Caller,
         project: &str,
         id: u16,
         input: &BulkAssignmentInput,
-    ) -> impl Future<Output = Result<BulkAssignmentResult, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<BulkEditResult, BusinessError>> + Send;
 }

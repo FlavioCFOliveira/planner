@@ -434,12 +434,9 @@ async fn fr_spr_011_fr_rel_007_the_kind_is_refused_before_the_freeze_in_every_op
             let releases = env.services().releases();
             releases.assign(caller, PROJECT, r1, &wiids).await
         };
-        let refusal = rules_support::refusal(assigned);
-        let Some(ErrorExtension::Failures(failures)) = refusal.extension() else {
-            panic!("the bulk assignment lists its failures: {refusal:?}");
-        };
-        assert_eq!(failures.len(), 1, "{kind}");
-        assert_eq!(failures[0].code, code);
+        let assigned = assigned.expect("bulk assignment");
+        assert_eq!(assigned.refused.len(), 1, "{kind}");
+        assert_eq!(assigned.refused[0].error.code(), code);
     }
 
     // The place of the kind among the other refusals of a creation does not change: after the
@@ -1160,16 +1157,30 @@ async fn fr_plt_010_refusal_members_over_http() {
             .expect("unassign"),
     )
     .await;
-    assert_problem(status, &body, 409, "SPR_BULK_REFUSED");
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert_eq!(body["outcome"], "none", "{body}");
+    let refused = &body["refused"];
     assert_eq!(
-        body["failures"],
-        json!([
-            {"wiid": task, "code": "SPR_ASSIGNMENT_FROZEN", "requirement": "FR-SPR-020", "closed_sprint": s1},
-            {"wiid": 999_999, "code": "NOT_FOUND", "requirement": "FR-SPR-027"}
-        ]),
+        (
+            &refused[0]["id"],
+            &refused[0]["code"],
+            &refused[0]["requirement"],
+            &refused[0]["closed_sprint"]
+        ),
+        (
+            &json!(task),
+            &json!("SPR_ASSIGNMENT_FROZEN"),
+            &json!("FR-SPR-020"),
+            &json!(s1)
+        ),
         "{body}"
     );
-    assert!(body.get("columns").is_none(), "{body}");
+    assert_eq!(
+        (&refused[1]["id"], &refused[1]["code"]),
+        (&json!(999_999), &json!("NOT_FOUND")),
+        "{body}"
+    );
+    assert!(refused[1].get("closed_sprint").is_none(), "{body}");
 
     let (status, body) = json(
         client

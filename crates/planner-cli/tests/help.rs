@@ -18,6 +18,10 @@ fn a_command_without_a_required_part_is_a_usage_error() {
     for (args, named) in [
         (&["sprint", "assign", "--project", "p1", "4"][..], "--wi"),
         (&["release", "unassign", "--project", "p1", "4"], "--wi"),
+        (
+            &["wi", "bulk-edit", "--project", "p1", "--state", "closed"],
+            "--wi",
+        ),
         (&["wi", "show", "--project", "p1"], "<ID>"),
         (
             &[
@@ -51,6 +55,19 @@ fn fr_plt_034_no_value_is_refused_before_the_request() {
         &["wi", "show", "-1", "--project", "p1"],
         &["wi", "show", "abc", "--project", "p1"],
         &["sprint", "assign", "4", "--project", "p1", "--wi", "39,31"],
+        &["wi", "bulk-edit", "--project", "p1", "--wi", "39"],
+        &[
+            "wi",
+            "bulk-edit",
+            "--project",
+            "p1",
+            "--wi",
+            "x",
+            "--state",
+            "done",
+            "--sprint",
+            "-1",
+        ],
         &["board", "cards", "1", "--project", "p1", "--column", "-2"],
         &[
             "board",
@@ -419,4 +436,44 @@ fn member_search_lists_members_too() {
         text.contains("Search active users (members included)"),
         "{text}"
     );
+}
+
+/// FR-CLI-026: the help of each bulk command says that Work Items are changed one by one, the exit
+/// code of a refused one, what refuses the whole operation, the limit and that what is already so is
+/// accepted; the top-level help has the exit code with the others (FR-CLI-016). FR-CLI-024: that of
+/// `wi bulk-edit` has the rule of one tag of each name.
+#[test]
+fn fr_cli_026_the_help_of_the_bulk_commands() {
+    let top = help(&[]);
+    assert!(top.contains("\n  9  Work Items refused"), "{top}");
+    for path in [
+        ["wi", "bulk-edit"],
+        ["sprint", "assign"],
+        ["sprint", "unassign"],
+        ["release", "assign"],
+        ["release", "unassign"],
+    ] {
+        let text = help(&path);
+        for part in [
+            "changed one by one, at most 100",
+            "accepted and stays unchanged",
+            "exit 9",
+            "Refused as a whole",
+            "more than 100 (`LIMIT_EXCEEDED`)",
+            "`REPEATED`",
+        ] {
+            assert!(text.contains(part), "{path:?}: {part}: {text}");
+        }
+        assert!(!text.contains("all-or-nothing"), "{path:?}");
+    }
+    let edit = help(&["wi", "bulk-edit"]);
+    for part in [
+        "at most one tag of each name",
+        "replaced_tags",
+        "`TAG_NAME_CONFLICT`",
+        "API field `wiids`",
+        "--wi <ID>...",
+    ] {
+        assert!(edit.contains(part), "{part}: {edit}");
+    }
 }

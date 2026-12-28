@@ -24,6 +24,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::pagination::Page;
+use crate::problem::ProblemData;
 
 /// Deserialises a `PATCH` member: present (value or `null`) is `Some(_)`; absent is the
 /// `#[serde(default)]` `None` (web-api.md Representation, Update). Also the members of a
@@ -778,25 +779,134 @@ pub struct CardMoveRequest {
     pub place: Option<String>,
 }
 
+/// `POST /projects/{p}/workitems/bulk` (W25; FR-VIEW-098…105): the Work Items, and the changes made
+/// to each. An omitted member changes nothing; `null` clears a field. Response: [`BulkResult`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct BulkEditRequest {
+    /// The Work Items, at most 100, each once; absent or empty is refused with `REQUIRED`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wiids: Vec<Number>,
+    /// `open` or `closed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The assignee, a user id or an `email` (W20); `null` unassigns.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub assignee: Option<Option<MemberUser>>,
+    /// The tags to apply, each by its id or its written form (FR-TAG-021).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_tags: Vec<Number>,
+    /// The tags to remove, given as in `add_tags`; one that is in both ends removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_tags: Vec<Number>,
+    /// The Sprint id; `null` clears it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sprint: Option<Option<Number>>,
+    /// The Release id; `null` clears it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub release: Option<Option<Number>>,
+    /// The parent Work Item id; `null` clears it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parent: Option<Option<Number>>,
+}
+
 /// `POST /projects/{p}/sprints/{id}/assign`, `…/unassign`, `/projects/{p}/releases/{id}/assign`,
-/// `…/unassign` (W11; FR-SPR-025…029, FR-REL-022…026). Response:
-/// [`BulkAssignmentResponse`].
+/// `…/unassign` (W11; FR-SPR-025…029, FR-REL-022…026), shorter forms of the bulk edit. Response:
+/// [`BulkResult`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkAssignmentRequest {
-    /// The Work Items, in request order; absent or empty is refused with `REQUIRED`.
+    /// The Work Items, as in [`BulkEditRequest`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wiids: Option<Vec<Number>>,
 }
 
-/// The 200 body of an applied bulk assignment: the changed and the unchanged Work Items, each
-/// in request order (web-api.md Bulk assignment).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BulkAssignmentResponse {
-    /// The Work Items whose `sprint` (`release`) changed.
+/// The 200 body of a bulk edit, a bulk assignment or a bulk unassignment that was not refused as a
+/// whole (FR-VIEW-105): each Work Item named is in exactly one of `changed`, `unchanged` and
+/// `refused`, each in request order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkResult {
+    /// `all`: every Work Item was accepted; `some`: some were, and `refused` has the others;
+    /// `none`: every one was refused, and nothing changed.
+    pub outcome: String,
+    /// What was done.
+    #[serde(flatten)]
+    pub items: BulkItems,
+}
+
+/// What a bulk edit did to the Work Items it treated.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkItems {
+    /// The Work Items changed.
     pub changed: Vec<u32>,
-    /// The Work Items already in the target of an assign, left unchanged.
+    /// The Work Items accepted and left unchanged: everything asked was already so (FR-VIEW-100).
     pub unchanged: Vec<u32>,
+    /// The Work Items of `changed` that lost a tag because it has the name of one applied
+    /// (FR-TAG-016, FR-CLI-024).
+    pub replaced_tags: Vec<ReplacedTags>,
+    /// The Work Items refused, which are unchanged.
+    pub refused: Vec<BulkRefusal>,
+}
+
+/// The tags that a bulk edit removed from a Work Item because each has the name of a tag applied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplacedTags {
+    /// The Work Item.
+    pub id: u32,
+    /// The tags removed, in ascending id.
+    pub tags: Vec<Tag>,
+}
+
+/// A Work Item refused in a bulk edit: the refusal of the same change on that Work Item alone, with
+/// the data it names (FR-VIEW-105, FR-PLT-010).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkRefusal {
+    /// The id as given, which may name no Work Item.
+    pub id: u32,
+    /// The code of the refusal, as in a problem.
+    pub code: String,
+    /// The requirement it enforces, when one applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<String>,
+    /// One human sentence.
+    pub detail: String,
+    /// What it names.
+    #[serde(flatten)]
+    pub data: ProblemData,
+}
+
+/// What a bulk edit did before a failure, not a refusal, ended it: `bulk_progress` of that problem
+/// (web-api.md Bulk edit). Each Work Item named is in one of `changed`, `unchanged`, `refused`,
+/// `failed` and `not_reached`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkProgress {
+    /// What was done, which stays.
+    #[serde(flatten)]
+    pub items: BulkItems,
+    /// The Work Item at which it failed: read it, since its change may have been made.
+    pub failed: u32,
+    /// The Work Items not reached, which are unchanged.
+    pub not_reached: Vec<u32>,
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order`: an ordered `wiid` list

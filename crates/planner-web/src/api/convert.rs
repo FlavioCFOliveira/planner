@@ -9,8 +9,8 @@ use planner_api_types::dto::{self as api, MemberUser, Number, User};
 use planner_api_types::pagination::Page;
 use planner_business_contracts::dto::{
     AuditEntryView, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary, BoardView,
-    BulkAssignmentResult, CommentView, GanttSpan, GanttView, ReleaseView, ResultPage, SprintView,
-    TagApplication, UserInput, UserRef, WorkItemDetail, WorkItemView,
+    CommentView, GanttSpan, GanttView, ReleaseView, ResultPage, SprintView, TagApplication,
+    UserInput, UserRef, WorkItemDetail, WorkItemView,
 };
 use planner_domain::entities::{AuditChange, AuditValue, ChangeDetail, Tag, WorkItem};
 use planner_domain::enums::ProjectAuditEntity;
@@ -216,15 +216,6 @@ pub fn board(board: &BoardSummary) -> api::Board {
         id: board.id.get(),
         name: board.name.as_str().to_owned(),
         columns: board.columns.iter().map(board_column).collect(),
-    }
-}
-
-/// The outcome of an applied bulk assignment (web-api.md Bulk assignment).
-#[must_use]
-pub fn bulk_result(result: &BulkAssignmentResult) -> api::BulkAssignmentResponse {
-    api::BulkAssignmentResponse {
-        changed: result.changed.iter().map(|w| w.get()).collect(),
-        unchanged: result.unchanged.iter().map(|w| w.get()).collect(),
     }
 }
 

@@ -116,13 +116,13 @@ pub trait IWorkItemService: Send + Sync {
     /// Makes the same changes to each of several Work Items (FR-VIEW-098…103). Each is updated on
     /// its own, all its changes or none, under the rules of the operations on one Work Item; one
     /// that is refused does not prevent the others, and the order of the ids does not matter. A
-    /// change that sets what is already so is accepted and changes nothing. WEBSITE only:
+    /// change that sets what is already so is accepted and changes nothing.
     /// `POST /projects/{p}/workitems/bulk`.
     ///
     /// Refused as a whole, with nothing changed: no Work Item, more than 100 or a repeated one,
     /// no change, an unknown state, a caller who may not write, an assignee who cannot be
     /// assigned, a tag, Sprint, Release or parent that does not exist
-    /// (`ErrorExtension::MissingReference`), two tags of one name among those to add and not to
+    /// (`ErrorExtension::MissingReference`, with `NOT_FOUND` for a tag), two tags of one name among those to add and not to
     /// remove (`TAG_NAME_CONFLICT`, FR-TAG-017). A failure before the first accepted Work Item is
     /// returned as the error, a later one in `BulkEditResult::failure`.
     fn bulk_update_work_items(

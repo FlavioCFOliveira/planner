@@ -38,26 +38,30 @@ pub enum ReleaseCommand {
     /// ...`). Also refused with `REL_DATE_IN_FUTURE` for a date after today (UTC) and
     /// `REL_FROZEN` for a Release already released.
     Release(ReleaseArgs),
-    /// Assign Work Items to this Release, all-or-nothing; prints {changed, unchanged}.
-    ///
-    /// One all-or-nothing operation (FR-REL-022, FR-REL-024): each --wi leaves its current Release for this one under the rules of a
-    /// single assignment (no Issue; neither this Release nor its current one released); one
-    /// already in this Release is accepted unchanged. Prints {changed, unchanged}, the ids in
-    /// request order. If any item fails, nothing changes and the 409 `REL_BULK_REFUSED` problem
-    /// lists every failing item in failures: [{wiid, code, requirement}], code `REPEATED`,
-    /// `NOT_FOUND`, `REL_KIND_NOT_ALLOWED` or `REL_ASSIGNMENT_FROZEN`; a `REL_ASSIGNMENT_FROZEN`
-    /// entry also gives `released_release`: the id of the item's current Release when that one
-    /// is released, null when this Release is the released one (FR-REL-015).
+    /// Assign Work Items to this Release, one by one; exit 9 when any is refused.
+    #[command(long_about = concat!(
+        "Assign Work Items to this Release: the short form of wi bulk-edit --release <ID>, with the same \
+         rules and the same result.\n\n",
+        bulk_rules!(),
+        "\n\nRefused on its own: an Issue (`REL_KIND_NOT_ALLOWED`); any but those already in it \
+         when this Release is released, and one whose current Release is released \
+         (`REL_ASSIGNMENT_FROZEN`, whose released_release gives that current Release, null when it is this \
+         one).\n\n\
+         Refused as a whole: a Release that does not exist (`NOT_FOUND`, exit 5); no Work Item, more \
+         than {bulk-items-max} (`LIMIT_EXCEEDED`) or one given twice (`REPEATED`, exit 2)."
+    ))]
     Assign(BulkArgs),
-    /// Remove Work Items from this Release, all-or-nothing; prints {changed, unchanged}.
-    ///
-    /// One all-or-nothing operation (FR-REL-023, FR-REL-024): each --wi must be in this Release, which must not be released; its release
-    /// becomes null. Prints {changed, unchanged}, the ids in request order (unchanged is empty:
-    /// an item not in the Release fails). If any item fails, nothing changes and the 409
-    /// `REL_BULK_REFUSED` problem lists every failing item in failures: [{wiid, code,
-    /// requirement}], code `REPEATED`, `NOT_FOUND`, `REL_NOT_ASSIGNED` or `REL_ASSIGNMENT_FROZEN`;
-    /// a `REL_ASSIGNMENT_FROZEN` entry also gives `released_release`, this Release's id
-    /// (FR-REL-015).
+    /// Remove Work Items from this Release, one by one; exit 9 when any is refused.
+    #[command(long_about = concat!(
+        "Remove Work Items from this Release: the short form of wi bulk-edit --clear-release, with the \
+         same rules and the same result, for the Work Items of this Release only.\n\n",
+        bulk_rules!(),
+        "\n\nOne with no Release is accepted unchanged. Refused on its own: one in another Release \
+         (`REL_NOT_ASSIGNED`); one in this Release when it is released (`REL_ASSIGNMENT_FROZEN`, whose \
+         released_release is its id).\n\n\
+         Refused as a whole: a Release that does not exist (`NOT_FOUND`, exit 5); no Work Item, more \
+         than {bulk-items-max} (`LIMIT_EXCEEDED`) or one given twice (`REPEATED`, exit 2)."
+    ))]
     Unassign(BulkArgs),
 }
 
@@ -88,7 +92,7 @@ pub struct BulkArgs {
     id: Id16,
     /// Work Item id; repeat --wi for each Work Item (at least one): --wi 39 --wi 31. Sent in the
     /// order given as the API field `wiids`, the name a refusal gives it (errors[].field); an
-    /// id given twice fails as `REPEATED`.
+    /// id given twice refuses the whole operation (`REPEATED`, its duplicates listing them).
     #[arg(long = "wi", value_name = "ID", required = true)]
     wis: Vec<Id32>,
 }
@@ -196,23 +200,32 @@ pub const META: &[Meta] = &[
     },
     Meta {
         verb: "assign",
-        output: "BulkAssignment",
+        output: "BulkResult",
         sends: Sends::WriteBody,
-        codes: &["REL_BULK_REFUSED", "VALIDATION_FAILED"],
-        field_codes: &["MALFORMED"],
+        codes: &["WORK_ITEMS_REFUSED", "VALIDATION_FAILED"],
+        field_codes: &["MALFORMED", "REPEATED", "LIMIT_EXCEEDED"],
     },
     Meta {
         verb: "unassign",
-        output: "BulkAssignment",
+        output: "BulkResult",
         sends: Sends::WriteBody,
-        codes: &["REL_BULK_REFUSED", "VALIDATION_FAILED"],
-        field_codes: &["MALFORMED"],
+        codes: &["WORK_ITEMS_REFUSED", "VALIDATION_FAILED"],
+        field_codes: &["MALFORMED", "REPEATED", "LIMIT_EXCEEDED"],
     },
 ];
 
 /// Runs a `release` command.
 pub fn run(command: ReleaseCommand, ctx: &Context) -> Result<Exit, CliError> {
-    ctx.call(&request(command)?)
+    let bulk = matches!(
+        command,
+        ReleaseCommand::Assign(_) | ReleaseCommand::Unassign(_)
+    );
+    let request = request(command)?;
+    if bulk {
+        ctx.call_bulk(&request)
+    } else {
+        ctx.call(&request)
+    }
 }
 
 /// The request of a `release` command.
@@ -288,7 +301,7 @@ mod tests {
     }
 
     /// web-api.md W11: one POST per direction, body {"wiids": [...]} in the order given,
-    /// repeats included (the server reports them, FR-REL-024).
+    /// repeats included (the server refuses them, FR-REL-024).
     #[test]
     fn bulk_commands_send_the_ids_in_order() {
         for verb in ["assign", "unassign"] {

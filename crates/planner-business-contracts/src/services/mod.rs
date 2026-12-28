@@ -30,6 +30,7 @@
 //! | `/projects/{p}/members/{user_id}` | DELETE | [`access::IAccessService::remove_member`] |
 //! | `/projects/{p}/workitems` | GET | [`work_items::IWorkItemService::list_work_items`] |
 //! | `/projects/{p}/workitems` | POST | [`work_items::IWorkItemService::create_work_item`] |
+//! | `/projects/{p}/workitems/bulk` | POST | [`work_items::IWorkItemService::bulk_update_work_items`] |
 //! | `/projects/{p}/workitems/{id}` | GET | [`work_items::IWorkItemService::get_work_item`] |
 //! | `/projects/{p}/workitems/{id}` | PATCH | [`work_items::IWorkItemService::update_work_item`] |
 //! | `/projects/{p}/workitems/{id}` | DELETE | [`work_items::IWorkItemService::delete_work_item`] |

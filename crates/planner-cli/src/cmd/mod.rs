@@ -22,7 +22,7 @@ pub mod tag;
 pub mod user;
 pub mod wi;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -181,6 +181,8 @@ pub struct Context {
     /// The `detail` texts written on a matching failure (cli.md, User arguments); the first
     /// that matches applies.
     rewrites: RefCell<Vec<DetailRewrite>>,
+    /// Whether the request is that of a bulk operation ([`Context::call_bulk`]).
+    bulk: Cell<bool>,
 }
 
 impl Context {
@@ -197,6 +199,7 @@ impl Context {
             device_id,
             login,
             rewrites: RefCell::new(Vec::new()),
+            bulk: Cell::new(false),
         })
     }
 
@@ -349,6 +352,7 @@ impl Context {
                         &r.body,
                         CredentialKind::SetupToken,
                         &self.rewrites.borrow(),
+                        self.bulk.get(),
                     )?)),
                 }
             }
@@ -385,6 +389,7 @@ impl Context {
                     &response.body,
                     CredentialKind::Login,
                     &self.rewrites.borrow(),
+                    self.bulk.get(),
                 )?))
             }
         }
@@ -412,6 +417,17 @@ impl Context {
     pub fn call(&self, request: &ApiRequest) -> Result<Exit, CliError> {
         match self.send(request)? {
             Ok(response) => output::emit_api_response(response.status, &response.body),
+            Err(exit) => Ok(exit),
+        }
+    }
+
+    /// Sends `request`, that of a bulk operation, and prints the outcome (FR-CLI-025): the result
+    /// as [`output::emit_bulk_result`], or the problem on stderr, which says that the effect is not
+    /// known when the server gave no answer.
+    pub fn call_bulk(&self, request: &ApiRequest) -> Result<Exit, CliError> {
+        self.bulk.set(true);
+        match self.send(request).map_err(CliError::of_bulk)? {
+            Ok(response) => output::emit_bulk_result(&response.body),
             Err(exit) => Ok(exit),
         }
     }

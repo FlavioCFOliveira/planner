@@ -17,6 +17,24 @@ macro_rules! private_ca {
     };
 }
 
+/// What the help of every bulk operation says (FR-CLI-026), as a literal for `concat!`.
+macro_rules! bulk_rules {
+    () => {
+        "Work Items are changed one by one, at most {bulk-items-max} of them, so that some can be \
+         changed while others are refused. One for which everything asked is already so is \
+         accepted and stays unchanged; one that does not exist is refused on its own.\n\
+         \n\
+         Every Work Item accepted: exit 0, the result on stdout: outcome (all), changed, unchanged, \
+         replaced_tags, refused ([]). At least one refused: exit 9, on stderr the failure object \
+         `WORK_ITEMS_REFUSED` with the same result: outcome is some (those in changed stay changed) \
+         or none (nothing changed), and refused gives for each its id, code, requirement, detail and \
+         the data that the refusal names. A failure of the server in the middle (exit 7) says in \
+         bulk_progress what was done; without an answer, the detail says that it is not known \
+         whether the changes were applied. A refusal of the whole operation has the exit code of \
+         its class, and nothing changed."
+    };
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod acl_windows;
@@ -57,6 +75,9 @@ const AFTER_HELP: &str = concat!(
      status\n",
     "  8  Local failure: configuration unreadable or invalid, no server URL configured, file \
      permissions too open or not settable, local I/O error\n",
+    "  9  Work Items refused: a bulk operation (wi bulk-edit, sprint or release assign and \
+     unassign) refused at least one Work Item; the others are done: read outcome, changed, \
+     unchanged and refused on stderr\n",
     "\n",
     "Environment:\n",
     "  PLANNER_SERVER_URL  Server URL; replaces the one saved by `planner config set-server`\n",
@@ -134,34 +155,51 @@ pub fn command() -> clap::Command {
     )))
 }
 
-/// `root` with the usage line of every command whose `--wi` is repeatable (`sprint`/`release`
-/// `assign`/`unassign`, `board reorder`) showing `--wi <ID>...` (NFR-USE-003): clap writes one
+/// The commands of a group in their order, each with its usage line when it is not that of clap.
+type Usages = Vec<(String, Option<String>)>;
+
+/// `root` with the usage line of every command whose `--wi` is repeatable (`wi bulk-edit`,
+/// `sprint`/`release` `assign`/`unassign`, `board reorder`) showing `--wi <ID>...` (NFR-USE-003): clap writes one
 /// `<ID>` for an option that takes one value per occurrence, which, followed by the positional
 /// `<ID>`, reads as one `--wi` taking two values. The line is clap's own, with only that
 /// change.
 fn repeatable_wi_usage(mut root: clap::Command) -> clap::Command {
     let mut built = root.clone();
     built.build();
-    let mut usages: Vec<(String, String, String)> = Vec::new();
-    for group in built.get_subcommands_mut() {
-        let group_name = group.get_name().to_owned();
-        for sub in group.get_subcommands_mut() {
+    // Every command, not only those to change: `mut_subcommand` moves the one it changes to the end
+    // of the list, so changing all of them in their order keeps it.
+    let mut groups: Vec<(String, Usages)> = Vec::new();
+    for group in built
+        .get_subcommands_mut()
+        .filter(|g| g.get_name() != "help")
+    {
+        let mut commands = Vec::new();
+        for sub in group
+            .get_subcommands_mut()
+            .filter(|s| s.get_name() != "help")
+        {
             let repeatable = sub.get_arguments().any(|arg| {
                 arg.get_long() == Some("wi") && matches!(arg.get_action(), clap::ArgAction::Append)
             });
-            if repeatable {
+            let usage = repeatable.then(|| {
                 let rendered = sub.render_usage().to_string();
-                let usage = rendered
+                rendered
                     .strip_prefix("Usage: ")
                     .unwrap_or(&rendered)
-                    .replacen("--wi <ID>", "--wi <ID>...", 1);
-                usages.push((group_name.clone(), sub.get_name().to_owned(), usage));
-            }
+                    .replacen("--wi <ID>", "--wi <ID>...", 1)
+            });
+            commands.push((sub.get_name().to_owned(), usage));
         }
+        groups.push((group.get_name().to_owned(), commands));
     }
-    for (group, sub, usage) in usages {
-        root = root.mut_subcommand(group, |g| {
-            g.mut_subcommand(sub, |c| c.override_usage(usage))
+    for (group, commands) in groups {
+        root = root.mut_subcommand(group, |group| {
+            commands.into_iter().fold(group, |group, (name, usage)| {
+                group.mut_subcommand(name, |command| match usage {
+                    Some(usage) => command.override_usage(usage),
+                    None => command,
+                })
+            })
         });
     }
     root

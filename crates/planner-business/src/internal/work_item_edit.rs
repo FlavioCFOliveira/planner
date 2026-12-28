@@ -11,7 +11,7 @@ use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, Fie
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
-use planner_domain::entities::{Board, EntityError, ParentRef, Release, Sprint, Tag, WorkItem};
+use planner_domain::entities::{Board, EntityError, ParentRef, Release, Sprint, WorkItem};
 use planner_domain::enums::{ProjectAuditEntity, WorkItemKind};
 use planner_domain::ids::{ProjectId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
@@ -24,9 +24,9 @@ use crate::internal::changes::WorkItemChanges;
 use crate::internal::clock::IClock;
 use crate::internal::designators::NamedUser;
 use crate::internal::input::{Fields, trimmed};
-use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
+use crate::internal::plumbing::project::{releases, sprints, work_items};
 use crate::internal::refusal::{
-    conflict, entity_refusal, internal, not_found, reference_not_found, work_item_not_found,
+    conflict, entity_refusal, internal, reference_not_found, work_item_not_found,
 };
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
@@ -401,7 +401,8 @@ where
 /// `tags_before` to `tags_after`, whose rows the caller has written: the Work Item when a field
 /// of its own changed; its cards on `boards` (as `CardMaintenance::lock_boards` returned them)
 /// when its state or its tags did (FR-KBN-004…006, FR-KBN-021); and one `modify` `workitem` entry
-/// with every change, stamped `now` (L5, FR-AUD-014). Nothing when nothing changed.
+/// with every change, stamped `now` (L5, FR-AUD-014). Nothing when nothing changed. Returns whether
+/// something changed.
 pub(crate) async fn write_changes<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
@@ -410,14 +411,14 @@ pub(crate) async fn write_changes<B, P>(
     (before, item): (&WorkItem, &WorkItem),
     (tags_before, tags_after): (&BTreeSet<TagId>, &BTreeSet<TagId>),
     now: UtcDateTimeMs,
-) -> Result<(), OpError>
+) -> Result<bool, OpError>
 where
     B: IDataBackend,
     P: IProjectRepositories<B>,
 {
     let retagged = tags_before != tags_after;
     if item == before && !retagged {
-        return Ok(());
+        return Ok(false);
     }
     if item != before {
         work_items::update::<B, P::WorkItems>(repositories.work_items(), tx, name, item).await?;
@@ -440,24 +441,8 @@ where
     audit
         .finish_at(now)?
         .write_project::<B, P::AuditLog>(tx, repositories.audit_log(), name)
-        .await
-}
-
-/// S on the `tags` row of `tag`, applied to or removed from a Work Item already locked (L3);
-/// `NOT_FOUND` when there is none.
-pub(crate) async fn lock_tag<B, P>(
-    tx: &mut B::Tx<'_>,
-    repositories: &P,
-    name: &ProjectName,
-    tag: TagId,
-) -> Result<Tag, OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-{
-    tags::get_locked::<B, P::Tags>(repositories.tags(), tx, name, &tag, LockMode::Shared)
-        .await?
-        .ok_or_else(|| not_found("The tag does not exist.").into())
+        .await?;
+    Ok(true)
 }
 
 /// The new assignee of a write that `assignee` asks for, checked after the permission check and

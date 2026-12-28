@@ -300,21 +300,27 @@ mod e2e {
         // Bulk assignment (FR-SPR-025…027, FR-REL-022…024, web-api.md W11): out and back in, so
         // the Story keeps its Sprint and Release for the life cycle below.
         let story_n = story["id"].clone();
+        let all_changed = |id: &Value| {
+            json!({
+                "outcome": "all", "changed": [id], "unchanged": [], "replaced_tags": [],
+                "refused": [],
+            })
+        };
         assert_eq!(
             agent.ok_p(&["sprint", "unassign", &sprint_id, "--wi", &story_id]),
-            json!({ "changed": [story_n], "unchanged": [] })
+            all_changed(&story_n)
         );
         assert_eq!(
             agent.ok_p(&["sprint", "assign", &sprint_id, "--wi", &story_id]),
-            json!({ "changed": [story_n], "unchanged": [] })
+            all_changed(&story_n)
         );
         assert_eq!(
             agent.ok_p(&["release", "unassign", &release_id, "--wi", &story_id]),
-            json!({ "changed": [story_n], "unchanged": [] })
+            all_changed(&story_n)
         );
         assert_eq!(
             agent.ok_p(&["release", "assign", &release_id, "--wi", &story_id]),
-            json!({ "changed": [story_n], "unchanged": [] })
+            all_changed(&story_n)
         );
         let issue = agent.ok_p(&[
             "wi", "create", "--kind", "issue", "--title", "Issue", "--desc", "i",
@@ -357,6 +363,10 @@ mod e2e {
         assert_eq!(detail["assignee"]["id"], owner, "{detail}");
         let detail = agent.ok_p(&["wi", "unassign", &story_id]);
         assert!(detail["assignee"].is_null(), "{detail}");
+        // FR-VIEW-104: the bulk edit, with a change that is already so (FR-VIEW-100).
+        let result = agent.ok_p(&["wi", "bulk-edit", "--wi", &story_id, "--clear-assignee"]);
+        assert_eq!(result["outcome"], "all", "{result}");
+        assert_eq!(result["unchanged"], json!([story_n]), "{result}");
         let detail = agent.ok_p(&["wi", "tag", &story_id, "--tag", &tag_id]);
         assert_eq!(detail["tags"][0]["name"], "area");
         assert_eq!(detail["replaced_tags"], json!([]), "FR-CLI-024");

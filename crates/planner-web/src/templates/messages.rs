@@ -1438,14 +1438,11 @@ mod tests {
         "REFRESH_INVALID",
         "REFRESH_REUSED",
         "REFRESH_EXPIRED",
-        // Bulk assignment is WEB API and CLI only (FR-SPR-029, FR-REL-026); the WEBSITE move
+        // Bulk unassignment is WEB API and CLI only (FR-SPR-029, FR-REL-026); the WEBSITE move
         // always names its source column, so the inferred-source refusals are API only
-        // (web-api.md WEBSITE routes, `…/moves`). The `failures` codes are never a problem code.
-        "SPR_BULK_REFUSED",
-        "REL_BULK_REFUSED",
+        // (web-api.md WEBSITE routes, `…/moves`).
         "SPR_NOT_ASSIGNED",
         "REL_NOT_ASSIGNED",
-        "REPEATED",
         "KBN_SOURCE_AMBIGUOUS",
         "KBN_CARD_NOT_ON_BOARD",
         // An `email` designation is CLI only (web-api.md Member designation, WEBSITE row), and

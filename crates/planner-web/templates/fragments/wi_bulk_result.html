@@ -4,7 +4,7 @@
     `data-bulk-left`, by which it stays selected, and its reason: the text that the operation on one
     Work Item shows, and the ids that its refusal names (FR-PLT-010). -#}
 {%- let p = project.name.as_str() %}
-{%- let n = result.updated.len() %}
+{%- let n = result.accepted() %}
 {%- if self.complete() %}
 <p data-bulk-done>{{ n +}} Work Item{% if n != 1 %}s{% endif +%} updated</p>
 {%- else %}

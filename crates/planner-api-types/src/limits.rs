@@ -78,5 +78,8 @@ pub const FILTER_TOKENS_MAX: usize = 20;
 /// The most values of a filter token (FR-VIEW-044).
 pub const FILTER_VALUES_MAX: usize = 50;
 
+/// The most Work Items of a bulk edit, a bulk assignment or a bulk unassignment (FR-VIEW-098).
+pub const BULK_ITEMS_MAX: u32 = 100;
+
 /// The minutes a login code, and so a pending login, stays valid (FR-AUTH-052, FR-AUTH-066).
 pub const LOGIN_MINUTES: u32 = 10;

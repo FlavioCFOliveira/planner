@@ -63,11 +63,13 @@ pub enum ErrorCode {
     /// A tag written form that matches no tag of the project (exit 5, FR-CLI-015; cli.md, Tag
     /// arguments). Also a server code; the local one carries no `status` (C16).
     NotFound,
+    /// A bulk operation refused at least one Work Item (exit 9, FR-CLI-025).
+    WorkItemsRefused,
 }
 
 impl ErrorCode {
     /// Every local code, for `planner schema`.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Usage,
         Self::Network,
         Self::ConfigUnreadable,
@@ -87,6 +89,7 @@ impl ErrorCode {
         Self::LoginStateMismatch,
         Self::LoginNotPending,
         Self::NotFound,
+        Self::WorkItemsRefused,
     ];
 
     /// Whether the code is raised only by `auth login` and `auth setup-token`.
@@ -128,6 +131,7 @@ impl ErrorCode {
             Self::LoginStateMismatch => "LOGIN_STATE_MISMATCH",
             Self::LoginNotPending => "LOGIN_NOT_PENDING",
             Self::NotFound => "NOT_FOUND",
+            Self::WorkItemsRefused => "WORK_ITEMS_REFUSED",
         }
     }
 
@@ -155,6 +159,7 @@ impl ErrorCode {
             Self::LoginStateMismatch => "Login state mismatch",
             Self::LoginNotPending => "No pending login",
             Self::NotFound => "Not Found",
+            Self::WorkItemsRefused => "Work Items refused",
         }
     }
 
@@ -181,6 +186,7 @@ impl ErrorCode {
             | Self::DeviceIdInvalid
             | Self::ServerUrlMissing => Exit::Local,
             Self::NotFound => Exit::NotFound,
+            Self::WorkItemsRefused => Exit::WorkItemsRefused,
         }
     }
 }
@@ -200,6 +206,16 @@ impl CliError {
             code,
             detail: detail.into(),
         }
+    }
+
+    /// The same failure of the request of a bulk operation: one without an answer says that its
+    /// effect is not known (FR-CLI-025).
+    #[must_use]
+    pub fn of_bulk(mut self) -> Self {
+        if self.code == ErrorCode::Network {
+            self.detail = with_unknown_effect(&self.detail);
+        }
+        self
     }
 
     /// The exit code of this failure.
@@ -296,6 +312,81 @@ pub fn print_problem(body: &[u8]) {
     let _ = write_line(&mut io::stderr().lock(), body);
 }
 
+/// `detail`, of a bulk operation that got no answer from the server (FR-CLI-025).
+fn with_unknown_effect(detail: &str) -> String {
+    format!(
+        "{}; it is not known whether the changes were applied: read the Work Items before you \
+         run it again.",
+        detail.trim_end().trim_end_matches('.')
+    )
+}
+
+/// Prints the result of a bulk operation that was not refused as a whole and returns its exit code
+/// (FR-CLI-025): with every Work Item accepted, the body unchanged on stdout; otherwise, on stderr,
+/// the failure object `WORK_ITEMS_REFUSED` with every member of the body.
+///
+/// Errors: a local output failure, or a body that is no result.
+pub fn emit_bulk_result(body: &[u8]) -> Result<Exit, CliError> {
+    match bulk_failure_body(body)? {
+        None => {
+            print_body(body)?;
+            Ok(Exit::Success)
+        }
+        Some(failure) => {
+            print_problem(&failure);
+            Ok(Exit::WorkItemsRefused)
+        }
+    }
+}
+
+/// The failure object of the result `body` of a bulk operation, unwritten; `None` when every Work
+/// Item was accepted.
+fn bulk_failure_body(body: &[u8]) -> Result<Option<Vec<u8>>, CliError> {
+    let result = match serde_json::from_slice::<OrderedJson>(body) {
+        Ok(OrderedJson::Object(members)) => members,
+        _ => Vec::new(),
+    };
+    let outcome = result.iter().find_map(|(name, value)| match value {
+        OrderedJson::String(outcome) if name == "outcome" => Some(outcome.as_str()),
+        _ => None,
+    });
+    let detail = match outcome {
+        Some("all") => return Ok(None),
+        Some("some") => {
+            "Some Work Items were accepted, those in changed and unchanged, and stay so; those in \
+             refused were not changed."
+        }
+        Some("none") => "Every Work Item was refused; nothing changed.",
+        _ => {
+            return Err(CliError::new(
+                ErrorCode::Network,
+                "the server answered a bulk operation with a body that is not its result",
+            )
+            .of_bulk());
+        }
+    };
+    let code = ErrorCode::WorkItemsRefused;
+    let text = |text: &str| OrderedJson::String(text.to_owned());
+    let mut members = vec![
+        ("title".to_owned(), text(code.title())),
+        ("detail".to_owned(), text(detail)),
+        ("code".to_owned(), text(code.as_str())),
+    ];
+    members.extend(result);
+    members.push((
+        "exit".to_owned(),
+        OrderedJson::from(u64::from(code.exit().code())),
+    ));
+    serde_json::to_vec(&OrderedJson::Object(members))
+        .map(Some)
+        .map_err(|e| {
+            CliError::new(
+                ErrorCode::IoError,
+                format!("cannot serialise the output: {e}"),
+            )
+        })
+}
+
 /// Prints a server response and returns its exit code (cli.md, Output and Exit codes).
 ///
 /// 2xx: the body unchanged on stdout (`{}` when empty). Any other status: the
@@ -306,7 +397,7 @@ pub fn emit_api_response(status: u16, body: &[u8]) -> Result<Exit, CliError> {
         print_body(body)?;
         return Ok(exit);
     }
-    Ok(emit_failure_response(status, body, None))
+    Ok(emit_failure_response(status, body, None, false))
 }
 
 /// A `detail` the CLI writes on a failure response that matches, naming the command that
@@ -380,9 +471,10 @@ impl DetailRewrite {
 /// `detail` when given; `status` is set to the HTTP status; `exit` is appended. Any other
 /// body is replaced by a synthesized problem `{title, status, detail, code: NETWORK, exit}`
 /// (cli.md, Non-problem failure responses: it comes from something other than planner,
-/// typically a proxy).
-fn emit_failure_response(status: u16, body: &[u8], detail: Option<&str>) -> Exit {
-    let (exit, rendered) = failure_body(status, body, detail);
+/// typically a proxy). `bulk`: of the request of a bulk operation; a server that did not answer it,
+/// or not in time, leaves its effect unknown, and `detail` says so (FR-CLI-025).
+fn emit_failure_response(status: u16, body: &[u8], detail: Option<&str>, bulk: bool) -> Exit {
+    let (exit, rendered) = failure_body(status, body, detail, bulk);
     if let Some(body) = rendered {
         print_problem(&body);
     }
@@ -390,34 +482,55 @@ fn emit_failure_response(status: u16, body: &[u8], detail: Option<&str>) -> Exit
 }
 
 /// The exit code and the failure object of [`emit_failure_response`], unwritten.
-fn failure_body(status: u16, body: &[u8], detail: Option<&str>) -> (Exit, Option<Vec<u8>>) {
+fn failure_body(
+    status: u16,
+    body: &[u8],
+    detail: Option<&str>,
+    bulk: bool,
+) -> (Exit, Option<Vec<u8>>) {
     let exit = Exit::from_http(status);
-    let rendered =
-        if let Ok(OrderedJson::Object(mut members)) = serde_json::from_slice::<OrderedJson>(body) {
-            if let Some(detail) = detail {
-                set_member(
-                    &mut members,
-                    "detail",
-                    OrderedJson::String(detail.to_owned()),
-                );
-            }
-            set_member(&mut members, "status", OrderedJson::from(u64::from(status)));
-            members.retain(|(name, _)| name != "exit");
-            members.push(("exit".to_owned(), OrderedJson::from(u64::from(exit.code()))));
-            serde_json::to_vec(&OrderedJson::Object(members)).ok()
-        } else {
-            let detail =
-                format!("the server answered {status} with a body that is not a problem object");
-            serde_json::to_vec(&ServerlessProblem {
-                title: reason_phrase(status),
-                status,
-                detail: &detail,
-                code: ErrorCode::Network.as_str(),
-                exit: exit.code(),
-            })
-            .ok()
-        };
+    let rendered = if let Ok(OrderedJson::Object(mut members)) =
+        serde_json::from_slice::<OrderedJson>(body)
+    {
+        if let Some(detail) = detail {
+            set_member(
+                &mut members,
+                "detail",
+                OrderedJson::String(detail.to_owned()),
+            );
+        }
+        if bulk && string_member(&members, "code") == Some("PROCESSING_TIMEOUT") {
+            let detail = with_unknown_effect(string_member(&members, "detail").unwrap_or_default());
+            set_member(&mut members, "detail", OrderedJson::String(detail));
+        }
+        set_member(&mut members, "status", OrderedJson::from(u64::from(status)));
+        members.retain(|(name, _)| name != "exit");
+        members.push(("exit".to_owned(), OrderedJson::from(u64::from(exit.code()))));
+        serde_json::to_vec(&OrderedJson::Object(members)).ok()
+    } else {
+        let mut detail =
+            format!("the server answered {status} with a body that is not a problem object");
+        if bulk && exit == Exit::Network {
+            detail = with_unknown_effect(&detail);
+        }
+        serde_json::to_vec(&ServerlessProblem {
+            title: reason_phrase(status),
+            status,
+            detail: &detail,
+            code: ErrorCode::Network.as_str(),
+            exit: exit.code(),
+        })
+        .ok()
+    };
     (exit, rendered)
+}
+
+/// The text of the member `name` of an object.
+fn string_member<'a>(members: &'a [(String, OrderedJson)], name: &str) -> Option<&'a str> {
+    members.iter().find_map(|(n, value)| match value {
+        OrderedJson::String(text) if n == name => Some(text.as_str()),
+        _ => None,
+    })
 }
 
 /// Sets the member `name` of an object: in its place when present, else appended.
@@ -617,12 +730,13 @@ pub const NOT_LOGGED_IN: &str = "The CLI is not logged in; run planner auth logi
 /// [`emit_api_response`], except that the `detail` of a 401 problem is replaced by the hint of
 /// `kind` (C14), a setup token's `DEVICE_MISMATCH` by [`SETUP_DEVICE_MISMATCH`], and that of a
 /// problem matching one of `rewrites` as the first such rewrite states (cli.md, User
-/// arguments); every other member is unchanged.
+/// arguments); every other member is unchanged. `bulk` as in [`emit_failure_response`].
 pub fn emit_api_failure(
     status: u16,
     body: &[u8],
     kind: CredentialKind,
     rewrites: &[DetailRewrite],
+    bulk: bool,
 ) -> Result<Exit, CliError> {
     if Exit::from_http(status) == Exit::Success {
         return emit_api_response(status, body);
@@ -632,7 +746,7 @@ pub fn emit_api_failure(
     } else {
         rewrites.iter().find_map(|r| r.apply(status, body))
     };
-    Ok(emit_failure_response(status, body, detail.as_deref()))
+    Ok(emit_failure_response(status, body, detail.as_deref(), bulk))
 }
 
 /// The `detail` of a 401 problem `body` of a request sent with a `kind` credential: the hint
@@ -1253,6 +1367,7 @@ mod tests {
             (ErrorCode::LoginStateMismatch, "LOGIN_STATE_MISMATCH", 2),
             (ErrorCode::LoginNotPending, "LOGIN_NOT_PENDING", 2),
             (ErrorCode::NotFound, "NOT_FOUND", 5),
+            (ErrorCode::WorkItemsRefused, "WORK_ITEMS_REFUSED", 9),
         ];
         assert_eq!(table.len(), ErrorCode::ALL.len());
         for (code, name, exit) in table {
@@ -1293,7 +1408,82 @@ mod tests {
 
     /// The failure object of a response, unwritten.
     fn failure_of(status: u16, body: &[u8], detail: Option<&str>) -> Vec<u8> {
-        failure_body(status, body, detail).1.expect("rendered")
+        failure_body(status, body, detail, false)
+            .1
+            .expect("rendered")
+    }
+
+    /// FR-CLI-025: every Work Item accepted is the success, whose body is passed on; any refused is
+    /// a failure object that says so, holds the whole result in its order and states exit 9; a body
+    /// that is no result is never taken for a success.
+    #[test]
+    fn fr_cli_025_a_refused_work_item_is_a_failure_of_its_own() {
+        let all =
+            br#"{"outcome":"all","changed":[4],"unchanged":[],"replaced_tags":[],"refused":[]}"#;
+        assert_eq!(bulk_failure_body(all).expect("a result"), None);
+        for (outcome, detail) in [
+            ("some", "Some Work Items were accepted"),
+            ("none", "Every Work Item was refused; nothing changed."),
+        ] {
+            let body = format!(
+                r#"{{"outcome":"{outcome}","changed":[],"unchanged":[],"replaced_tags":[],"refused":[{{"id":7,"code":"NOT_FOUND","detail":"x"}}]}}"#
+            );
+            let out = bulk_failure_body(body.as_bytes())
+                .expect("a result")
+                .expect("a failure");
+            assert_eq!(
+                member_names(&out),
+                [
+                    "title",
+                    "detail",
+                    "code",
+                    "outcome",
+                    "changed",
+                    "unchanged",
+                    "replaced_tags",
+                    "refused",
+                    "exit"
+                ]
+            );
+            let value: serde_json::Value = serde_json::from_slice(&out).expect("JSON");
+            assert_eq!(value["code"], "WORK_ITEMS_REFUSED");
+            assert_eq!(value["exit"], 9);
+            assert_eq!(value["refused"][0]["id"], 7);
+            let text = value["detail"].as_str().expect("detail");
+            assert!(text.starts_with(detail), "{text}");
+        }
+        for body in [&b"{}"[..], b"[]", b"", br#"{"changed":[],"unchanged":[]}"#] {
+            let error = bulk_failure_body(body).expect_err("no result");
+            assert_eq!(error.exit(), Exit::Network);
+            assert!(error.detail().contains("it is not known whether"));
+        }
+    }
+
+    /// FR-CLI-025: a bulk operation without the server's answer says that its effect is not known;
+    /// a refusal, and any other command, do not.
+    #[test]
+    fn fr_cli_025_no_answer_leaves_the_effect_unknown() {
+        let detail = |status, body: &[u8], bulk| {
+            let out = failure_body(status, body, None, bulk).1.expect("rendered");
+            let value: serde_json::Value = serde_json::from_slice(&out).expect("JSON");
+            value["detail"].as_str().expect("detail").to_owned()
+        };
+        let unknown = "it is not known whether the changes were applied";
+        let timeout = br#"{"detail":"Not in time.","code":"PROCESSING_TIMEOUT"}"#;
+        for (status, body) in [(503, &timeout[..]), (504, b"<html>"), (502, b"")] {
+            assert!(detail(status, body, true).contains(unknown), "{status}");
+            assert!(!detail(status, body, false).contains(unknown), "{status}");
+        }
+        for (status, body) in [
+            (404, &br#"{"detail":"x","code":"NOT_FOUND"}"#[..]),
+            (500, br#"{"detail":"x","code":"INTERNAL"}"#),
+        ] {
+            assert_eq!(detail(status, body, true), "x");
+        }
+        let lost = CliError::new(ErrorCode::Network, "no answer").of_bulk();
+        assert!(lost.detail().contains(unknown));
+        let usage = CliError::new(ErrorCode::Usage, "x").of_bulk();
+        assert_eq!(usage.detail(), "x");
     }
 
     /// FR-CLI-013, cli.md Failure object: a server problem keeps its members in their order,

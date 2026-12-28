@@ -2,7 +2,7 @@
 //! (testing.md Integration tests, Bulk edit; project-views.md FR-VIEW-098…103; data-integrity-
 //! and-concurrency.md, Other composite operations, Bulk edit).
 //!
-//! The tests call the `IServices` the production container builds, as the WEBSITE does. Every
+//! The tests call the `IServices` the production container builds, as the applications do. Every
 //! test name cites the requirements it proves.
 
 #![allow(
@@ -25,7 +25,7 @@ mod support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BoardReadInput, BulkEditInput, BulkEditResult, NewBoardInput, NewReleaseInput, NewSprintInput,
-    NewTagInput, NewWorkItemInput, PageInput, ReleaseInput, WorkItemPatch,
+    NewTagInput, NewWorkItemInput, PageInput, ReleaseInput, UserInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::audit::IAuditService;
@@ -109,9 +109,14 @@ async fn edit(env: &Env, input: &BulkEditInput) -> BulkEditResult {
     result
 }
 
-/// The ids accepted.
-fn updated(result: &BulkEditResult) -> Vec<u32> {
-    result.updated.iter().map(|id| id.get()).collect()
+/// The ids changed.
+fn changed(result: &BulkEditResult) -> Vec<u32> {
+    result.changed.iter().map(|item| item.id.get()).collect()
+}
+
+/// The ids accepted and left unchanged.
+fn unchanged(result: &BulkEditResult) -> Vec<u32> {
+    result.unchanged.iter().map(|id| id.get()).collect()
 }
 
 /// `(id, code)` of each Work Item refused.
@@ -136,7 +141,7 @@ fn to_state(wiids: &[u32], state: &str) -> BulkEditInput {
 fn assign(wiids: &[u32], user: u32) -> BulkEditInput {
     BulkEditInput {
         wiids: wiids.iter().map(ToString::to_string).collect(),
-        assignee: Some(Some(user.to_string())),
+        assignee: Some(Some(UserInput::from(user))),
         ..BulkEditInput::default()
     }
 }
@@ -310,7 +315,7 @@ async fn fr_view_099_101_every_field_in_one_entry_per_work_item() {
     let all = BulkEditInput {
         wiids: vec![b.to_string(), a.to_string()],
         state: None,
-        assignee: Some(Some(ana.to_string())),
+        assignee: Some(Some(UserInput::from(ana))),
         add_tags: vec![blue.to_string()],
         remove_tags: vec![red.to_string()],
         sprint: Some(Some(s1.to_string())),
@@ -319,7 +324,7 @@ async fn fr_view_099_101_every_field_in_one_entry_per_work_item() {
     };
     let since = log_len(&env).await;
     let result = edit(&env, &all).await;
-    assert_eq!(updated(&result), [b, a], "in request order");
+    assert_eq!(changed(&result), [b, a], "in request order");
     assert_eq!(refused(&result), []);
     for id in [a, b] {
         let item = item(&env, id).await;
@@ -360,7 +365,8 @@ async fn fr_view_099_101_every_field_in_one_entry_per_work_item() {
 
     // FR-VIEW-100: what is already so is accepted and writes nothing.
     let since = log_len(&env).await;
-    assert_eq!(updated(&edit(&env, &all).await), [b, a]);
+    let again = edit(&env, &all).await;
+    assert_eq!((changed(&again), unchanged(&again)), (vec![], vec![b, a]));
     assert_eq!(modified(&env, since).await, []);
 
     let none = BulkEditInput {
@@ -372,7 +378,7 @@ async fn fr_view_099_101_every_field_in_one_entry_per_work_item() {
         parent: Some(None),
         ..BulkEditInput::default()
     };
-    assert_eq!(updated(&edit(&env, &none).await), [a, b]);
+    assert_eq!(changed(&edit(&env, &none).await), [a, b]);
     for id in [a, b] {
         let item = item(&env, id).await;
         assert_eq!(
@@ -399,11 +405,11 @@ async fn fr_view_099_a_refused_work_item_does_not_prevent_the_others() {
     ];
     let since = log_len(&env).await;
     let input = BulkEditInput {
-        assignee: Some(Some(env.member.id.to_string())),
+        assignee: Some(Some(UserInput::from(env.member.id))),
         ..to_state(&[t24, t20], "closed")
     };
     let result = edit(&env, &input).await;
-    assert_eq!(updated(&result), [t20]);
+    assert_eq!(changed(&result), [t20]);
     assert_eq!(refused(&result), [(t24, Code::ClsBlockedByOpenIssue)]);
     let refusal = &result.refused[0];
     assert_eq!(
@@ -439,7 +445,10 @@ async fn fr_view_100_a_state_already_so_is_accepted() {
     let at = item(&env, t26).await.closeddt();
     let since = log_len(&env).await;
     let result = edit(&env, &to_state(&[t26, t27], "closed")).await;
-    assert_eq!(updated(&result), [t26, t27]);
+    assert_eq!(
+        (changed(&result), unchanged(&result)),
+        (vec![t27], vec![t26])
+    );
     assert_eq!(item(&env, t26).await.closeddt(), at);
     assert!(!is_open(&env, t27).await);
     assert_eq!(
@@ -449,7 +458,10 @@ async fn fr_view_100_a_state_already_so_is_accepted() {
     env.reopen(t26).await.expect("reopen");
     let since = log_len(&env).await;
     let result = edit(&env, &to_state(&[t26, t27], "open")).await;
-    assert_eq!(updated(&result), [t26, t27]);
+    assert_eq!(
+        (changed(&result), unchanged(&result)),
+        (vec![t27], vec![t26])
+    );
     assert_eq!(
         summary(&modified(&env, since).await),
         [(t27, vec!["closeddt"])]
@@ -473,7 +485,7 @@ async fn fr_view_101_the_order_does_not_matter() {
     for _ in 0..2 {
         for state in ["closed", "open"] {
             let result = edit(&env, &to_state(&order, state)).await;
-            assert_eq!(updated(&result), order, "{state} {order:?}");
+            assert_eq!(changed(&result), order, "{state} {order:?}");
             for id in &order {
                 assert_eq!(is_open(&env, *id).await, state == "open", "{id}");
             }
@@ -482,7 +494,7 @@ async fn fr_view_101_the_order_does_not_matter() {
     }
     for order in [[story, t41], [t41, story]] {
         let result = edit(&env, &to_state(&order, "closed")).await;
-        assert_eq!(updated(&result), [t41]);
+        assert_eq!(changed(&result), [t41]);
         assert_eq!(refused(&result), [(story, Code::ClsOpenChildren)]);
         assert_eq!(
             result.refused[0].error.extension(),
@@ -507,7 +519,7 @@ async fn fr_view_101_a_chain_of_blocking_issues_closes_at_once() {
         env.block(pair[1], pair[0]).await.expect("block");
     }
     let result = edit(&env, &to_state(&chain, "closed")).await;
-    assert_eq!(updated(&result), chain);
+    assert_eq!(changed(&result), chain);
     env.stop().await;
 }
 
@@ -557,7 +569,7 @@ async fn fr_view_101_the_state_changes_before_the_other_fields() {
         },
     )
     .await;
-    assert_eq!(updated(&result), [task]);
+    assert_eq!(changed(&result), [task]);
     env.stop().await;
 }
 
@@ -580,7 +592,11 @@ async fn fr_view_101_a_tag_in_both_lists_ends_removed() {
         },
     )
     .await;
-    assert_eq!(updated(&result), [t20, t27]);
+    assert_eq!(
+        (changed(&result), unchanged(&result)),
+        (vec![t20], vec![t27])
+    );
+    assert_eq!(result.changed[0].replaced, [], "removed on request");
     for id in [t20, t27] {
         assert_eq!(tags_of(&env, id).await, Vec::<u16>::new());
     }
@@ -621,17 +637,17 @@ async fn fr_view_102_a_frozen_sprint_or_release_refuses_each_work_item() {
         ..BulkEditInput::default()
     };
     let result = edit(&env, &to_sprint(Some(s1.to_string()))).await;
-    assert_eq!(updated(&result), [inside]);
+    assert_eq!(unchanged(&result), [inside]);
     assert_eq!(refused(&result), [(outside, Code::SprAssignmentFrozen)]);
     let result = edit(&env, &to_sprint(None)).await;
-    assert_eq!(updated(&result), [outside]);
+    assert_eq!(unchanged(&result), [outside]);
     assert_eq!(refused(&result), [(inside, Code::SprAssignmentFrozen)]);
     assert_eq!(
         result.refused[0].error.extension(),
         Some(&ErrorExtension::ClosedSprint(Some(s1.into())))
     );
     let result = edit(&env, &to_release(Some(r1.to_string()))).await;
-    assert_eq!(updated(&result), [inside]);
+    assert_eq!(unchanged(&result), [inside]);
     assert_eq!(refused(&result), [(outside, Code::RelAssignmentFrozen)]);
     let result = edit(&env, &to_release(None)).await;
     assert_eq!(refused(&result), [(inside, Code::RelAssignmentFrozen)]);
@@ -641,16 +657,18 @@ async fn fr_view_102_a_frozen_sprint_or_release_refuses_each_work_item() {
     let result = edit(
         &env,
         &BulkEditInput {
-            assignee: Some(Some(env.member.id.to_string())),
+            assignee: Some(Some(UserInput::from(env.member.id))),
             ..to_sprint(None)
         },
     )
     .await;
     assert_eq!(refused(&result), [(inside, Code::SprAssignmentFrozen)]);
     assert_eq!(item(&env, inside).await.assignee(), None);
+    let result = edit(&env, &assign(&wiids, env.member.id)).await;
     assert_eq!(
-        updated(&edit(&env, &assign(&wiids, env.member.id)).await),
-        wiids
+        (changed(&result), unchanged(&result)),
+        (vec![inside], vec![outside]),
+        "the other was assigned above"
     );
     env.stop().await;
 }
@@ -691,7 +709,7 @@ async fn fr_view_101_the_kinds_are_checked_on_each_work_item() {
         ]
     );
     let cleared = edit(&env, &with(Some(None), Some(None), Some(None))).await;
-    assert_eq!(updated(&cleared), wiids);
+    assert_eq!(changed(&cleared), wiids);
     env.stop().await;
 }
 
@@ -718,7 +736,7 @@ async fn fr_view_098_at_most_100_work_items() {
     let started = std::time::Instant::now();
     let result = edit(&env, &assign(&wiids[..100], env.member.id)).await;
     println!("100 Work Items edited in {:?}", started.elapsed());
-    assert_eq!(updated(&result), wiids[..100]);
+    assert_eq!(changed(&result), wiids[..100]);
     assert_eq!(modified(&env, since).await.len(), 100);
     env.stop().await;
 }
@@ -742,11 +760,12 @@ async fn fr_view_102_refusals_of_the_whole_operation() {
         "wiids",
         FieldCode::Required,
     );
-    assert_field(
+    let error = assert_field(
         whole(assign(&[task, 999, task], env.member.id)).await,
         "wiids",
         FieldCode::Repeated,
     );
+    assert_eq!(error.errors()[0].duplicates, Some(vec![task]));
     assert_field(
         whole(BulkEditInput {
             wiids: vec![task.to_string()],
@@ -818,12 +837,25 @@ async fn fr_view_102_refusals_of_the_whole_operation() {
             },
         ),
     ] {
-        let error = assert_code(whole(input).await, Code::ReferenceNotFound);
+        let given = match &input.parent {
+            Some(Some(parent)) => parent.clone(),
+            _ => "999".to_owned(),
+        };
+        // A tag is refused as in every other request (FR-TAG-021).
+        let (code, requirement) = if field.ends_with("_tags") {
+            (Code::NotFound, "FR-TAG-021")
+        } else {
+            (Code::ReferenceNotFound, "FR-VIEW-102")
+        };
+        let error = assert_code(whole(input).await, code);
         assert_eq!(
             error.extension(),
-            Some(&ErrorExtension::MissingReference { field })
+            Some(&ErrorExtension::MissingReference {
+                field,
+                given: vec![given],
+            })
         );
-        assert_eq!(error.requirement(), Some("FR-VIEW-102"));
+        assert_eq!(error.requirement(), Some(requirement));
     }
     assert_eq!(modified(&env, since_tag).await, []);
     let kept = env.get(task).await;
@@ -843,7 +875,7 @@ async fn fr_view_102_a_missing_work_item_is_a_refused_one() {
         .await
         .expect("delete");
     let result = edit(&env, &assign(&[t27, t20, u32::MAX], env.member.id)).await;
-    assert_eq!(updated(&result), [t20]);
+    assert_eq!(changed(&result), [t20]);
     assert_eq!(
         refused(&result),
         [(t27, Code::NotFound), (u32::MAX, Code::NotFound)]
@@ -885,7 +917,7 @@ async fn fr_view_102_a_database_failure_is_reported_as_one() {
     let result = edit_as(&env, &env.member.caller, &to_state(&wiids, "closed"))
         .await
         .expect("a partial outcome");
-    assert_eq!(updated(&result), [ids[0]]);
+    assert_eq!(changed(&result), [ids[0]]);
     assert_eq!(refused(&result), [(story, Code::ClsOpenChildren)]);
     let failure = result.failure.expect("the failure");
     assert_eq!(failure.error.code(), Code::Internal);
@@ -974,4 +1006,121 @@ async fn fr_view_095_the_sprints_and_releases_offered() {
     let releases: Vec<_> = options.releases.iter().map(|r| r.id.get()).collect();
     assert_eq!((sprints, releases), (vec![s2], vec![r2]));
     env.stop().await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The bulk edit of the WEB API (FR-VIEW-104, FR-VIEW-105)
+// ---------------------------------------------------------------------------------------------
+
+/// FR-VIEW-104, FR-VIEW-105, FR-TAG-016, FR-CLI-018: the WEB API makes the same bulk edit, with a tag
+/// by its written form and the assignee by e-mail address, and answers with what became of each Work
+/// Item and the tags replaced; a refusal of the whole operation is a problem and changes nothing.
+#[tokio::test]
+async fn fr_view_104_105_the_bulk_edit_over_http() {
+    use rules_support::{assert_problem, json};
+    use serde_json::json;
+
+    let env = Env::start().await;
+    let (low, high) = (
+        scoped(&env, "prioridade", "3-baixa").await,
+        scoped(&env, "prioridade", "2-alta").await,
+    );
+    let s1 = sprint(&env, "S1").await;
+    let (t20, t27) = (env.wi("task", None).await, env.wi("task", None).await);
+    let epic = env.wi("epic", None).await;
+    apply(&env, t20, low).await;
+    let token = env.token(env.member.id).await;
+    let client = env.server.client();
+    let post = async |body: serde_json::Value| {
+        json(
+            client
+                .api(
+                    reqwest::Method::POST,
+                    &format!("/api/v1/projects/{PROJECT}/workitems/bulk"),
+                    &token,
+                )
+                .json(&body)
+                .send()
+                .await
+                .expect("send"),
+        )
+        .await
+    };
+    let input = json!({
+        "wiids": [t27, epic, t20, 999_999], "add_tags": ["prioridade::2-alta"], "sprint": s1,
+    });
+    let (status, body) = post(input.clone()).await;
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert_eq!(body["outcome"], "some");
+    assert_eq!(body["changed"], json!([t27, t20]));
+    assert_eq!(body["unchanged"], json!([]));
+    assert_eq!(body["replaced_tags"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["replaced_tags"][0]["id"], t20);
+    assert_eq!(body["replaced_tags"][0]["tags"][0]["id"], low);
+    assert_eq!(body["replaced_tags"][0]["tags"][0]["value"], "3-baixa");
+    assert_eq!(
+        (&body["refused"][0]["id"], &body["refused"][0]["code"]),
+        (&json!(epic), &json!("SPR_KIND_NOT_ALLOWED"))
+    );
+    assert_eq!(
+        (&body["refused"][1]["id"], &body["refused"][1]["code"]),
+        (&json!(999_999), &json!("NOT_FOUND"))
+    );
+    assert_eq!(tags_of(&env, epic).await, Vec::<u16>::new(), "all or none");
+    assert_eq!(tags_of(&env, t20).await, [high]);
+
+    let since = log_len(&env).await;
+    let (_, body) = post(input).await;
+    assert_eq!(
+        (&body["changed"], &body["unchanged"]),
+        (&json!([]), &json!([t27, t20]))
+    );
+    assert_eq!(modified(&env, since).await, []);
+    let (_, body) = post(json!({"wiids": [t27, t20], "sprint": null})).await;
+    assert_eq!(body["outcome"], "all");
+    assert_eq!(body["refused"], json!([]));
+
+    let since = log_len(&env).await;
+    let (status, body) = post(json!({"wiids": [t20], "add_tags": ["prioridade::9"]})).await;
+    assert_problem(status, &body, 404, "NOT_FOUND");
+    assert_eq!(body["missing_tags"], json!(["prioridade::9"]));
+    let (status, body) = post(json!({"wiids": [t20], "release": 99})).await;
+    assert_problem(status, &body, 422, "REFERENCE_NOT_FOUND");
+    assert_eq!(
+        body["missing_reference"],
+        json!({"field": "release", "value": "99"})
+    );
+    let (status, body) = post(json!({
+        "wiids": [t20], "add_tags": [low, "prioridade::2-alta"],
+    }))
+    .await;
+    assert_problem(status, &body, 409, "TAG_NAME_CONFLICT");
+    let (status, body) = post(json!({"wiids": [t20]})).await;
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(body["errors"][0]["field"], "changes");
+    let (status, body) =
+        post(json!({"wiids": (1..=101).collect::<Vec<_>>(), "state": "open"})).await;
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(body["errors"][0]["limit"], 100);
+    assert_eq!(modified(&env, since).await, []);
+    env.stop().await;
+}
+
+/// The tag `name::value`.
+async fn scoped(env: &Env, name: &str, value: &str) -> u16 {
+    env.services()
+        .tags()
+        .create_tag(
+            &env.member.caller,
+            PROJECT,
+            &NewTagInput {
+                name: Some(name.to_owned()),
+                value: Some(value.to_owned()),
+                ..NewTagInput::default()
+            },
+        )
+        .await
+        .expect("tag")
+        .id
+        .get()
 }

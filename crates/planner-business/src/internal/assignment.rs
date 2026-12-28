@@ -1,6 +1,5 @@
 //! May a Work Item go to a Sprint or a Release, or leave the one it is in (FR-SPR-011, FR-SPR-020,
-//! FR-REL-007, FR-REL-015): the one answer of the creation, the edit, the bulk edit and the bulk
-//! assignment.
+//! FR-REL-007, FR-REL-015): the one answer of the creation, the edit and the bulk edit.
 //!
 //! The kind of the Work Item is refused first, the reason nobody can lift; then the Sprint that
 //! is closed or the Release that is released, the one left before the one joined.

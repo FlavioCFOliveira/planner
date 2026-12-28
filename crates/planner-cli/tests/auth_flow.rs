@@ -1083,8 +1083,9 @@ fn closed_stdout_pipe_exits_quietly() {
 }
 
 /// rmp #208: the requests of the F1–F8 commands on the wire, and their outputs passed through
-/// unchanged: the moved Work Item on stdout, a bulk refusal with its `failures` and an ambiguous
-/// move with its `columns` on stderr (cli.md, Output; web-api.md W10–W13).
+/// unchanged: the moved Work Item on stdout, the result of a bulk operation on stdout, or on stderr
+/// with exit 9 when it refused a Work Item (FR-CLI-025), and an ambiguous move with its `columns`
+/// on stderr (cli.md, Output; web-api.md W10–W13).
 #[test]
 fn f1_f8_commands_on_the_wire() {
     let fake = Fake::start();
@@ -1123,7 +1124,9 @@ fn f1_f8_commands_on_the_wire() {
         "/api/v1/projects/p1/workitems?kind=task&kind=defect&state=closed&search=login+form"
     );
 
-    let done = json!({"changed": [5], "unchanged": [4]});
+    let done = json!({
+        "outcome": "all", "changed": [5], "unchanged": [4], "replaced_tags": [], "refused": [],
+    });
     fake.push(200, &done);
     let out = sandbox.run(
         &[
@@ -1153,19 +1156,21 @@ fn f1_f8_commands_on_the_wire() {
     );
 
     let refused = json!({
-        "title": "Conflict", "status": 409, "detail": "x", "code": "REL_BULK_REFUSED",
-        "requirement": "FR-REL-024",
-        "failures": [{"wiid": 9, "code": "REL_NOT_ASSIGNED", "requirement": "FR-REL-023"}],
+        "outcome": "none", "changed": [], "unchanged": [], "replaced_tags": [],
+        "refused": [{"id": 9, "code": "REL_NOT_ASSIGNED", "requirement": "FR-REL-023", "detail": "x"}],
     });
-    fake.push(409, &refused);
+    fake.push(200, &refused);
     let out = sandbox.run(
         &["release", "unassign", "--project", "p1", "3", "--wi", "9"],
         &env,
     );
-    assert_eq!(out.status.code(), Some(6));
+    assert_eq!(out.status.code(), Some(9));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     let mut expected = refused.clone();
-    expected["exit"] = json!(6);
+    expected["title"] = json!("Work Items refused");
+    expected["detail"] = json!("Every Work Item was refused; nothing changed.");
+    expected["code"] = json!("WORK_ITEMS_REFUSED");
+    expected["exit"] = json!(9);
     assert_eq!(json_line(&out.stderr), expected);
     let seen = fake.take();
     assert_eq!(seen[0].target, "/api/v1/projects/p1/releases/3/unassign");

@@ -2068,28 +2068,17 @@ pub struct ColumnPatch {
 }
 
 /// `POST …/sprints/{id}/assign`, `…/unassign`, `…/releases/{id}/assign`, `…/unassign`
-/// (`wiids`): the Work Items of a bulk assignment, as given (FR-SPR-025…029, FR-REL-022…026;
-/// web-api.md Bulk assignment).
+/// (`wiids`): the Work Items of a bulk assignment, a shorter form of the bulk edit, as given
+/// (FR-SPR-025…029, FR-REL-022…026; web-api.md Bulk edit).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BulkAssignmentInput {
     /// The named Work Items, in request order; `None` when the member is absent.
     pub wiids: Option<Vec<String>>,
 }
 
-/// The outcome of an applied bulk assignment or unassignment: the Work Items whose `sprint`
-/// (`release`) changed and those left unchanged, each in request order (FR-SPR-025…028,
-/// FR-REL-022…025; business-outputs.md Sprints and Releases).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BulkAssignmentResult {
-    /// The changed Work Items.
-    pub changed: Vec<WorkItemId>,
-    /// The Work Items accepted unchanged (already in the target of an assign).
-    pub unchanged: Vec<WorkItemId>,
-}
-
-/// The bulk edit of the WEBSITE's Work Item list, `POST /projects/{p}/workitems/bulk`: the Work
-/// Items and the changes made to each of them (FR-VIEW-095…102). `None`, an empty value and an
-/// empty list of tags change nothing; `Some(None)` clears.
+/// The bulk edit, `POST /projects/{p}/workitems/bulk`: the Work Items and the changes made to each
+/// of them (FR-VIEW-095…102, FR-VIEW-104). `None`, an empty value and an empty list of tags change
+/// nothing; `Some(None)` clears.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[allow(
     clippy::option_option,
@@ -2100,11 +2089,11 @@ pub struct BulkEditInput {
     pub wiids: Vec<String>,
     /// `open` or `closed` (FR-WI-007, FR-WI-008).
     pub state: Option<String>,
-    /// The assignee's user id, or cleared (FR-WI-028, FR-WI-030, FR-WI-031).
-    pub assignee: Option<Option<String>>,
-    /// The tags to apply (FR-TAG-005).
+    /// The assignee, or cleared (FR-WI-028, FR-WI-030, FR-WI-031, FR-CLI-018).
+    pub assignee: Option<Option<UserInput>>,
+    /// The tags to apply, each by its id or its written form (FR-TAG-005, FR-TAG-021).
     pub add_tags: Vec<String>,
-    /// The tags to remove; one that is also in `add_tags` ends removed (FR-VIEW-101).
+    /// The tags to remove, given as in `add_tags`; one that is in both ends removed (FR-VIEW-101).
     pub remove_tags: Vec<String>,
     /// The Sprint id, or cleared (FR-WI-018, FR-SPR-020).
     pub sprint: Option<Option<String>>,
@@ -2118,12 +2107,67 @@ pub struct BulkEditInput {
 /// Work Item named is in exactly one place, each list in request order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BulkEditResult {
-    /// The Work Items accepted, those left unchanged included (FR-VIEW-100).
-    pub updated: Vec<WorkItemId>,
+    /// The Work Items changed.
+    pub changed: Vec<BulkEditChange>,
+    /// The Work Items accepted and left unchanged (FR-VIEW-100).
+    pub unchanged: Vec<WorkItemId>,
     /// The Work Items refused, which are unchanged.
     pub refused: Vec<BulkEditRefusal>,
     /// The failure that ended the operation after at least one Work Item was accepted.
     pub failure: Option<BulkEditFailure>,
+}
+
+impl BulkEditResult {
+    /// How many Work Items were accepted, those left unchanged included.
+    #[must_use]
+    pub const fn accepted(&self) -> usize {
+        self.changed.len() + self.unchanged.len()
+    }
+
+    /// Whether every Work Item, only some or none was accepted (FR-VIEW-105).
+    #[must_use]
+    pub const fn outcome(&self) -> BulkOutcome {
+        if self.refused.is_empty() && self.failure.is_none() {
+            BulkOutcome::All
+        } else if self.accepted() > 0 {
+            BulkOutcome::Some
+        } else {
+            BulkOutcome::None
+        }
+    }
+}
+
+/// How many of the Work Items of a bulk edit were accepted (FR-VIEW-105).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkOutcome {
+    /// Every one.
+    All,
+    /// Some, but not every one.
+    Some,
+    /// None.
+    None,
+}
+
+impl BulkOutcome {
+    /// The literal of the outcome: `all`, `some` or `none`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Some => "some",
+            Self::None => "none",
+        }
+    }
+}
+
+/// A Work Item that a bulk edit changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditChange {
+    /// The Work Item.
+    pub id: WorkItemId,
+    /// The tags removed because they have the name of a tag applied, in ascending id (FR-TAG-016,
+    /// FR-CLI-024).
+    pub replaced: Vec<Tag>,
 }
 
 /// A Work Item named in a bulk edit.

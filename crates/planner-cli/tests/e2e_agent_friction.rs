@@ -361,9 +361,9 @@ mod e2e {
     }
 
     /// FR-SPR-025…029 and FR-REL-022…026 (web-api.md W11) through `sprint assign|unassign` and
-    /// `release assign|unassign`: `{changed, unchanged}` on success; an all-or-nothing refusal
-    /// with one failing item exits 6 with the problem and its `failures` on stderr, changes no
-    /// Work Item and writes no audit entry.
+    /// `release assign|unassign`: the result on stdout when every Work Item is accepted; with one
+    /// refused, exit 9 and the same result on stderr, the others being changed all the same
+    /// (FR-CLI-025).
     #[test]
     #[allow(
         clippy::too_many_lines,
@@ -391,7 +391,7 @@ mod e2e {
             agent.ok(&[
                 "sprint", "assign", &s2_s, "--wi", &t4_s, "--wi", &d5_s, "--wi", &u6_s,
             ]),
-            json!({"changed": [t4, d5, u6], "unchanged": []})
+            all_accepted(&json!([t4, d5, u6]), &json!([]))
         );
         for wi in [t4, d5, u6] {
             assert_eq!(agent.show(wi)["sprint"], s2, "#{wi}");
@@ -413,12 +413,12 @@ mod e2e {
         let before = agent.last_audit_id();
         assert_eq!(
             agent.ok(&["sprint", "assign", &s2_s, "--wi", &t4_s]),
-            json!({"changed": [], "unchanged": [t4]})
+            all_accepted(&json!([]), &json!([t4]))
         );
         assert_eq!(agent.audit_after(before), Vec::<Value>::new());
 
-        // FR-SPR-011, FR-SPR-027: unassigned Tasks #4' and #5' with Feature #7 in between: the
-        // refusal names #7 only; nothing changes, no entry.
+        // FR-SPR-011, FR-SPR-027: Feature #7 between two unassigned Tasks: it is refused, and they
+        // are assigned.
         let a = agent.wi("task", "A", &[]);
         let f7 = agent.wi("feature", "F7", &[]);
         let b = agent.wi("task", "B", &[]);
@@ -434,45 +434,38 @@ mod e2e {
             "--wi",
             &b.to_string(),
         ]);
-        let problem = outcome.refused(6, "SPR_BULK_REFUSED");
-        assert_eq!(problem["status"], 409, "{problem}");
-        assert_eq!(problem["requirement"], "FR-SPR-027", "{problem}");
-        assert_eq!(
-            problem["failures"],
-            json!([{"wiid": f7, "code": "SPR_KIND_NOT_ALLOWED", "requirement": "FR-SPR-011"}])
-        );
-        for wi in [a, f7, b] {
-            assert!(agent.show(wi)["sprint"].is_null(), "#{wi} unchanged");
-        }
-        assert_eq!(agent.audit_after(before), Vec::<Value>::new());
+        let result = outcome.refused(9, "WORK_ITEMS_REFUSED");
+        assert!(result.get("status").is_none(), "{result}");
+        assert_eq!(result["outcome"], "some", "{result}");
+        assert_eq!(result["changed"], json!([a, b]), "{result}");
+        assert_eq!(result["unchanged"], json!([]), "{result}");
+        assert_eq!(result["refused"].as_array().map(Vec::len), Some(1));
+        assert_eq!(result["refused"][0]["id"], f7);
+        assert_eq!(result["refused"][0]["code"], "SPR_KIND_NOT_ALLOWED");
+        assert_eq!(result["refused"][0]["requirement"], "FR-SPR-011");
+        assert_eq!(agent.show(a)["sprint"], s2);
+        assert!(agent.show(f7)["sprint"].is_null());
+        assert_eq!(agent.show(b)["sprint"], s2);
+        assert_eq!(agent.audit_after(before).len(), 2);
 
-        // FR-SPR-026, FR-SPR-027: #4 and #5 in S2, #9 in no Sprint: refused, naming #9; then #4
-        // and #5 only.
+        // FR-SPR-026: out of S2: #4 leaves it, #9 in no Sprint is unchanged, and #10 in S1 is refused
+        // and stays there; then #5 alone.
         let t9 = agent.wi("task", "T9", &[]);
-        let before = agent.last_audit_id();
-        let problem = agent
+        let t10 = agent.wi("task", "T10", &["--sprint", &s1_s]);
+        let (t9_s, t10_s) = (t9.to_string(), t10.to_string());
+        let result = agent
             .run(&[
-                "sprint",
-                "unassign",
-                &s2_s,
-                "--wi",
-                &t4_s,
-                "--wi",
-                &d5_s,
-                "--wi",
-                &t9.to_string(),
+                "sprint", "unassign", &s2_s, "--wi", &t4_s, "--wi", &t9_s, "--wi", &t10_s,
             ])
-            .refused(6, "SPR_BULK_REFUSED");
+            .refused(9, "WORK_ITEMS_REFUSED");
+        assert_eq!(result["changed"], json!([t4]), "{result}");
+        assert_eq!(result["unchanged"], json!([t9]), "{result}");
+        assert_eq!(result["refused"][0]["id"], t10, "{result}");
+        assert_eq!(result["refused"][0]["code"], "SPR_NOT_ASSIGNED", "{result}");
+        assert_eq!(agent.show(t10)["sprint"], s1);
         assert_eq!(
-            problem["failures"],
-            json!([{"wiid": t9, "code": "SPR_NOT_ASSIGNED", "requirement": "FR-SPR-026"}])
-        );
-        assert_eq!(agent.show(t4)["sprint"], s2);
-        assert_eq!(agent.show(d5)["sprint"], s2);
-        assert_eq!(agent.audit_after(before), Vec::<Value>::new());
-        assert_eq!(
-            agent.ok(&["sprint", "unassign", &s2_s, "--wi", &t4_s, "--wi", &d5_s]),
-            json!({"changed": [t4, d5], "unchanged": []})
+            agent.ok(&["sprint", "unassign", &s2_s, "--wi", &d5_s]),
+            all_accepted(&json!([d5]), &json!([]))
         );
         assert!(agent.show(t4)["sprint"].is_null());
         assert!(agent.show(d5)["sprint"].is_null());
@@ -488,36 +481,20 @@ mod e2e {
         let u4 = agent.wi("userstory", "U4", &["--release", &r10_s]);
         let i6 = agent.wi("issue", "I6", &[]);
         let (f2_s, t3_s, u4_s) = (f2.to_string(), t3.to_string(), u4.to_string());
-        // FR-REL-007, FR-REL-024: the Issue fails the whole operation.
+        // FR-REL-024: with every Work Item refused, nothing changes and the result says so.
         let before = agent.last_audit_id();
-        let problem = agent
-            .run(&[
-                "release",
-                "assign",
-                &r11_s,
-                "--wi",
-                &f2_s,
-                "--wi",
-                &i6.to_string(),
-                "--wi",
-                &u4_s,
-            ])
-            .refused(6, "REL_BULK_REFUSED");
-        assert_eq!(problem["status"], 409, "{problem}");
-        assert_eq!(problem["requirement"], "FR-REL-024", "{problem}");
-        assert_eq!(
-            problem["failures"],
-            json!([{"wiid": i6, "code": "REL_KIND_NOT_ALLOWED", "requirement": "FR-REL-007"}])
-        );
-        assert!(agent.show(f2)["release"].is_null());
-        assert_eq!(agent.show(u4)["release"], r10);
+        let result = agent
+            .run(&["release", "assign", &r11_s, "--wi", &i6.to_string()])
+            .refused(9, "WORK_ITEMS_REFUSED");
+        assert_eq!(result["outcome"], "none", "{result}");
+        assert_eq!(result["refused"][0]["code"], "REL_KIND_NOT_ALLOWED");
         assert_eq!(agent.audit_after(before), Vec::<Value>::new());
         let before = agent.last_audit_id();
         assert_eq!(
             agent.ok(&[
                 "release", "assign", &r11_s, "--wi", &f2_s, "--wi", &t3_s, "--wi", &u4_s,
             ]),
-            json!({"changed": [f2, t3, u4], "unchanged": []})
+            all_accepted(&json!([f2, t3, u4]), &json!([]))
         );
         let changes: Vec<Value> = agent
             .audit_after(before)
@@ -534,24 +511,164 @@ mod e2e {
         );
         assert_eq!(
             agent.ok(&["release", "assign", &r11_s, "--wi", &u4_s]),
-            json!({"changed": [], "unchanged": [u4]})
+            all_accepted(&json!([]), &json!([u4]))
         );
-        // FR-REL-023: unassign; one not in the Release fails it.
-        let problem = agent
+        // FR-REL-023: one in another Release is refused.
+        let result = agent
             .run(&["release", "unassign", &r10_s, "--wi", &u4_s])
-            .refused(6, "REL_BULK_REFUSED");
-        assert_eq!(
-            problem["failures"],
-            json!([{"wiid": u4, "code": "REL_NOT_ASSIGNED", "requirement": "FR-REL-023"}])
-        );
+            .refused(9, "WORK_ITEMS_REFUSED");
+        assert_eq!(result["outcome"], "none", "{result}");
+        assert_eq!(result["refused"][0]["code"], "REL_NOT_ASSIGNED");
         assert_eq!(
             agent.ok(&["release", "unassign", &r11_s, "--wi", &t3_s, "--wi", &u4_s]),
-            json!({"changed": [t3, u4], "unchanged": []})
+            all_accepted(&json!([t3, u4]), &json!([]))
         );
         assert!(agent.show(t3)["release"].is_null());
         assert!(agent.show(u4)["release"].is_null());
         assert_eq!(agent.show(f2)["release"], r11);
         drop(server);
+    }
+
+    /// FR-VIEW-104, FR-VIEW-105, FR-CLI-024, FR-CLI-025 through `wi bulk-edit`: a user by e-mail
+    /// address and a tag by its written form; the tags replaced; exit 0 with the result on stdout,
+    /// exit 9 with it on stderr when a Work Item is refused, and the exit code of its class, with
+    /// nothing changed, when the whole operation is refused.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scenario per acceptance criterion"
+    )]
+    fn bulk_edit_of_work_items() {
+        let mut server = TestServer::start();
+        let owner = server.owner_id;
+        let agent = Agent {
+            sandbox: logged_in(&mut server, owner),
+        };
+        for value in ["1-critica", "2-alta"] {
+            agent.ok(&["tag", "create", "--name", "prioridade", "--value", value]);
+        }
+        let s1 = sprint(&agent, "S1");
+        let s1_s = s1.to_string();
+        let story = agent.wi("userstory", "US", &[]);
+        let task = agent.wi("task", "T", &["--parent", &story.to_string()]);
+        let epic = agent.wi("epic", "E", &[]);
+        let (story_s, task_s, epic_s) = (story.to_string(), task.to_string(), epic.to_string());
+        agent.ok(&["wi", "tag", &task_s, "--tag", "prioridade::1-critica"]);
+
+        let result = agent.ok(&[
+            "wi",
+            "bulk-edit",
+            "--wi",
+            &story_s,
+            "--wi",
+            &task_s,
+            "--add-tag",
+            "prioridade::2-alta",
+            "--assignee",
+            &owner.to_string(),
+        ]);
+        assert_eq!(result["outcome"], "all", "{result}");
+        assert_eq!(result["changed"], json!([story, task]), "{result}");
+        let replaced = result["replaced_tags"].as_array().expect("replaced_tags");
+        assert_eq!(replaced.len(), 1, "{result}");
+        assert_eq!(replaced[0]["id"], task);
+        assert_eq!(replaced[0]["tags"][0]["value"], "1-critica");
+        assert_eq!(agent.show(task)["assignee"]["id"], owner);
+
+        // The parent, named first, closes with its child; the Epic cannot join a Sprint, so none of
+        // its changes is made.
+        let result = agent
+            .run(&[
+                "wi",
+                "bulk-edit",
+                "--wi",
+                &story_s,
+                "--wi",
+                &epic_s,
+                "--wi",
+                &task_s,
+                "--state",
+                "closed",
+                "--sprint",
+                &s1_s,
+            ])
+            .refused(9, "WORK_ITEMS_REFUSED");
+        assert_eq!(result["exit"], 9, "{result}");
+        assert_eq!(result["outcome"], "some", "{result}");
+        assert_eq!(result["changed"], json!([story, task]), "{result}");
+        assert_eq!(result["refused"][0]["id"], epic, "{result}");
+        assert!(agent.show(epic)["closeddt"].is_null());
+        assert_eq!(
+            agent.ok(&[
+                "wi",
+                "bulk-edit",
+                "--wi",
+                &task_s,
+                "--state",
+                "closed",
+                "--sprint",
+                &s1_s,
+            ]),
+            all_accepted(&json!([]), &json!([task]))
+        );
+
+        let before = agent.last_audit_id();
+        let missing = agent
+            .run(&["wi", "bulk-edit", "--wi", &epic_s, "--add-tag", "nope"])
+            .refused(5, "NOT_FOUND");
+        assert_eq!(missing["missing_tags"], json!(["nope"]), "{missing}");
+        assert!(
+            missing["detail"]
+                .as_str()
+                .is_some_and(|text| text.contains("planner tag list")),
+            "{missing}"
+        );
+        let missing = agent
+            .run(&[
+                "wi",
+                "bulk-edit",
+                "--wi",
+                &epic_s,
+                "--assignee",
+                "no@example.com",
+            ])
+            .refused(5, "NOT_FOUND");
+        assert!(
+            missing["detail"]
+                .as_str()
+                .is_some_and(|text| text.contains("planner member list")),
+            "{missing}"
+        );
+        agent
+            .run(&["wi", "bulk-edit", "--wi", &epic_s, "--sprint", "999"])
+            .refused(2, "REFERENCE_NOT_FOUND");
+        let empty = agent
+            .run(&["wi", "bulk-edit", "--wi", &epic_s])
+            .refused(2, "VALIDATION_FAILED");
+        assert_eq!(empty["errors"][0]["field"], "changes", "{empty}");
+        let twice = agent
+            .run(&[
+                "wi",
+                "bulk-edit",
+                "--wi",
+                &epic_s,
+                "--wi",
+                &epic_s,
+                "--state",
+                "closed",
+            ])
+            .refused(2, "VALIDATION_FAILED");
+        assert_eq!(twice["errors"][0]["duplicates"], json!([epic]), "{twice}");
+        assert_eq!(agent.audit_after(before), Vec::<Value>::new());
+        drop(server);
+    }
+
+    /// The result of a bulk operation that accepted every Work Item and replaced no tag.
+    fn all_accepted(changed: &Value, unchanged: &Value) -> Value {
+        json!({
+            "outcome": "all", "changed": changed, "unchanged": unchanged, "replaced_tags": [],
+            "refused": [],
+        })
     }
 
     /// FR-KBN-027…030 and FR-AUD-017…021 through the CLI: `board list` columns with the whole

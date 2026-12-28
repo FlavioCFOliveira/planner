@@ -1483,52 +1483,119 @@ async fn fr_view_030_a_refused_kind_names_its_value() {
     );
 }
 
-#[tokio::test]
-async fn w11_bulk_assignment_routes_pass_the_wiids_and_return_changed_and_unchanged() {
-    use planner_business_contracts::dto::BulkAssignmentResult;
+/// The result of a bulk operation with a Work Item of each group, the first changed one having lost
+/// a tag, and the last refused for `refusals`.
+fn bulk_edit_result(
+    refusals: Vec<BusinessError>,
+) -> planner_business_contracts::dto::BulkEditResult {
+    use planner_business_contracts::dto::{
+        BulkEditChange, BulkEditItem, BulkEditRefusal, BulkEditResult,
+    };
     use planner_domain::ids::WorkItemId;
-    for (path, release) in [
-        ("sprints/2/assign", false),
-        ("sprints/2/unassign", false),
-        ("releases/2/assign", true),
-        ("releases/2/unassign", true),
+    let id = |id| WorkItemId::new(id).expect("an id");
+    let tag = common::World::new(common::Variant::Typical).tag;
+    BulkEditResult {
+        changed: vec![
+            BulkEditChange {
+                id: id(4),
+                replaced: vec![tag],
+            },
+            BulkEditChange {
+                id: id(5),
+                replaced: Vec::new(),
+            },
+        ],
+        unchanged: vec![id(6)],
+        refused: refusals
+            .into_iter()
+            .zip(7..)
+            .map(|(error, wiid)| BulkEditRefusal {
+                item: BulkEditItem { wiid, title: None },
+                error,
+            })
+            .collect(),
+        failure: None,
+    }
+}
+
+/// W11, W25, FR-VIEW-105: the bulk edit and its shorter forms have one answer: 200, `outcome` first,
+/// the ids of each group, the tags replaced and, for each Work Item refused, the refusal with the
+/// data that it names.
+#[tokio::test]
+async fn fr_view_105_every_bulk_operation_answers_with_the_result_of_each_work_item() {
+    use planner_business_contracts::error::ErrorExtension;
+    let refusals = || {
+        vec![
+            BusinessError::new(ErrorKind::Conflict, Code::ClsOpenChildren, "Open children.")
+                .with_requirement("BR-CLS-001")
+                .with_extension(ErrorExtension::OpenChildren(vec![42, 43])),
+            BusinessError::new(ErrorKind::Conflict, Code::SprAssignmentFrozen, "Frozen.")
+                .with_requirement("FR-SPR-020")
+                .with_extension(ErrorExtension::ClosedSprint(None)),
+            BusinessError::new(ErrorKind::NotFound, Code::NotFound, "No such Work Item."),
+        ]
+    };
+    for path in [
+        "workitems/bulk",
+        "sprints/2/assign",
+        "sprints/2/unassign",
+        "releases/2/assign",
+        "releases/2/unassign",
     ] {
         let app = App::scripted();
-        let result = BulkAssignmentResult {
-            changed: vec![WorkItemId::new(4).unwrap()],
-            unchanged: vec![WorkItemId::new(6).unwrap()],
-        };
-        let (sprints, releases) = (app.services.sprints(), app.services.releases());
-        let method = match (release, path.ends_with("/assign")) {
-            (false, true) => &sprints.assign,
-            (false, false) => &sprints.unassign,
-            (true, true) => &releases.assign,
-            (true, false) => &releases.unassign,
-        };
-        method.push(Ok(result));
+        let result = Ok(bulk_edit_result(refusals()));
+        match path {
+            "workitems/bulk" => {
+                let edit = &app.services.work_items().bulk_update_work_items;
+                edit.push(result);
+            }
+            "sprints/2/assign" => app.services.sprints().assign.push(result),
+            "sprints/2/unassign" => app.services.sprints().unassign.push(result),
+            "releases/2/assign" => app.services.releases().assign.push(result),
+            _ => app.services.releases().unassign.push(result),
+        }
         let response = app
             .send(
                 Req::new(Method::POST, &format!("/api/v1/projects/demo/{path}"))
                     .bearer()
-                    .json(r#"{"wiids": [4, 6]}"#),
+                    .json(r#"{"wiids": [4, "6"]}"#),
             )
             .await;
-        assert_eq!(
-            response.status,
-            StatusCode::OK,
-            "{path}: {}",
-            response.text()
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        let text = response.text();
+        assert!(
+            text.starts_with(r#"{"outcome":"some","changed":[4,5],"#),
+            "{text}"
         );
+        let json = response.json();
+        assert_eq!(json["unchanged"], serde_json::json!([6]), "{path}");
+        assert_eq!(json["replaced_tags"].as_array().map(Vec::len), Some(1));
+        assert_eq!(json["replaced_tags"][0]["id"], 4);
+        assert!(json["replaced_tags"][0]["tags"][0]["name"].is_string());
         assert_eq!(
-            response.json(),
-            serde_json::json!({"changed": [4], "unchanged": [6]})
-        );
-        let calls = method.calls();
-        assert_eq!(
-            (calls[0].2, calls[0].3.wiids.clone()),
-            (2, Some(vec!["4".to_owned(), "6".to_owned()])),
+            json["refused"],
+            serde_json::json!([
+                {"id": 7, "code": "CLS_OPEN_CHILDREN", "requirement": "BR-CLS-001",
+                 "detail": "Open children.", "open_children": [42, 43]},
+                {"id": 8, "code": "SPR_ASSIGNMENT_FROZEN", "requirement": "FR-SPR-020",
+                 "detail": "Frozen.", "closed_sprint": null},
+                {"id": 9, "code": "NOT_FOUND", "detail": "No such Work Item."},
+            ]),
             "{path}"
         );
+        // The Work Items reach the business layer as given.
+        let given = Some(vec!["4".to_owned(), "6".to_owned()]);
+        let asked = match path {
+            "workitems/bulk" => {
+                let edit = &app.services.work_items().bulk_update_work_items;
+                Some(edit.calls()[0].2.wiids.clone())
+            }
+            "sprints/2/assign" => app.services.sprints().assign.calls()[0].3.wiids.clone(),
+            "sprints/2/unassign" => app.services.sprints().unassign.calls()[0].3.wiids.clone(),
+            "releases/2/assign" => app.services.releases().assign.calls()[0].3.wiids.clone(),
+            _ => app.services.releases().unassign.calls()[0].3.wiids.clone(),
+        };
+        assert_eq!(asked, given, "{path}");
     }
     // An element that is neither a number nor a text is not a parsable body (W11).
     let app = App::scripted();
@@ -1540,6 +1607,132 @@ async fn w11_bulk_assignment_routes_pass_the_wiids_and_return_changed_and_unchan
         )
         .await;
     assert_eq!(response.problem()["code"], "INVALID_REQUEST");
+}
+
+/// FR-VIEW-105: `outcome` tells every Work Item accepted, those unchanged included, from some and
+/// from none.
+#[tokio::test]
+async fn fr_view_105_the_outcome_of_a_bulk_edit() {
+    let missing = || BusinessError::new(ErrorKind::NotFound, Code::NotFound, "Gone.");
+    let mut none = bulk_edit_result(vec![missing()]);
+    none.changed.clear();
+    none.unchanged.clear();
+    let mut unchanged = bulk_edit_result(vec![missing()]);
+    unchanged.changed.clear();
+    for (result, outcome) in [
+        (bulk_edit_result(Vec::new()), "all"),
+        (unchanged, "some"),
+        (none, "none"),
+    ] {
+        let app = App::scripted();
+        app.services
+            .work_items()
+            .bulk_update_work_items
+            .push(Ok(result));
+        let response = app
+            .send(
+                Req::new(Method::POST, "/api/v1/projects/demo/workitems/bulk")
+                    .bearer()
+                    .json(r#"{"wiids": [4], "state": "closed"}"#),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.json()["outcome"], outcome);
+    }
+}
+
+/// web-api.md, Bulk edit: a failure after some Work Items is the problem of that failure, with what
+/// was done in `bulk_progress`, so that it is never taken for a refusal that changed nothing.
+#[tokio::test]
+async fn a_failure_in_the_middle_of_a_bulk_edit_says_what_was_done() {
+    use planner_business_contracts::dto::{BulkEditFailure, BulkEditItem};
+    let item = |wiid| BulkEditItem { wiid, title: None };
+    let app = App::scripted();
+    let mut result = bulk_edit_result(vec![BusinessError::new(
+        ErrorKind::NotFound,
+        Code::NotFound,
+        "Gone.",
+    )]);
+    result.failure = Some(BulkEditFailure {
+        error: BusinessError::new(ErrorKind::Unavailable, Code::RetryExhausted, "Busy."),
+        at: item(8),
+        not_reached: vec![item(9), item(10)],
+    });
+    app.services
+        .work_items()
+        .bulk_update_work_items
+        .push(Ok(result));
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/workitems/bulk")
+                .bearer()
+                .json(r#"{"wiids": [4, 5, 6, 7, 8, 9, 10], "state": "closed"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.header("retry-after"), Some("1"));
+    let problem = response.problem();
+    assert_eq!(problem["code"], "RETRY_EXHAUSTED");
+    let progress = &problem["bulk_progress"];
+    assert_eq!(
+        (
+            &progress["changed"],
+            &progress["unchanged"],
+            &progress["refused"][0]["id"],
+            &progress["failed"],
+            &progress["not_reached"]
+        ),
+        (
+            &serde_json::json!([4, 5]),
+            &serde_json::json!([6]),
+            &serde_json::json!(7),
+            &serde_json::json!(8),
+            &serde_json::json!([9, 10])
+        )
+    );
+}
+
+/// FR-VIEW-102, FR-TAG-021: a value of the bulk edit that does not exist is named: the tags as in
+/// every other request, the others with their field.
+#[tokio::test]
+async fn fr_view_102_a_missing_value_of_a_bulk_edit_is_named() {
+    use planner_business_contracts::error::ErrorExtension;
+    let missing = |field, given: &[&str]| ErrorExtension::MissingReference {
+        field,
+        given: given.iter().map(|text| (*text).to_owned()).collect(),
+    };
+    for (kind, code, extension, member, value) in [
+        (
+            ErrorKind::NotFound,
+            Code::NotFound,
+            missing("add_tags", &["bug", "9"]),
+            "missing_tags",
+            serde_json::json!(["bug", "9"]),
+        ),
+        (
+            ErrorKind::Conflict,
+            Code::ReferenceNotFound,
+            missing("sprint", &["99"]),
+            "missing_reference",
+            serde_json::json!({"field": "sprint", "value": "99"}),
+        ),
+    ] {
+        let app = App::scripted();
+        app.services
+            .work_items()
+            .bulk_update_work_items
+            .push_err(BusinessError::new(kind, code, "No.").with_extension(extension));
+        let response = app
+            .send(
+                Req::new(Method::POST, "/api/v1/projects/demo/workitems/bulk")
+                    .bearer()
+                    .json(r#"{"wiids": [4], "state": "closed"}"#),
+            )
+            .await;
+        let problem = response.problem();
+        assert_eq!(problem[member], value);
+        assert!(problem.get("bulk_progress").is_none());
+    }
 }
 
 /// FR-PLT-036 (web-api.md, Field numbers): a JSON text for a number reaches the business layer as
@@ -1702,47 +1895,11 @@ async fn fr_idn_032_no_photo_is_an_idn_no_photo_problem() {
 }
 
 #[tokio::test]
-async fn the_failures_and_columns_extension_members_are_written() {
+async fn the_columns_extension_member_is_written() {
     use planner_business_contracts::dto::BoardColumnSummary;
-    use planner_business_contracts::error::{BulkFailure, ErrorExtension};
+    use planner_business_contracts::error::ErrorExtension;
     use planner_domain::enums::BoardColumnKind;
     use planner_domain::ids::BoardColumnId;
-    let app = App::scripted();
-    app.services.sprints().assign.push_err(
-        BusinessError::new(ErrorKind::Conflict, Code::SprBulkRefused, "Refused.")
-            .with_requirement("FR-SPR-027")
-            .with_extension(ErrorExtension::Failures(vec![
-                BulkFailure {
-                    wiid: 7,
-                    code: Code::SprKindNotAllowed,
-                    requirement: "FR-SPR-011",
-                    frozen_source: None,
-                },
-                BulkFailure {
-                    wiid: 9,
-                    code: Code::Repeated,
-                    requirement: "FR-SPR-027",
-                    frozen_source: None,
-                },
-            ])),
-    );
-    let response = app
-        .send(
-            Req::new(Method::POST, "/api/v1/projects/demo/sprints/2/assign")
-                .bearer()
-                .json(r#"{"wiids": [7, 9, 9]}"#),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::CONFLICT);
-    let problem = response.problem();
-    assert_eq!(problem["code"], "SPR_BULK_REFUSED");
-    assert_eq!(
-        problem["failures"],
-        serde_json::json!([
-            {"wiid": 7, "code": "SPR_KIND_NOT_ALLOWED", "requirement": "FR-SPR-011"},
-            {"wiid": 9, "code": "REPEATED", "requirement": "FR-SPR-027"}
-        ])
-    );
     let app = App::scripted();
     app.services.boards().move_card.push_err(
         BusinessError::new(ErrorKind::Conflict, Code::KbnSourceAmbiguous, "Ambiguous.")

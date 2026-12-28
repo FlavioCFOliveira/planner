@@ -589,7 +589,6 @@ async fn fr_spr_011_020_fr_rel_007_015_fr_wi_024_assignment_rules() {
 #[tokio::test]
 async fn fr_spr_011_fr_rel_007_every_operation_refuses_the_kind_before_the_freeze() {
     use planner_business_contracts::dto::{BulkAssignmentInput, BulkEditInput};
-    use planner_business_contracts::error::ErrorExtension;
     let p = Proj::new().await;
     let wi = p.w.work_items_unit();
     let (sprints, releases) = (p.w.sprints_unit(), p.w.releases_unit());
@@ -651,11 +650,8 @@ async fn fr_spr_011_fr_rel_007_every_operation_refuses_the_kind_before_the_freez
         } else {
             releases.assign(&caller, p.name, shipped, &wiids).await
         };
-        let error = assigned.expect_err("refused");
-        let Some(ErrorExtension::Failures(failures)) = error.extension() else {
-            panic!("the failures of a bulk assignment: {error:?}");
-        };
-        let refused: Vec<Code> = failures.iter().map(|f| f.code).collect();
+        let assigned = assigned.expect("bulk assignment");
+        let refused: Vec<Code> = assigned.refused.iter().map(|r| r.error.code()).collect();
         assert_eq!(refused, [code], "{kind}: bulk assignment");
     }
 
@@ -5360,13 +5356,13 @@ async fn fr_acc_024_role_refusals_name_the_role_and_the_least_role() {
 /// FR-PLT-010 refusal data of 2026-12-09 (testing.md Refusal data): FR-CLS-005 names the closed
 /// parent; FR-WI-024 names the closed Sprint and the released Release, both present;
 /// FR-SPR-020 / FR-REL-015 name the frozen source of a removal or move (also from a closed
-/// Sprint to a closed one) and `None` for an assignment to a frozen target, as do the bulk
-/// `failures` entries; FR-SPR-021 / FR-REL-016 name every assigned Work Item, open and closed.
+/// Sprint to a closed one) and `None` for an assignment to a frozen target, as does each
+/// Work Item refused in a bulk assignment; FR-SPR-021 / FR-REL-016 name every assigned Work Item, open and closed.
 /// Nothing changes in any refusal.
 #[tokio::test]
 async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
     use planner_business_contracts::dto::BulkAssignmentInput;
-    use planner_business_contracts::error::{BulkFailure, ErrorExtension};
+    use planner_business_contracts::error::ErrorExtension;
     let p = Proj::new().await;
     let wi = p.w.work_items_unit();
     let sprints = p.w.sprints_unit();
@@ -5478,81 +5474,54 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
         Code::SprAssignmentFrozen,
     );
     frozen(&e, None);
-    // Bulk: the same rule on each `failures` entry.
-    let e = assert_code(
+    // Bulk: the same refusal of each Work Item.
+    let of_each = |result: planner_business_contracts::dto::BulkEditResult| {
+        assert!(result.changed.is_empty() && result.unchanged.is_empty());
+        let each: Vec<_> = result
+            .refused
+            .into_iter()
+            .map(|r| (r.item.wiid, r.error))
+            .collect();
+        each
+    };
+    let named = BulkAssignmentInput {
+        wiids: Some(vec![t3.to_string()]),
+    };
+    let refused = of_each(
         sprints
-            .assign(
-                &p.member_c(),
-                p.name,
-                s4,
-                &BulkAssignmentInput {
-                    wiids: Some(vec![t3.to_string()]),
-                },
-            )
-            .await,
-        Code::SprBulkRefused,
+            .assign(&p.member_c(), p.name, s4, &named)
+            .await
+            .expect("each on its own"),
     );
-    assert_eq!(
-        e.extension(),
-        Some(&ErrorExtension::Failures(vec![BulkFailure {
-            wiid: t3,
-            code: Code::SprAssignmentFrozen,
-            requirement: "FR-SPR-020",
-            frozen_source: Some(u32::from(s3)),
-        }]))
-    );
-    let e = assert_code(
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].0, t3);
+    frozen(&refused[0].1, Some(s3));
+    let named = BulkAssignmentInput {
+        wiids: Some(vec![outsider.to_string(), t3.to_string()]),
+    };
+    let refused = of_each(
         sprints
-            .assign(
-                &p.member_c(),
-                p.name,
-                s5,
-                &BulkAssignmentInput {
-                    wiids: Some(vec![outsider.to_string(), t3.to_string()]),
-                },
-            )
-            .await,
-        Code::SprBulkRefused,
+            .assign(&p.member_c(), p.name, s5, &named)
+            .await
+            .expect("each on its own"),
     );
-    assert_eq!(
-        e.extension(),
-        Some(&ErrorExtension::Failures(vec![
-            BulkFailure {
-                wiid: outsider,
-                code: Code::SprAssignmentFrozen,
-                requirement: "FR-SPR-020",
-                frozen_source: None,
-            },
-            BulkFailure {
-                wiid: t3,
-                code: Code::SprAssignmentFrozen,
-                requirement: "FR-SPR-020",
-                frozen_source: Some(u32::from(s3)),
-            },
-        ]))
-    );
-    let e = assert_code(
+    assert_eq!(refused.len(), 2);
+    assert_eq!(refused[0].0, outsider);
+    frozen(&refused[0].1, None);
+    assert_eq!(refused[1].0, t3);
+    frozen(&refused[1].1, Some(s3));
+    let named = BulkAssignmentInput {
+        wiids: Some(vec![t3.to_string()]),
+    };
+    let refused = of_each(
         sprints
-            .unassign(
-                &p.member_c(),
-                p.name,
-                s3,
-                &BulkAssignmentInput {
-                    wiids: Some(vec![t3.to_string()]),
-                },
-            )
-            .await,
-        Code::SprBulkRefused,
+            .unassign(&p.member_c(), p.name, s3, &named)
+            .await
+            .expect("each on its own"),
     );
-    assert_eq!(
-        e.extension(),
-        Some(&ErrorExtension::Failures(vec![BulkFailure {
-            wiid: t3,
-            code: Code::SprAssignmentFrozen,
-            requirement: "FR-SPR-020",
-            frozen_source: Some(u32::from(s3)),
-        }]))
-    );
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].0, t3);
+    frozen(&refused[0].1, Some(s3));
 
     // Releases: r3 released holding #r3t; r4 unreleased.
     let r3 = p.release("3.0", None).await;
@@ -5582,27 +5551,20 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
             Some(&ErrorExtension::ReleasedRelease(source.map(u32::from)))
         );
     }
-    let e = assert_code(
+    let named = BulkAssignmentInput {
+        wiids: Some(vec![r3t.to_string()]),
+    };
+    let refused = of_each(
         releases
-            .unassign(
-                &p.member_c(),
-                p.name,
-                r3,
-                &BulkAssignmentInput {
-                    wiids: Some(vec![r3t.to_string()]),
-                },
-            )
-            .await,
-        Code::RelBulkRefused,
+            .unassign(&p.member_c(), p.name, r3, &named)
+            .await
+            .expect("each on its own"),
     );
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].1.requirement(), Some("FR-REL-015"));
     assert_eq!(
-        e.extension(),
-        Some(&ErrorExtension::Failures(vec![BulkFailure {
-            wiid: r3t,
-            code: Code::RelAssignmentFrozen,
-            requirement: "FR-REL-015",
-            frozen_source: Some(u32::from(r3)),
-        }]))
+        refused[0].1.extension(),
+        Some(&ErrorExtension::ReleasedRelease(Some(u32::from(r3))))
     );
 
     // FR-WI-024: #t30 in closed s3 and unreleased r4; #t31 in closed s3 and released r3.
@@ -6296,4 +6258,112 @@ mod assignee {
             want.iter().map(|w| w.0).collect::<Vec<_>>()
         );
     }
+}
+
+/// FR-VIEW-104, FR-CLI-018, FR-TAG-021: in a bulk edit the assignee is a user id or an e-mail address
+/// and a tag its id or its written form, resolved after the permission check; one that names nothing
+/// refuses the whole operation, named as given. An empty id is no change, an empty text is no user.
+#[tokio::test]
+async fn fr_view_104_a_bulk_edit_takes_the_designations_of_the_web_api() {
+    use planner_business_contracts::dto::{BulkEditInput, NewTagInput, UserInput};
+    use planner_business_contracts::error::ErrorExtension;
+    let p = Proj::new().await;
+    let unit = p.w.work_items_unit();
+    let task = p.wi("task", "T").await;
+    let tag =
+        p.w.tags_unit()
+            .create_tag(
+                &p.member_c(),
+                p.name,
+                &NewTagInput {
+                    name: Some("prioridade".to_owned()),
+                    value: Some("2-alta".to_owned()),
+                    ..NewTagInput::default()
+                },
+            )
+            .await
+            .expect("tag")
+            .id
+            .get();
+    let edit = async |caller: &planner_business_contracts::caller::Caller, input: BulkEditInput| {
+        let input = BulkEditInput {
+            wiids: vec![task.to_string()],
+            ..input
+        };
+        unit.bulk_update_work_items(caller, p.name, &input).await
+    };
+    // The same tag by both designations is one tag.
+    let both = BulkEditInput {
+        add_tags: vec![tag.to_string(), "prioridade::2-alta".to_owned()],
+        ..BulkEditInput::default()
+    };
+    let result = edit(&p.member_c(), both.clone()).await.expect("tagged");
+    assert_eq!(result.changed.len(), 1);
+    let result = edit(&p.member_c(), both).await.expect("again");
+    assert_eq!((result.changed.len(), result.unchanged.len()), (0, 1));
+
+    for (field, input) in [
+        (
+            "add_tags",
+            BulkEditInput {
+                add_tags: vec!["nope".to_owned(), tag.to_string(), "999".to_owned()],
+                ..BulkEditInput::default()
+            },
+        ),
+        (
+            "remove_tags",
+            BulkEditInput {
+                remove_tags: vec!["nope".to_owned(), "999".to_owned(), "nope".to_owned()],
+                ..BulkEditInput::default()
+            },
+        ),
+    ] {
+        let error = assert_code(edit(&p.member_c(), input.clone()).await, Code::NotFound);
+        assert_eq!(error.requirement(), Some("FR-TAG-021"));
+        assert_eq!(
+            error.extension(),
+            Some(&ErrorExtension::MissingReference {
+                field,
+                given: vec!["nope".to_owned(), "999".to_owned()],
+            })
+        );
+        assert_role_refusal(
+            edit(&p.viewer_c(), input).await,
+            Some(Role::Viewer),
+            Role::Member,
+        );
+    }
+
+    let to = |user: &str| BulkEditInput {
+        assignee: Some(Some(UserInput::IdOrEmail(user.to_owned()))),
+        ..BulkEditInput::default()
+    };
+    let result = edit(&p.member_c(), to(&p.member.get().to_string())).await;
+    assert_eq!(result.expect("by id").changed.len(), 1);
+    let error = assert_code(
+        edit(&p.member_c(), to("nobody@example.com")).await,
+        Code::NotFound,
+    );
+    assert_eq!(error.requirement(), Some("FR-CLI-019"));
+    assert_role_refusal(
+        edit(&p.viewer_c(), to("nobody@example.com")).await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+    let error = assert_code(edit(&p.member_c(), to(" ")).await, Code::ValidationFailed);
+    let fields: Vec<_> = error.errors().iter().map(|e| e.field.as_ref()).collect();
+    assert_eq!(fields, ["assignee"]);
+    let error = assert_code(
+        edit(
+            &p.member_c(),
+            BulkEditInput {
+                assignee: Some(Some(UserInput::Id(String::new()))),
+                ..BulkEditInput::default()
+            },
+        )
+        .await,
+        Code::ValidationFailed,
+    );
+    let fields: Vec<_> = error.errors().iter().map(|e| e.field.as_ref()).collect();
+    assert_eq!(fields, ["changes"]);
 }

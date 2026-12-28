@@ -24,6 +24,7 @@
 //! | `/projects/{p}/members/{user_id}` | PATCH, DELETE |
 //! | `/projects/{p}/user-search` | GET |
 //! | `/projects/{p}/workitems` | GET, POST |
+//! | `/projects/{p}/workitems/bulk` | POST |
 //! | `/projects/{p}/workitems/{id}` | GET, PATCH, DELETE |
 //! | `/projects/{p}/workitems/{id}/close` | POST |
 //! | `/projects/{p}/workitems/{id}/reopen` | POST |
@@ -60,6 +61,7 @@ use planner_business_contracts::services::registry::IServices;
 
 pub mod auth;
 pub mod boards;
+pub mod bulk;
 pub mod comments;
 pub mod convert;
 pub mod extract;

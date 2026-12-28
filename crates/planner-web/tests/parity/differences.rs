@@ -10,8 +10,8 @@
 
 use crate::cases::{
     ABOVE_16_BITS, ABSENT, BEYOND_64_BITS, BEYOND_THE_LAST, CHOSEN, CLEARED, Case, EMAIL, EMPTY,
-    EMPTY_TEXT, EXPONENT, FRACTION, LEFT_OUT, NOT_A_NUMBER, PADDED, SIGNED, SPACES, UNKNOWN, VALID,
-    ZERO,
+    EMPTY_TEXT, EXPONENT, FRACTION, LEFT_OUT, NEGATIVE, NOT_A_NUMBER, NOTHING_SENT, PADDED, SIGNED,
+    SPACES, TOO_BIG, TWICE, UNKNOWN, VALID, ZERO,
 };
 
 /// What of an outcome is compared.
@@ -287,7 +287,12 @@ pub const ALLOWED: &[Difference] = &[
         why: "a JSON text names a user by e-mail address, which the WEBSITE does not take \
               (FR-IDN-026): its text is an id, and business refuses it",
         aspect: Aspect::Operation,
-        operations: &["Add a member", "Create a Work Item", "Edit a Work Item"],
+        operations: &[
+            "Add a member",
+            "Create a Work Item",
+            "Edit a Work Item",
+            "Edit several Work Items",
+        ],
         fields: &["user", "assignee"],
         variants: &[EMAIL, EMPTY_TEXT, SPACES],
         website: "(Id(",
@@ -333,6 +338,34 @@ pub const ALLOWED: &[Difference] = &[
         variants: &[EXPONENT, BEYOND_64_BITS],
         website: "asks business (",
         web_api: "asks business (",
+    },
+    Difference {
+        id: "FR-VIEW-103",
+        why: "the WEBSITE reads what it needs to draw the outcome before the changes are made, so \
+              that nothing can hide it",
+        aspect: Aspect::Before,
+        operations: &["Edit several Work Items"],
+        fields: &[],
+        variants: &[
+            VALID,
+            CLEARED,
+            NOTHING_SENT,
+            ABSENT,
+            EMPTY,
+            TWICE,
+            NOT_A_NUMBER,
+            FRACTION,
+            NEGATIVE,
+            TOO_BIG,
+            "another value",
+            EMPTY_TEXT,
+            EMAIL,
+            "by written form",
+            "another name",
+            "the caller has no permission",
+        ],
+        website: "projects.project_context(",
+        web_api: "nothing",
     },
     Difference {
         id: "web-api.md, List pages (Drawer)",

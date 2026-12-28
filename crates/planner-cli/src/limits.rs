@@ -167,6 +167,7 @@ static NAMES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
         ("{search-term-min}", limits::SEARCH_TERM_MIN.to_string()),
         ("{filter-tokens-max}", limits::FILTER_TOKENS_MAX.to_string()),
         ("{filter-values-max}", limits::FILTER_VALUES_MAX.to_string()),
+        ("{bulk-items-max}", limits::BULK_ITEMS_MAX.to_string()),
         ("{login-minutes}", limits::LOGIN_MINUTES.to_string()),
     ]
 });

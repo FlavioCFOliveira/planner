@@ -6669,7 +6669,7 @@ async fn bulk_post(app: &App, form: &str) -> harness::Resp {
 /// fields keep their order; a field left out, as a disabled one is, is no change either.
 #[tokio::test]
 async fn fr_view_095_the_changes_of_a_bulk_edit() {
-    use planner_business_contracts::dto::BulkEditInput;
+    use planner_business_contracts::dto::{BulkEditInput, UserInput};
     let app = App::scripted();
     let response = bulk_post(
         &app,
@@ -6700,7 +6700,7 @@ async fn fr_view_095_the_changes_of_a_bulk_edit() {
             BulkEditInput {
                 wiids: vec!["20".to_owned(), "10".to_owned()],
                 state: Some("closed".to_owned()),
-                assignee: Some(Some("3".to_owned())),
+                assignee: Some(Some(UserInput::Id("3".to_owned()))),
                 add_tags: vec!["2".to_owned(), "1".to_owned()],
                 remove_tags: vec!["3".to_owned()],
                 sprint: Some(Some("2".to_owned())),
@@ -6719,7 +6719,7 @@ async fn fr_view_095_the_changes_of_a_bulk_edit() {
             BulkEditInput {
                 wiids: vec!["10".to_owned()],
                 state: Some("open".to_owned()),
-                assignee: Some(Some(String::new())),
+                assignee: Some(Some(UserInput::Id(String::new()))),
                 sprint: Some(Some(String::new())),
                 release: Some(Some(String::new())),
                 ..BulkEditInput::default()
@@ -6839,13 +6839,27 @@ async fn fr_view_102_the_whole_refusals_at_their_field() {
         ("remove_tags", "One of these tags no longer exists."),
     ] {
         let app = App::scripted();
-        app.services.work_items().bulk_update_work_items.push_err(
-            error(ErrorKind::Conflict, Code::ReferenceNotFound)
-                .with_requirement("FR-VIEW-102")
-                .with_extension(ErrorExtension::MissingReference { field }),
-        );
+        // A tag that does not exist is refused as in every other request (FR-TAG-021).
+        let (refusal, status) = if field.ends_with("_tags") {
+            (
+                error(ErrorKind::NotFound, Code::NotFound).with_requirement("FR-TAG-021"),
+                StatusCode::NOT_FOUND,
+            )
+        } else {
+            (
+                error(ErrorKind::Conflict, Code::ReferenceNotFound).with_requirement("FR-VIEW-102"),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+        };
+        app.services
+            .work_items()
+            .bulk_update_work_items
+            .push_err(refusal.with_extension(ErrorExtension::MissingReference {
+                field,
+                given: vec!["9".to_owned()],
+            }));
         let response = bulk_post(&app, "wiid=10&state=closed").await;
-        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.status, status);
         let text = response.text();
         assert!(text.contains(&format!("data-field=\"{field}\"")), "{text}");
         assert!(text.contains(message), "{text}");

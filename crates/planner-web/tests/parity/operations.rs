@@ -5,8 +5,8 @@
 //! to [`ONE_PATH_ONLY`], with the requirement that says so.
 
 use crate::cases::{
-    EMPTY, EMPTY_AMONG_OTHERS, Extra, FRACTION, NEGATIVE, NOT_A_NUMBER, NOTHING_SENT, OTHER,
-    REPEATED, SPACES, TOO_BIG, TWICE, UNKNOWN,
+    ABSENT, CLEARED, EMAIL, EMPTY, EMPTY_AMONG_OTHERS, EMPTY_TEXT, EVERY_FIELD, Extra, FRACTION,
+    NEGATIVE, NOT_A_NUMBER, NOTHING_SENT, OTHER, REPEATED, SPACES, TOO_BIG, TWICE, UNKNOWN, VALID,
 };
 
 /// One operation offered by both applications under the same method and path (`/api/v1` before it
@@ -350,6 +350,14 @@ pub fn operations() -> Vec<Operation> {
                 r#"{"starteddt":"2026-12-01T09:00:01","starteddt_stored":"2026-12-01T09:00:00.750Z"}"#,
             ),
         ]),
+        operation(
+            "Edit several Work Items",
+            ("POST", "/projects/{p}/workitems/bulk"),
+            &[],
+            "work_items.bulk_update_work_items",
+        )
+        .input(Input::ByHand)
+        .extra(bulk_edit_requests()),
         operation(
             "Delete a Work Item",
             ("DELETE", "/projects/{p}/workitems/{id}"),
@@ -813,6 +821,142 @@ fn reorder_requests() -> Vec<Extra> {
     .collect()
 }
 
+/// The requests of a bulk edit: in the form, `none` clears and an empty value is no change
+/// (FR-VIEW-095); in JSON, `null` clears.
+#[allow(clippy::too_many_lines, reason = "one table, one row per request")]
+fn bulk_edit_requests() -> Vec<Extra> {
+    [
+        (
+            EVERY_FIELD,
+            VALID,
+            "wiid=12&wiid=10&state=closed&assignee=2&add_tags=3&remove_tags=1&sprint=2&release=1\
+             &parent=11",
+            r#"{"wiids":[12,10],"state":"closed","assignee":2,"add_tags":[3],"remove_tags":[1],"sprint":2,"release":1,"parent":11}"#,
+        ),
+        (
+            EVERY_FIELD,
+            CLEARED,
+            "wiid=10&assignee=none&sprint=none&release=none&parent=none",
+            r#"{"wiids":[10],"assignee":null,"sprint":null,"release":null,"parent":null}"#,
+        ),
+        ("(body)", NOTHING_SENT, "", "{}"),
+        ("wiids", ABSENT, "state=closed", r#"{"state":"closed"}"#),
+        (
+            "wiids",
+            EMPTY,
+            "wiid=&state=closed",
+            r#"{"wiids":[""],"state":"closed"}"#,
+        ),
+        (
+            "wiids",
+            TWICE,
+            "wiid=10&wiid=10&state=closed",
+            r#"{"wiids":[10,10],"state":"closed"}"#,
+        ),
+        (
+            "wiids",
+            NOT_A_NUMBER,
+            "wiid=abc&state=closed",
+            r#"{"wiids":["abc"],"state":"closed"}"#,
+        ),
+        (
+            "wiids",
+            FRACTION,
+            "wiid=1.5&state=closed",
+            r#"{"wiids":[1.5],"state":"closed"}"#,
+        ),
+        (
+            "wiids",
+            NEGATIVE,
+            "wiid=-1&state=closed",
+            r#"{"wiids":[-1],"state":"closed"}"#,
+        ),
+        (
+            "wiids",
+            TOO_BIG,
+            "wiid=4294967296&state=closed",
+            r#"{"wiids":[4294967296],"state":"closed"}"#,
+        ),
+        ("state", ABSENT, "wiid=10", r#"{"wiids":[10]}"#),
+        ("state", EMPTY, "wiid=10&state=", r#"{"wiids":[10],"state":""}"#),
+        (
+            "state",
+            "another value",
+            "wiid=10&state=Closed",
+            r#"{"wiids":[10],"state":"Closed"}"#,
+        ),
+        (
+            "state",
+            REPEATED,
+            "wiid=10&state=open&state=closed",
+            r#"{"wiids":[10],"state":"open","state":"closed"}"#,
+        ),
+        (
+            "assignee",
+            EMPTY_TEXT,
+            "wiid=10&assignee=",
+            r#"{"wiids":[10],"assignee":""}"#,
+        ),
+        (
+            "assignee",
+            EMAIL,
+            "wiid=10&assignee=ana%40example.com",
+            r#"{"wiids":[10],"assignee":"ana@example.com"}"#,
+        ),
+        (
+            "add_tags",
+            "by written form",
+            "wiid=10&add_tags=3&add_tags=p%3A%3Ahigh",
+            r#"{"wiids":[10],"add_tags":[3,"p::high"]}"#,
+        ),
+        (
+            "add_tags",
+            EMPTY,
+            "wiid=10&add_tags=",
+            r#"{"wiids":[10],"add_tags":[""]}"#,
+        ),
+        (
+            "remove_tags",
+            TWICE,
+            "wiid=10&remove_tags=3&remove_tags=3",
+            r#"{"wiids":[10],"remove_tags":[3,3]}"#,
+        ),
+        (
+            "sprint",
+            EMPTY_TEXT,
+            "wiid=10&sprint=",
+            r#"{"wiids":[10],"sprint":""}"#,
+        ),
+        (
+            "sprint",
+            NOT_A_NUMBER,
+            "wiid=10&sprint=abc",
+            r#"{"wiids":[10],"sprint":"abc"}"#,
+        ),
+        (
+            "release",
+            NEGATIVE,
+            "wiid=10&release=-1",
+            r#"{"wiids":[10],"release":-1}"#,
+        ),
+        (
+            "parent",
+            TOO_BIG,
+            "wiid=10&parent=4294967296",
+            r#"{"wiids":[10],"parent":4294967296}"#,
+        ),
+        (
+            OTHER,
+            UNKNOWN,
+            "wiid=10&state=closed&bogus=1",
+            r#"{"wiids":[10],"state":"closed","bogus":1}"#,
+        ),
+    ]
+    .into_iter()
+    .map(|(field, variant, form, json)| Extra::body(field, variant, form, json))
+    .collect()
+}
+
 /// Routes that one application only offers.
 pub struct OnePathOnly {
     /// Offered by the WEB API; else by the WEBSITE.
@@ -827,7 +971,8 @@ pub struct OnePathOnly {
 pub const ONE_PATH_ONLY: &[OnePathOnly] = &[
     OnePathOnly {
         web_api: true,
-        requirement: "FR-SPR-029, FR-REL-026: the bulk assignment",
+        requirement: "FR-SPR-029, FR-REL-026: the bulk assignment, a shorter form of the bulk edit, \
+                      which the WEBSITE offers",
         routes: &[
             ("POST", "/projects/{p}/sprints/{id}/assign"),
             ("POST", "/projects/{p}/sprints/{id}/unassign"),
@@ -888,10 +1033,9 @@ pub const ONE_PATH_ONLY: &[OnePathOnly] = &[
     },
     OnePathOnly {
         web_api: false,
-        requirement: "FR-VIEW-064, FR-VIEW-095: the bulk edit",
+        requirement: "FR-VIEW-064, FR-VIEW-095, FR-VIEW-096: the panel of the bulk edit",
         routes: &[
             ("GET", "/projects/{p}/workitems/bulk"),
-            ("POST", "/projects/{p}/workitems/bulk"),
             ("GET", "/projects/{p}/workitems/bulk/fields"),
             ("GET", "/projects/{p}/workitems/bulk/parents"),
         ],

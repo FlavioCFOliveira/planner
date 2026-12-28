@@ -5,6 +5,7 @@
 //! Neither is looked up before the permission check of the operation, so that a refusal does not
 //! say whether the user or the tag exists.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use planner_business_contracts::dto::UserInput;
@@ -194,6 +195,80 @@ where
     found
         .filter(|tag| is_named(tag, given))
         .ok_or_else(|| no_tags(vec![given.to_owned()], NO_SUCH_TAG).into())
+}
+
+/// The tags that a request names, by id, each with the text that names it: the written form where
+/// one was given.
+pub type NamedTags = BTreeMap<TagId, String>;
+
+/// The tags that `given` names, by plain reads in `tx`, and the texts, in the order given and each
+/// once, that name no tag of the project. They decide no write: [`lock_named`] reads each again.
+pub async fn read_tags<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    project: &ProjectName,
+    given: &[String],
+) -> Result<(NamedTags, Vec<Tag>, Vec<String>), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let mut named = NamedTags::new();
+    let (mut rows, mut missing) = (Vec::new(), Vec::new());
+    let mut seen = BTreeSet::new();
+    for text in given.iter().filter(|text| seen.insert(text.as_str())) {
+        let row = match tag_id::<B, P>(Some(&mut *tx), repositories, project, text).await? {
+            None => None,
+            Some(id) => {
+                tags::get::<B, P::Tags>(repositories.tags(), Some(&mut *tx), project, &id).await?
+            }
+        };
+        match row {
+            None => missing.push(text.clone()),
+            Some(row) => {
+                let written = !is_digits(text.trim());
+                match named.entry(row.id) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(text.clone());
+                        rows.push(row);
+                    }
+                    Entry::Occupied(mut entry) if written => {
+                        entry.insert(text.clone());
+                    }
+                    Entry::Occupied(_) => {}
+                }
+            }
+        }
+    }
+    Ok((named, rows, missing))
+}
+
+/// The tag `id` of [`read_tags`], its row locked S; `NOT_FOUND` naming the first of `given` that no
+/// longer names it, after a deletion or a rename.
+pub async fn lock_named<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    project: &ProjectName,
+    id: TagId,
+    given: &[&str],
+) -> Result<Tag, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let row =
+        tags::get_locked::<B, P::Tags>(repositories.tags(), tx, project, &id, LockMode::Shared)
+            .await?;
+    let lost = given
+        .iter()
+        .find(|text| !row.as_ref().is_some_and(|tag| is_named(tag, text)));
+    match (row, lost) {
+        (Some(tag), None) => Ok(tag),
+        (_, lost) => {
+            let text = lost.map_or_else(|| id.get().to_string(), |text| (*text).to_owned());
+            Err(no_tags(vec![text], NO_SUCH_TAG).into())
+        }
+    }
 }
 
 /// The tags that `given` names, each once, their rows locked S in ascending id (L3); `NOT_FOUND`
