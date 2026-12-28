@@ -15,9 +15,10 @@ use std::fmt;
 use askama::Template;
 use planner_business_contracts::dto::{
     AppliedFilter, AssigneeOptions, BulkEditFields, BulkEditOptions, BulkEditParents,
-    BulkEditResult, CreationOptions, EmptyList, FilterField, FilterOptions, FilterValue,
-    FilterView, LinkRole, ProjectContext, ResultPage, TagOptions, UserRef, WorkItemCandidates,
-    WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemState,
+    BulkEditResult, BulkOutcome, CreationOptions, EmptyList, FilterField, FilterOptions,
+    FilterValue, FilterView, LinkRole, ProjectContext, ResultPage, TagOptions, UserRef,
+    WorkItemCandidates, WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView,
+    WorkItemState,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_domain::entities::Tag;
@@ -907,7 +908,7 @@ impl WorkItemBulkResult<'_> {
     /// True when every Work Item was accepted, which closes the panel.
     #[must_use]
     pub const fn complete(&self) -> bool {
-        self.result.refused.is_empty() && self.result.failure.is_none()
+        matches!(self.result.outcome(), BulkOutcome::All)
     }
 }
 
