@@ -151,14 +151,14 @@
 //! | `/projects/{p}/releases/{id}/release` | POST | [`releases::IReleaseService::release_release`] | |
 //! | `/projects/{p}/boards` | GET | [`boards::IBoardService::list_boards`] | |
 //! | `/projects/{p}/boards` | POST | [`boards::IBoardService::create_board`] | |
-//! | `/projects/{p}/boards/new` | GET | [`projects::IProjectService::settings_context`] | `tag_options` |
+//! | `/projects/{p}/boards/new` | GET | [`projects::IProjectService::settings_context`] | `new_board_tags` |
 //! | `/projects/{p}/boards/{id}` | GET | [`boards::IBoardService::get_board`] | `filter_options` |
 //! | `/projects/{p}/boards/{id}` | PATCH | [`boards::IBoardService::update_board`] | |
 //! | `/projects/{p}/boards/{id}` | DELETE | [`boards::IBoardService::delete_board`] | |
-//! | `/projects/{p}/boards/{id}/edit` | GET | [`boards::IBoardService::board_configuration`] | `tag_options` |
+//! | `/projects/{p}/boards/{id}/edit` | GET | [`boards::IBoardService::board_configuration`] | |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET | [`boards::IBoardService::column_cards`] | |
-//! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | [`projects::IProjectService::write_context`] | `board_summary` |
-//! | `/projects/{p}/boards/{id}/moves` | POST | [`boards::IBoardService::move_card`] | |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | [`projects::IProjectService::write_context`] | `creation_column` |
+//! | `/projects/{p}/boards/{id}/moves` | POST | [`boards::IBoardService::move_card`] | `card_places` |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT | [`boards::IBoardService::reorder_column`] | |
 //! | `/projects/{p}/gantt` | GET | [`views::IViewService::gantt`] | `filter_options` |
 //! | `/projects/{p}/audit` | GET | [`audit::IAuditService::project_audit`] | |

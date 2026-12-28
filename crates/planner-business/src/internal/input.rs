@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
 
-use planner_business_contracts::dto::PageInput;
+use planner_business_contracts::dto::{DEFAULT_PAGE_LIMIT, PageInput};
 use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
 use planner_data::page::{Order, PageRequest};
 use planner_domain::ids::UserId;
@@ -19,7 +19,7 @@ use time::{Date, Month, PrimitiveDateTime, Time};
 use crate::internal::refusal::{project_not_found, user_not_found};
 
 /// The default page size (web-api.md Pagination).
-pub const DEFAULT_LIMIT: u16 = 50;
+pub const DEFAULT_LIMIT: u16 = DEFAULT_PAGE_LIMIT;
 
 /// The largest page size (web-api.md Pagination).
 pub const MAX_LIMIT: u16 = 200;

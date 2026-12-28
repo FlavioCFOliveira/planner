@@ -19,15 +19,16 @@ pub mod volume;
 use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, AdminUserView, AppliedFilter, AppliedToken, AssigneeOptions,
     AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef,
-    BoardSummary, BoardSwitcher, BoardView, BulkEditFailure, BulkEditItem, BulkEditOptions,
-    BulkEditRefusal, BulkEditResult, CallerContext, ColumnName, CommentView, ConsentView,
-    FilterField, FilterOp, FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory,
-    GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle,
-    PlanningItem, PlanningItems, PlanningTarget, ProfileView, ProjectContext, ProjectMember,
-    ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView, ResultPage, SpecialValue,
-    SprintOption, SprintView, TagOptions, TaskProgress, TokenView, UserCard, UserRef,
-    UserSearchResult, WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView,
-    WorkItemRowView, WorkItemRowsView, WorkItemTree, WorkItemTreeNode, WorkItemView,
+    BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions, BoardView, BulkEditFailure,
+    BulkEditItem, BulkEditOptions, BulkEditRefusal, BulkEditResult, CallerContext, CardColumnView,
+    CardPlace, CardPlacesView, ColumnName, CommentView, ConsentView, FilterField, FilterOp,
+    FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel,
+    GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem,
+    PlanningItems, PlanningTarget, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
+    ReadableProject, ReleaseOption, ReleaseView, ResultPage, SpecialValue, SprintOption,
+    SprintView, TagOptions, TaskProgress, TokenView, UserCard, UserRef, UserSearchResult,
+    WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView, WorkItemRowView,
+    WorkItemRowsView, WorkItemTree, WorkItemTreeNode, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_domain::entities::{
@@ -386,6 +387,66 @@ pub fn board_summary(board: &Board, tags: &[Tag]) -> BoardSummary {
     }
 }
 
+/// `tags` as the choices of the columns of a board whose columns are `columns` (FR-KBN-066).
+#[must_use]
+pub fn board_tags(tags: &[Tag], columns: &[BoardColumnSummary]) -> BoardTagOptions {
+    let tags: Vec<BoardTagOption> = tags
+        .iter()
+        .map(|tag| BoardTagOption {
+            tag: tag.clone(),
+            offered: columns.iter().all(|c| c.kind.tag_id() != Some(tag.id)),
+        })
+        .collect();
+    BoardTagOptions {
+        any_offered: tags.iter().any(|option| option.offered),
+        tags,
+    }
+}
+
+/// The card of `w` in the first two tag columns of its board, first in one and after the Work Item 7
+/// in the other, and in no other column.
+fn card_places(w: &World) -> CardPlacesView {
+    let columns: Vec<CardColumnView> = w
+        .board_view
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(i, column)| CardColumnView {
+            id: column.id,
+            kind: column.kind,
+            count: column.count,
+            wip_limit: column.wip_limit,
+            wip_exceeded: column.wip_exceeded,
+            place: match (column.kind, i) {
+                (BoardColumnKind::Tag(_), 1) => Some(CardPlace { after: None }),
+                (BoardColumnKind::Tag(_), 2) => Some(CardPlace {
+                    after: Some(wid(7)),
+                }),
+                _ => None,
+            },
+        })
+        .collect();
+    CardPlacesView {
+        card: columns
+            .iter()
+            .any(|c| c.place.is_some())
+            .then(|| w.card.clone()),
+        columns,
+        filter: w.board_view.filter.clone(),
+        can_move: w.board_view.can_move,
+    }
+}
+
+/// The places of no card, until [`World::new`] sets them.
+fn no_places() -> CardPlacesView {
+    CardPlacesView {
+        columns: Vec::new(),
+        card: None,
+        filter: AppliedFilter::default(),
+        can_move: false,
+    }
+}
+
 /// The board read of `board`, every column holding `cards`.
 #[must_use]
 pub fn board_view(
@@ -408,6 +469,7 @@ pub fn board_view(
             count: cards.total,
             wip_limit: column.wip_limit(),
             wip_exceeded: false,
+            can_create: can_move && column.kind != BoardColumnKind::Closed,
         })
         .collect();
     BoardView {
@@ -690,6 +752,10 @@ pub struct World {
     pub comment_view: CommentView,
     pub tags: ResultPage<Tag>,
     pub tag_options: TagOptions,
+    /// `tag_options` for the configuration of `board`, and for a new board, set by
+    /// [`World::new`].
+    pub board_tags: BoardTagOptions,
+    pub new_board_tags: BoardTagOptions,
     pub tag: Tag,
     pub edited_tag: Option<Tag>,
     pub boards: ResultPage<BoardSummary>,
@@ -697,6 +763,8 @@ pub struct World {
     pub board_view: BoardView,
     pub card: BoardCardView,
     pub column_cards: ResultPage<BoardCardView>,
+    /// Where `card` is on `board_view` after a move, set by [`World::new`].
+    pub places: CardPlacesView,
     pub sprints: ResultPage<SprintView>,
     pub sprint_view: SprintView,
     pub edited_sprint: Option<Sprint>,
@@ -745,6 +813,9 @@ impl World {
         if variant == Variant::Maximal {
             w.wi_row.tags.clone_from(&w.tag_options.tags);
         }
+        w.board_tags = board_tags(&w.tag_options.tags, &w.board.columns);
+        w.new_board_tags = board_tags(&w.tag_options.tags, &[]);
+        w.places = card_places(&w);
         w.page = item_page(&w);
         (w.activity, w.activity_at) = item_activity(&w);
         w.bulk_options = BulkEditOptions {
@@ -1492,6 +1563,9 @@ fn empty() -> World {
         },
         tags: whole(Vec::new()),
         tag_options: TagOptions { tags: Vec::new() },
+        board_tags: BoardTagOptions::default(),
+        new_board_tags: BoardTagOptions::default(),
+        places: no_places(),
         tag: tag0,
         edited_tag: None,
         boards: whole(Vec::new()),
@@ -1922,6 +1996,9 @@ fn typical() -> World {
         },
         board: board_summary(&board0, &tags),
         tag_options: TagOptions { tags: tags.clone() },
+        board_tags: BoardTagOptions::default(),
+        new_board_tags: BoardTagOptions::default(),
+        places: no_places(),
         tags: whole(tags),
         card: card_page.items[0].clone(),
         column_cards: card_page,
@@ -2511,6 +2588,9 @@ fn maximal() -> World {
         card,
         column_cards: cards,
         tag_options: TagOptions { tags: tags.clone() },
+        board_tags: BoardTagOptions::default(),
+        new_board_tags: BoardTagOptions::default(),
+        places: no_places(),
         tags: paged(tags, 1_000, 10),
         planning_items: planning_items(Variant::Maximal),
         sprint_view: SprintView {

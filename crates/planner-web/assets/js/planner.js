@@ -229,6 +229,9 @@
  // the board or the list of the page; groupOf(): the column of a card, or the list
  var CARD = ":is(.board-cards, .wi-rows) > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
   mem = {}, act = null, closing = false;
+ // Card moves. moves: the last one sent of each Work Item, a number of rev; late: what to do once no
+ // drag is in progress; gone: the Work Items deleted in the drawer
+ var moves = new Map(), late = [], gone = new Set();
  // Writes of the drawer (FR-KBN-079). sent: the Work Item w of each, by its htmx context; live:
  // those running; dirty: the Work Items changed since the board was last brought up to date; rev:
  // counts the writes of the page; moving: the board's own requests that run
@@ -288,24 +291,12 @@
   drag = null;
   dropAt = Date.now();
   d.body.classList.remove("is-dragging", "is-drag-cancelled");
-  setTimeout(refresh); // one may have waited for the end of the drag
+  // What waited for the end of the drag, once its own request, if any, is sent
+  setTimeout(function () { if (!drag) late.splice(0).forEach(function (g) { g(); }); refresh(); });
   return x;
  }
  function moved() { return !(drag && drag.x); }
  function back(s) { s.from.insertBefore(s.item, s.next && s.next.parentNode === s.from ? s.next : null); }
- // FR-KBN-035, FR-KBN-037: the header count after a move, when the template gives data-count
- function count(l, n) {
-  var c = l.closest(".board-column"), e = c && c.querySelector("[data-column-count]"), v, w, o, h;
-  if (!e || !e.hasAttribute("data-count")) return;
-  v = Math.max(0, Number(e.dataset.count) + n); w = e.dataset.wipLimit; o = !!w && v > Number(w);
-  e.dataset.count = v;
-  h = e.querySelector("[data-count-value]");
-  if (h) h.textContent = w ? v + "/" + w : String(v);
-  e.classList.toggle("text-danger", o);
-  h = e.querySelector("[data-wip-exceeded]");
-  if (h) h.hidden = !o;
-  c.classList.toggle("is-wip-exceeded", o);
- }
  // Offset of a column load (architecture.md, Board page; FR-KBN-050, FR-PLT-033): the cards of a
  // list change after its pager item was rendered, so the offset sent is the number of cards the
  // server is known to have at the top of the column. A card marked data-unsure is not counted:
@@ -322,7 +313,7 @@
  }
  // Tags of a card (FR-KBN-040; architecture.md, Board page, Card tags): a card in a tag column
  // hides the tag of that column. A column load and the out-of-band body of a drawer write come
- // with every tag shown, and are completed here before their swap
+ // with every tag shown, and are completed here before their swap; the answer to a move does not
  function tagOf(n) {
   var c = n && n.closest(".board-column");
   return (c && c.dataset.tagId) || "";
@@ -339,34 +330,60 @@
    g.hidden = !any;
   });
  }
- // The name of the tag that n shows, a pill or the link of one, without its value
- function tagName(n) { return n.textContent.trim().split("::")[0]; }
- function tagLink(l) { return l.closest(".board-column").querySelector(":scope > template[data-tag-link]"); }
- // The Work Item w moved from the list f to the list t: every card of it on the board loses the
- // tag of f and every other tag with the name of the tag of t, and gains the tag of t (FR-KBN-008
- // to FR-KBN-012, FR-KBN-019), a copy of the link the server rendered in t's column, at its place
- // in the order of the tag ids. A card of it in the column of a tag lost by its name goes
- function retag(w, f, t) {
-  var x = tagOf(f), y = tagOf(t), p = y && tagLink(t), z = p && tagName(p.content);
-  if (z) cardsOf(w).forEach(function (c) {
-   var l = home(c).closest(".board-cards"), k = l && tagOf(l) !== y && tagLink(l);
-   if (!k || tagName(k.content) !== z || (drag && drag.item === c)) return;
-   c.remove();
-   count(l, -1);
+ // The card of the Work Item w is where the user dropped it until the server answers with where its
+ // cards are now (FR-KBN-004 to FR-KBN-006, FR-KBN-019, BR-KBN-003) and with the counts and WIP state
+ // of the columns (FR-KBN-035, FR-KBN-037), under the filter of the page; the board then shows
+ // that, and nothing is worked out here. y: the answer; n: the number of the move. With another
+ // write sent since, the board is read again too, once all have ended: the answers can come in
+ // another order than the changes they tell of
+ function landed(w, y, n) {
+  var b = d.querySelector(".board"), f = d.activeElement && d.activeElement.closest(CARD), l;
+  if (drag) { late.push(function () { landed(w, y, n); }); return; }
+  if (rev !== n) dirty.add(w);
+  if (moves.get(w) !== n) { refresh(); return; } // the answer to its last move tells
+  moves.delete(w);
+  f = f && f.dataset.wiid === w ? where(f) : null;
+  if (act && act.dataset.wiid === w && act.isConnected) at = where(act);
+  l = [].slice.call(y.querySelectorAll("[data-card-places] > [data-column-id]"));
+  if (l.map(function (c) { return c.dataset.columnId; }).join() !==
+   [].map.call(b.querySelectorAll(":scope > .board-column"), function (c) { return c.dataset.columnId; }).join()) dirty.add(w);
+  l.forEach(function (p) {
+   var c = b.querySelector(':scope > [data-column-id="' + CSS.escape(p.dataset.columnId) + '"]');
+   if (!c) return;
+   c.querySelector("[data-column-count]").replaceWith(p.querySelector("[data-column-count]"));
+   c.classList.toggle("is-wip-exceeded", p.classList.contains("is-wip-exceeded"));
+   put(w, c.querySelector(":scope > .board-cards"), p.querySelector(":scope > [data-after]"));
+   ends(c.querySelector(":scope > .board-cards"), p.querySelector(":scope > [data-column-end]"));
   });
   follow();
-  d.querySelectorAll(CARD + '[data-wiid="' + CSS.escape(w) + '"]').forEach(function (c) {
-   var g = c.querySelector(".board-card-tags"), l;
-   if (!g) return;
-   l = [].slice.call(g.querySelectorAll("[data-card-tag]")).filter(function (a) {
-    if (a.dataset.cardTag === y || (a.dataset.cardTag !== x && tagName(a) !== z)) return true;
-    a.remove();
-    return false;
-   });
-   if (p && !l.some(function (a) { return a.dataset.cardTag === y; }))
-    g.insertBefore(p.content.cloneNode(true), l.find(function (a) { return Number(a.dataset.cardTag) > Number(y); }) || null);
-   showTags(c, tagOf(home(c)));
-  });
+  if (f && (!d.activeElement || d.activeElement === d.body)) seat(f).focus({ preventScroll: true });
+  refresh();
+ }
+ // The card of w in the list l as the server gives it in p: none, or right after the card
+ // data-after, else first. After a card that is not loaded, it is not either: the next load brings
+ // it. The element on the board stays, with the focus and the drawer that belong to it
+ function put(w, l, p) {
+  var own = [].filter.call(l.children, function (c) { return c.matches("[data-wiid]") && c.dataset.wiid === w; }),
+   n = p && p.querySelector(":scope > [data-wiid]"), k = own.indexOf(act) < 0 ? own[0] : act, a = null, rest = l.querySelector(":scope > .pager");
+  if (n && p.dataset.after) a = l.querySelector(':scope > [data-wiid="' + CSS.escape(p.dataset.after) + '"]');
+  if (n && p.dataset.after && !a && rest) n = null;
+  own.forEach(function (c) { if (!n || c !== k) c.remove(); });
+  if (!n) return;
+  if (k) {
+   k.querySelector(":scope > .planner-card-body").replaceWith(n.querySelector(":scope > .planner-card-body"));
+   k.setAttribute("aria-labelledby", n.getAttribute("aria-labelledby"));
+  } else k = n;
+  if (a) { if (a.nextElementSibling !== k) a.after(k); }
+  else if (!p.dataset.after) { if (l.firstElementChild !== k) l.prepend(k); }
+  else l.insertBefore(k, l.querySelector(":scope > .board-cards-end"));
+  // The server has it right after a card it is known to have there
+  if (!p.dataset.after || (a && !a.hasAttribute("data-unsure"))) k.removeAttribute("data-unsure");
+ }
+ // The line that ends the list l when no more cards follow, as in the list p of the server
+ function ends(l, p) {
+  var e = l.querySelector(":scope > .board-cards-end"), n = p.querySelector(":scope > .board-cards-end");
+  if (l.querySelector(":scope > .pager") || !e === !n) return;
+  if (e) e.remove(); else l.append(n);
  }
  d.addEventListener("htmx:before:swap", function (e) {
   (e.detail && e.detail.tasks || []).forEach(function (k) {
@@ -408,7 +425,7 @@
   showTags(k.fragment, tagOf(p));
  });
  function end(e) {
-  var s = drag, f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST", w, l, i, had;
+  var s = drag, f = e.from, t = e.to, b = new URLSearchParams(), u, m = "POST", w, l, i, n;
   // Not moved: the card is back in f, with the tags of f if a drawer write changed it meanwhile
   function undo() { back(s); showTags(s.item, tagOf(s.item)); }
   if (dragDone() || !s) return; // FR-KBN-051: a drag cancelled by Esc sends nothing
@@ -425,29 +442,19 @@
    l = [].filter.call(t.children, function (c) {
     return c === e.item || (c.matches("[data-wiid]") && c.dataset.wiid !== w);
    });
-   had = [].some.call(t.children, function (c) {
-    return c !== e.item && c.matches("[data-wiid]") && c.dataset.wiid === w;
-   });
    i = l.indexOf(e.item);
    if (l[i + 1]) { b.append("anchor", l[i + 1].dataset.wiid); b.append("place", "before"); }
    else if (i > 0) { b.append("anchor", l[i - 1].dataset.wiid); b.append("place", "after"); }
    u = t.dataset.moveUrl;
    unsure(w);
   }
-  send(u, m, b).then(function (r) {
-   if (r.status === 204) {
-    if (f === t) return;
-    // FR-KBN-026: the dropped card stays; a copy already in t was moved (position) or kept
-    [].forEach.call(t.querySelectorAll(':scope > [data-wiid="' + CSS.escape(w) + '"]'), function (c) {
-     if (c !== e.item) (b.has("anchor") ? c : e.item).remove();
-    });
-    count(f, -1);
-    if (!had) count(t, 1);
-    retag(w, f, t);
-    return;
-   }
-   undo();
-   return refused(r, s.item);
+  l = send(u, m, b);
+  if (w) moves.set(w, n = rev);
+  l.then(function (r) {
+   if (!good(r)) { undo(); return refused(r, s.item); }
+   if (f === t) return;
+   // 204: the move is stored, and only the board itself can tell where the card is
+   return (r.status === 204 ? Promise.reject() : r.text()).then(function (h) { landed(w, parse(h), n); }, function () { dirty.add(w); refresh(); });
   }, undo);
  }
  // Column drag (FR-KBN-047, FR-KBN-070): the owner's PUT of the place of the dragged column alone,
@@ -1009,10 +1016,6 @@
   var i = e.target, r = i.matches && i.matches("[data-tag-url]") ? i.closest("[data-panel-section]") : null;
   if (!r) return;
   tagTurn++;
-  // The server removes the other tags of the same name (FR-TAG-016)
-  if (i.checked) tagBoxes().forEach(function (o) {
-   if (o !== i && tagName(o.closest("[data-tag-name]")) === tagName(i.closest("[data-tag-name]"))) o.checked = false;
-  });
   htmx.ajax(i.checked ? "PUT" : "DELETE", i.dataset.tagUrl, { source: r, target: r.querySelector("#wi-panel-tags-shown"),
    swap: "innerHTML", values: page() ? { place: "page" } : { drawer: "1" }, tag: i, on: i.checked });
  });
@@ -1300,17 +1303,16 @@
  });
 
  // The Work Item w was deleted in the drawer (FR-KBN-079): its cards and drafts go at once, and the
- // drawer closes once the dialog, which keeps it open, is hidden
+ // drawer closes once the dialog, which keeps it open, is hidden; the counts follow with the refresh
  function deleted(w, s) {
   var m = modalOf(s);
   function bye() { if (act && act.dataset.wiid === w) drawer().hide(); }
+  gone.add(w);
   dkeys(prefix(w)).forEach(ddrop);
   if (act && act.dataset.wiid === w && act.isConnected) at = where(act);
   cardsOf(w).forEach(function (c) {
-   var l = c.parentElement;
    if (drag && drag.item === c) return;
    c.remove();
-   count(l, -1);
   });
   if (m && m.isConnected && !m.hasAttribute("aria-hidden")) {
    m.addEventListener("hidden.bs.modal", bye, { once: true });
@@ -1362,6 +1364,14 @@
   function name(c) { return c.dataset.columnId; }
   function total(c) { return c.querySelector("[data-column-count]").dataset.count; }
   function has(l, w) { return !!l.querySelector(':scope > [data-wiid="' + CSS.escape(w) + '"]'); }
+  // The Work Items of ids are all deleted, and the cards of l begin with those of m: only the count
+  // changed, and the cards loaded after the first page stay
+  function kept(l, m) {
+   function wiids(x) { return [].map.call(x.querySelectorAll(":scope > [data-wiid]"), function (c) { return c.dataset.wiid; }); }
+   var a = wiids(l), z = wiids(m);
+   return Array.from(ids).every(function (w) { return gone.has(w); }) && (a.length === z.length || (a.length > z.length && !!m.querySelector(":scope > .pager"))) &&
+    z.every(function (w, i) { return w === a[i]; });
+  }
   cs = cols(b); ns = cols(y);
   if (cs.map(name).join() !== ns.map(name).join()) {
    if (act || dialogOpen()) return false;
@@ -1376,6 +1386,15 @@
    ids.forEach(function (w) { if (has(l, w) !== has(m, w) && !(has(l, w) && same && more)) t = true; });
    if (!t) {
     l.querySelectorAll(":scope > [data-unsure]").forEach(function (x) { if (has(m, x.dataset.wiid)) x.removeAttribute("data-unsure"); });
+    return;
+   }
+   if (kept(l, m)) {
+    if (h.contains(f)) key = [j, [].indexOf.call(h.querySelectorAll("button"), f)];
+    h.replaceWith(j);
+    ends(l, m);
+    c.classList.toggle("is-wip-exceeded", n.classList.contains("is-wip-exceeded"));
+    collapse(c, c.classList.contains("is-collapsed"));
+    htmx.process(j);
     return;
    }
    if (l.contains(f)) spot = f.closest(CARD) ? where(f.closest(CARD)) : { w: "", col: name(c), i: Infinity };

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use clap::{Args, Subcommand, ValueEnum};
 use planner_api_types::dto::{
     BoardCreateRequest, BoardPatchRequest, CardMoveRequest, ColumnOrderRequest, ColumnPatchRequest,
-    JsonNumber,
+    NumberText,
 };
 
 use crate::client::ApiRequest;
@@ -490,7 +490,7 @@ fn request_with(
             let wip_limit = if a.clear {
                 Some(None)
             } else {
-                a.limit.map(|limit| Some(JsonNumber(limit.to_string())))
+                a.limit.map(|limit| Some(NumberText(limit.to_string())))
             };
             let body = ColumnPatchRequest { wip_limit };
             ApiRequest::patch(&board(&a.project, a.id, &["columns", &column]))

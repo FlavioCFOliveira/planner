@@ -391,6 +391,7 @@ async fn card_page(
         .boards()
         .column_cards(&env.viewer.caller, PROJECT, board, column, &input)
         .await
+        .map(|cards| cards.page)
 }
 
 /// A `GET` of `path` with `token`.

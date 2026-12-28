@@ -2308,9 +2308,9 @@ async fn the_filter_value_missing_tags_and_limit_members_are_written() {
 }
 
 /// W22 (web-api.md Board column pages; FR-KBN-036): `PATCH …/columns/{column_id}` passes a JSON
-/// number as its text and `null` as a clear, answers the board as the board list gives it
-/// (`wip_limit`, `wip_exceeded` per column); absent reaches the business layer (its
-/// `REQUIRED`), a string or a boolean is 400 `INVALID_REQUEST` with no operation.
+/// number as its text, a string as it is and `null` as a clear, answers the board as the board
+/// list gives it (`wip_limit`, `wip_exceeded` per column); absent reaches the business layer
+/// (its `REQUIRED`), a boolean is 400 `INVALID_REQUEST` with no operation.
 #[tokio::test]
 async fn w22_the_wip_limit_patch() {
     let path = "/api/v1/projects/demo/boards/1/columns/2";
@@ -2319,6 +2319,9 @@ async fn w22_the_wip_limit_patch() {
         (r#"{"wip_limit": 1.5}"#, Some(Some("1.5"))),
         (r#"{"wip_limit": 0}"#, Some(Some("0"))),
         (r#"{"wip_limit": 65536}"#, Some(Some("65536"))),
+        (r#"{"wip_limit": "abc"}"#, Some(Some("abc"))),
+        (r#"{"wip_limit": " 5 "}"#, Some(Some(" 5 "))),
+        (r#"{"wip_limit": ""}"#, Some(Some(""))),
         (r#"{"wip_limit": null}"#, Some(None)),
         ("{}", None),
     ] {
@@ -2343,11 +2346,7 @@ async fn w22_the_wip_limit_patch() {
             assert!(column["wip_exceeded"].is_boolean(), "{column}");
         }
     }
-    for body in [
-        r#"{"wip_limit": "5"}"#,
-        r#"{"wip_limit": true}"#,
-        r#"{"limit": 5}"#,
-    ] {
+    for body in [r#"{"wip_limit": true}"#, r#"{"limit": 5}"#] {
         let app = App::scripted();
         let response = app
             .send(Req::new(Method::PATCH, path).bearer().json(body))
@@ -2359,8 +2358,8 @@ async fn w22_the_wip_limit_patch() {
 }
 
 /// W23 (web-api.md Board column pages; FR-KBN-043): `PUT …/order` takes `{"wiid", "place"}` or
-/// `{"wiids"}`, passed as given (the business layer judges `place`); both forms together are
-/// 400 `INVALID_REQUEST` with no operation.
+/// `{"wiids"}`, passed as given: the business layer judges `place` and refuses both forms
+/// together.
 #[tokio::test]
 async fn w23_the_reorder_to_an_end() {
     let path = "/api/v1/projects/demo/boards/1/columns/2/order";
@@ -2385,17 +2384,39 @@ async fn w23_the_reorder_to_an_end() {
         assert_eq!((call.wiid, call.place.as_deref()), (wiid, place), "{body}");
         assert!(call.wiids.is_empty(), "{body}");
     }
-    for body in [
-        r#"{"wiids": [4, 5], "wiid": 4, "place": "end"}"#,
-        r#"{"wiids": [4], "place": "end"}"#,
-        r#"{"wiids": [4], "wiid": 4}"#,
+    for (body, wiids, wiid, place) in [
+        (
+            r#"{"wiids": [4, 5], "wiid": 4, "place": "end"}"#,
+            vec![4, 5],
+            Some(4),
+            Some("end"),
+        ),
+        (
+            r#"{"wiids": [4], "place": "end"}"#,
+            vec![4],
+            None,
+            Some("end"),
+        ),
+        (r#"{"wiids": [4], "wiid": 4}"#, vec![4], Some(4), None),
     ] {
         let app = App::scripted();
+        app.services
+            .boards()
+            .reorder_column
+            .push_err(BusinessError::validation(
+                "One or more fields are invalid.",
+                vec![FieldError::new("wiids", FieldCode::Malformed, "FR-KBN-043")],
+            ));
         let response = app
             .send(Req::new(Method::PUT, path).bearer().json(body))
             .await;
         assert_eq!(response.status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{body}");
-        assert_no_operation(&app.services, body);
+        assert_eq!(response.problem()["code"], "VALIDATION_FAILED", "{body}");
+        let call = &app.services.boards().reorder_column.calls()[0].4;
+        assert_eq!(
+            (&call.wiids, call.wiid, call.place.as_deref()),
+            (&wiids, wiid, place),
+            "{body}"
+        );
     }
 }

@@ -21,7 +21,7 @@
 <div class="text-secondary mb-2">open</div>
 <ol class="list-group mb-2 board-config-columns" data-tag-cols></ol>
 <div class="text-secondary mb-3">closed</div>
-{% call m::tag_col_add(tags.tags, crate::templates::boards::NO_COLUMNS) %}{% endcall %}
+{% call m::tag_col_add(tags) %}{% endcall %}
 </div>
 <div class="modal-footer">
 <button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>

@@ -623,9 +623,22 @@ pub fn script_all(s: &FakeServices, w: &World) {
             filter: planner_business_contracts::dto::AppliedFilter::default(),
             ..w.board_view.clone()
         }));
-    b.board_configuration.set_default(Ok(w.board.clone()));
-    b.board_summary.set_default(Ok(w.board.clone()));
-    b.column_cards.set_default(Ok(w.column_cards.clone()));
+    b.board_configuration
+        .set_default(Ok(planner_business_contracts::dto::BoardConfiguration {
+            board: w.board.clone(),
+            tags: w.board_tags.clone(),
+        }));
+    b.new_board_tags.set_default(Ok(w.new_board_tags.clone()));
+    let tag_column = w.board.columns.iter().find(|c| c.tag.is_some());
+    b.creation_column
+        .set_default(Ok(tag_column.expect("a tag column").clone()));
+    b.column_cards
+        .set_default(Ok(planner_business_contracts::dto::ColumnCardsView {
+            page: w.column_cards.clone(),
+            filter: planner_business_contracts::dto::AppliedFilter::default(),
+            can_move: true,
+        }));
+    b.card_places.set_default(Ok(w.places.clone()));
     b.update_board.set_default(Ok(w.board.clone()));
     b.delete_board.set_default(Ok(()));
     b.add_column.set_default(Ok(()));

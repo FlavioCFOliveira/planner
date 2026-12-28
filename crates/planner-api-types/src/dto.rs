@@ -817,58 +817,65 @@ pub struct ColumnOrderRequest {
     reason = "absent is refused, null clears (web-api.md Board column pages)"
 )]
 pub struct ColumnPatchRequest {
-    /// The WIP limit: a JSON number, kept as its text so that the business layer refuses one
-    /// that is not a whole number from 1 to 65,535; `null` clears it; absent is refused with
-    /// `REQUIRED`. Another JSON type is 400 `INVALID_REQUEST`.
+    /// The WIP limit: a JSON number, or its text, kept as text so that the business layer refuses
+    /// one that is not a whole number from 1 to 65,535, as it does for the WEBSITE form; `null`
+    /// or an empty text clears it; absent is refused with `REQUIRED`. Another JSON type is 400
+    /// `INVALID_REQUEST`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    pub wip_limit: Option<Option<JsonNumber>>,
+    pub wip_limit: Option<Option<NumberText>>,
 }
 
-/// The text of a JSON number, as received (web-api.md Board column pages: `planner-api-types`
-/// keeps the member as the text of any JSON number). An integer keeps its digits; a number with
-/// a fraction or an exponent is written as its `f64` value. Serialised back as a JSON number.
+/// The text of a JSON number, or a JSON string as received (web-api.md Board column pages): the
+/// business layer judges it. An integer keeps its digits; a number with a fraction or an exponent
+/// is written as its `f64` value. Serialised back as a JSON number when it is one, else as a
+/// string.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JsonNumber(pub String);
+pub struct NumberText(pub String);
 
-impl Serialize for JsonNumber {
+impl Serialize for NumberText {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if let Ok(n) = self.0.parse::<u64>() {
             serializer.serialize_u64(n)
         } else if let Ok(n) = self.0.parse::<i64>() {
             serializer.serialize_i64(n)
-        } else if let Ok(n) = self.0.parse::<f64>() {
-            serializer.serialize_f64(n)
         } else {
-            Err(serde::ser::Error::custom("not a number"))
+            match self.0.parse::<f64>() {
+                Ok(n) if n.is_finite() => serializer.serialize_f64(n),
+                _ => serializer.serialize_str(&self.0),
+            }
         }
     }
 }
 
-impl<'de> Deserialize<'de> for JsonNumber {
+impl<'de> Deserialize<'de> for NumberText {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Visitor;
 
         impl serde::de::Visitor<'_> for Visitor {
-            type Value = JsonNumber;
+            type Value = NumberText;
 
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a number")
+                f.write_str("a number or its text")
             }
 
-            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<JsonNumber, E> {
-                Ok(JsonNumber(v.to_string()))
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<NumberText, E> {
+                Ok(NumberText(v.to_string()))
             }
 
-            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<JsonNumber, E> {
-                Ok(JsonNumber(v.to_string()))
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<NumberText, E> {
+                Ok(NumberText(v.to_string()))
             }
 
-            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<JsonNumber, E> {
-                Ok(JsonNumber(v.to_string()))
+            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<NumberText, E> {
+                Ok(NumberText(v.to_string()))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<NumberText, E> {
+                Ok(NumberText(v.to_owned()))
             }
         }
 

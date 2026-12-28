@@ -11,8 +11,9 @@ use std::fmt::{self, Write as _};
 
 use crate::filter::QueryText;
 
-/// The records shown on a page of every list (web-api.md List pages, Page size).
-pub const PAGE_SIZE: u16 = 50;
+/// The records shown on a page of every list (web-api.md List pages, Page size): the number the
+/// business layer returns when no `limit` is given, which no page gives.
+pub use planner_business_contracts::dto::DEFAULT_PAGE_LIMIT as PAGE_SIZE;
 
 /// The entries the page control shows at most (architecture.md Pagination block, Page numbers).
 const ENTRIES: u32 = 7;

@@ -13,7 +13,7 @@
 <div class="modal-body">
 <div data-error-box tabindex="-1"></div>
 <label class="form-label" for="column-new-tag">Tag of the new list</label>
-{% call m::tag_picker("column-new-tag", "Tag of the new list", "tag", tags.tags, board.columns) %}{% endcall %}
+{% call m::tag_picker("column-new-tag", "Tag of the new list", "tag", tags) %}{% endcall %}
 <div class="form-hint mt-2">The list is added after the last list of the board.</div>
 </div>
 <div class="modal-footer">

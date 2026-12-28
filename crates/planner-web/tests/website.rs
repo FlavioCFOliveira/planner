@@ -19,8 +19,8 @@ use harness::{
     photo_len_for_total, session_caller,
 };
 use planner_business_contracts::dto::{
-    ActivityShow, LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, PageInput,
-    PlanningItems, PlanningTarget, ProjectSwitcher, TagPatch,
+    ActivityShow, ColumnCardsView, LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput,
+    PageInput, PlanningItems, PlanningTarget, ProjectSwitcher, TagPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
@@ -536,7 +536,7 @@ async fn fr_plt_030_page_2_of_every_list() {
             assert_eq!(
                 list_input(&app, path),
                 PageInput {
-                    limit: Some("50".to_owned()),
+                    limit: None,
                     offset: Some("50".to_owned()),
                     order: (!order.is_empty()).then(|| "desc".to_owned()),
                 },
@@ -777,7 +777,7 @@ async fn fr_plt_030_the_item_page_pages_children_and_activity_independently() {
     assert_eq!(
         children.page,
         PageInput {
-            limit: Some("50".to_owned()),
+            limit: None,
             offset: Some("50".to_owned()),
             order: None,
         }
@@ -1359,14 +1359,11 @@ async fn fr_plt_033_a_column_loads_by_offset() {
         ("120", 0, None),
     ] {
         let app = App::scripted();
-        app.services
-            .boards()
-            .column_cards
-            .push_ok(cards(offset.parse().expect("offset"), count));
-        app.services
-            .views()
-            .resolve_filter
-            .push_ok(sprint_filter(3));
+        app.services.boards().column_cards.push_ok(ColumnCardsView {
+            page: cards(offset.parse().expect("offset"), count),
+            filter: sprint_filter(3),
+            can_move: count == 20,
+        });
         let base = "/projects/demo/boards/1/columns/1/cards?sprint=3";
         let response = app
             .send(
@@ -1378,10 +1375,14 @@ async fn fr_plt_033_a_column_loads_by_offset() {
         assert_html(&response, StatusCode::OK, offset);
         let input = &app.services.boards().column_cards.calls()[0].4;
         assert_eq!(input.offset.as_deref(), Some(offset));
-        assert_eq!(input.limit.as_deref(), Some("50"));
+        assert_eq!(input.limit, None, "the page size is the business layer's");
+        assert_eq!(app.services.views().resolve_filter.call_count(), 0);
         assert_eq!(input.filter.pairs, [("sprint".to_owned(), "3".to_owned())]);
         let text = response.text();
         assert_eq!(text.matches("<li class=\"card ").count(), count, "{offset}");
+        // `Move to start` and `Move to end` by the right the read gives.
+        let moves = if count == 20 { count } else { 0 };
+        assert_eq!(text.matches("data-card-move=\"start\"").count(), moves);
         assert_eq!(block_count(text), 0, "{offset}: no pagination block");
         if let Some(next) = next {
             assert!(text.contains(next), "{offset}: {text}");
@@ -3243,16 +3244,13 @@ async fn a_number_field_that_does_not_parse_is_invalid_request() {
         assert!(response.text().contains("INVALID_REQUEST"));
         assert_no_operation(&app.services, "");
     }
-    // The page size is planner-web's: a list page takes no `limit`.
+    // A list page takes no `limit` and gives none: the page size is the business layer's.
     let app = App::scripted();
     app.send(Req::get("/admin/projects?limit=201").session())
         .await;
     assert_eq!(
-        app.services.projects().list_projects.calls()[0]
-            .1
-            .limit
-            .as_deref(),
-        Some("50")
+        app.services.projects().list_projects.calls()[0].1.limit,
+        None
     );
     // A write's number field.
     let app = App::scripted();
@@ -5641,7 +5639,11 @@ async fn fr_kbn_042_create_from_a_column() {
         text.contains(r#"name="tag" value="1""#),
         "the column's tag: {text}"
     );
+    let calls = app.services.boards().creation_column.calls();
+    assert_eq!((calls[0].2, calls[0].3), (1, 2));
     let app = App::scripted();
+    let open = common::World::new(common::Variant::Typical).board.columns[0].clone();
+    app.services.boards().creation_column.push_ok(open);
     let response = app
         .send(
             Req::get("/projects/demo/boards/1/columns/1/new")
@@ -5651,12 +5653,15 @@ async fn fr_kbn_042_create_from_a_column() {
         .await;
     assert_html(&response, StatusCode::OK, "open form");
     assert!(!response.text().contains(r#"name="tag""#), "open: no tag");
-    for column in [4, 99] {
-        let app = App::scripted();
-        let what = format!("/projects/demo/boards/1/columns/{column}/new");
-        let response = app.send(Req::get(&what).session().htmx()).await;
-        assert_eq!(response.status, StatusCode::NOT_FOUND, "{what}");
-    }
+    // Which columns take a Work Item is the business layer's.
+    let app = App::scripted();
+    app.services
+        .boards()
+        .creation_column
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let what = "/projects/demo/boards/1/columns/4/new";
+    let response = app.send(Req::get(what).session().htmx()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND, "{what}");
     for (current, location) in [
         (
             format!("{ORIGIN}/projects/demo/boards/1?tag=bug"),
@@ -5697,7 +5702,7 @@ async fn fr_kbn_042_create_from_a_column() {
 }
 
 /// FR-KBN-036, FR-KBN-037 (W22; web-api.md WEBSITE routes): the WIP limit form passes the
-/// value as given, empty clearing it, and answers the column header, read under the filter of
+/// value as given, empty included, and answers the column header, read under the filter of
 /// the board shown; `Move to start` / `Move to end` pass `wiid` and `place` (FR-KBN-043).
 #[tokio::test]
 async fn fr_kbn_036_043_the_column_controls() {
@@ -5705,9 +5710,10 @@ async fn fr_kbn_036_043_the_column_controls() {
         ("wip_limit=5&context=board", Some(Some("5".to_owned()))),
         (
             "wip_limit=%205%20&context=board",
-            Some(Some("5".to_owned())),
+            Some(Some(" 5 ".to_owned())),
         ),
-        ("wip_limit=&context=board", Some(None)),
+        ("wip_limit=&context=board", Some(Some(String::new()))),
+        ("wip_limit=abc&context=board", Some(Some("abc".to_owned()))),
         ("wip_limit=1.5&context=board", Some(Some("1.5".to_owned()))),
         ("context=board", None),
     ] {
@@ -5764,9 +5770,121 @@ async fn fr_kbn_036_043_the_column_controls() {
     }
 }
 
+/// A reorder reaches the business layer as given on both paths, the two forms together included
+/// (FR-KBN-025, FR-KBN-043): the form and the body that say the same give the same input.
+#[tokio::test]
+async fn a_reorder_is_passed_on_as_given_by_both_paths() {
+    use planner_business_contracts::dto::ColumnOrderInput;
+    let order = |wiids: &[u32], wiid: Option<u32>, place: Option<&str>| ColumnOrderInput {
+        wiids: wiids.to_vec(),
+        wiid,
+        place: place.map(str::to_owned),
+    };
+    for (form, body, want) in [
+        (
+            "wiid=11&wiid=10",
+            r#"{"wiids": [11, 10]}"#,
+            order(&[11, 10], None, None),
+        ),
+        (
+            "wiid=11&wiid=10&place=start",
+            r#"{"wiids": [11, 10], "place": "start"}"#,
+            order(&[11, 10], None, Some("start")),
+        ),
+        (
+            "wiid=11&place=end",
+            r#"{"wiid": 11, "place": "end"}"#,
+            order(&[], Some(11), Some("end")),
+        ),
+        (
+            "place=end",
+            r#"{"place": "end"}"#,
+            order(&[], None, Some("end")),
+        ),
+        ("", r#"{"wiids": []}"#, order(&[], None, None)),
+    ] {
+        let path = "/projects/demo/boards/1/columns/2/order";
+        for request in [
+            Req::new(Method::PUT, path).web_write().form(form),
+            Req::new(Method::PUT, &format!("/api/v1{path}"))
+                .bearer()
+                .json(body),
+        ] {
+            let app = App::scripted();
+            let response = app.send(request).await;
+            assert_eq!(response.status, StatusCode::NO_CONTENT, "{form}");
+            let calls = app.services.boards().reorder_column.calls();
+            assert_eq!(calls[0].4, want, "{form}");
+        }
+    }
+}
+
+/// FR-KBN-034, FR-KBN-035 (web-api.md WEBSITE routes, Board drag and drop): a move sent from
+/// the page of the board answers where the business layer says the cards now are, under the
+/// filter of that page; sent from anywhere else, or when that read fails, it answers 204: the
+/// move is applied all the same.
+#[tokio::test]
+async fn a_card_move_answers_the_places_the_business_layer_gives() {
+    let send = async |app: &App, current: Option<&str>| {
+        let mut request = Req::new(Method::POST, "/projects/demo/boards/1/moves")
+            .web_write()
+            .form("wiid=10&from=1&to=2");
+        if let Some(current) = current {
+            request = request.header("hx-current-url", current);
+        }
+        app.send(request).await
+    };
+    let shown = format!("{ORIGIN}/projects/demo/boards/1?tag=bug&search=a%20b");
+    let app = App::scripted();
+    let response = send(&app, Some(&shown)).await;
+    assert_html(&response, StatusCode::OK, "places");
+    let text = response.text();
+    assert!(text.contains("data-card-places"), "{text}");
+    assert!(text.contains(r#"<ul data-after="7">"#), "{text}");
+    let calls = app.services.boards().card_places.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!((calls[0].2, calls[0].3), (1, 10));
+    assert_eq!(
+        calls[0].4.pairs,
+        [
+            ("tag".to_owned(), "bug".to_owned()),
+            ("search".to_owned(), "a b".to_owned())
+        ]
+    );
+    assert_eq!(app.services.boards().get_board.call_count(), 0);
+
+    let other = format!("{ORIGIN}/projects/demo/boards/2");
+    for current in [
+        None,
+        Some(other.as_str()),
+        Some("https://evil.example/projects/demo/boards/1"),
+    ] {
+        let app = App::scripted();
+        let response = send(&app, current).await;
+        assert_eq!(response.status, StatusCode::NO_CONTENT, "{current:?}");
+        assert_eq!(app.services.boards().card_places.call_count(), 0);
+    }
+    let app = App::scripted();
+    app.services
+        .boards()
+        .card_places
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    assert_eq!(
+        send(&app, Some(&shown)).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let app = App::scripted();
+    app.services
+        .boards()
+        .move_card
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    assert_eq!(send(&app, Some(&shown)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.services.boards().card_places.call_count(), 0);
+}
+
 /// FR-KBN-066, FR-KBN-068 (web-api.md WEBSITE routes): `Save` of the configuration form passes
 /// the new configuration and, with `base=1`, the one the form was opened with, a board without
-/// tag columns included; it answers 200 with `HX-Redirect` to the board as shown. A stale form
+/// tag columns included; a form that states no columns (`columns=1`) leaves them; it answers 200 with `HX-Redirect` to the board as shown. A stale form
 /// is the 409 error fragment asking to reload.
 #[tokio::test]
 async fn fr_kbn_068_the_configuration_form_states_its_base() {
@@ -5788,16 +5906,22 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
     };
     for (form, tags, want) in [
         (
-            "name=B&tag=2&tag=1&context=board&base=1&base_name=A&base_tag=1&base_tag=2",
-            vec![2, 1],
+            "name=B&columns=1&tag=2&tag=1&context=board&base=1&base_name=A&base_tag=1&base_tag=2",
+            Some(vec![2, 1]),
             base("A", &[1, 2]),
         ),
         (
-            "name=B&context=board&base=1&base_name=A",
-            vec![],
+            "name=B&columns=1&context=board&base=1&base_name=A",
+            Some(vec![]),
             base("A", &[]),
         ),
-        ("name=B&tag=1&context=board", vec![1], None),
+        ("name=B&tag=1&context=board", Some(vec![1]), None),
+        ("name=B&context=board", None, None),
+        (
+            "name=B&context=board&base=1&base_name=A",
+            None,
+            base("A", &[]),
+        ),
     ] {
         let app = App::scripted();
         let response = app.send(save(form)).await;
@@ -5810,7 +5934,7 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
         let calls = app.services.boards().update_board.calls();
         let patch = &calls[0].3;
         assert_eq!(patch.name.as_deref(), Some("B"), "{form}");
-        assert_eq!(patch.tags, Some(tags), "{form}");
+        assert_eq!(patch.tags, tags, "{form}");
         assert_eq!(patch.base, want, "{form}");
     }
     let app = App::scripted();
@@ -5943,7 +6067,7 @@ async fn fr_kbn_070_a_missing_column_is_named_in_the_refusal() {
     }
 }
 
-/// The card move and the card order answer 204 with `HX-Request` and without it, so
+/// The card move, outside a board page, and the card order answer 204 with `HX-Request` and without it, so
 /// `planner.js` may send the header to get the error fragment of a refusal.
 #[tokio::test]
 async fn card_writes_answer_204_with_and_without_htmx() {

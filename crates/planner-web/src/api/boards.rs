@@ -181,7 +181,7 @@ async fn column_cards<S: IServices>(
         .column_cards(&api.caller, &project, id, column_id, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(cards, |card| convert::card(&card))))
+    Ok(Json(convert::page(cards.page, |card| convert::card(&card))))
 }
 
 /// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `to` column ids; optional `from`,
@@ -210,16 +210,13 @@ async fn move_card<S: IServices>(
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (`{"wiids": [...]}`, any subset
 /// of the column's cards in their new relative order; or `{"wiid", "place": "start" | "end"}`)
-/// (FR-KBN-015, FR-KBN-025, FR-KBN-043; W23). `wiid` or `place` with a non-empty `wiids` is 400
-/// `INVALID_REQUEST`: the two forms are exclusive (web-api.md Board column pages).
+/// (FR-KBN-015, FR-KBN-025, FR-KBN-043; W23), passed as given: the business layer refuses the two
+/// forms together (web-api.md Board column pages).
 async fn reorder_column<S: IServices>(
     api: Api<S>,
     ApiPath((project, id, column_id)): ApiPath<(String, u16, u16)>,
     ApiJson(body): ApiJson<ColumnOrderRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    if !body.wiids.is_empty() && (body.wiid.is_some() || body.place.is_some()) {
-        return Err(api.invalid("Give either `wiids`, or `wiid` with `place`, not both."));
-    }
     let input = ColumnOrderInput {
         wiids: body.wiids,
         wiid: body.wiid,
@@ -233,7 +230,7 @@ async fn reorder_column<S: IServices>(
     Ok(NO_CONTENT)
 }
 
-/// `PATCH /projects/{p}/boards/{id}/columns/{column_id}` (`{"wip_limit": <number> | null}`):
+/// `PATCH /projects/{p}/boards/{id}/columns/{column_id}` (`{"wip_limit": <number, or its text> | null}`):
 /// sets or clears the WIP limit of a tag column; 200 with the board as the board list gives it
 /// (FR-KBN-036, FR-KBN-039; W22).
 async fn set_wip_limit<S: IServices>(
@@ -242,7 +239,7 @@ async fn set_wip_limit<S: IServices>(
     ApiJson(body): ApiJson<ColumnPatchRequest>,
 ) -> ApiResult<Json<Board>> {
     let patch = ColumnPatch {
-        wip_limit: body.wip_limit.map(|limit| limit.map(|number| number.0)),
+        wip_limit: body.wip_limit.map(|limit| limit.map(|text| text.0)),
     };
     let board = api
         .services

@@ -7,7 +7,7 @@
 //! | `/projects/{p}/boards` | GET (`all`, `page`, `order`), POST (`name`, repeated `tag`) | page: boards (paged); a full-page `GET` with an empty query and a remembered board: 303 to it / 200 with `HX-Redirect: /projects/{p}/boards/{id}` |
 //! | `/projects/{p}/boards/new` | GET | fragment: create form |
 //! | `/projects/{p}/boards/switcher` | GET (`q`, `current`, the filter) | fragment: the switcher's board items |
-//! | `/projects/{p}/boards/{id}` | GET (the filter), PATCH (`name`, repeated `tag`, `base`, `base_name`, repeated `base_tag`), DELETE | page: `BoardView`, 303 to the canonical address, the remembered-board cookie on a 200 / 200 with `HX-Redirect` to the board as shown / 200 with `HX-Redirect: /projects/{p}/boards?all=1` |
+//! | `/projects/{p}/boards/{id}` | GET (the filter), PATCH (`name`, `columns`, repeated `tag`, `base`, `base_name`, repeated `base_tag`), DELETE | page: `BoardView`, 303 to the canonical address, the remembered-board cookie on a 200 / 200 with `HX-Redirect` to the board as shown / 200 with `HX-Redirect: /projects/{p}/boards?all=1` |
 //! | `/projects/{p}/boards/{id}/edit` | GET | fragment: configuration form |
 //! | `/projects/{p}/boards/{id}/columns` | POST (`tag`) | 200 with `HX-Redirect` to the board as shown |
 //! | `/projects/{p}/boards/{id}/columns/new` | GET | fragment: the `Create list` form |
@@ -15,8 +15,8 @@
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/place` | PUT (`anchor`, `place`) | 204 |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | fragment: the dialog that creates a Work Item from the column |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (the filter, `offset`) | fragment: the cards from `offset` |
-//! | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | 204 |
-//! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (repeated `wiid`, or `wiid` and `place`) | 204 |
+//! | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | fragment: where the cards of the Work Item then are on the board as shown, and its counts / 204 outside a board page |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (repeated `wiid`; `place`) | 204 |
 //!
 //! The filter is every query pair other than the `offset` of a column's cards, passed as it
 //! comes to the business layer (W21, LA10); every address written back is the canonical form of the
@@ -40,7 +40,6 @@ use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
-use planner_domain::enums::BoardColumnKind;
 
 use super::extract::{
     FormNumbers, HX_CURRENT_URL, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
@@ -50,10 +49,9 @@ use crate::filter::{self, PageParams, WEB_CARD_KEYS};
 use crate::http::p4_origin::PublicOrigin;
 use crate::http::p8_cookies::{self, BoardCookie};
 use crate::templates::boards::{
-    BoardConfig, BoardNew, BoardPage, BoardSwitcherItems, BoardsPage, ColumnCards, ColumnHeader,
-    ColumnItemNew, ColumnNew, ColumnTag,
+    BoardConfig, BoardNew, BoardPage, BoardSwitcherItems, BoardsPage, CardPlaces, ColumnCards,
+    ColumnHeader, ColumnItemNew, ColumnNew, ColumnTag,
 };
-use crate::templates::pagination::PAGE_SIZE;
 
 /// The routes of this module.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
@@ -276,7 +274,7 @@ async fn new_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> Web
         .run(web.services.projects().settings_context(&web.caller, &p))
         .await?;
     let tags = web
-        .run(web.services.views().tag_options(&web.caller, &p))
+        .run(web.services.boards().new_board_tags(&web.caller, &p))
         .await?;
     Ok(fragment(
         StatusCode::OK,
@@ -404,11 +402,12 @@ fn redirect_to_board<S>(state: &WebState<S>, headers: &HeaderMap, p: &str, id: u
     ))
 }
 
-/// `PATCH /projects/{p}/boards/{id}` (`name`, repeated `tag`; with `base=1`, `base_name` and
-/// repeated `base_tag`): `Save` of the configuration form, answered 200 with `HX-Redirect` to
-/// the board as shown (FR-KBN-066). `base` marks a form that states the configuration it was
-/// opened with, which the board must still have (FR-KBN-068); the marker tells a board without
-/// tag columns from a form that states none.
+/// `PATCH /projects/{p}/boards/{id}` (`name`; with `columns=1`, repeated `tag`; with `base=1`,
+/// `base_name` and repeated `base_tag`): `Save` of the configuration form, answered 200 with
+/// `HX-Redirect` to the board as shown (FR-KBN-066). `columns` marks a form that states the tag
+/// columns, `base` one that states the configuration it was opened with, which the board must
+/// still have (FR-KBN-068): each marker tells a list without a tag from a form without the
+/// list, which leaves the columns as they are, as on the WEB API.
 async fn update<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     State(state): State<WebState<S>>,
@@ -416,14 +415,15 @@ async fn update<S: IServices>(
     Write { web, form }: Write<S>,
 ) -> WebResult {
     let mut numbers = FormNumbers::new();
-    let tags = numbers.numbers("tags", "FR-KBN-003", form.all("tag"));
+    let columns = form.get("columns") == Some("1") || form.get("tag").is_some();
+    let tags = columns.then(|| numbers.numbers("tags", "FR-KBN-003", form.all("tag")));
     let base = (form.get("base") == Some("1")).then(|| BoardBase {
         name: form.text("base_name").unwrap_or_default(),
         tags: numbers.numbers("tags", "FR-KBN-068", form.all("base_tag")),
     });
     let patch = BoardPatch {
         name: form.text("name"),
-        tags: Some(tags),
+        tags,
         base,
     };
     web.form_numbers(numbers)?;
@@ -513,23 +513,20 @@ async fn edit_form<S: IServices>(
     web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
 ) -> WebResult {
-    let board = web
+    let configuration = web
         .run(
             web.services
                 .boards()
                 .board_configuration(&web.caller, &p, id),
         )
         .await?;
-    let tags = web
-        .run(web.services.views().tag_options(&web.caller, &p))
-        .await?;
     let project = web.project(&p).await?;
     Ok(fragment(
         StatusCode::OK,
         &BoardConfig {
             project: &project,
-            board: &board,
-            tags: &tags,
+            board: &configuration.board,
+            tags: &configuration.tags,
             csrf_token: web.csrf(),
         },
     ))
@@ -541,23 +538,20 @@ async fn column_new<S: IServices>(
     web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
 ) -> WebResult {
-    let board = web
+    let configuration = web
         .run(
             web.services
                 .boards()
                 .board_configuration(&web.caller, &p, id),
         )
         .await?;
-    let tags = web
-        .run(web.services.views().tag_options(&web.caller, &p))
-        .await?;
     let project = web.project(&p).await?;
     Ok(fragment(
         StatusCode::OK,
         &ColumnNew {
             project: &project,
-            board: &board,
-            tags: &tags,
+            board: &configuration.board,
+            tags: &configuration.tags,
             csrf_token: web.csrf(),
         },
     ))
@@ -574,10 +568,7 @@ async fn set_wip_limit<S: IServices>(
     Write { web, form }: Write<S>,
 ) -> WebResult {
     let patch = ColumnPatch {
-        wip_limit: form.get("wip_limit").map(|text| {
-            let text = text.trim();
-            (!text.is_empty()).then(|| text.to_owned())
-        }),
+        wip_limit: form.get("wip_limit").map(|text| Some(text.to_owned())),
     };
     web.run(
         web.services
@@ -625,8 +616,8 @@ async fn set_wip_limit<S: IServices>(
 }
 
 /// `GET /projects/{p}/boards/{id}/columns/{column_id}/new`: the dialog that creates a
-/// Work Item from the column (FR-KBN-042), with the level of the `POST`; `closed`, or a column
-/// not on the board, is 404.
+/// Work Item from the column (FR-KBN-042), with the level of the `POST`; the business layer
+/// answers 404 for a column that takes none.
 async fn column_form<S: IServices>(
     web: Web<S>,
     WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
@@ -634,26 +625,25 @@ async fn column_form<S: IServices>(
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
-    let board = web
-        .run(web.services.boards().board_summary(&web.caller, &p, id))
+    let column = web
+        .run(
+            web.services
+                .boards()
+                .creation_column(&web.caller, &p, id, column_id),
+        )
         .await?;
-    let column = board
-        .columns
-        .iter()
-        .find(|c| c.id.get() == column_id && !matches!(c.kind, BoardColumnKind::Closed))
-        .ok_or_else(|| not_found(&web, "No column of this board takes new Work Items here."))?;
     Ok(fragment(
         StatusCode::OK,
         &ColumnItemNew {
             project: &project,
-            column,
+            column: &column,
             csrf_token: web.csrf(),
         },
     ))
 }
 
 /// `GET /projects/{p}/boards/{id}/columns/{column_id}/cards` (the filter, `offset`):
-/// up to 50 cards of the column from `offset`, their pager item carrying the canonical filter
+/// a page of cards of the column from `offset`, their pager item carrying the canonical filter
 /// (FR-KBN-015, FR-KBN-034, FR-KBN-050, FR-PLT-033).
 async fn column_cards<S: IServices>(
     web: Web<S>,
@@ -663,7 +653,7 @@ async fn column_cards<S: IServices>(
     let (filter, params) = split_query(&web, query.0, WEB_CARD_KEYS)?;
     let input = CardPageInput {
         filter,
-        limit: Some(PAGE_SIZE.to_string()),
+        limit: None,
         offset: params.offset,
     };
     let cards = web
@@ -672,15 +662,6 @@ async fn column_cards<S: IServices>(
                 .boards()
                 .column_cards(&web.caller, &p, id, column_id, &input),
         )
-        .await?;
-    let applied = web
-        .run(web.services.views().resolve_filter(
-            &web.caller,
-            &p,
-            FilterView::Board,
-            &input.filter,
-            FilterMode::Request,
-        ))
         .await?;
     let project = web.project(&p).await?;
     Ok(fragment(
@@ -693,21 +674,23 @@ async fn column_cards<S: IServices>(
             // would cost a statement per tag column on every load: `planner.js`, which alone
             // loads a page, hides that tag before the swap (FR-KBN-040).
             column_tag: ColumnTag::default(),
-            page: &cards,
-            filter: &applied,
+            page: &cards.page,
+            filter: &cards.filter,
             following: input.offset.is_some(),
-            // The card page read carries no board view: the business layer grants `can_move`
-            // by the write permission on the project (`Need::Write`, planner-business
-            // `boards.rs`), which `ProjectContext::can_write` states.
-            can_move: project.can_write,
+            can_move: cards.can_move,
         },
     ))
 }
 
 /// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `from`, `to`; optional `anchor`, `place`,
-/// FR-KBN-026): 204.
+/// FR-KBN-026): 200 with where the cards of the Work Item then are on the board as shown
+/// (`HX-Current-URL`, its filter included) and the counts of its columns, which `planner.js`
+/// applies as they are. 204 when the request comes from no page of this board, or when that read
+/// fails: the move is applied all the same, and the page reads the board again.
 async fn move_card<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
     let mut numbers = FormNumbers::new();
@@ -721,29 +704,61 @@ async fn move_card<S: IServices>(
     web.form_numbers(numbers)?;
     web.run(web.services.boards().move_card(&web.caller, &p, id, &input))
         .await?;
-    Ok(no_content())
+    let shown =
+        current_board(&state.site.public_origin, &headers, &p).filter(|(shown, _, _)| *shown == id);
+    let (Some(wiid), Some((_, _, query))) = (input.wiid, shown) else {
+        return Ok(no_content());
+    };
+    let filter = FilterInput {
+        pairs: filter::query_pairs(Some(query)),
+    };
+    let boards = web.services.boards();
+    let Ok(places) = web
+        .run(boards.card_places(&web.caller, &p, id, wiid, &filter))
+        .await
+    else {
+        return Ok(no_content());
+    };
+    let Ok(project) = web.project(&p).await else {
+        return Ok(no_content());
+    };
+    Ok(fragment(
+        StatusCode::OK,
+        &CardPlaces {
+            project: &project,
+            board_id: id,
+            places: &places,
+        },
+    ))
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (repeated `wiid`, in the new
-/// order; or one `wiid` and `place` `start` / `end`, FR-KBN-043): 204.
+/// order; or one `wiid` and `place` `start` / `end`, FR-KBN-043): 204. A form has one field for
+/// the cards of both: a single one with `place` is the card of the second form, and several with
+/// `place` go on as given, for the business layer to refuse.
 async fn reorder<S: IServices>(
     WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
     let mut numbers = FormNumbers::new();
     let place = form.text("place");
-    let input = if place.is_some() {
-        ColumnOrderInput {
-            wiids: Vec::new(),
-            wiid: numbers.number("wiid", "FR-KBN-043", form.get("wiid")),
-            place,
-        }
+    let requirement = if place.is_some() {
+        "FR-KBN-043"
     } else {
-        ColumnOrderInput {
-            wiids: numbers.numbers("wiid", "FR-KBN-025", form.all("wiid")),
+        "FR-KBN-025"
+    };
+    let wiids = numbers.numbers("wiid", requirement, form.all("wiid"));
+    let input = match (&wiids[..], &place) {
+        ([wiid], Some(_)) => ColumnOrderInput {
+            wiids: Vec::new(),
+            wiid: Some(*wiid),
+            place,
+        },
+        _ => ColumnOrderInput {
+            wiids,
             wiid: None,
-            place: None,
-        }
+            place,
+        },
     };
     web.form_numbers(numbers)?;
     web.run(

@@ -307,6 +307,32 @@ where
     }
 }
 
+/// `IBoardCardRepository::page_up_to`, plain read in `tx` when given: `card`, then the cards
+/// before it in its column, the nearest first, those that match `query` only.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn cards_up_to<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+    card: &'a BoardCard,
+    query: &'a WorkItemQuery,
+    limit: u16,
+) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IBoardCardRepository<B> + Sync,
+{
+    async move {
+        repository
+            .page_up_to(tx, project, card, query, limit)
+            .await
+            .on(board_cards::TABLE)
+    }
+}
+
 /// `IBoardCardRepository::count_by_column`, plain read in `tx` when given: the cards of each
 /// of `columns`, under `query` when given (FR-KBN-035, FR-KBN-037).
 #[expect(

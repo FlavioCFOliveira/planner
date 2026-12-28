@@ -61,11 +61,6 @@
 {% include "fragments/column_dialogs.html" %}
 {%- endif %}
 {%- endif %}
-{%- if board.can_move %}
-{%- if let Some(t) = column.tag %}
-<template data-tag-link>{% call m::card_tag(t, crate::templates::boards::tag_link(project.name, board_id, board.filter, t), false) %}{% endcall %}</template>
-{%- endif %}
-{%- endif %}
 <ul class="board-cards" id="col-{{ column_id }}-cards" data-column-id="{{ column_id }}"{% if board.can_move +%} data-move-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/moves" data-order-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ column_id }}/order"{% endif %}>
 {%- let page = column.cards %}
 {%- let filter = board.filter %}
