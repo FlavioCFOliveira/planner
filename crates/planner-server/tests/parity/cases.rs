@@ -19,6 +19,8 @@ pub mod ids {
     pub const OUTSIDER: u32 = 5;
     /// A deactivated user.
     pub const FORMER: u32 = 6;
+    /// A user without a name to display.
+    pub const NAMELESS: u32 = 7;
 
     pub const EPIC: u32 = 1;
     /// Child of [`EPIC`].
@@ -100,6 +102,9 @@ use ids::*;
 /// The milliseconds of `starteddt` of [`TASK`].
 const STARTED: &str = "2026-01-05T10:11:12.250Z";
 
+/// A text that a page has to escape.
+const MARKUP: &str = "A <b>\"bold\"</b> & 'plain' &amp; text";
+
 /// Who makes a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Who {
@@ -146,7 +151,7 @@ impl From<(&'static str, &'static str)> for Body {
 #[derive(Debug, Clone)]
 pub struct Request {
     pub method: String,
-    /// After `/projects/<project>`; or `/projects` itself.
+    /// After `/projects/<project>`; or `/projects` itself, or a path under `/users`.
     pub path: String,
     pub body: Body,
 }
@@ -160,28 +165,50 @@ impl Request {
             body,
         }
     }
+
+    /// Its whole path, when it is about `project`.
+    pub fn address(&self, project: &str) -> String {
+        if ["/projects", "/users/"]
+            .iter()
+            .any(|own| self.path.starts_with(own))
+        {
+            self.path.clone()
+        } else {
+            format!("/projects/{project}{}", self.path.trim_end_matches('/'))
+        }
+    }
 }
 
 /// What an accepted read shows, and is compared.
 #[derive(Debug, Clone, Copy)]
 pub enum Shown {
     WorkItems,
+    WorkItem,
     Tags,
+    Tag,
     Sprints,
+    Sprint,
     Releases,
+    Release,
     Boards,
+    /// The members, as the owner sees them.
     Members,
+    /// The members as any other caller sees them: the page names no id.
+    MembersWithoutId,
     Comments,
+    Comment,
     Audit,
     Projects,
+    Project,
+    /// The users found by a search.
     Users,
+    User,
+    Photo,
     Gantt,
     /// The cards of one column.
     Cards,
     /// The columns of a board, with their cards.
     Board,
-    /// This text, which the WEB API has at this pointer.
-    Text(&'static str, &'static str),
 }
 
 /// One request, made through both applications.
@@ -388,6 +415,30 @@ pub async fn starting_state(clients: &Clients) {
         let what = format!("workitems/{TASK}/comments");
         create(who, &what, json!({"kind": "NOTE", "text": "Seen."}), id).await;
     }
+    // Before the copy, so that both projects have the same instant of the change.
+    let body = json!({"text": MARKUP});
+    make(Owner, format!("PATCH /comments/{OWNERS_COMMENT}"), body).await;
+    // Each other form of a change in the audit log, and back.
+    for color in [json!("#ff8800"), Value::Null] {
+        make(
+            Member,
+            format!("PATCH /tags/{SPARE}"),
+            json!({"color": color}),
+        )
+        .await;
+    }
+    for limit in [json!(5), Value::Null] {
+        let column = format!("PATCH /boards/{BOARD}/columns/{C_REVIEW}");
+        make(Owner, column, json!({"wip_limit": limit})).await;
+    }
+    for (from, to) in [(C_REVIEW, C_DOING), (C_DOING, C_REVIEW)] {
+        let body = json!({"wiid": REVIEWED, "from": from, "to": to});
+        make(Member, format!("POST /boards/{BOARD}/moves"), body).await;
+    }
+    for wiids in [[FREE, TASK], [TASK, FREE]] {
+        let column = format!("PUT /boards/{BOARD}/columns/{C_DOING}/order");
+        make(Member, column, json!({"wiids": wiids})).await;
+    }
 }
 
 /// Every case.
@@ -408,6 +459,7 @@ pub fn cases() -> Vec<Case> {
         bulk_assignments(),
         requests_not_read(),
         reads(),
+        fields_of_reads(),
         filters(),
     ]
     .into_iter()
@@ -1273,15 +1325,15 @@ fn reads() -> Vec<Case> {
     vec![
         read("list projects", Member, Shown::Projects, "/projects", FIRST, r#"["p", "q"]"#),
         read("list projects without a role", Outsider, Shown::Projects, "/projects", FIRST, "[]"),
-        read("read a project", Viewer, Shown::Text("Parity.", "/desc"), "/", FIRST, "shows Parity.")
+        read("read a project", Viewer, Shown::Project, "/", FIRST, "shows Parity.")
             .after(Owner, "PATCH /", json!({"desc": "Parity."})),
-        read("read a project without a role", Outsider, Shown::Text("", "/desc"), "/", FIRST, "FORBIDDEN"),
-        read("read a Work Item", Viewer, Shown::Text("A userstory", "/title"),
+        read("read a project without a role", Outsider, Shown::Project, "/", FIRST, "FORBIDDEN"),
+        read("read a Work Item", Viewer, Shown::WorkItem,
             format!("/workitems/{STORY}"), FIRST, "shows A userstory"),
-        read("read a Work Item that is not there", Viewer, Shown::Text("", "/title"),
+        read("read a Work Item that is not there", Viewer, Shown::WorkItem,
             format!("/workitems/{NOBODY}"), FIRST, "NOT_FOUND"),
-        read("read a Work Item as an administrator without a role", Admin, Shown::Text("A userstory",
-            "/title"), format!("/workitems/{STORY}"), FIRST, "shows A userstory"),
+        read("read a Work Item as an administrator without a role", Admin, Shown::WorkItem,
+            format!("/workitems/{STORY}"), FIRST, "shows A userstory"),
         read("list Work Items", Viewer, Shown::WorkItems, "/workitems", FIRST, "of 70"),
         read("list Work Items: newest first", Viewer, Shown::WorkItems, "/workitems", same("order=desc"),
             r#"["70", "69""#),
@@ -1304,6 +1356,14 @@ fn reads() -> Vec<Case> {
         read("list comments of nothing", Viewer, Shown::Comments, format!("/workitems/{NOBODY}/comments"),
             FIRST, "NOT_FOUND"),
         read("audit log", Owner, Shown::Audit, "/audit", same("order=desc"), r#"shows ["2"#),
+        read("audit log: a WIP limit", Owner, Shown::Audit, "/audit", same("order=desc"),
+            "WIPlimitofthecolumnoftag#2none→5"),
+        read("audit log: a colour", Owner, Shown::Audit, "/audit", same("order=desc"),
+            "colornone→#FF8800"),
+        read("audit log: a card moved", Owner, Shown::Audit, "/audit", same("order=desc"),
+            "column#3→#2onboard#1"),
+        read("audit log: cards put in order", Owner, Shown::Audit, "/audit", same("order=desc"),
+            "cardorderofcolumn#2"),
         read("audit log: second page", Owner, Shown::Audit, "/audit", SECOND, r#"shows ["2"#),
         read("audit log as a viewer", Viewer, Shown::Audit, "/audit", FIRST, r#"shows ["2"#),
         read("audit log without a role", Outsider, Shown::Audit, "/audit", FIRST, "FORBIDDEN"),
@@ -1335,6 +1395,90 @@ fn reads() -> Vec<Case> {
             r#"2: ["11"] of 1"#),
         read("board: a state", Viewer, Shown::Board, format!("/boards/{BOARD}"), same("state=open"),
             "UNKNOWN_FIELD"),
+    ]
+}
+
+/// Reads of records with every field set, or with a value that the page has to escape.
+#[rustfmt::skip]
+fn fields_of_reads() -> Vec<Case> {
+    let edit = || json!({"title": MARKUP, "desc": format!("{MARKUP}\nA second line")});
+    let marked = |case: Case| case.after(Member, format!("PATCH /workitems/{TASK}"), edit());
+    let item = |name, who, id: u32, expect| {
+        read(name, who, Shown::WorkItem, format!("/workitems/{id}"), FIRST, expect)
+    };
+    let board = format!("/boards/{BOARD}");
+    let limited = |case: Case| {
+        [(C_DOING, 1), (C_REVIEW, 5)].into_iter().fold(case, |case, (column, limit)| {
+            case.after(Owner, format!("PATCH /boards/{BOARD}/columns/{column}"),
+                json!({"wip_limit": limit}))
+        })
+    };
+    let coloured = |case: Case| case.after(Member, format!("PATCH /tags/{HIGH}"),
+        json!({"color": "#ff8800", "desc": MARKUP}));
+    let aimed = |case: Case| case.after(Member, format!("PATCH /sprints/{NEXT}"),
+        json!({"name": MARKUP, "goal": MARKUP}));
+    let described = |case: Case| case
+        .after(Member, format!("PATCH /releases/{PLANNED}"), json!({"name": MARKUP, "desc": MARKUP}))
+        .after(Member, format!("PATCH /releases/{EMPTY_RELEASE}"), json!({"plandt": null}));
+    let same = |query: &'static str| (query, query);
+    vec![
+        marked(item("fields of a Work Item: as a viewer", Viewer, TASK, "shows A <b>")),
+        marked(item("fields of a Work Item: as a member", Member, TASK, "shows A <b>")),
+        item("fields of a Work Item: closed", Viewer, DONE, "state=\"closed\""),
+        item("fields of a Work Item: closed, as a member", Member, OLD_TASK, "state=\"closed\""),
+        item("fields of a Work Item: an Issue that blocks two", Viewer, ISSUE, "blocks=\"4, 13\""),
+        item("fields of a Work Item: without optional fields", Member, PLAIN, "assignee=none"),
+        marked(read("fields of the Work Item list", Viewer, Shown::WorkItems, "/workitems", FIRST,
+            "of 70")),
+        read("fields of the Work Item list: as a member", Member, Shown::WorkItems, "/workitems",
+            same("state=open&order=desc"), "of 65"),
+        coloured(read("fields of the tags", Member, Shown::Tags, "/tags", FIRST, "color=\"#FF8800\"")),
+        coloured(read("fields of a tag", Member, Shown::Tag, format!("/tags/{HIGH}"), FIRST,
+            "color=\"#FF8800\"")),
+        aimed(read("fields of the Sprints", Viewer, Shown::Sprints, "/sprints", FIRST, "goal=\"A <b>")),
+        aimed(read("fields of a Sprint", Viewer, Shown::Sprint, format!("/sprints/{NEXT}"), FIRST,
+            "goal=\"A <b>")),
+        read("fields of a Sprint: closed", Member, Shown::Sprint, format!("/sprints/{CLOSED_SPRINT}"),
+            FIRST, "state=\"closed\""),
+        described(read("fields of the Releases", Member, Shown::Releases, "/releases", FIRST,
+            "plandt=none")),
+        described(read("fields of a Release", Viewer, Shown::Release, format!("/releases/{PLANNED}"),
+            FIRST, "desc=\"A <b>")),
+        read("fields of a Release: released", Viewer, Shown::Release, format!("/releases/{RELEASED}"),
+            FIRST, "releaseddt=\"2026-02-02\""),
+        read("fields of the boards", Member, Shown::Boards, "/boards", ("all=1", ""), "name=\"A <b>")
+            .after(Owner, format!("PATCH /boards/{PLAIN_BOARD}"), json!({"name": MARKUP,
+                "base": {"name": "Plain", "tags": []}})),
+        limited(marked(read("fields of a board", Viewer, Shown::Board, &board, FIRST,
+            "wip_exceeded=\"true\""))),
+        limited(read("fields of a board: of one tag", Member, Shown::Board, &board, same("tag=bug"),
+            "wip_limit=\"1\"")),
+        read("fields of a board: a long column", Member, Shown::Board,
+            format!("/boards/{PLAIN_BOARD}"), FIRST, "shows 5: ["),
+        marked(read("fields of the cards", Viewer, Shown::Cards,
+            format!("/boards/{BOARD}/columns/{C_DOING}/cards"), FIRST, r#"["4", "11"]"#)),
+        read("fields of the members: as a viewer", Viewer, Shown::MembersWithoutId, "/members", FIRST,
+            "of 3"),
+        read("fields of a comment", Member, Shown::Comment, format!("/comments/{COMMENT}"), FIRST,
+            "editeddt=none"),
+        read("fields of a comment: edited", Viewer, Shown::Comment,
+            format!("/comments/{OWNERS_COMMENT}"), FIRST, "text=\"A <b>"),
+        read("fields of a project", Owner, Shown::Project, "/", FIRST, "shows A <b>")
+            .after(Owner, "PATCH /", json!({"desc": MARKUP})),
+        read("fields of a user", Viewer, Shown::User, format!("/users/{MEMBER}"), FIRST,
+            "shows Mario Member"),
+        read("fields of a user: without a name", Viewer, Shown::User, format!("/users/{NAMELESS}"),
+            FIRST, "shows User #7"),
+        read("photo of a user", Viewer, Shown::Photo, format!("/users/{MEMBER}/photo"), FIRST,
+            "shows a photo"),
+        read("search users: more than shown", Owner, Shown::Users, "/user-search", same("q=crowd"),
+            "more=\"true\""),
+        marked(read("fields of the Gantt chart", Viewer, Shown::Gantt, "/gantt", FIRST, " inverted")
+            .after(Member, format!("PATCH /workitems/{FREE}"), json!({"planstart": "2026-01-20"}))
+            .after(Member, format!("PATCH /workitems/{PLAIN}"), json!({"planstart": "2026-01-22",
+                "planend": "2026-01-20"}))
+            .after(Member, format!("PATCH /workitems/{REVIEWED}"),
+                json!({"starteddt": "2030-01-10T08:00:00"}))),
     ]
 }
 
