@@ -90,7 +90,7 @@ async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> W
                 .list_projects(&web.caller, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond("/admin/projects", "", list.total) {
+    if let Some(last) = request.beyond("/admin/projects", "", &list) {
         return Ok(last);
     }
     web.load_switcher().await?;
@@ -99,7 +99,7 @@ async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> W
         &AdminProjectsPage {
             caller: &web.ctx,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
@@ -175,7 +175,7 @@ async fn users<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebR
                 .list_users(&web.caller, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond("/admin/users", "", list.total) {
+    if let Some(last) = request.beyond("/admin/users", "", &list) {
         return Ok(last);
     }
     web.load_switcher().await?;
@@ -184,7 +184,7 @@ async fn users<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebR
         &AdminUsersPage {
             caller: &web.ctx,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
@@ -335,7 +335,7 @@ async fn audit<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebR
                 .platform_audit(&web.caller, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond("/admin/audit", "", entries.total) {
+    if let Some(last) = request.beyond("/admin/audit", "", &entries) {
         return Ok(last);
     }
     web.load_switcher().await?;
@@ -345,7 +345,7 @@ async fn audit<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebR
             caller: &web.ctx,
             project: None,
             page: &entries,
-            at: request.at,
+            at: request.at(&entries),
         },
     ))
 }

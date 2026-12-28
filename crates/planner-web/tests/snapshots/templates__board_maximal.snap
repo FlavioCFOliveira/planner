@@ -179,7 +179,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-101">WIP limit</label>
-<input type="number" class="form-control" id="wip-101" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-101" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -263,7 +263,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-102">WIP limit</label>
-<input type="number" class="form-control" id="wip-102" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-102" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -347,7 +347,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-103">WIP limit</label>
-<input type="number" class="form-control" id="wip-103" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-103" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -431,7 +431,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-104">WIP limit</label>
-<input type="number" class="form-control" id="wip-104" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-104" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -515,7 +515,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-105">WIP limit</label>
-<input type="number" class="form-control" id="wip-105" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-105" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -599,7 +599,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-106">WIP limit</label>
-<input type="number" class="form-control" id="wip-106" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-106" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -683,7 +683,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-107">WIP limit</label>
-<input type="number" class="form-control" id="wip-107" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-107" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -767,7 +767,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-108">WIP limit</label>
-<input type="number" class="form-control" id="wip-108" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-108" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -851,7 +851,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-109">WIP limit</label>
-<input type="number" class="form-control" id="wip-109" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-109" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -935,7 +935,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-110">WIP limit</label>
-<input type="number" class="form-control" id="wip-110" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-110" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1019,7 +1019,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-111">WIP limit</label>
-<input type="number" class="form-control" id="wip-111" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-111" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1103,7 +1103,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-112">WIP limit</label>
-<input type="number" class="form-control" id="wip-112" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-112" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1187,7 +1187,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-113">WIP limit</label>
-<input type="number" class="form-control" id="wip-113" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-113" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1271,7 +1271,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-114">WIP limit</label>
-<input type="number" class="form-control" id="wip-114" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-114" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1355,7 +1355,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-115">WIP limit</label>
-<input type="number" class="form-control" id="wip-115" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-115" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1439,7 +1439,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-116">WIP limit</label>
-<input type="number" class="form-control" id="wip-116" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-116" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1523,7 +1523,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-117">WIP limit</label>
-<input type="number" class="form-control" id="wip-117" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-117" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1607,7 +1607,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-118">WIP limit</label>
-<input type="number" class="form-control" id="wip-118" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-118" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1691,7 +1691,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-119">WIP limit</label>
-<input type="number" class="form-control" id="wip-119" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-119" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1775,7 +1775,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-120">WIP limit</label>
-<input type="number" class="form-control" id="wip-120" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-120" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1859,7 +1859,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-121">WIP limit</label>
-<input type="number" class="form-control" id="wip-121" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-121" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -1943,7 +1943,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-122">WIP limit</label>
-<input type="number" class="form-control" id="wip-122" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-122" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2027,7 +2027,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-123">WIP limit</label>
-<input type="number" class="form-control" id="wip-123" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-123" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2111,7 +2111,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-124">WIP limit</label>
-<input type="number" class="form-control" id="wip-124" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-124" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2195,7 +2195,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-125">WIP limit</label>
-<input type="number" class="form-control" id="wip-125" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-125" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2279,7 +2279,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-126">WIP limit</label>
-<input type="number" class="form-control" id="wip-126" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-126" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2363,7 +2363,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-127">WIP limit</label>
-<input type="number" class="form-control" id="wip-127" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-127" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2447,7 +2447,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-128">WIP limit</label>
-<input type="number" class="form-control" id="wip-128" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-128" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2531,7 +2531,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-129">WIP limit</label>
-<input type="number" class="form-control" id="wip-129" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-129" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2615,7 +2615,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-130">WIP limit</label>
-<input type="number" class="form-control" id="wip-130" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-130" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2699,7 +2699,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-131">WIP limit</label>
-<input type="number" class="form-control" id="wip-131" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-131" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2783,7 +2783,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-132">WIP limit</label>
-<input type="number" class="form-control" id="wip-132" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-132" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2867,7 +2867,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-133">WIP limit</label>
-<input type="number" class="form-control" id="wip-133" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-133" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -2951,7 +2951,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-134">WIP limit</label>
-<input type="number" class="form-control" id="wip-134" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-134" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3035,7 +3035,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-135">WIP limit</label>
-<input type="number" class="form-control" id="wip-135" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-135" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3119,7 +3119,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-136">WIP limit</label>
-<input type="number" class="form-control" id="wip-136" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-136" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3203,7 +3203,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-137">WIP limit</label>
-<input type="number" class="form-control" id="wip-137" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-137" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3287,7 +3287,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-138">WIP limit</label>
-<input type="number" class="form-control" id="wip-138" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-138" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3371,7 +3371,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-139">WIP limit</label>
-<input type="number" class="form-control" id="wip-139" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-139" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3455,7 +3455,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-140">WIP limit</label>
-<input type="number" class="form-control" id="wip-140" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-140" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3539,7 +3539,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-141">WIP limit</label>
-<input type="number" class="form-control" id="wip-141" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-141" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3623,7 +3623,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-142">WIP limit</label>
-<input type="number" class="form-control" id="wip-142" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-142" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3707,7 +3707,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-143">WIP limit</label>
-<input type="number" class="form-control" id="wip-143" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-143" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3791,7 +3791,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-144">WIP limit</label>
-<input type="number" class="form-control" id="wip-144" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-144" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3875,7 +3875,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-145">WIP limit</label>
-<input type="number" class="form-control" id="wip-145" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-145" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -3959,7 +3959,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-146">WIP limit</label>
-<input type="number" class="form-control" id="wip-146" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-146" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -4043,7 +4043,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-147">WIP limit</label>
-<input type="number" class="form-control" id="wip-147" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-147" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -4127,7 +4127,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-148">WIP limit</label>
-<input type="number" class="form-control" id="wip-148" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-148" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -4211,7 +4211,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-149">WIP limit</label>
-<input type="number" class="form-control" id="wip-149" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-149" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">
@@ -4295,7 +4295,7 @@ expression: "html::normalise(&out)"
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-150">WIP limit</label>
-<input type="number" class="form-control" id="wip-150" name="wip_limit" step="1" inputmode="numeric" value="">
+<input type="text" class="form-control" id="wip-150" name="wip_limit" inputmode="numeric" value="">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form></div>
 <div class="modal-footer">

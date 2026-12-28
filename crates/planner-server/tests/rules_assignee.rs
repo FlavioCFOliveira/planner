@@ -472,7 +472,7 @@ async fn fr_wi_027_028_034_036_037_assign_reassign_unassign_and_audit() {
     env.patch(
         wi,
         &WorkItemPatch {
-            title: Some("Renamed".to_owned()),
+            title: Some(Some("Renamed".to_owned())),
             release: Some(Some(r.to_string())),
             assignee: Some(Some(UserInput::from(owner))),
             ..WorkItemPatch::default()
@@ -735,7 +735,7 @@ async fn fr_wi_033_034_037_assignee_kept_after_role_loss_and_deactivation() {
             PROJECT,
             &UserInput::from(demoted),
             &MemberPatch {
-                role: Some("viewer".to_owned()),
+                role: Some(Some("viewer".to_owned())),
             },
         )
         .await

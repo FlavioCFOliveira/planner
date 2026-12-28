@@ -258,10 +258,10 @@ pub(super) fn request(command: SprintCommand) -> Result<ApiRequest, CliError> {
         }
         SprintCommand::Update(a) => {
             let body = SprintPatchRequest {
-                name: a.name,
+                name: a.name.map(Some),
                 goal: args::patch(a.goal, a.clear_goal),
-                startdt: a.startdt,
-                enddt: a.enddt,
+                startdt: a.startdt.map(Some),
+                enddt: a.enddt.map(Some),
             };
             ApiRequest::patch(&sprint(&a.project, &a.id, None)).json(args::body(&body)?)
         }

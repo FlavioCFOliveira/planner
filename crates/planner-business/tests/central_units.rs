@@ -751,7 +751,7 @@ async fn fr_acc_023_membership_operations_on_a_user_id_of_no_user() {
     let entries = p.w.central_log().await.len();
     let roles = roles_of_project(&p.w, p.id).await;
     let patch = MemberPatch {
-        role: Some("member".into()),
+        role: Some(Some("member".into())),
     };
     for id in [35, 0, 16_777_216, u32::MAX] {
         let check = |e: planner_business_contracts::error::BusinessError| {
@@ -979,7 +979,7 @@ async fn fr_acc_009_role_change_in_place_and_unchanged_role_writes_nothing() {
             p.name,
             &UserInput::from(p.member.get()),
             &MemberPatch {
-                role: Some("viewer".into()),
+                role: Some(Some("viewer".into())),
             },
         )
         .await
@@ -1006,7 +1006,7 @@ async fn fr_acc_009_role_change_in_place_and_unchanged_role_writes_nothing() {
             p.name,
             &UserInput::from(p.member.get()),
             &MemberPatch {
-                role: Some("viewer".into()),
+                role: Some(Some("viewer".into())),
             },
         )
         .await
@@ -1023,7 +1023,7 @@ async fn fr_acc_014_last_owner_cannot_be_demoted_or_removed() {
     let p = Proj::new().await;
     let access = p.w.access();
     let demote = MemberPatch {
-        role: Some("member".into()),
+        role: Some(Some("member".into())),
     };
     assert_rule(
         access
@@ -1051,7 +1051,7 @@ async fn fr_acc_014_last_owner_cannot_be_demoted_or_removed() {
             p.name,
             &UserInput::from(p.member.get()),
             &MemberPatch {
-                role: Some("owner".into()),
+                role: Some(Some("owner".into())),
             },
         )
         .await
@@ -1273,7 +1273,7 @@ async fn fr_cli_018_020_member_email_resolution() {
         role: Some(role.to_owned()),
     };
     let role = |name: &str| MemberPatch {
-        role: Some(name.to_owned()),
+        role: Some(Some(name.to_owned())),
     };
 
     let added = access

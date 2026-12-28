@@ -542,7 +542,6 @@ fn can_write_drives_the_project_controls() {
                     wiid: w.detail.item.id,
                     page: &w.comments,
                     number: 1,
-                    order: None,
                 },
             ))
         },
@@ -2194,7 +2193,6 @@ fn the_drawer_block_swaps_the_comments_section() {
             wiid: w.detail.item.id,
             page: &comments,
             number: 2,
-            order: None,
         },
     );
     assert_eq!(
@@ -2754,7 +2752,9 @@ fn overview_scenarios_fr_view_022_to_027() {
 
 /// Every `<form>` of every template carries `novalidate`, and no control carries a constraint of a
 /// value besides `required`: the limits and the forms of the values are rules of the business
-/// layer (LA29).
+/// layer (LA29). No control is of a type whose value the browser empties or rewrites when it does not
+/// like the text typed, which the business layer then never sees (FR-PLT-034, FR-PLT-036); the date
+/// controls are documented (architecture.md, Constraint attributes).
 macro_rules! form_rules {
     ($($test:ident, $text:literal => |$w:ident| $build:expr;)+) => {
         #[test]
@@ -2769,6 +2769,13 @@ macro_rules! form_rules {
                     }
                     for rule in ["pattern", "min", "max", "minlength", "maxlength"] {
                         assert!(with_any_attr(&dom, rule).is_empty(), "{name}: {rule}");
+                    }
+                    for input in elements(&dom, "input") {
+                        let kind = attr(&input, "type").unwrap_or_default();
+                        assert!(
+                            !["number", "email", "url", "range", "month", "week", "time"].contains(&kind.as_str()),
+                            "{name}: an input of the type {kind}"
+                        );
                     }
                 }
             )+
@@ -2924,15 +2931,11 @@ fn control_key(node: &Node) -> String {
     )
 }
 
-/// The constraint attributes of a control (A18 Constraint attributes): `required`, and `email` for
-/// `type="email"`.
+/// The constraint attributes of a control (A18 Constraint attributes): `required`.
 fn constraints(node: &Node) -> Vec<String> {
     let mut out = Vec::new();
     if attr(node, "required").is_some() {
         out.push("required".to_owned());
-    }
-    if attr(node, "type").as_deref() == Some("email") {
-        out.push("email".to_owned());
     }
     out
 }
@@ -3379,7 +3382,7 @@ fn profiles_and_tokens_resolve_their_fields() {
                 ("email", Some("#profile-email")),
                 ("displayname", Some("#profile-displayname")),
             ],
-            &[("#profile-email", &["email"])],
+            &[],
         );
         let dom = render(
             "photo_fragment",
@@ -3982,7 +3985,6 @@ fn fr_plt_015_every_form_slot_is_marked() {
                     wiid: w.detail.item.id,
                     page: &w.comments,
                     number: 1,
-                    order: None,
                 },
             ),
         ),
@@ -6101,7 +6103,6 @@ fn fr_plt_031_the_comments_of_the_drawer() {
                 wiid: w.detail.item.id,
                 page,
                 number: 1,
-                order: None,
             },
         );
         assert_eq!(blocks(&dom).len(), usize::from(!none));
@@ -6908,7 +6909,7 @@ fn fr_view_103_the_lines_of_the_outcome() {
         let dom = render(
             "wi_bulk_result",
             &WorkItemBulkResult {
-                project: &w.project,
+                project: &w.project.name,
                 result: &w.bulk_result,
                 request_id: REQUEST_ID,
             },

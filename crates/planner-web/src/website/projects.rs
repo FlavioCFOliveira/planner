@@ -169,7 +169,7 @@ async fn members<S: IServices>(
                 .list_members(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/members")?, "", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/members")?, "", &list) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -180,7 +180,7 @@ async fn members<S: IServices>(
             caller: &web.ctx,
             project: &project,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
@@ -219,7 +219,7 @@ async fn update_member<S: IServices>(
     let user = member(&web, &user)?;
     web.accept(&form, &["role"], &[])?;
     let patch = MemberPatch {
-        role: form.text("role"),
+        role: form.patch_text("role"),
     };
     let member = web
         .run(

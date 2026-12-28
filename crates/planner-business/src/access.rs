@@ -442,6 +442,7 @@ where
             total: roles.total,
             limit: request.limit,
             offset: request.offset,
+            order: request.given,
         })
     }
 
@@ -549,7 +550,12 @@ where
         let name = project_path(project)?;
         let mut fields = Fields::new();
         let user = fields.user("user", Some(user), "FR-ACC-009");
-        let role = role_input(&mut fields, patch.role.as_deref());
+        let role = match patch.role.as_ref() {
+            None => role_input(&mut fields, None),
+            given => fields
+                .not_cleared("role", given)
+                .and_then(|role| role_input(&mut fields, Some(role))),
+        };
         fields.finish()?;
         let (Some(user), Some(role)) = (user, role) else {
             return Err(internal("membership input accepted without a value"));

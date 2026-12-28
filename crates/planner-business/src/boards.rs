@@ -555,6 +555,8 @@ where
         total,
         limit: request.limit,
         offset: request.offset,
+        // Cards have one order.
+        order: None,
     })
 }
 
@@ -937,10 +939,11 @@ struct Base {
 
 /// The configuration that `patch` started from. A change of the name or of the tag columns that
 /// states none is refused with `REQUIRED` on `base`, on every interface (FR-KBN-083); one that
-/// states half of it, on the member it lacks.
+/// states half of it, on the member it lacks. A `base` given as `null` is refused whatever the change
+/// (FR-PLT-038).
 fn starting_configuration(patch: &BoardPatch, fields: &mut Fields) -> Option<Base> {
-    let Some(base) = &patch.base else {
-        if patch.name.is_some() || patch.tags.is_some() {
+    let Some(Some(base)) = &patch.base else {
+        if patch.base.is_some() || patch.name.is_some() || patch.tags.is_some() {
             fields.refuse("base", FieldCode::Required, "FR-KBN-083");
         }
         return None;
@@ -1902,6 +1905,7 @@ where
             total: page.total,
             limit: request.limit,
             offset: request.offset,
+            order: request.given,
         })
     }
 
@@ -2076,9 +2080,8 @@ where
         patch: &BoardPatch,
     ) -> Result<BoardSummary, BusinessError> {
         let mut fields = Fields::new();
-        let new_name = patch
-            .name
-            .as_deref()
+        let new_name = fields
+            .not_cleared("name", patch.name.as_ref())
             .and_then(|n| fields.check("name", Name200::new(n), "FR-KBN-022"));
         let base = starting_configuration(patch, &mut fields);
         fields.finish()?;
@@ -2205,7 +2208,7 @@ where
         id: u16,
         column_id: u16,
         input: &ColumnOrderInput,
-    ) -> Result<(), BusinessError> {
+    ) -> Result<Option<WorkItemId>, BusinessError> {
         let name = project_path(project)?;
         let target = (BoardId::new(id), BoardColumnId::new(column_id));
         let (central, clock, repositories) =
@@ -2225,7 +2228,13 @@ where
                 .await;
                 (tx, result)
             })
-            .await
+            .await?;
+        match *reorder {
+            Reorder::Subset(_) => Ok(None),
+            Reorder::End(wiid, _) => WorkItemId::new(wiid)
+                .map(Some)
+                .map_err(|_| internal("a card was moved without a Work Item id")),
+        }
     }
 
     async fn set_wip_limit(

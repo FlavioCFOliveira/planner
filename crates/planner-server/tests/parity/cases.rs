@@ -7,7 +7,9 @@
 
 use serde_json::{Value, json};
 
+use crate::goes_to;
 use crate::outcome::{Application, Clients};
+use crate::routes;
 
 /// The ids of the starting state, which [`starting_state`] checks.
 pub mod ids {
@@ -156,6 +158,8 @@ pub struct Request {
     pub body: Body,
     /// Whether the address has spaces around the name of the project.
     pub spaced: bool,
+    /// Whether the address names a project that does not exist.
+    pub elsewhere: bool,
 }
 
 impl Request {
@@ -166,6 +170,7 @@ impl Request {
             path: path.to_owned(),
             body,
             spaced: false,
+            elsewhere: false,
         }
     }
 
@@ -177,6 +182,7 @@ impl Request {
         {
             self.path.clone()
         } else {
+            let project = if self.elsewhere { "nowhere" } else { project };
             let space = if self.spaced { "%20" } else { "" };
             let path = self.path.trim_end_matches('/');
             format!("/projects/{space}{project}{space}{path}")
@@ -185,7 +191,7 @@ impl Request {
 }
 
 /// What an accepted read shows, and is compared.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shown {
     WorkItems,
     WorkItem,
@@ -455,6 +461,87 @@ pub async fn starting_state(clients: &Clients) {
 
 /// Every case.
 pub fn cases() -> Vec<Case> {
+    let mut cases = cases_by_hand();
+    cases.extend(without_access(&cases));
+    cases
+}
+
+/// Every operation that both applications offer in a project, asked by a user without a role in it, and
+/// in a project that does not exist: with the valid request of its accepted case in `cases`, and with
+/// one that the business layer refuses for its input. Whatever is wrong first, both say the same.
+fn without_access(cases: &[Case]) -> Vec<Case> {
+    const LISTS: [&str; 8] = [
+        "workitems",
+        "comments",
+        "members",
+        "tags",
+        "sprints",
+        "releases",
+        "boards",
+        "audit",
+    ];
+    let web_api = routes::web_api();
+    let mut made = Vec::new();
+    for route in routes::website() {
+        if !web_api.contains(&route) || !route.path.starts_with("/projects/{}") {
+            continue;
+        }
+        let valid = cases
+            .iter()
+            .find(|case| {
+                !matches!(case.who, Outsider | Admin)
+                    && !case.website.spaced
+                    && (case.shown.is_some() || case.expect.ends_with(CHANGES))
+                    && goes_to(&case.web_api, &route)
+            })
+            .unwrap_or_else(|| panic!("no accepted case for {route}"));
+        let mut requests = vec![("", valid.website.clone(), valid.web_api.clone(), false)];
+        if !matches!(valid.website.body, Body::None) {
+            let empty = |request: &Request| Request {
+                body: Body::Json(json!({})),
+                ..request.clone()
+            };
+            let (website, web_api) = (empty(&valid.website), empty(&valid.web_api));
+            requests.push((", nothing sent", website, web_api, true));
+        }
+        if route.method == "GET" && LISTS.iter().any(|list| route.path.ends_with(list)) {
+            let ordered = |request: &Request| Request {
+                path: format!(
+                    "{}?order=x",
+                    request.path.split('?').next().unwrap_or_default()
+                ),
+                ..request.clone()
+            };
+            let (website, web_api) = (ordered(&valid.website), ordered(&valid.web_api));
+            requests.push((", a wrong order", website, web_api, true));
+        }
+        for (what, website, web_api, is_wrong) in requests {
+            for (whose, who, elsewhere, refusal) in [
+                ("without a role", Outsider, false, "FORBIDDEN (FR-ACC-024)"),
+                ("in no project", valid.who, true, "refused 404 NOT_FOUND"),
+            ] {
+                let at = |request: &Request| Request {
+                    elsewhere,
+                    ..request.clone()
+                };
+                made.push(Case {
+                    name: String::leak(format!("{route}: {whose}{what}")),
+                    who,
+                    first: Vec::new(),
+                    website: at(&website),
+                    web_api: at(&web_api),
+                    shown: valid.shown,
+                    failing: None,
+                    expect: if is_wrong { "refused 4" } else { refusal },
+                });
+            }
+        }
+    }
+    made
+}
+
+/// The cases written below.
+fn cases_by_hand() -> Vec<Case> {
     [
         projects_and_members(),
         new_work_items(),
@@ -467,6 +554,7 @@ pub fn cases() -> Vec<Case> {
         changes_of_boards(),
         moves_of_columns(),
         cards(),
+        no_value(),
         bulk_edits(),
         bulk_assignments(),
         requests_not_read(),
@@ -697,6 +785,36 @@ fn changes_of_work_items() -> Vec<Case> {
         write("edit item: no title, and nobody by e-mail address", Member,
             format!("PATCH /workitems/{FREE}"), ("title=&assignee=9999",
             r#"{"title":"","assignee":"nobody@example.test"}"#), "VALIDATION_FAILED"),
+    ]
+}
+
+/// FR-PLT-038: a field that cannot be cleared given with no value, `null` on the WEB API and an empty
+/// text on the WEBSITE: refused in the same way, with nothing changed. The state of a bulk edit, which
+/// the WEBSITE cannot say, is in `rules_bulk_edit.rs`.
+#[rustfmt::skip]
+fn no_value() -> Vec<Case> {
+    let edit = |name, path: String, body: Value, expect| {
+        write(name, Owner, format!("PATCH {path}"), body, expect)
+    };
+    let free = || format!("/workitems/{FREE}");
+    vec![
+        edit("no value: the title of a Work Item", free(), json!({"title": null, "sprint": ACTIVE}),
+            "[title REQUIRED FR-PLT-006]"),
+        edit("no value: kind, title and description", free(), json!({"kind": null, "title": null,
+            "desc": null}), "[kind REQUIRED FR-PLT-006, title REQUIRED FR-PLT-006, desc REQUIRED FR-PLT-006]"),
+        edit("no value: the text of a comment", format!("/comments/{COMMENT}"), json!({"text": null}),
+            "[text REQUIRED FR-PLT-006]"),
+        edit("no value: the name of a tag", format!("/tags/{BUG}"), json!({"name": null}),
+            "[name REQUIRED FR-PLT-006]"),
+        edit("no value: the name and the dates of a Sprint", format!("/sprints/{NEXT}"),
+            json!({"name": null, "startdt": null, "enddt": null}),
+            "[name REQUIRED FR-PLT-006, startdt REQUIRED FR-PLT-006, enddt REQUIRED FR-PLT-006]"),
+        edit("no value: the name of a Release", format!("/releases/{PLANNED}"), json!({"name": null}),
+            "[name REQUIRED FR-PLT-006]"),
+        edit("no value: the name of a board", format!("/boards/{BOARD}"), json!({"name": null,
+            "base": base()}), "[name REQUIRED FR-PLT-006]"),
+        edit("no value: the role of a member", format!("/members/{VIEWER}"), json!({"role": null}),
+            "[role REQUIRED FR-PLT-006]"),
     ]
 }
 
@@ -1367,6 +1485,10 @@ fn reads() -> Vec<Case> {
         read("list Work Items", Viewer, Shown::WorkItems, "/workitems", FIRST, "of 70"),
         read("list Work Items: newest first", Viewer, Shown::WorkItems, "/workitems", same("order=desc"),
             r#"["70", "69""#),
+        read("list Work Items: newest first, with spaces", Viewer, Shown::WorkItems, "/workitems",
+            same("order=%20desc%20"), r#"["70", "69""#),
+        read("list comments: newest first, with spaces", Viewer, Shown::Comments, &comments,
+            same("order=%20desc"), r#"["2", "1"] of 2"#),
         read("list Work Items: a wrong order", Viewer, Shown::WorkItems, "/workitems",
             same("order=newest"), "[order MALFORMED"),
         read("list Work Items: second page", Viewer, Shown::WorkItems, "/workitems", SECOND,

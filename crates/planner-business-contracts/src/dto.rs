@@ -40,6 +40,29 @@ pub struct ResultPage<T> {
     pub limit: u16,
     /// The offset applied, the default included (web-api.md W3).
     pub offset: u64,
+    /// The order that the request gives, as the business layer read it; `None` when it gives none,
+    /// and the list is then in its own order. The addresses of the other pages carry it.
+    pub order: Option<ListOrder>,
+}
+
+/// The order of a list, the parameter `order` (web-api.md Pagination).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListOrder {
+    /// `asc`, the default order.
+    Asc,
+    /// `desc`.
+    Desc,
+}
+
+impl ListOrder {
+    /// The value of the parameter.
+    #[must_use]
+    pub const fn as_param(self) -> &'static str {
+        match self {
+            Self::Asc => "asc",
+            Self::Desc => "desc",
+        }
+    }
 }
 
 /// A user as it appears in an output (FR-IDN-025, FR-IDN-026, FR-IDN-027).
@@ -296,6 +319,16 @@ pub enum EmptyList {
     Open,
     /// No Work Item satisfies the filter.
     Filter,
+}
+
+/// The comments of one Work Item, with its id, which the application does not build from the
+/// address (LA10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentListView {
+    /// The Work Item.
+    pub wiid: WorkItemId,
+    /// The page of its comments.
+    pub page: ResultPage<CommentView>,
 }
 
 /// Item of the comment list of one Work Item, `ResultPage<CommentView>`
@@ -1124,6 +1157,10 @@ impl AppliedFilter {
 /// operator, its values.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterSuggestions {
+    /// The field asked for, as read; `None` without one.
+    pub field: Option<FilterField>,
+    /// The operator asked for of `field`, as read; `None` without one.
+    pub op: Option<FilterOp>,
     /// The fields of the view, in table order.
     pub fields: Vec<FilterField>,
     /// The operators of the field.
@@ -1823,10 +1860,17 @@ pub struct NewMemberInput {
 }
 
 /// `PATCH /projects/{p}/members/{user_id}` (`role`) (FR-ACC-009, FR-ACC-014).
+///
+/// Here and in every other `PATCH` below, `Some(None)` is `null`: it clears an optional field, and
+/// on one that cannot be cleared it is refused with `REQUIRED`, as an empty text is (FR-PLT-038).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct MemberPatch {
-    /// `owner`, `member` or `viewer` (FR-ACC-002).
-    pub role: Option<String>,
+    /// `owner`, `member` or `viewer` (FR-ACC-002); absent is refused too.
+    pub role: Option<Option<String>>,
 }
 
 /// `POST /projects/{p}/workitems`: a new Work Item (FR-WI-002…005, FR-WI-025; work-items.md
@@ -1867,11 +1911,11 @@ pub struct NewWorkItemInput {
 )]
 pub struct WorkItemPatch {
     /// The kind; any change is refused (FR-WI-010).
-    pub kind: Option<String>,
+    pub kind: Option<Option<String>>,
     /// The title (FR-WI-025).
-    pub title: Option<String>,
+    pub title: Option<Option<String>>,
     /// The description (FR-WI-025).
-    pub desc: Option<String>,
+    pub desc: Option<Option<String>>,
     /// The parent Work Item id, or cleared (FR-WI-022, FR-WI-016, FR-CLS-005).
     pub parent: Option<Option<String>>,
     /// The planned start date (FR-WI-011).
@@ -1905,9 +1949,13 @@ pub struct NewCommentInput {
 
 /// `PATCH /projects/{p}/comments/{id}`: the text (FR-CMT-006, FR-CMT-008).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct CommentPatch {
     /// The text (FR-CMT-012).
-    pub text: Option<String>,
+    pub text: Option<Option<String>>,
 }
 
 /// `POST /projects/{p}/tags`: a new tag (FR-TAG-002, FR-TAG-012…015).
@@ -1931,7 +1979,7 @@ pub struct NewTagInput {
 )]
 pub struct TagPatch {
     /// The name (FR-TAG-012, FR-TAG-014).
-    pub name: Option<String>,
+    pub name: Option<Option<String>>,
     /// The description.
     pub desc: Option<Option<String>>,
     /// The colour (FR-TAG-013, FR-TAG-015).
@@ -1962,13 +2010,13 @@ pub struct NewSprintInput {
 )]
 pub struct SprintPatch {
     /// The name (FR-SPR-016, FR-SPR-024).
-    pub name: Option<String>,
+    pub name: Option<Option<String>>,
     /// The goal (FR-SPR-024).
     pub goal: Option<Option<String>>,
     /// The start date (FR-SPR-017, FR-SPR-024).
-    pub startdt: Option<String>,
+    pub startdt: Option<Option<String>>,
     /// The end date (FR-SPR-017, FR-SPR-024).
-    pub enddt: Option<String>,
+    pub enddt: Option<Option<String>>,
 }
 
 /// `POST /projects/{p}/releases`: a new, unreleased Release (FR-REL-010, FR-REL-011,
@@ -1997,7 +2045,7 @@ pub struct NewReleaseInput {
 )]
 pub struct ReleasePatch {
     /// The name (FR-REL-012, FR-REL-021).
-    pub name: Option<String>,
+    pub name: Option<Option<String>>,
     /// The description (FR-REL-021).
     pub desc: Option<Option<String>>,
     /// The planned date (FR-REL-017, FR-REL-021).
@@ -2028,17 +2076,21 @@ pub struct NewBoardInput {
 /// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags) (FR-KBN-003, FR-KBN-016,
 /// FR-KBN-022, FR-KBN-023, FR-KBN-068).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct BoardPatch {
     /// The name (FR-KBN-022).
-    pub name: Option<String>,
+    pub name: Option<Option<String>>,
     /// The tags of the intermediate columns, by id or by written form, in the new column order
     /// (FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024, FR-TAG-021); `None` leaves the columns as they are, an empty list
     /// removes every tag column.
     pub tags: Option<Vec<String>>,
     /// The configuration the change started from: required with `name` or `tags` (`REQUIRED`,
     /// FR-KBN-083); a board that no longer has it is refused with `KBN_BOARD_CHANGED`
-    /// (FR-KBN-068).
-    pub base: Option<BoardBase>,
+    /// (FR-KBN-068). `Some(None)` is refused with `REQUIRED` whatever the change (FR-PLT-038).
+    pub base: Option<Option<BoardBase>>,
 }
 
 /// The configuration form of a board: the board, and the tags its columns are chosen from.
@@ -2172,7 +2224,8 @@ pub struct BulkAssignmentInput {
 
 /// The bulk edit, `POST /projects/{p}/workitems/bulk`: the Work Items and the changes made to each
 /// of them (FR-VIEW-095…102, FR-VIEW-104). `None`, an empty value and an empty list of tags change
-/// nothing; `Some(None)` clears.
+/// nothing; `Some(None)` clears, and is refused for `state`, which cannot be cleared (FR-PLT-038,
+/// FR-VIEW-102).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[allow(
     clippy::option_option,
@@ -2182,7 +2235,7 @@ pub struct BulkEditInput {
     /// The Work Items, each once, at most 100 (FR-VIEW-098, FR-VIEW-102).
     pub wiids: Vec<String>,
     /// `open` or `closed` (FR-WI-007, FR-WI-008).
-    pub state: Option<String>,
+    pub state: Option<Option<String>>,
     /// The assignee, or cleared (FR-WI-028, FR-WI-030, FR-WI-031, FR-CLI-018).
     pub assignee: Option<Option<UserInput>>,
     /// The tags to apply, each by its id or its written form (FR-TAG-005, FR-TAG-021).

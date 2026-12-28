@@ -3,7 +3,7 @@
     `planner.js` shows once the panel is closed. Otherwise the Work Items not updated, each with
     `data-bulk-left`, by which it stays selected, and its reason: the text that the operation on one
     Work Item shows, and what its refusal names, with links (FR-PLT-010; `names`). -#}
-{%- let p = project.name.as_str() %}
+{%- let p = project.as_str() %}
 {%- let n = result.accepted() %}
 {%- if self.complete() %}
 <p data-bulk-done>{{ n +}} Work Item{% if n != 1 %}s{% endif +%} updated</p>

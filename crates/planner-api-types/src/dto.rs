@@ -162,10 +162,19 @@ pub struct MemberCreateRequest {
 /// `PATCH /projects/{p}/members/{user_id}` (`role`) (FR-ACC-009).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct MemberPatchRequest {
     /// `owner`, `member` or `viewer`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub role: Option<Option<String>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -286,14 +295,29 @@ pub struct WorkItemCreateRequest {
 )]
 pub struct WorkItemPatchRequest {
     /// The kind; any change is refused (FR-WI-010).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kind: Option<Option<String>>,
     /// The title.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
     /// The description.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub desc: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub desc: Option<Option<String>>,
     /// The parent Work Item id; `null` clears it.
     #[serde(
         default,
@@ -391,10 +415,19 @@ pub struct CommentCreateRequest {
 /// `PATCH /projects/{p}/comments/{id}` (FR-CMT-006, FR-CMT-008). Response: [`Comment`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct CommentPatchRequest {
     /// The text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text: Option<Option<String>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -446,8 +479,13 @@ pub struct TagCreateRequest {
 )]
 pub struct TagPatchRequest {
     /// The name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<Option<String>>,
     /// The sub-value; `null` clears it.
     #[serde(
         default,
@@ -522,8 +560,13 @@ pub struct SprintCreateRequest {
 )]
 pub struct SprintPatchRequest {
     /// The name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<Option<String>>,
     /// The goal; `null` clears it.
     #[serde(
         default,
@@ -532,11 +575,21 @@ pub struct SprintPatchRequest {
     )]
     pub goal: Option<Option<String>>,
     /// Start date.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub startdt: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub startdt: Option<Option<String>>,
     /// End date.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enddt: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub enddt: Option<Option<String>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -592,8 +645,13 @@ pub struct ReleaseCreateRequest {
 )]
 pub struct ReleasePatchRequest {
     /// The name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<Option<String>>,
     /// The description; `null` clears it.
     #[serde(
         default,
@@ -764,18 +822,32 @@ pub struct BoardCreateRequest {
 /// FR-KBN-022, FR-KBN-023, FR-KBN-083). Response: [`Board`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct BoardPatchRequest {
     /// The name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<Option<String>>,
     /// The tags of the intermediate columns, each by its id or its written form, in the new
     /// column order (FR-TAG-021).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<Number>>,
     /// The `base` of the board as last read; absent is refused with `REQUIRED`, and a board that
     /// changed since with `KBN_BOARD_CHANGED` (FR-KBN-068, FR-KBN-083).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base: Option<BoardBase>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub base: Option<Option<BoardBase>>,
 }
 
 /// `POST /projects/{p}/boards/{id}/columns` (`tag`) (FR-KBN-084). Response: 200 [`Board`].
@@ -838,8 +910,13 @@ pub struct BulkEditRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wiids: Vec<Number>,
     /// `open` or `closed`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub state: Option<Option<String>>,
     /// The assignee, a user id or an `email` (W20); `null` unassigns.
     #[serde(
         default,
@@ -999,14 +1076,19 @@ pub struct ColumnPatchRequest {
 /// that it is not taken for the digits of an id. Any other JSON type does not parse (400
 /// `INVALID_REQUEST`).
 ///
-/// Written as a JSON number when it is only digits, else as a string.
+/// Written as a JSON number when that number has the same text, else as a string: `007` stays
+/// `"007"`, so that a refusal names what was given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Number(pub String);
 
 impl Serialize for Number {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let only_digits = self.0.bytes().all(|b| b.is_ascii_digit());
-        match self.0.parse::<u64>().ok().filter(|_| only_digits) {
+        match self
+            .0
+            .parse::<u64>()
+            .ok()
+            .filter(|n| n.to_string() == self.0)
+        {
             Some(n) => serializer.serialize_u64(n),
             None => serializer.serialize_str(&self.0),
         }
@@ -1400,7 +1482,8 @@ mod tests {
         for refused in ["[true]", "[null]", "[[5]]", r#"[{"id":5}]"#] {
             assert_eq!(read(refused), None, "{refused}");
         }
-        // Only digits are written as a number, so that no tag is written as another.
+        // A number is written as one only when that number has the same text, so that no tag is
+        // written as another and a refusal names what was given.
         assert_eq!(
             serde_json::to_string(&numbers(&[
                 "5",
@@ -1414,7 +1497,7 @@ mod tests {
                 "99999999999999999999"
             ]))
             .unwrap(),
-            r#"[5,7,"-1","1.5","1e2","+5","abc","","99999999999999999999"]"#
+            r#"[5,"007","-1","1.5","1e2","+5","abc","","99999999999999999999"]"#
         );
     }
 

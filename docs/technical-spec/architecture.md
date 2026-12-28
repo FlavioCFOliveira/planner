@@ -656,6 +656,7 @@ LA29. Every WEBSITE `form` carries `novalidate`, so the browser never blocks a s
 |-----------|-----|
 | `required` | Kept, because it also tells assistive technology that the field is mandatory (coordinator default, 2026-12-27). On: Work Item `kind`, `title`; comment `kind`, `text`; tag `name`; Sprint `name`, `startdt`, `enddt`; Release `name`; release action `releaseddt`; board `name`; admin project `name`. The tag picker of `Create list` is a button, which takes no constraint attribute: it carries `aria-required`. |
 | `pattern`, `min`, `max`, `minlength`, `maxlength` | Not used: each would copy a functional rule into the page. |
+| `type="number"`, `email`, `url`, `range`, `month`, `week`, `time` | Not used: the browser empties or rewrites the value that it does not take, so the server never sees what was typed (FR-PLT-034). With `number`, `5-` was sent as an empty text, which removed the WIP limit; with `email`, `ana@bücher.example` was sent as `ana@xn--bcher-kva.example`. A number and an e-mail address are `type="text"` with `inputmode="numeric"` or `inputmode="email"`. The controls of dates and date-times stay ([Field to control](#field-to-control)). (P, rmp #302) |
 
 ### Template icons
 

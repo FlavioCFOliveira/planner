@@ -68,8 +68,12 @@ fn view(sprint: Sprint, can_write: bool) -> SprintView {
 }
 
 /// A date member of a Sprint `PATCH`, required when given (FR-SPR-003, FR-SPR-024).
-fn patch_date(fields: &mut Fields, field: &'static str, value: Option<&str>) -> Option<UtcDate> {
-    let value = value?;
+fn patch_date(
+    fields: &mut Fields,
+    field: &'static str,
+    value: Option<&Option<String>>,
+) -> Option<UtcDate> {
+    let value = fields.not_cleared(field, value)?;
     if value.trim().is_empty() {
         fields.refuse(field, FieldCode::Required, "FR-PLT-006");
         return None;
@@ -94,13 +98,12 @@ impl SprintEdit {
     /// Parses `patch`.
     fn parse(patch: &SprintPatch) -> Result<Self, BusinessError> {
         let mut fields = Fields::new();
-        let name = patch
-            .name
-            .as_deref()
+        let name = fields
+            .not_cleared("name", patch.name.as_ref())
             .and_then(|n| fields.check("name", Name200::new(n), "FR-SPR-024"));
         let goal = fields.patch("goal", patch.goal.as_ref(), LongText::new, "FR-SPR-024");
-        let startdt = patch_date(&mut fields, "startdt", patch.startdt.as_deref());
-        let enddt = patch_date(&mut fields, "enddt", patch.enddt.as_deref());
+        let startdt = patch_date(&mut fields, "startdt", patch.startdt.as_ref());
+        let enddt = patch_date(&mut fields, "enddt", patch.enddt.as_ref());
         fields.finish()?;
         Ok(Self {
             name,

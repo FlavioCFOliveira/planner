@@ -15,6 +15,10 @@ use crate::filter::QueryText;
 /// business layer returns when no `limit` is given, which no page gives.
 pub use planner_business_contracts::dto::DEFAULT_PAGE_LIMIT as PAGE_SIZE;
 
+/// The order of a list, as the business layer read it, kept by the page links (web-api.md
+/// Pagination, `order`).
+pub use planner_business_contracts::dto::ListOrder;
+
 /// The entries the page control shows at most (architecture.md Pagination block, Page numbers).
 const ENTRIES: u32 = 7;
 
@@ -41,35 +45,6 @@ pub const fn beyond(page: u32, total: u32) -> Option<u32> {
     }
     let last = page_count(total);
     Some(if last == 0 { 1 } else { last })
-}
-
-/// The order an address asks for, kept by the page links (web-api.md Pagination, `order`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListOrder {
-    /// `asc`, the default order.
-    Asc,
-    /// `desc`.
-    Desc,
-}
-
-impl ListOrder {
-    /// The order named by the parameter value `text`; `None` for another text, which the
-    /// business layer refuses.
-    #[must_use]
-    pub fn from_param(text: &str) -> Option<Self> {
-        [Self::Asc, Self::Desc]
-            .into_iter()
-            .find(|order| order.as_param() == text)
-    }
-
-    /// The value of the `order` parameter.
-    #[must_use]
-    pub const fn as_param(self) -> &'static str {
-        match self {
-            Self::Asc => "asc",
-            Self::Desc => "desc",
-        }
-    }
 }
 
 /// The place in a list that an address states: the page, 1-based, and the order when given.

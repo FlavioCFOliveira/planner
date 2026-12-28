@@ -10,7 +10,7 @@
 </div>
 <div class="mb-3">
 <label class="form-label" for="profile-email">E-mail</label>
-<input type="email" class="form-control" id="profile-email" name="email" autocomplete="email" value="{% if let Some(email) = profile.email %}{{ email }}{% endif %}">
+<input type="text" class="form-control" id="profile-email" name="email" inputmode="email" autocomplete="email" value="{% if let Some(email) = profile.email %}{{ email }}{% endif %}">
 </div>
 <div>
 <label class="form-label" for="profile-displayname">Display name</label>

@@ -15,7 +15,7 @@
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
-use planner_business_contracts::dto::{FilterField, FilterOp, FilterView, GanttFilterInput};
+use planner_business_contracts::dto::{FilterView, GanttFilterInput};
 use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
@@ -86,7 +86,7 @@ async fn audit<S: IServices>(
                 .project_audit(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/audit")?, "", entries.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/audit")?, "", &entries) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -97,7 +97,7 @@ async fn audit<S: IServices>(
             caller: &web.ctx,
             project: Some(&project),
             page: &entries,
-            at: request.at,
+            at: request.at(&entries),
         },
     ))
 }
@@ -105,8 +105,8 @@ async fn audit<S: IServices>(
 /// `GET /projects/{p}/filter-values` (`view` `list` or `board`; optional `field`, `op` `eq`,
 /// `not` or `or`, `q`): the suggestions of the filter bar, the fields of the view, the
 /// operators of a field or the values of a field and operator (FR-VIEW-047). A `view` that is
-/// neither is 400 `INVALID_REQUEST` (P6); a field or operator the view does not take is the
-/// business layer's refusal.
+/// neither is 400 `INVALID_REQUEST` (P6); a field or operator the view does not take, an empty one
+/// included, is the business layer's refusal.
 async fn filter_values<S: IServices>(
     web: Web<S>,
     WebPath(p): WebPath<String>,
@@ -120,29 +120,19 @@ async fn filter_values<S: IServices>(
             return Err(web.invalid("The parameter `view` must be `list` or `board`.".to_owned()));
         }
     };
-    let field = query.get("field").filter(|f| !f.is_empty());
-    let op = query.get("op").filter(|o| !o.is_empty());
     let suggestions = web
         .run(web.services.views().filter_suggestions(
             &web.caller,
             &p,
             view,
-            field,
-            op,
+            query.get("field"),
+            query.get("op"),
             query.get("q"),
         ))
         .await?;
-    let field = field.and_then(FilterField::from_name);
-    let op = op.and_then(|op| {
-        [FilterOp::Is, FilterOp::IsNot, FilterOp::IsOneOf]
-            .into_iter()
-            .find(|o| o.as_param() == op)
-    });
     Ok(fragment(
         StatusCode::OK,
         &FilterValues {
-            field,
-            op: field.and(op),
             suggestions: &suggestions,
         },
     ))

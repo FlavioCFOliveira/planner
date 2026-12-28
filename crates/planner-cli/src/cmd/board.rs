@@ -652,7 +652,7 @@ pub(super) fn request(
 fn update_request(a: UpdateArgs) -> Result<ApiRequest, CliError> {
     let tags: Vec<_> = a.column_tags.into_iter().map(TagArg::number).collect();
     let mut body = args::body(&BoardPatchRequest {
-        name: a.name,
+        name: a.name.map(Some),
         tags: (a.clear_column_tags || !tags.is_empty()).then_some(tags),
         base: None,
     })?;

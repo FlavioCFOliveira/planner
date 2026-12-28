@@ -896,8 +896,8 @@ pub struct WorkItemBulkParents<'a> {
 #[derive(Debug, Template)]
 #[template(path = "fragments/wi_bulk_result.html")]
 pub struct WorkItemBulkResult<'a> {
-    /// The project and the caller's rights on it.
-    pub project: &'a ProjectContext,
+    /// The name of the project, for the links.
+    pub project: &'a ProjectName,
     /// The outcome.
     pub result: &'a BulkEditResult,
     /// The id of the request, which the message of a failure asks for (P7).

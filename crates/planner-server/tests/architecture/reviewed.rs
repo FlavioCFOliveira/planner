@@ -492,7 +492,6 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
             "templates/activity.rs is_history: matches!(self.at.show, ActivityShow::History)",
             "templates/activity.rs newest_first: matches!(self.order, ListOrder::Desc)",
             "templates/activity.rs shows: self.at.show == show",
-            "templates/pagination.rs from_param: [Self::Asc, Self::Desc].into_iter().find(|order|order.as_param() == text)",
             "templates/work_items.rs filter_state: filter.tokens.iter().filter(|token|token.field == FilterField::State).flat_map(|token|&token.values).find_map(|value|match value { FilterValue::State(state) => Some(*state), _ => None, })",
             "templates/work_items.rs fmt: order == ListOrder::Asc",
             "templates/work_items.rs newest_first: matches!(self.at.order, Some(ListOrder::Desc))",

@@ -641,8 +641,8 @@ pub(super) fn request(
         WiCommand::Update(a) => {
             let body = WorkItemPatchRequest {
                 kind: None,
-                title: a.title,
-                desc: args::text(a.desc.desc, a.desc.desc_file.as_deref())?,
+                title: a.title.map(Some),
+                desc: args::text(a.desc.desc, a.desc.desc_file.as_deref())?.map(Some),
                 parent: args::patch(a.parent.map(Id32::number), a.clear_parent),
                 planstart: args::patch(a.planstart, a.clear_planstart),
                 planend: args::patch(a.planend, a.clear_planend),
@@ -657,7 +657,7 @@ pub(super) fn request(
         WiCommand::BulkEdit(a) => {
             let body = BulkEditRequest {
                 wiids: a.wis.into_iter().map(Id32::number).collect(),
-                state: a.state.map(|state| state.0),
+                state: a.state.map(|state| Some(state.0)),
                 assignee: args::patch(a.assignee.map(UserArg::member), a.clear_assignee),
                 add_tags: a.add_tags.into_iter().map(TagArg::number).collect(),
                 remove_tags: a.remove_tags.into_iter().map(TagArg::number).collect(),
@@ -868,7 +868,7 @@ mod tests {
     /// FR-CLI-014 (C17): `--tag` is passed on as given; the server resolves it (FR-TAG-021).
     #[test]
     fn fr_cli_014_wi_tag_sends_the_tag_as_given() {
-        for (given, segment) in [("12", "12"), ("prioridade::1", "prioridade::1")] {
+        for (given, segment) in [("12", "12"), ("prioridade::1", "prioridade%3A%3A1")] {
             let request = wi_request(&["wi", "tag", "--project", "p1", "5", "--tag", given]);
             assert_eq!(request.method(), Method::PUT);
             assert_eq!(

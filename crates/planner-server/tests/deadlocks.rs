@@ -156,7 +156,7 @@ impl World {
         let patch = BoardPatch {
             name: None,
             tags: Some(tags.iter().map(ToString::to_string).collect()),
-            base: Some(self.base(board).await),
+            base: Some(Some(self.base(board).await)),
         };
         self.server
             .services()
@@ -232,7 +232,7 @@ async fn board_update_vs_close() {
         let patch = BoardPatch {
             name: None,
             tags: Some(columns.iter().map(ToString::to_string).collect()),
-            base: Some(world.base(board).await),
+            base: Some(Some(world.base(board).await)),
         };
         let (a, b) = race(
             i,
@@ -382,7 +382,7 @@ async fn tag_apply_vs_rename_into_and_out_of_its_name() {
         let wiid = world.task(&format!("renamed{i}")).await;
         // Even repetitions rename it into the name, odd ones out of it.
         let patch = TagPatch {
-            name: Some(if i % 2 == 0 { "prio" } else { "free" }.to_owned()),
+            name: Some(Some(if i % 2 == 0 { "prio" } else { "free" }.to_owned())),
             value: Some(Some(format!("v{i}"))),
             ..TagPatch::default()
         };

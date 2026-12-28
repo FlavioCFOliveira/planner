@@ -200,7 +200,7 @@ async fn tokens<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> Web
                 .list_tokens(&web.caller, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond("/tokens", "", list.total) {
+    if let Some(last) = request.beyond("/tokens", "", &list) {
         return Ok(last);
     }
     web.load_switcher().await?;
@@ -209,7 +209,7 @@ async fn tokens<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> Web
         &TokensPage {
             caller: &web.ctx,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }

@@ -248,7 +248,7 @@ pub(super) fn request(command: ReleaseCommand) -> Result<ApiRequest, CliError> {
         }
         ReleaseCommand::Update(a) => {
             let body = ReleasePatchRequest {
-                name: a.name,
+                name: a.name.map(Some),
                 desc: args::patch(a.desc, a.clear_desc),
                 plandt: args::patch(a.plandt, a.clear_plandt),
                 releaseddt: None,

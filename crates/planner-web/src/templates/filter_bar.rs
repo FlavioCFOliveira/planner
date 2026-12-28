@@ -228,11 +228,7 @@ impl<'a> FilterBar<'a> {
 #[derive(Debug, Template)]
 #[template(path = "fragments/filter_values.html")]
 pub struct FilterValues<'a> {
-    /// The field asked for, as the business layer accepted it.
-    pub field: Option<FilterField>,
-    /// The operator asked for, as the business layer accepted it.
-    pub op: Option<FilterOp>,
-    /// The suggestions.
+    /// The suggestions, with the field and the operator that they are of.
     pub suggestions: &'a FilterSuggestions,
 }
 

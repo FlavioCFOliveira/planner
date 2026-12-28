@@ -278,8 +278,6 @@ pub struct Comments<'a> {
     pub page: &'a ResultPage<CommentView>,
     /// The number of that page, 1-based.
     pub number: u32,
-    /// The order of the address, when it has one, kept by the page links.
-    pub order: Option<ListOrder>,
 }
 
 /// `fragments/comment.html`: one comment, the response to

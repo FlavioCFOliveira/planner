@@ -132,7 +132,7 @@ fn refused(result: &BulkEditResult) -> Vec<(u32, Code)> {
 fn to_state(wiids: &[u32], state: &str) -> BulkEditInput {
     BulkEditInput {
         wiids: wiids.iter().map(ToString::to_string).collect(),
-        state: Some(state.to_owned()),
+        state: Some(Some(state.to_owned())),
         ..BulkEditInput::default()
     }
 }
@@ -1098,6 +1098,13 @@ async fn fr_view_104_105_the_bulk_edit_over_http() {
     let (status, body) = post(json!({"wiids": [t20]})).await;
     assert_problem(status, &body, 400, "VALIDATION_FAILED");
     assert_eq!(body["errors"][0]["field"], "changes");
+    // FR-PLT-038, FR-VIEW-102: the state cannot be cleared.
+    let (status, body) = post(json!({"wiids": [t20], "state": null, "sprint": s1})).await;
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(
+        body["errors"],
+        json!([{"field": "state", "code": "REQUIRED", "requirement": "FR-VIEW-102"}])
+    );
     let (status, body) =
         post(json!({"wiids": (1..=101).collect::<Vec<_>>(), "state": "open"})).await;
     assert_problem(status, &body, 400, "VALIDATION_FAILED");

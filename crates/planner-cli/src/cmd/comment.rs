@@ -160,7 +160,7 @@ pub(super) fn request(command: CommentCommand) -> Result<ApiRequest, CliError> {
         }
         CommentCommand::Edit(a) => {
             let body = CommentPatchRequest {
-                text: args::text(a.text.text, a.text.text_file.as_deref())?,
+                text: args::text(a.text.text, a.text.text_file.as_deref())?.map(Some),
             };
             ApiRequest::patch(&comment(&a.project, &a.id)).json(args::body(&body)?)
         }

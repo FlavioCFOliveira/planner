@@ -25,8 +25,9 @@ use harness::{
     photo_len_for_total, session_caller,
 };
 use planner_business_contracts::dto::{
-    ActivityShow, ColumnCardsView, LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput,
-    PageInput, PlanningItems, PlanningTarget, ProjectSwitcher, TagPatch, UserInput,
+    ActivityShow, ColumnCardsView, ListOrder, LoginCallbackInput, LoginRedirect, LoginSession,
+    NewTagInput, PageInput, PlanningItems, PlanningTarget, ProjectSwitcher, ResultPage, TagPatch,
+    UserInput,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
@@ -466,21 +467,30 @@ const LIST_PAGES: [(&str, &str); 11] = [
     ("/admin/projects", ""),
 ];
 
-/// Scripts the list of `path` to answer once with `total` records in all.
-fn list_of(app: &App, path: &str, total: u32) {
+/// The order `desc`, as the business layer gives it back with a page asked for in it.
+fn desc_when(asked: bool) -> Option<ListOrder> {
+    asked.then_some(ListOrder::Desc)
+}
+
+/// Scripts the list of `path` to answer once with `total` records in all, in the order `order`.
+fn list_of(app: &App, path: &str, total: u32, order: Option<ListOrder>) {
     let w = common::World::new(common::Variant::Typical);
     let s = &app.services;
     macro_rules! answer {
         ($method:expr, $page:expr) => {{
             let mut page = $page;
             page.total = total;
+            page.order = order;
             $method.push_ok(page);
         }};
     }
     match path {
         "/projects/demo/workitems" => s.work_items().list_work_item_rows.push_ok(
             planner_business_contracts::dto::WorkItemRowsView {
-                page: common::paged(w.wi_rows.page.items, total, 1),
+                page: ResultPage {
+                    order,
+                    ..common::paged(w.wi_rows.page.items, total, 1)
+                },
                 filter: planner_business_contracts::dto::AppliedFilter::default(),
                 open: total,
                 closed: 0,
@@ -544,7 +554,7 @@ async fn fr_plt_030_page_2_of_every_list() {
     for (path, kept) in LIST_PAGES {
         for (order, htmx) in [("", false), ("order=desc", false), ("order=desc", true)] {
             let app = App::scripted();
-            list_of(&app, path, 120);
+            list_of(&app, path, 120, desc_when(!order.is_empty()));
             let uri = with_query(path, &[kept, order, "page=2"]);
             let mut request = Req::get(&uri).session();
             if htmx {
@@ -644,7 +654,7 @@ async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
             ("2", 0, ""),
         ] {
             let app = App::scripted();
-            list_of(&app, path, total);
+            list_of(&app, path, total, Some(ListOrder::Desc));
             let asked = format!("page={page}");
             let uri = with_query(path, &[kept, "order=desc", &asked]);
             let response = app.send(Req::get(&uri).session()).await;
@@ -665,7 +675,7 @@ async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
         }
         // The first page of an empty list is a page.
         let app = App::scripted();
-        list_of(&app, path, 0);
+        list_of(&app, path, 0, None);
         let uri = with_query(path, &[kept]);
         let response = app.send(Req::get(&uri).session()).await;
         assert_html(&response, StatusCode::OK, &uri);
@@ -679,8 +689,11 @@ async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
 #[tokio::test]
 async fn the_work_item_list_has_one_canonical_address_per_page() {
     let list = "/projects/demo/workitems";
-    let filtered = |total| planner_business_contracts::dto::WorkItemRowsView {
-        page: common::paged(Vec::new(), total, 1),
+    let filtered = |total, order| planner_business_contracts::dto::WorkItemRowsView {
+        page: ResultPage {
+            order,
+            ..common::paged(Vec::new(), total, 1)
+        },
         filter: sprint_filter(3),
         open: total,
         closed: 0,
@@ -704,7 +717,7 @@ async fn the_work_item_list_has_one_canonical_address_per_page() {
         app.services
             .work_items()
             .list_work_item_rows
-            .push_ok(filtered(120));
+            .push_ok(filtered(120, desc_when(query.contains("order=desc"))));
         let response = app
             .send(Req::get(&format!("{list}?{query}")).session())
             .await;
@@ -1233,7 +1246,7 @@ async fn a_comment_write_in_the_drawer_answers_its_comments() {
     let item = "/projects/demo/workitems/10";
     let comments = |total| {
         let w = common::World::new(common::Variant::Typical);
-        common::paged(w.comments.items, total, 1)
+        common::comment_list(common::paged(w.comments.items, total, 1))
     };
     let app = App::scripted();
     app.services.comments().list_comments.push_ok(comments(51));
@@ -1290,11 +1303,9 @@ async fn the_drawer_pages_the_comments_in_place() {
     let app = App::scripted();
     let w = common::World::new(common::Variant::Typical);
     for _ in 0..2 {
-        app.services.comments().list_comments.push_ok(common::paged(
-            w.comments.items.clone(),
-            120,
-            1,
-        ));
+        let page = common::paged(w.comments.items.clone(), 120, 1);
+        let list = common::comment_list(page);
+        app.services.comments().list_comments.push_ok(list);
     }
     let response = app
         .send(
@@ -1356,7 +1367,7 @@ async fn the_drawer_pages_the_comments_in_place() {
     app.services
         .comments()
         .list_comments
-        .push_ok(common::whole(Vec::new()));
+        .push_ok(common::comment_list(common::whole(Vec::new())));
     let empty = app
         .send(
             Req::get("/projects/demo/workitems/10/comments")
@@ -1382,6 +1393,7 @@ async fn fr_plt_033_a_column_loads_by_offset() {
             total: 120,
             limit: 50,
             offset: from as u64,
+            order: None,
         }
     };
     for (offset, count, next) in [
@@ -1438,7 +1450,7 @@ async fn the_audit_pages_keep_the_order_switch() {
         ("/admin/audit", "created project #1"),
     ] {
         let app = App::scripted();
-        list_of(&app, path, 120);
+        list_of(&app, path, 120, None);
         let response = app
             .send(Req::get(&format!("{path}?order=desc&page=2")).session())
             .await;
@@ -3431,7 +3443,10 @@ async fn the_numbers_of_a_form_are_the_business_layers_to_refuse() {
     .await;
     let patch = app.services.boards().update_board.calls()[0].3.clone();
     assert_eq!(patch.tags, Some(vec!["x".to_owned()]));
-    assert_eq!(patch.base.expect("base").tags, Some(vec!["y".to_owned()]));
+    assert_eq!(
+        patch.base.flatten().expect("base").tags,
+        Some(vec!["y".to_owned()])
+    );
     let app = App::scripted();
     app.send(
         Req::new(Method::PUT, "/projects/demo/boards/1/columns/2/place")
@@ -3801,7 +3816,7 @@ async fn the_tag_edit_form_clears_or_sets_the_colour() {
         assert_eq!(
             patch,
             &TagPatch {
-                name: Some("backend".to_owned()),
+                name: Some(Some("backend".to_owned())),
                 desc: Some(Some(String::new())),
                 color: color.map(|c| c.map(str::to_owned)),
                 value: Some(Some(String::new())),
@@ -4878,6 +4893,14 @@ fn list_with(
     }
 }
 
+/// `view`, asked for with `order=desc`.
+fn newest_first(
+    mut view: planner_business_contracts::dto::WorkItemRowsView,
+) -> planner_business_contracts::dto::WorkItemRowsView {
+    view.page.order = Some(ListOrder::Desc);
+    view
+}
+
 /// FR-VIEW-048 (web-api.md Work Item filter, WEBSITE canonical redirect): a full-page `GET` of
 /// the list or a board whose query string is not byte-identical to the canonical form of the
 /// filter applied (field order, an alias, a `+`, encoded brackets) is answered 303 to the
@@ -5339,6 +5362,32 @@ async fn fr_view_047_the_filter_values_fragment() {
         ),
         (FilterView::Board, Some("assignee"), Some("not"), Some("an"))
     );
+    // An empty name is no absence: the business layer refuses it.
+    let app = App::scripted();
+    app.services
+        .views()
+        .filter_suggestions
+        .push_err(BusinessError::validation(
+            "One or more fields are invalid.",
+            vec![FieldError::new(
+                "field",
+                FieldCode::UnknownField,
+                "FR-VIEW-036",
+            )],
+        ));
+    let response = app
+        .send(
+            Req::get("/projects/demo/filter-values?view=list&field=&op=")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let calls = app.services.views().filter_suggestions.calls();
+    assert_eq!(
+        (calls[0].3.as_deref(), calls[0].4.as_deref()),
+        (Some(""), Some(""))
+    );
     for view in ["", "?view=gantt"] {
         let app = App::scripted();
         let what = format!("/projects/demo/filter-values{view}");
@@ -5596,7 +5645,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "title=T",
             Some("main"),
             WorkItemPatch {
-                title: Some("T".to_owned()),
+                title: Some(Some("T".to_owned())),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5604,7 +5653,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "desc=D",
             Some("main"),
             WorkItemPatch {
-                desc: Some("D".to_owned()),
+                desc: Some(Some("D".to_owned())),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5914,6 +5963,111 @@ async fn fr_kbn_036_043_the_column_controls() {
     }
 }
 
+/// FR-KBN-043: after a card moved to an end, the page shows the places of the card that the business
+/// layer names, whatever the text of the request; the other form names none.
+#[tokio::test]
+async fn a_card_moved_to_an_end_is_the_one_the_business_layer_names() {
+    let shown = format!("{ORIGIN}/projects/demo/boards/1");
+    for (form, moved, status) in [
+        ("wiid=x&place=end", Some(common::wid(10)), StatusCode::OK),
+        ("wiid=10&wiid=11", None, StatusCode::NO_CONTENT),
+    ] {
+        let app = App::scripted();
+        app.services.boards().reorder_column.push_ok(moved);
+        let response = app
+            .send(
+                Req::new(Method::PUT, "/projects/demo/boards/1/columns/2/order")
+                    .web_write()
+                    .header("hx-current-url", &shown)
+                    .form(form),
+            )
+            .await;
+        assert_eq!(response.status, status, "{form}");
+        let places = app.services.boards().card_places.calls();
+        let asked: Vec<u32> = places.iter().map(|call| call.3).collect();
+        let named: Vec<u32> = moved.iter().map(|id| id.get()).collect();
+        assert_eq!(asked, named, "{form}");
+    }
+}
+
+/// web-api.md Pagination, `order`; FR-PLT-034: the links of a list, and the address of its last page,
+/// carry the order that the business layer read and gives with the page, not one read again from the
+/// address.
+#[tokio::test]
+async fn the_links_of_a_list_carry_the_order_the_business_layer_read() {
+    let w = common::World::new(common::Variant::Typical);
+    let page = |order| {
+        let mut page = common::paged(w.sprints.items.clone(), 120, 1);
+        page.order = order;
+        page
+    };
+    for (query, order, carried) in [
+        ("order=%20desc%20", Some(ListOrder::Desc), "order=desc"),
+        ("order=asc", Some(ListOrder::Asc), "order=asc"),
+        ("", None, ""),
+    ] {
+        let app = App::scripted();
+        app.services.sprints().list_sprints.push_ok(page(order));
+        let uri = format!("/projects/demo/sprints?{query}");
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_html(&response, StatusCode::OK, &uri);
+        let separator = if carried.is_empty() { "" } else { "&amp;" };
+        let next = format!("/projects/demo/sprints?{carried}{separator}page=2\"");
+        assert!(
+            response.text().replace("&#38;", "&amp;").contains(&next),
+            "{uri}: no link {next}"
+        );
+
+        let app = App::scripted();
+        app.services.sprints().list_sprints.push_ok(page(order));
+        let beyond = format!("/projects/demo/sprints?page=9&{query}");
+        let response = app.send(Req::get(&beyond).session()).await;
+        assert_eq!(response.status, StatusCode::SEE_OTHER, "{beyond}");
+        let mark = if carried.is_empty() { "" } else { "&" };
+        assert_eq!(
+            response.header("location"),
+            Some(format!("/projects/demo/sprints?{carried}{mark}page=3").as_str()),
+            "{beyond}"
+        );
+    }
+    // The Work Item list has one address for each content: that of the order read (FR-VIEW-048).
+    let app = App::scripted();
+    let mut rows = w.wi_rows.clone();
+    rows.filter = planner_business_contracts::dto::AppliedFilter::default();
+    rows.page.order = Some(ListOrder::Desc);
+    app.services.work_items().list_work_item_rows.push_ok(rows);
+    let response = app
+        .send(Req::get("/projects/demo/workitems?order=%20desc").session())
+        .await;
+    assert_eq!(response.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        response.header("location"),
+        Some("/projects/demo/workitems?order=desc")
+    );
+    // The comments of the drawer.
+    let app = App::scripted();
+    let mut comments = common::paged(w.comments.items.clone(), 120, 1);
+    comments.order = Some(ListOrder::Desc);
+    let list = common::comment_list(comments);
+    app.services.comments().list_comments.push_ok(list);
+    let response = app
+        .send(
+            Req::get("/projects/demo/workitems/10/comments?order=%20desc")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "comments");
+    assert!(
+        response.text().contains(&attribute(
+            "hx-get",
+            "/projects/demo/workitems/10/comments?order=desc&page=2"
+        )),
+        "{}",
+        response.text()
+    );
+}
+
 /// A reorder reaches the business layer as given on both paths, the two forms together included
 /// (FR-KBN-025, FR-KBN-043): the form and the body that say the same give the same input.
 #[tokio::test]
@@ -6034,10 +6188,10 @@ async fn a_card_move_answers_the_places_the_business_layer_gives() {
 async fn fr_kbn_068_the_configuration_form_states_its_base() {
     use planner_business_contracts::dto::BoardBase;
     let base = |name: &str, tags: &[u16]| {
-        Some(BoardBase {
+        Some(Some(BoardBase {
             name: Some(name.to_owned()),
             tags: Some(tags.iter().map(ToString::to_string).collect()),
-        })
+        }))
     };
     let save = |form: &str| {
         Req::new(Method::PATCH, "/projects/demo/boards/1")
@@ -6067,6 +6221,20 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
             None,
             base("A", &[]),
         ),
+        // A field of the starting configuration states it, without the marker.
+        (
+            "name=B&base=0&base_name=A&base_tag=1",
+            None,
+            base("A", &[1]),
+        ),
+        (
+            "name=B&base_tag=1",
+            None,
+            Some(Some(BoardBase {
+                name: None,
+                tags: Some(vec!["1".to_owned()]),
+            })),
+        ),
     ] {
         let app = App::scripted();
         let response = app.send(save(form)).await;
@@ -6078,7 +6246,7 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
         );
         let calls = app.services.boards().update_board.calls();
         let patch = &calls[0].3;
-        assert_eq!(patch.name.as_deref(), Some("B"), "{form}");
+        assert_eq!(patch.name, Some(Some("B".to_owned())), "{form}");
         assert_eq!(patch.tags, tags, "{form}");
         assert_eq!(patch.base, want, "{form}");
     }
@@ -6242,6 +6410,9 @@ async fn fr_kbn_043_a_card_sent_to_an_end_answers_its_place() {
         ("wiid=10&place=end", None, 0),
     ] {
         let app = App::scripted();
+        // The card named, which the first form has and the order of a drag has not.
+        let moved = form.contains("place").then(|| common::wid(10));
+        app.services.boards().reorder_column.push_ok(moved);
         let mut request = Req::new(Method::PUT, path).web_write().form(form);
         if let Some(current) = current {
             request = request.header("hx-current-url", current);
@@ -6630,7 +6801,7 @@ async fn fr_view_055_the_navigation_opens_the_open_work_items() {
     app.services
         .work_items()
         .list_work_item_rows
-        .push_ok(list_with(open_filter()));
+        .push_ok(newest_first(list_with(open_filter())));
     let response = app.send(Req::get(NAV_LIST).session()).await;
     assert_html(&response, StatusCode::OK, NAV_LIST);
     assert!(entry(response.text()).contains("aria-current=\"page\""));
@@ -6649,7 +6820,10 @@ async fn fr_view_062_a_new_project_at_the_navigation_address() {
     let app = App::scripted();
     app.services.work_items().list_work_item_rows.push_ok(
         planner_business_contracts::dto::WorkItemRowsView {
-            page: common::whole(Vec::new()),
+            page: ResultPage {
+                order: Some(ListOrder::Desc),
+                ..common::whole(Vec::new())
+            },
             filter: open_filter(),
             open: 0,
             closed: 0,
@@ -7152,7 +7326,7 @@ async fn fr_view_095_the_changes_of_a_bulk_edit() {
         [
             BulkEditInput {
                 wiids: vec!["20".to_owned(), "10".to_owned()],
-                state: Some("closed".to_owned()),
+                state: Some(Some("closed".to_owned())),
                 assignee: Some(Some(UserInput::Id("3".to_owned()))),
                 add_tags: vec!["2".to_owned(), "1".to_owned()],
                 remove_tags: vec!["3".to_owned()],
@@ -7162,7 +7336,7 @@ async fn fr_view_095_the_changes_of_a_bulk_edit() {
             },
             BulkEditInput {
                 wiids: vec!["10".to_owned()],
-                state: Some(String::new()),
+                state: Some(Some(String::new())),
                 assignee: Some(None),
                 sprint: Some(None),
                 release: Some(None),
@@ -7171,7 +7345,7 @@ async fn fr_view_095_the_changes_of_a_bulk_edit() {
             },
             BulkEditInput {
                 wiids: vec!["10".to_owned()],
-                state: Some("open".to_owned()),
+                state: Some(Some("open".to_owned())),
                 assignee: Some(Some(UserInput::Id(String::new()))),
                 sprint: Some(Some(String::new())),
                 release: Some(Some(String::new())),

@@ -147,7 +147,26 @@ async fn the_website_and_the_web_api_ask_the_business_layer_for_the_same() {
             }
         }
     }
+    // Alike in both is not enough: the operation is the first thing asked.
+    for one in &compared {
+        for (application, outcome) in [("WEBSITE", &one.website), ("WEB API", &one.web_api)] {
+            let before = outcome.of(Aspect::Before);
+            if before != "nothing" {
+                problems.push(format!(
+                    "ASKED FIRST by the {application}, which can refuse in another way than the \
+                     operation: {before}\n    {}",
+                    one.describe(Aspect::Before)
+                ));
+            }
+        }
+    }
     for entry in &entries {
+        if entry.aspect == Aspect::Before {
+            problems.push(format!(
+                "{}: a read before an operation is no difference to accept",
+                entry.id
+            ));
+        }
         problems.extend(entry.names_without_a_case(compared.iter().map(|one| &one.case)));
     }
 
@@ -161,6 +180,56 @@ async fn the_website_and_the_web_api_ask_the_business_layer_for_the_same() {
         "Correct the handler so that both applications pass the input on as given. A difference \
          that the specification asks for goes to ALLOWED, with its requirement \
          (tests/parity/differences.rs).",
+    );
+}
+
+/// The members whose `null` reaches the business layer as if they were not given: the tag columns of a
+/// board, of which FR-PLT-038 says nothing, and the value that a start date-time was edited from,
+/// which is no field of the Work Item.
+const NULL_AS_ABSENT: [(&str, &str); 2] = [
+    ("Edit a board", "tags"),
+    ("Edit a Work Item", "starteddt_stored"),
+];
+
+/// FR-PLT-038: in a change, a member given as `null` is no member left out: the business layer gets the
+/// one as it gets no other, and clears the field or refuses it.
+#[tokio::test]
+async fn a_null_in_a_change_reaches_the_business_layer() {
+    let world = World::new(Variant::Typical);
+    let mut problems = Vec::new();
+    let mut tried = 0;
+    for operation in operations() {
+        let is_bulk = operation.name == "Edit several Work Items";
+        if operation.method != "PATCH" && !is_bulk {
+            continue;
+        }
+        let mut members: Vec<&str> = match &operation.input {
+            Input::Fields(fields) => fields.iter().map(|field| field.json).collect(),
+            _ => vec!["state", "assignee", "sprint", "release", "parent"],
+        };
+        if operation.name == "Edit a board" {
+            members.push("base");
+        }
+        let asked = async |body: &str| {
+            let case = cases::json_case(&operation, body);
+            let outcome = web_api_outcome(&world, &operation, &case).await;
+            outcome.of(Aspect::Operation).to_owned()
+        };
+        let nothing = asked("{}").await;
+        for member in members {
+            tried += 1;
+            let given = asked(&format!("{{\"{member}\":null}}")).await;
+            let is_told = given != nothing && given.starts_with("asks business (");
+            if is_told == NULL_AS_ABSENT.contains(&(operation.name, member)) {
+                problems.push(format!("{} | {member}: null\n    {given}", operation.name));
+            }
+        }
+    }
+    assert!(tried > 30, "{tried} members");
+    report(
+        &problems,
+        "`null` and a member left out are the same for the business layer, which must tell them \
+         apart: `Option<Option<_>>` with `present` in `planner_api_types::dto`, and in the input.",
     );
 }
 

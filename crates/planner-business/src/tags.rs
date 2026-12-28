@@ -103,10 +103,12 @@ impl TagEdit {
     /// Parses a `PATCH` (FR-TAG-009).
     fn patch(patch: &TagPatch) -> Result<Self, BusinessError> {
         let mut fields = Fields::new();
-        let name = patch.name.as_deref().and_then(|n| {
-            let (result, requirement) = tag_text(TagName::new(n));
-            fields.check("name", result, requirement)
-        });
+        let name = fields
+            .not_cleared("name", patch.name.as_ref())
+            .and_then(|n| {
+                let (result, requirement) = tag_text(TagName::new(n));
+                fields.check("name", result, requirement)
+            });
         let value = match &patch.value {
             None => None,
             Some(None) => Some(None),

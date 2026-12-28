@@ -107,7 +107,7 @@ async fn tags<S: IServices>(
                 .list_tags(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/tags")?, "", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/tags")?, "", &list) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -118,7 +118,7 @@ async fn tags<S: IServices>(
             caller: &web.ctx,
             project: &project,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
@@ -202,7 +202,7 @@ async fn update_tag<S: IServices>(
 ) -> WebResult {
     web.accept(&form, TAG_FIELDS, &[])?;
     let patch = TagPatch {
-        name: form.text("name"),
+        name: form.patch_text("name"),
         desc: form.patch_text("desc"),
         color: if form.get(COLOR_NONE).is_some() {
             Some(None)
@@ -276,7 +276,7 @@ async fn sprints<S: IServices>(
                 .list_sprints(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/sprints")?, "", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/sprints")?, "", &list) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -287,7 +287,7 @@ async fn sprints<S: IServices>(
             caller: &web.ctx,
             project: &project,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
@@ -378,10 +378,10 @@ async fn update_sprint<S: IServices>(
 ) -> WebResult {
     web.accept(&form, SPRINT_FIELDS, &[])?;
     let patch = SprintPatch {
-        name: form.text("name"),
+        name: form.patch_text("name"),
         goal: form.patch_text("goal"),
-        startdt: form.text("startdt"),
-        enddt: form.text("enddt"),
+        startdt: form.patch_text("startdt"),
+        enddt: form.patch_text("enddt"),
     };
     let view = web
         .run(
@@ -470,7 +470,7 @@ async fn releases<S: IServices>(
                 .list_releases(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/releases")?, "", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/releases")?, "", &list) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -481,7 +481,7 @@ async fn releases<S: IServices>(
             caller: &web.ctx,
             project: &project,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
@@ -573,7 +573,7 @@ async fn update_release<S: IServices>(
 ) -> WebResult {
     web.accept(&form, RELEASE_FIELDS, &[])?;
     let patch = ReleasePatch {
-        name: form.text("name"),
+        name: form.patch_text("name"),
         desc: form.patch_text("desc"),
         plandt: form.patch_text("plandt"),
         releaseddt: form.patch_text("releaseddt"),

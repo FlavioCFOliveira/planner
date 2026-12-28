@@ -9,6 +9,7 @@ use planner_business_contracts::dto::{
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
+use planner_domain::ids::WorkItemId;
 
 use super::fake_service;
 
@@ -95,7 +96,7 @@ fake_service! {
             id: u16 => u16,
             column_id: u16 => u16,
             input: &ColumnOrderInput => ColumnOrderInput,
-        ) -> ();
+        ) -> Option<WorkItemId>;
         fn set_wip_limit(
             caller: &Caller => Caller,
             project: &str => String,

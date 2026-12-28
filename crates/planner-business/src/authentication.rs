@@ -1031,6 +1031,7 @@ where
             total: page.total,
             limit: request.limit,
             offset: request.offset,
+            order: request.given,
         })
     }
 

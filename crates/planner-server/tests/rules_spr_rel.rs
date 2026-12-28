@@ -224,7 +224,7 @@ async fn fr_spr_002_003_014_to_018_024_sprint_fields_names_and_audit() {
     assert_eq!(error.errors()[0].requirement, "FR-SPR-017");
     let s2 = overlapping.sprint.id.get();
     let backwards = SprintPatch {
-        enddt: Some("2026-01-09".to_owned()),
+        enddt: Some(Some("2026-01-09".to_owned())),
         ..SprintPatch::default()
     };
     assert_field(
@@ -239,7 +239,7 @@ async fn fr_spr_002_003_014_to_018_024_sprint_fields_names_and_audit() {
             Code::SprNameTaken,
         );
         let rename = SprintPatch {
-            name: Some(name.to_owned()),
+            name: Some(Some(name.to_owned())),
             ..SprintPatch::default()
         };
         assert_code(update_sprint(&env, s2, &rename).await, Code::SprNameTaken);
@@ -250,7 +250,7 @@ async fn fr_spr_002_003_014_to_018_024_sprint_fields_names_and_audit() {
         Code::SprNameTaken,
     );
     let rename = SprintPatch {
-        name: Some("Versao".to_owned()),
+        name: Some(Some("Versao".to_owned())),
         ..SprintPatch::default()
     };
     assert_code(update_sprint(&env, s2, &rename).await, Code::SprNameTaken);
@@ -549,7 +549,7 @@ async fn fr_spr_011_012_019_020_022_assignments_and_frozen_sprints() {
     let error = assert_code(update_sprint(&env, s1, &goal).await, Code::SprFrozen);
     assert_eq!(error.requirement(), Some("FR-SPR-022"));
     let rename = SprintPatch {
-        name: Some("S1 renamed".to_owned()),
+        name: Some(Some("S1 renamed".to_owned())),
         ..SprintPatch::default()
     };
     assert_code(update_sprint(&env, s1, &rename).await, Code::SprFrozen);
@@ -742,7 +742,7 @@ async fn fr_rel_002_009_to_013_021_release_fields_names_and_audit() {
             Code::RelNameTaken,
         );
         let rename = ReleasePatch {
-            name: Some(name.to_owned()),
+            name: Some(Some(name.to_owned())),
             ..ReleasePatch::default()
         };
         assert_code(

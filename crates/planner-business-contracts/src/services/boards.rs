@@ -3,6 +3,8 @@
 //! functional-spec/kanban-boards.md: boards, columns, card pages, card
 //! move, manual card order.
 
+use planner_domain::ids::WorkItemId;
+
 use crate::caller::Caller;
 use crate::dto::{
     BoardConfiguration, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardTagOptions,
@@ -182,7 +184,8 @@ pub trait IBoardService: Send + Sync {
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
 
     /// Reorders a subset of a column's cards among the positions they occupy (FR-KBN-015,
-    /// FR-KBN-025), or moves one card to the start or the end of the column (FR-KBN-043).
+    /// FR-KBN-025), or moves one card to the start or the end of the column (FR-KBN-043) and gives
+    /// that card; `None` for the first form.
     /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order`.
     fn reorder_column(
         &self,
@@ -191,7 +194,7 @@ pub trait IBoardService: Send + Sync {
         id: u16,
         column_id: u16,
         input: &ColumnOrderInput,
-    ) -> impl Future<Output = Result<(), BusinessError>> + Send;
+    ) -> impl Future<Output = Result<Option<WorkItemId>, BusinessError>> + Send;
 
     /// Sets or clears the WIP limit of a tag column (FR-KBN-016, FR-KBN-036, FR-KBN-039); returns
     /// the board as the board list gives it (W22). Level **W**, role `owner`.

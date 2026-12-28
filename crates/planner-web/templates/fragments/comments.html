@@ -24,7 +24,7 @@
 {% include "fragments/comment.html" %}
 {%- endfor %}
 </ol>
-{%- let block = crate::templates::comments::block(project.name, wiid, page.total, number, order) %}
+{%- let block = crate::templates::comments::block(project.name, wiid, page.total, number, page.order) %}
 {% call m::pagination(block) %}{% endcall %}
 {%- endif %}
 </section>

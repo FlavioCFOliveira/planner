@@ -92,9 +92,8 @@ impl ReleaseEdit {
     /// Parses `patch`.
     fn parse(patch: &ReleasePatch) -> Result<Self, BusinessError> {
         let mut fields = Fields::new();
-        let name = patch
-            .name
-            .as_deref()
+        let name = fields
+            .not_cleared("name", patch.name.as_ref())
             .and_then(|n| fields.check("name", Name200::new(n), "FR-REL-021"));
         let desc = fields.patch("desc", patch.desc.as_ref(), LongText::new, "FR-REL-021");
         let plandt = fields.patch_date("plandt", patch.plandt.as_ref(), "FR-REL-017");
