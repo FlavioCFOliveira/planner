@@ -11,7 +11,7 @@
 use crate::cases::{
     ABOVE_16_BITS, ABSENT, BEYOND_64_BITS, BEYOND_THE_LAST, CHOSEN, CLEARED, Case, EMAIL, EMPTY,
     EMPTY_TEXT, EXPONENT, FRACTION, LEFT_OUT, NOT_A_NUMBER, PADDED, SIGNED, SPACES, UNKNOWN, VALID,
-    WHOLE_FRACTION, ZERO,
+    ZERO,
 };
 
 /// What of an outcome is compared.
@@ -283,32 +283,6 @@ pub const ALLOWED: &[Difference] = &[
         web_api: "None",
     },
     Difference {
-        id: "a JSON text for a number (#295, D34)",
-        why: "the form has only texts and business refuses the field, MALFORMED; in JSON a text where \
-              a number is expected is a malformed request. The acceptance criterion of FR-PLT-036 \
-              asks for the refusal of the field here too: this entry goes if it is to be so",
-        aspect: Aspect::Operation,
-        operations: &[
-            "Create a Work Item",
-            "Edit a Work Item",
-            "Move a card",
-            "Reorder a column",
-        ],
-        fields: &[
-            "parent",
-            "sprint",
-            "release",
-            "wiid",
-            "from",
-            "to",
-            "anchor",
-            "wiid and place",
-        ],
-        variants: &[NOT_A_NUMBER],
-        website: r#""abc""#,
-        web_api: UNREADABLE,
-    },
-    Difference {
         id: "FR-CLI-018",
         why: "a JSON text names a user by e-mail address, which the WEBSITE does not take \
               (FR-IDN-026): its text is an id, and business refuses it",
@@ -351,12 +325,12 @@ pub const ALLOWED: &[Difference] = &[
     },
     Difference {
         id: "FR-KBN-036",
-        why: "the same number: JSON has no text for it, so `5.0` arrives as `5`, and business reads \
-              both alike",
+        why: "the same number, which JSON writes in another way: `1e2` arrives as `100.0`, and \
+              business reads both alike",
         aspect: Aspect::Operation,
         operations: &["Set a WIP limit"],
         fields: &["wip_limit"],
-        variants: &[WHOLE_FRACTION, EXPONENT, BEYOND_64_BITS],
+        variants: &[EXPONENT, BEYOND_64_BITS],
         website: "asks business (",
         web_api: "asks business (",
     },

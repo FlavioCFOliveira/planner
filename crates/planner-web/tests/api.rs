@@ -606,10 +606,10 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
         Req::new(Method::PATCH, "/api/v1/projects/demo/members/99999999999")
             .bearer()
             .json(r#"{"role": "member"}"#),
-        // A JSON text where a number is expected; a number of any size is the business layer's.
+        // Neither a number nor a text; one of those is the business layer's to judge (FR-PLT-036).
         Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
             .bearer()
-            .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": "eleven", "place": "before"}"#),
+            .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": true, "place": "before"}"#),
     ];
     for request in cases {
         let app = App::scripted();
@@ -1530,16 +1530,48 @@ async fn w11_bulk_assignment_routes_pass_the_wiids_and_return_changed_and_unchan
             "{path}"
         );
     }
-    // A non-integer element is not a parsable body (W11).
+    // An element that is neither a number nor a text is not a parsable body (W11).
     let app = App::scripted();
     let response = app
         .send(
             Req::new(Method::POST, "/api/v1/projects/demo/sprints/2/assign")
                 .bearer()
-                .json(r#"{"wiids": [4, "x"]}"#),
+                .json(r#"{"wiids": [4, {"id": 5}]}"#),
         )
         .await;
     assert_eq!(response.problem()["code"], "INVALID_REQUEST");
+}
+
+/// FR-PLT-036 (web-api.md, Field numbers): a JSON text for a number reaches the business layer as
+/// given, as the text of a form does, and its refusal names the field.
+#[tokio::test]
+async fn fr_plt_036_a_json_text_for_a_number_is_the_business_layers() {
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .update_work_item
+        .push_err(BusinessError::validation(
+            "One or more fields are invalid.",
+            vec![FieldError::new("parent", FieldCode::Malformed, "FR-WI-015")],
+        ));
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/api/v1/projects/demo/workitems/10")
+                .bearer()
+                .json(r#"{"parent": "abc", "sprint": "12", "release": 5.0}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "VALIDATION_FAILED");
+    assert_eq!(problem["errors"][0]["field"], "parent");
+    let patch = app.services.work_items().update_work_item.calls()[0]
+        .3
+        .clone();
+    assert_eq!(
+        [patch.parent, patch.sprint, patch.release],
+        ["abc", "12", "5.0"].map(|text| Some(Some(text.to_owned())))
+    );
 }
 
 /// W17, FR-CLI-018: an `email` designates the user in the `POST` body and in the `{user}` segment.

@@ -526,7 +526,7 @@ pub(super) fn request(
                 sprint: a.sprint.map(Id16::number),
                 release: a.release.map(Id16::number),
                 assignee: a.assignee.map(UserArg::member),
-                tags: a.tags.into_iter().map(TagArg::text).collect(),
+                tags: a.tags.into_iter().map(TagArg::number).collect(),
             };
             ApiRequest::post(&["projects", &a.project.project, "workitems"])
                 .json(args::body(&body)?)
@@ -733,7 +733,7 @@ mod tests {
         assert_eq!(
             request.body(),
             Some(&json!({
-                "kind": "bug", "title": "", "desc": "d", "parent": "abc", "sprint": -1,
+                "kind": "bug", "title": "", "desc": "d", "parent": "abc", "sprint": "-1",
                 "release": 70_000, "assignee": 4_294_967_296_u64,
                 "starteddt": "2026-12-07T10:11",
                 "tags": [3, "prioridade::1-critica", "1e2"],

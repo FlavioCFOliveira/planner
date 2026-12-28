@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use planner_api_types::dto::{MemberUser, Number, NumberText};
+use planner_api_types::dto::{MemberUser, Number};
 
 /// Declares the types of values that are passed on as given.
 macro_rules! given {
@@ -85,8 +85,8 @@ impl Id32 {
 impl TagArg {
     /// The value as the member of a body.
     #[must_use]
-    pub fn text(self) -> NumberText {
-        NumberText(self.0)
+    pub fn number(self) -> Number {
+        Number(self.0)
     }
 }
 

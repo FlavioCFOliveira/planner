@@ -28,6 +28,9 @@ pub const TWICE: &str = "the same value twice";
 pub const EMPTY_AMONG_OTHERS: &str = "an empty value among others";
 pub const ZERO: &str = "zero";
 pub const NOT_A_NUMBER: &str = "not a number";
+/// A number that JSON writes as a text, as a form does.
+pub const NUMBER_AS_TEXT: &str = "a number as a text";
+pub const PADDED_TEXT: &str = "spaces around it, as a text";
 pub const FRACTION: &str = "a fraction";
 pub const WHOLE_FRACTION: &str = "a whole number written with a fraction";
 pub const EXPONENT: &str = "a whole number written with an exponent";
@@ -235,7 +238,15 @@ impl Field {
             }
             Kind::Number(max) => {
                 all.extend(number_variants(*max, valid));
-                all.push(values(NOT_A_NUMBER, &["abc"], &[r#""abc""#]));
+                for (variant, text) in [
+                    (NOT_A_NUMBER, "abc"),
+                    (PADDED_TEXT, padded.as_str()),
+                    (NUMBER_AS_TEXT, valid),
+                    (EMPTY_TEXT, ""),
+                    (NEGATIVE, "-1"),
+                ] {
+                    all.push(values(variant, &[text], &[&quoted(text)]));
+                }
             }
             Kind::User => {
                 all.extend(number_variants(u32::MAX, valid));

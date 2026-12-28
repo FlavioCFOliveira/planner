@@ -81,6 +81,21 @@ async fn fr_plt_036_a_field_that_takes_a_number_refuses_another_value() {
         );
     }
 
+    // A user given as a text of digits is that id (FR-CLI-018).
+    let member = p.member.get();
+    let assigned = unit
+        .create_work_item(
+            &p.member_c(),
+            p.name,
+            &NewWorkItemInput {
+                assignee: Some(UserInput::IdOrEmail(format!(" {member} "))),
+                ..task()
+            },
+        )
+        .await
+        .expect("created");
+    assert_eq!(assigned.assignee.map(|user| user.id), Some(p.member));
+
     // Spaces around it; empty is none.
     let parent = p.wi("userstory", "Story").await;
     let created = unit

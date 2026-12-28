@@ -83,7 +83,7 @@ async fn create_board<S: IServices>(
 ) -> ApiResult<Created<Board>> {
     let input = NewBoardInput {
         name: body.name,
-        tags: convert::tags(body.tags),
+        tags: convert::numbers(body.tags),
     };
     let board = api
         .services
@@ -128,7 +128,7 @@ async fn update_board<S: IServices>(
 ) -> ApiResult<Json<Board>> {
     let patch = BoardPatch {
         name: body.name,
-        tags: body.tags.map(convert::tags),
+        tags: body.tags.map(convert::numbers),
         // The WEB API replaces the columns whatever changed since the caller read them
         // (FR-KBN-071).
         base: None,

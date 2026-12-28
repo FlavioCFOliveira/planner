@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use clap::{Args, Subcommand};
 use planner_api_types::dto::{
     BoardCreateRequest, BoardPatchRequest, CardMoveRequest, ColumnOrderRequest, ColumnPatchRequest,
-    NumberText,
+    Number,
 };
 
 use crate::client::ApiRequest;
@@ -428,7 +428,7 @@ pub(super) fn request(
             let wip_limit = if a.clear {
                 Some(None)
             } else {
-                a.limit.map(|limit| Some(NumberText(limit.0)))
+                a.limit.map(|limit| Some(Number(limit.0)))
             };
             let body = ColumnPatchRequest { wip_limit };
             ApiRequest::patch(&board(&a.project, &a.id, &["columns", &a.column.0]))
@@ -437,12 +437,12 @@ pub(super) fn request(
         BoardCommand::Create(a) => {
             let body = BoardCreateRequest {
                 name: Some(a.name),
-                tags: a.column_tags.into_iter().map(TagArg::text).collect(),
+                tags: a.column_tags.into_iter().map(TagArg::number).collect(),
             };
             ApiRequest::post(&["projects", &a.project.project, "boards"]).json(args::body(&body)?)
         }
         BoardCommand::Update(a) => {
-            let tags: Vec<_> = a.column_tags.into_iter().map(TagArg::text).collect();
+            let tags: Vec<_> = a.column_tags.into_iter().map(TagArg::number).collect();
             let tags = (a.clear_column_tags || !tags.is_empty()).then_some(tags);
             let body = BoardPatchRequest { name: a.name, tags };
             ApiRequest::patch(&board(&a.project, &a.id, &[])).json(args::body(&body)?)
@@ -556,7 +556,7 @@ mod tests {
             ),
             (
                 &["move", "--wi", "9", "--to", "-5", "--anchor", "8"],
-                json!({"wiid": 9, "to": -5, "anchor": 8}),
+                json!({"wiid": 9, "to": "-5", "anchor": 8}),
             ),
             (
                 &["wip-limit", "--column", "5", "--limit", "0"],

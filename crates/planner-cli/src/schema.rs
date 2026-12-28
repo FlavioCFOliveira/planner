@@ -511,7 +511,7 @@ const API_CODES: &[ApiCode] = &[
         "INVALID_REQUEST",
         400,
         None,
-        "The request could not be read: malformed JSON, an unknown member, a text where the body takes a number (--parent abc), or an id in the address that does not parse (wi show abc)",
+        "The request could not be read: malformed JSON, an unknown member, or an id in the address that does not parse (wi show abc)",
     ),
     api(
         "VALIDATION_FAILED",

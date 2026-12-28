@@ -101,7 +101,7 @@ async fn create_work_item<S: IServices>(
         sprint: body.sprint.map(convert::number),
         release: body.release.map(convert::number),
         assignee: body.assignee.map(convert::user_input),
-        tags: convert::tags(body.tags),
+        tags: convert::numbers(body.tags),
     };
     let view = api
         .services

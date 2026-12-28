@@ -139,11 +139,11 @@ pub type MemberListResponse = Page<Member>;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum MemberUser {
+    /// The user's `email`, compared without regard to letter case, or the `id` as text
+    /// (FR-CLI-018). First, since a [`Number`] reads a text too.
+    Text(String),
     /// The user id (FR-IDN-026).
     Id(Number),
-    /// The user's `email`, compared without regard to letter case, or the `id` as text
-    /// (FR-CLI-018).
-    Text(String),
 }
 
 /// `POST /projects/{p}/members` (`user`, `role`) (FR-ACC-009, FR-ACC-018).
@@ -272,7 +272,7 @@ pub struct WorkItemCreateRequest {
     /// The tags to apply in the same operation, each by its id or its written form and once;
     /// absent means none (FR-WI-039, FR-TAG-021; W23, W24).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<NumberText>,
+    pub tags: Vec<Number>,
 }
 
 /// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022). `kind` is accepted so that a change is
@@ -733,7 +733,7 @@ pub struct BoardCreateRequest {
     /// The tags of the intermediate columns, each by its id or its written form, in column
     /// order; absent means none (FR-TAG-021).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<NumberText>,
+    pub tags: Vec<Number>,
 }
 
 /// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags) (FR-KBN-003, FR-KBN-022,
@@ -747,7 +747,7 @@ pub struct BoardPatchRequest {
     /// The tags of the intermediate columns, each by its id or its written form, in the new
     /// column order (FR-TAG-021).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tags: Option<Vec<NumberText>>,
+    pub tags: Option<Vec<Number>>,
 }
 
 /// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `to` column ids; optional `from`, `anchor`,
@@ -829,121 +829,60 @@ pub struct ColumnPatchRequest {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    pub wip_limit: Option<Option<NumberText>>,
+    pub wip_limit: Option<Option<Number>>,
 }
 
-/// The text of a JSON number, as received: the business layer reads it and refuses one that is not
-/// the number its field takes (FR-PLT-036; web-api.md Field numbers). An integer keeps its digits;
-/// a number with a fraction or an exponent keeps the fraction (`5.0`), so that it is not taken for
-/// a whole one. A JSON string is no number, so the request does not parse (400 `INVALID_REQUEST`).
-/// A `null` in an array is the empty text, as an empty field of a form is.
+/// The text of a JSON number, or a JSON string as received: the business layer reads it and refuses
+/// one that is not the number its field takes, naming the field (FR-PLT-036; web-api.md Field
+/// numbers), as it does with the text of a form. It is also the type of a tag, by its id or its
+/// written form (FR-TAG-021). A number with a fraction or an exponent keeps the fraction (`5.0`), so
+/// that it is not taken for the digits of an id. Any other JSON type does not parse (400
+/// `INVALID_REQUEST`).
 ///
-/// A client writes back a JSON number, and any text that is none as a string.
+/// Written as a JSON number when it is only digits, else as a string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Number(pub String);
 
-/// The text of a JSON number, or a JSON string as received: a tag, by its id or its written form
-/// (FR-TAG-021), and the WIP limit (web-api.md Board column pages). A whole number written with a
-/// fraction or an exponent is that number (`5.0` is `5`). Written back as a JSON number when it is
-/// only digits, else as a string.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NumberText(pub String);
-
 impl Serialize for Number {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // What Rust reads as a number and JSON does not write: `+5`, `.5`, `5.`, `inf`.
-        let is_json = self.0.starts_with(|c: char| c == '-' || c.is_ascii_digit())
-            && self.0.ends_with(|c: char| c.is_ascii_digit());
-        if let Some(n) = digits(&self.0) {
-            serializer.serialize_u64(n)
-        } else if let Some(n) = self.0.parse().ok().filter(|_| is_json) {
-            serializer.serialize_i64(n)
-        } else if let Some(n) = self
-            .0
-            .parse()
-            .ok()
-            .filter(|n: &f64| is_json && n.is_finite())
-        {
-            serializer.serialize_f64(n)
-        } else {
-            serializer.serialize_str(&self.0)
-        }
-    }
-}
-
-impl Serialize for NumberText {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match digits(&self.0) {
+        let only_digits = self.0.bytes().all(|b| b.is_ascii_digit());
+        match self.0.parse::<u64>().ok().filter(|_| only_digits) {
             Some(n) => serializer.serialize_u64(n),
             None => serializer.serialize_str(&self.0),
         }
     }
 }
 
-/// The number that `text`, only digits, writes, when it fits.
-fn digits(text: &str) -> Option<u64> {
-    text.bytes()
-        .all(|b| b.is_ascii_digit())
-        .then(|| text.parse().ok())
-        .flatten()
-}
-
 impl<'de> Deserialize<'de> for Number {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer
-            .deserialize_any(NumberVisitor::<false>)
-            .map(Self)
+        deserializer.deserialize_any(NumberVisitor)
     }
 }
 
-impl<'de> Deserialize<'de> for NumberText {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer
-            .deserialize_any(NumberVisitor::<true>)
-            .map(Self)
-    }
-}
+/// Reads a [`Number`].
+struct NumberVisitor;
 
-/// Reads the text of [`Number`] or, with `TEXT`, of [`NumberText`].
-struct NumberVisitor<const TEXT: bool>;
-
-impl<const TEXT: bool> serde::de::Visitor<'_> for NumberVisitor<TEXT> {
-    type Value = String;
+impl serde::de::Visitor<'_> for NumberVisitor {
+    type Value = Number;
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(if TEXT {
-            "a number or a text"
-        } else {
-            "a number"
-        })
+        f.write_str("a number or a text")
     }
 
-    fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<String, E> {
-        Ok(v.to_string())
+    fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Number, E> {
+        Ok(Number(v.to_string()))
     }
 
-    fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<String, E> {
-        Ok(v.to_string())
+    fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Number, E> {
+        Ok(Number(v.to_string()))
     }
 
-    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<String, E> {
-        Ok(if TEXT {
-            v.to_string()
-        } else {
-            format!("{v:?}")
-        })
+    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Number, E> {
+        Ok(Number(format!("{v:?}")))
     }
 
-    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<String, E> {
-        if TEXT {
-            Ok(v.to_owned())
-        } else {
-            Err(E::invalid_type(serde::de::Unexpected::Str(v), &self))
-        }
-    }
-
-    fn visit_unit<E: serde::de::Error>(self) -> Result<String, E> {
-        Ok(String::new())
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Number, E> {
+        Ok(Number(v.to_owned()))
     }
 }
 
@@ -1279,43 +1218,43 @@ mod tests {
     #[test]
     fn numbers_keep_their_text() {
         let read = |json: &str| serde_json::from_str::<Vec<Number>>(json).ok();
-        let numbers =
-            |texts: &[&str]| Some(texts.iter().map(|t| Number((*t).to_owned())).collect());
-        assert_eq!(
-            read("[5,-1,1.5,5.0,1e2,4294967296,null]"),
-            numbers(&["5", "-1", "1.5", "5.0", "100.0", "4294967296", ""])
-        );
-        for refused in [r#"["5"]"#, "[true]", "[[5]]"] {
-            assert_eq!(read(refused), None, "{refused}");
-        }
-        assert_eq!(
-            serde_json::from_str::<Vec<NumberText>>(r#"[5,5.0,1.5,"5","bug","1e2",null]"#).unwrap(),
-            ["5", "5", "1.5", "5", "bug", "1e2", ""].map(|t| NumberText(t.to_owned()))
-        );
-        let written = |texts: &[&str]| -> (String, String) {
-            let numbers: Vec<_> = texts.iter().map(|t| Number((*t).to_owned())).collect();
-            let tags: Vec<_> = texts.iter().map(|t| NumberText((*t).to_owned())).collect();
-            (
-                serde_json::to_string(&numbers).unwrap(),
-                serde_json::to_string(&tags).unwrap(),
-            )
+        let numbers = |texts: &[&str]| -> Vec<Number> {
+            texts.iter().map(|t| Number((*t).to_owned())).collect()
         };
         assert_eq!(
-            written(&[
-                "5", "007", "-1", "1.5", "1e2", "+5", ".5", "5.", "abc", "inf", ""
-            ]),
-            (
-                r#"[5,7,-1,1.5,100.0,"+5",".5","5.","abc","inf",""]"#.to_owned(),
-                r#"[5,7,"-1","1.5","1e2","+5",".5","5.","abc","inf",""]"#.to_owned(),
-            )
+            read(r#"[5,-1,1.5,5.0,1e2,4294967296,"12"," 12 ","abc","1e2",""]"#),
+            Some(numbers(&[
+                "5",
+                "-1",
+                "1.5",
+                "5.0",
+                "100.0",
+                "4294967296",
+                "12",
+                " 12 ",
+                "abc",
+                "1e2",
+                ""
+            ]))
         );
-        // Digits beyond 64 bits stay a number for an id, and are never another tag.
+        for refused in ["[true]", "[null]", "[[5]]", r#"[{"id":5}]"#] {
+            assert_eq!(read(refused), None, "{refused}");
+        }
+        // Only digits are written as a number, so that no tag is written as another.
         assert_eq!(
-            written(&["99999999999999999999"]),
-            (
-                "[1e+20]".to_owned(),
-                r#"["99999999999999999999"]"#.to_owned()
-            )
+            serde_json::to_string(&numbers(&[
+                "5",
+                "007",
+                "-1",
+                "1.5",
+                "1e2",
+                "+5",
+                "abc",
+                "",
+                "99999999999999999999"
+            ]))
+            .unwrap(),
+            r#"[5,7,"-1","1.5","1e2","+5","abc","","99999999999999999999"]"#
         );
     }
 

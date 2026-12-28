@@ -5,7 +5,7 @@
 //! a user as `{id, display}` (FR-IDN-021, FR-IDN-031); and of the numbers, the users and the tags
 //! of a request body to the text the business layer reads (LA10). No rule is evaluated here.
 
-use planner_api_types::dto::{self as api, MemberUser, Number, NumberText, User};
+use planner_api_types::dto::{self as api, MemberUser, Number, User};
 use planner_api_types::pagination::Page;
 use planner_business_contracts::dto::{
     AuditEntryView, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary, BoardView,
@@ -24,16 +24,10 @@ pub fn number(Number(text): Number) -> String {
     text
 }
 
-/// The text of each number of a list, as given.
+/// The text of each number or tag of a list, as given.
 #[must_use]
 pub fn numbers(numbers: Vec<Number>) -> Vec<String> {
     numbers.into_iter().map(number).collect()
-}
-
-/// The text of each tag of a list, its id or its written form, as given (FR-TAG-021).
-#[must_use]
-pub fn tags(tags: Vec<NumberText>) -> Vec<String> {
-    tags.into_iter().map(|NumberText(text)| text).collect()
 }
 
 /// The user of a request body, as given (FR-CLI-018).
