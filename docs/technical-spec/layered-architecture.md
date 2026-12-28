@@ -666,24 +666,29 @@ In `planner-server/tests/architecture.rs`, over the sources without their unit t
 | `planner-web/src` | No `::new`, `::parse…` or `::from_literal` on a type of `planner-domain`. |
 | `planner-web/src` | No `BusinessError` built, but a `NotFound` in `website/boards.rs`, for a part of a page that the address names and does not exist, and an `Internal` in `website/extract.rs`, for a defect. |
 | `planner-web/src` and its templates | A `can_…` is given only a right of the same name, taken as it is; no `fn can_…`. |
+| `planner-web/src` and its templates | No right on the project (`project.can_…`) combined with a fact of one object: in a template, `let Some(…) = a.b`, `a.b.is_some()` or `a.b.is_none()` in the same condition or in one inside the other; in the source, no `can_…` joined with `&&` or `||`. A right on one object is the business layer's, as `BoardColumnView::can_configure`. (P, rmp #300) |
+| `planner-web/src/templates/messages.rs` | No sentence with a number above 1: a message that names a limit is built from the constant. (P, rmp #300) |
 | Templates | No condition compares `as_str()` or reads `.kind()`, `.state()`, `closeddt()`, `releaseddt()` or `WorkItemKind::`. The exceptions, which only choose how a value is shown, are listed in the test. |
 | `planner-web/src` | No literal `None`, `Any`, `Me`, `Current`, `Unreleased` or `Released`, none with `not[`, `or[`, `not%5B` or `or%5B`, and no `SpecialValue::<value>`. |
 | `planner-cli/src/cmd` | No `value_parser` but a constant, which is a list of `planner-api-types`; no `ValueEnum`; no literal `::`; none of the limits 50, 200 and 65535 typed by hand, in the code or in the help. The exception, the comment of a type in `cmd/args.rs`, is listed in the test. |
 | `planner-cli/src` | Every list shown (`listed(…)`) is one of `planner_api_types::limits`. |
+| `planner-cli/src` | No number of a rule typed in a text shown: before `days`, `MiB`, `matches` or `results`, or after `first` or `most`; no special value of the filter in `schema.rs`. (P, rmp #300) |
 | `planner.js` | No kind, role, state or special value quoted alone, no `::`, no `/api/` or `/oauth/`. `open` and `active` are left out, being names of classes too. |
 
 In other tests:
 
 | Where | Check |
 |-------|-------|
+| Routes of the WEBSITE (`every_route_refuses_what_it_does_not_have`, `every_route_refuses_a_parameter_given_twice`, `planner-web/tests/website.rs`) | Every route, read from the source, refuses an unknown parameter and an unknown field, and one given twice, before any operation. Left out: the routes whose parameters are the filter, and the two of OAuth 2.0 that another party calls. (P, rmp #300) |
+| Search of the boards (`fr_kbn_054_every_search_of_the_boards_is_the_servers`, `planner-web/tests/templates.rs`; `fr_kbn_053_058_061_063_switcher_and_remembered_board`, `rules_board_filter.rs`) | The input asks the server whatever the number of boards; the spaces around the text change nothing. (P, rmp #300) |
 | Templates (`planner-web/tests/templates.rs`) | Every form has `novalidate`, and no control has `pattern`, `min`, `max`, `minlength` or `maxlength` ([constraint attributes](architecture.md#constraint-attributes)). |
-| `planner_api_types::limits` (`planner-server/tests/limits.rs`; `the_places_shown_by_the_clients_are_those_accepted`, `rules_tags_boards.rs`) | Its lists and limits are those that the domain and the business layer apply. |
+| `planner_api_types::limits` (`planner-server/tests/limits.rs`; `the_places_shown_by_the_clients_are_those_accepted`, `rules_tags_boards.rs`) | Its lists and limits are those that the domain and the business layer apply; the special values of the filter are, for every field and operator, those that the filter accepts. |
 
 What no automatic check covers:
 
 | Gap | Covered by |
 |-----|------------|
-| A result that `planner.js` works out by itself. A search of its text shows only that it names no value of the domain and calls no address of the WEB API. | A [browser check](testing.md#website-render-tests), manual: after each operation, the page equals the same page read again |
+| A result that `planner.js` works out by itself. A search of its text shows only that it names no value of the domain and calls no address of the WEB API. A list that it filters or orders is not found either: the same calls serve the list of tags, the operators of the filter bar and the drags, which hold no rule of the data. | A [browser check](testing.md#website-render-tests), manual: after each operation, the page equals the same page read again |
 | A count, a default or a condition in `planner-web` that uses none of the forms searched | The parity test, when it changes what is asked or answered; otherwise review |
 | A decision of the data layer other than the instant | Review |
 | A value that a command of the CLI changes and that has no row in the table of its requests | Review; every command has at least one row |

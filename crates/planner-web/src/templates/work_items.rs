@@ -15,9 +15,9 @@ use std::fmt;
 use askama::Template;
 use planner_business_contracts::dto::{
     AppliedFilter, AssigneeOptions, BulkEditFields, BulkEditOptions, BulkEditParents,
-    BulkEditResult, CreationOptions, FilterField, FilterOptions, FilterValue, FilterView, LinkRole,
-    ProjectContext, ResultPage, TagOptions, UserRef, WorkItemCandidates, WorkItemPageView,
-    WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemState,
+    BulkEditResult, CreationOptions, EmptyList, FilterField, FilterOptions, FilterValue,
+    FilterView, LinkRole, ProjectContext, ResultPage, TagOptions, UserRef, WorkItemCandidates,
+    WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemState,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_domain::entities::Tag;
@@ -87,17 +87,6 @@ pub struct StateLink<'a> {
     pub current: bool,
     /// The list with the `state` token replaced, at its first page.
     pub href: WorkItemListUrl<'a>,
-}
-
-/// Why the Work Item list shows no row, which its empty state says (FR-VIEW-062).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EmptyList {
-    /// The project has no Work Item.
-    Project,
-    /// Every Work Item is closed and the filter asks for the open ones only.
-    Open,
-    /// No Work Item satisfies the filter.
-    Filter,
 }
 
 /// The state that the `state` token of `filter` asks for; `None` without one.
@@ -190,10 +179,11 @@ impl WorkItemList<'_> {
     pub fn states(&self) -> [StateLink<'_>; 3] {
         let shown = filter_state(&self.rows.filter);
         let (open, closed) = (u64::from(self.rows.open), u64::from(self.rows.closed));
+        let all = u64::from(self.rows.all);
         [
             ("Open", open, Some(WorkItemState::Open)),
             ("Closed", closed, Some(WorkItemState::Closed)),
-            ("All", open + closed, None),
+            ("All", all, None),
         ]
         .map(|(label, count, state)| StateLink {
             label,
@@ -229,26 +219,10 @@ impl WorkItemList<'_> {
         self.url(canonical_with_state(&self.rows.filter, None), self.at.order)
     }
 
-    /// Why the page has no row; `None` when it has rows. A project without Work Items says so
-    /// without a filter and under the token `state` `=` `open` alone, which its navigation entry
-    /// carries (FR-VIEW-055, FR-VIEW-062).
+    /// Why the page has no row, as the business layer says; `None` when it has rows (FR-VIEW-062).
     #[must_use]
-    pub fn empty(&self) -> Option<EmptyList> {
-        if !self.rows.page.items.is_empty() {
-            return None;
-        }
-        let filter = &self.rows.filter;
-        let open_only = filter.search.is_none()
-            && filter.tokens.len() == 1
-            && filter_state(filter) == Some(WorkItemState::Open);
-        let none = self.rows.open == 0 && self.rows.closed == 0;
-        Some(if none && (open_only || filter.is_empty()) {
-            EmptyList::Project
-        } else if open_only && self.rows.closed > 0 {
-            EmptyList::Open
-        } else {
-            EmptyList::Filter
-        })
+    pub const fn empty(&self) -> Option<EmptyList> {
+        self.rows.empty
     }
 }
 

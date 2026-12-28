@@ -1370,6 +1370,36 @@ async fn rows_of(p: &Proj, input: &WorkItemListInput) -> (Vec<u32>, u32, u32, u3
     (ids, view.page.total, view.open, view.closed)
 }
 
+/// FR-VIEW-052, FR-VIEW-055, FR-VIEW-062: the total of the state selector, and why a page has no
+/// row: a project without Work Items, also under the open ones alone; every one closed; or no match.
+#[tokio::test]
+async fn fr_view_062_why_the_list_is_empty() {
+    use planner_business_contracts::dto::EmptyList::{Filter, Open, Project};
+    let p = Proj::new().await;
+    let read = async |filter: &[(&str, &str)]| {
+        let view =
+            p.w.work_items_unit()
+                .list_work_item_rows(&p.viewer_c(), p.name, &rows_input(filter, "50", "0"))
+                .await
+                .expect("rows");
+        (view.all, view.empty)
+    };
+    let (open, closed) = (("state", "open"), ("state", "closed"));
+    assert_eq!(read(&[]).await, (0, Some(Project)));
+    assert_eq!(read(&[open]).await, (0, Some(Project)));
+    assert_eq!(read(&[closed]).await, (0, Some(Filter)));
+    assert_eq!(read(&[open, ("search", "x")]).await, (0, Some(Filter)));
+    assert_eq!(read(&[open, ("kind", "task")]).await, (0, Some(Filter)));
+    let task = p.wi("task", "Task").await;
+    assert_eq!(read(&[]).await, (1, None));
+    assert_eq!(read(&[closed]).await, (1, Some(Filter)));
+    p.close(task).await;
+    assert_eq!(read(&[]).await, (1, None));
+    assert_eq!(read(&[open]).await, (1, Some(Open)));
+    assert_eq!(read(&[open, ("search", "task")]).await, (1, Some(Filter)));
+    assert_eq!(read(&[("search", "nothing")]).await, (0, Some(Filter)));
+}
+
 /// A row carries the assignee and whether they have a photo, every tag, the Sprint by name,
 /// `overdue` and the open blockers only; the row read alone is the row of the list.
 #[tokio::test]
@@ -1669,6 +1699,7 @@ impl Proj {
             .work_items_unit()
             .work_item_activity(&self.member_c(), self.name, wi, input)
             .await
+            .inspect(|view| assert_eq!(view.all, view.comments + view.changes, "FR-VIEW-081"))
             .expect("activity")
     }
 }
@@ -3247,7 +3278,13 @@ async fn fr_kbn_042_every_column_but_closed_takes_new_work_items() {
         if column.kind == BoardColumnKind::Closed {
             assert_code(read, Code::NotFound);
         } else {
-            assert_eq!(&read.expect("takes Work Items"), column);
+            let read = read.expect("takes Work Items");
+            assert_eq!(&read.column, column);
+            assert_eq!(
+                read.kinds,
+                WorkItemKind::ALL,
+                "without a parent, every kind"
+            );
         }
     }
     let open = col(&board, BoardColumnKind::Open).get();
@@ -3263,9 +3300,12 @@ async fn fr_kbn_042_every_column_but_closed_takes_new_work_items() {
         Some(Role::Viewer),
         Role::Member,
     );
-    for (caller, want) in [
-        (p.member_c(), [true, true, false]),
-        (p.viewer_c(), [false, false, false]),
+    // The actions of a column are those of a tag column, for who configures the board (FR-KBN-036,
+    // FR-KBN-047, FR-KBN-049).
+    for (caller, want, configures) in [
+        (p.owner_c(), [true, true, false], [false, true, false]),
+        (p.member_c(), [true, true, false], [false; 3]),
+        (p.viewer_c(), [false, false, false], [false; 3]),
     ] {
         let view = unit
             .get_board(&caller, p.name, id, &BoardReadInput::default())
@@ -3273,6 +3313,8 @@ async fn fr_kbn_042_every_column_but_closed_takes_new_work_items() {
             .expect("board");
         let got: Vec<bool> = view.columns.iter().map(|c| c.can_create).collect();
         assert_eq!(got, want);
+        let got: Vec<bool> = view.columns.iter().map(|c| c.can_configure).collect();
+        assert_eq!(got, configures);
     }
 }
 
@@ -4450,6 +4492,7 @@ async fn fr_spr_030_032_fr_rel_027_planning_items_by_group() {
             }),
             "{target:?}"
         );
+        assert_eq!(items.open, total - 2, "{target:?}");
     }
 }
 

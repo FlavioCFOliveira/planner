@@ -20,5 +20,5 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div></span></div>
-<div class="comment-text">Use the authorization code flow.</div>
+<div class="comment-text" data-stored="text">Use the authorization code flow.</div>
 </li>

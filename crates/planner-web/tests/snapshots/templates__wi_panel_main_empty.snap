@@ -3,4 +3,4 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <section class="wi-panel-section" id="wi-panel-main" data-panel-section="main">
-<h3 id="wi-panel-name">A</h3><div class="d-flex flex-wrap align-items-center gap-2 mb-3"><span class="badge bg-green-lt">Open</span></div><div class="desc">To do.</div></section>
+<h3 id="wi-panel-name" data-stored="title">A</h3><div class="d-flex flex-wrap align-items-center gap-2 mb-3"><span class="badge bg-green-lt">Open</span></div><div class="desc" data-stored="desc">To do.</div></section>

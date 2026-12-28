@@ -1,0 +1,5 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<ol data-column-order><li data-column-id="1"></li><li data-column-id="2"></li><li data-column-id="3"></li><li data-column-id="4"></li></ol>

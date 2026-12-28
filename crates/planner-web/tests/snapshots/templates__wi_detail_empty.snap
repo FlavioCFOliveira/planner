@@ -89,11 +89,11 @@ expression: "html::normalise(&out)"
 <span><span class="icon ti ti-checkbox me-1" aria-hidden="true"></span>task</span>
 <span>#1</span></div></header>
 <div class="wi-page-grid">
-<div class="wi-page-notice" id="wi-page-notice" data-item-part></div><section class="card wi-page-desc" id="wi-panel-main" data-panel-section="main">
+<div class="wi-page-notice" id="wi-page-notice" data-item-part></div><section class="card wi-page-desc" id="wi-panel-main" data-panel-section="main"><span data-stored="title" hidden>A</span>
 <div class="card-header">
 <h2 class="card-title">Description</h2>
 </div>
-<div class="card-body"><div class="desc">To do.</div></div></section><aside class="wi-page-details" id="wi-page-details" aria-labelledby="wi-page-details-title">
+<div class="card-body"><div class="desc" data-stored="desc">To do.</div></div></section><aside class="wi-page-details" id="wi-page-details" aria-labelledby="wi-page-details-title">
 <h2 id="wi-page-details-title">Details</h2><div class="wi-panel-field" id="wi-panel-assignee" data-panel-section="assignee"><div class="wi-panel-label">Assignee</div>
 <div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-tags" data-panel-section="tags" hx-sync="queue all"><div class="wi-panel-label">Tags</div>
 <div class="wi-panel-value"><div class="badges-list" id="wi-panel-tags-shown"><span class="text-secondary">None</span></div></div></div><div class="wi-panel-field" id="wi-panel-parent" data-panel-section="parent"><div class="wi-panel-label">Parent</div>

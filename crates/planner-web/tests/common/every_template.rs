@@ -151,6 +151,7 @@ macro_rules! every_template {
                 filter: &w.board_view.filter, following: false, can_move: w.board_view.can_move,
             };
             card_places, true => |w| t::boards::CardPlaces { project: &w.project, board_id: w.board_view.id.get(), places: &w.places };
+            column_order, false => |w| t::boards::ColumnOrder { columns: &w.board.columns };
             column_header, false => |w| t::boards::ColumnHeader {
                 project: &w.project,
                 board_id: w.board_view.id.get(),
@@ -175,6 +176,7 @@ macro_rules! every_template {
             column_item_new, false => |w| t::boards::ColumnItemNew {
                 project: &w.project,
                 column: w.board.columns.iter().find(|c| c.tag.is_some()).unwrap_or(&w.board.columns[0]),
+                kinds: &planner_domain::enums::WorkItemKind::ALL,
                 csrf_token: $crate::common::CSRF,
             };
             filter_values, false => |w| t::filter_bar::FilterValues {

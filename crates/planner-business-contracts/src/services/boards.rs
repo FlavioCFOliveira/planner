@@ -5,10 +5,10 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    BoardColumnSummary, BoardConfiguration, BoardPatch, BoardReadInput, BoardSummary,
-    BoardSwitcher, BoardTagOptions, BoardView, CardMoveInput, CardPageInput, CardPlacesView,
-    ColumnCardsView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, FilterInput, NewBoardInput,
-    NewColumnInput, PageInput, RememberedBoard, ResultPage, WorkItemDetail,
+    BoardConfiguration, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardTagOptions,
+    BoardView, CardMoveInput, CardPageInput, CardPlacesView, ColumnCardsView, ColumnOrderInput,
+    ColumnPatch, ColumnPlaceInput, CreationColumn, FilterInput, NewBoardInput, NewColumnInput,
+    PageInput, RememberedBoard, ResultPage, WorkItemDetail,
 };
 use crate::error::BusinessError;
 
@@ -49,8 +49,8 @@ pub trait IBoardService: Send + Sync {
         input: &BoardReadInput,
     ) -> impl Future<Output = Result<BoardView, BusinessError>> + Send;
 
-    /// The column of a board from which a Work Item is created, as the board list gives it: a
-    /// column that takes new Work Items, so not `closed` (FR-KBN-042); any other one, or a board
+    /// The column of a board from which a Work Item is created, as the board list gives it, and
+    /// the kinds that may be created there: a column that takes new Work Items, so not `closed` (FR-KBN-042); any other one, or a board
     /// absent from the project, is `NOT_FOUND`. Level **W**.
     /// `GET /projects/{p}/boards/{id}/columns/{column_id}/new` (WEBSITE).
     fn creation_column(
@@ -59,7 +59,7 @@ pub trait IBoardService: Send + Sync {
         project: &str,
         id: u16,
         column_id: u16,
-    ) -> impl Future<Output = Result<BoardColumnSummary, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<CreationColumn, BusinessError>> + Send;
 
     /// The board with its columns and the tags it may still take, for the configuration form and
     /// for `Create list`, refused with `FORBIDDEN` unless the caller may configure it: the forms
@@ -206,8 +206,8 @@ pub trait IBoardService: Send + Sync {
     ) -> impl Future<Output = Result<BoardSummary, BusinessError>> + Send;
 
     /// The board switcher: the boards of the project ordered by name ignoring letter case, the
-    /// first 200 of those whose name contains `q` ignoring letter case, and the `recent` boards
-    /// that still exist when the project has more than 10 boards (FR-KBN-053, FR-KBN-054,
+    /// first 200 of those whose name contains `q`, trimmed, ignoring letter case, and, without a
+    /// search, the `recent` boards that still exist when the project has more than 10 boards (FR-KBN-053, FR-KBN-054,
     /// FR-KBN-058). Level **R**. `GET /projects/{p}/boards/switcher` (WEBSITE).
     fn board_switcher(
         &self,

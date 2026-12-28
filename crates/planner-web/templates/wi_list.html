@@ -59,15 +59,15 @@
 {%- if let Some(why) = self.empty() %}
 <div class="empty" data-wi-empty>
 {%- match why %}
-{%- when crate::templates::work_items::EmptyList::Project %}
+{%- when planner_business_contracts::dto::EmptyList::Project %}
 <p class="empty-title">No Work Items yet</p>
 {%- if project.can_write %}
 <div class="empty-action"><button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/workitems/new" hx-target="#wi-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New Work Item</button></div>
 {%- endif %}
-{%- when crate::templates::work_items::EmptyList::Open %}
+{%- when planner_business_contracts::dto::EmptyList::Open %}
 <p class="empty-title">No open Work Items</p>
 <div class="empty-action"><a class="btn" href="{{ self.all_states() }}">Show all</a></div>
-{%- when crate::templates::work_items::EmptyList::Filter %}
+{%- when planner_business_contracts::dto::EmptyList::Filter %}
 <p class="empty-title">No Work Items match this filter</p>
 <div class="empty-action"><a class="btn" href="{{ bar.clear() }}">Clear filter</a></div>
 {%- endmatch %}

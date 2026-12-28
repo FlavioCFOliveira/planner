@@ -2,9 +2,9 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<section class="card wi-page-desc" id="wi-panel-main" data-panel-section="main">
+<section class="card wi-page-desc" id="wi-panel-main" data-panel-section="main"><span data-stored="title" hidden>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</span>
 <div class="card-header">
 <h2 class="card-title">Description</h2>
 </div>
-<div class="card-body"><div class="desc">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+<div class="card-body"><div class="desc" data-stored="desc">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
 Second line of a long description.</div></div></section>

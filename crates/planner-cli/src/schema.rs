@@ -404,7 +404,7 @@ const TOKEN_CODES: &[TokenCode] = &[
         "REFRESH_EXPIRED",
         "invalid_grant",
         Some("FR-AUTH-026"),
-        "The refresh credential expired after 30 days without use; the stored token was removed; run planner auth login",
+        "The refresh credential expired after {refresh-days} days without use; the stored token was removed; run planner auth login",
     ),
     token(
         "TOKEN_REVOKED",
@@ -429,7 +429,7 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "TOO_LONG",
-        "Longer than the type's maximum (characters, or bytes for long text); a photo file over 2 MiB",
+        "Longer than the type's maximum (characters, or bytes for long text); a photo file over {photo-mib} MiB",
     ),
     (
         "TOO_SHORT",
@@ -1435,31 +1435,35 @@ fn argument(command: &Command, arg: &Arg) -> Value {
     Value::Object(out)
 }
 
-/// The filter options (C24; cli.md, Filter options): by long name, the schema type and the
-/// special values the field takes with that operator, exact.
-const FILTER_OPTIONS: &[(&str, &str, &[&str])] = &[
-    ("assignee", "USER", &["None", "Any", "Me"]),
-    ("not-assignee", "USER", &["Me"]),
-    ("or-assignee", "USER", &["Me"]),
-    ("tag", "TAG", &["None", "Any"]),
-    ("not-tag", "TAG", &[]),
-    ("or-tag", "TAG", &[]),
-    ("sprint", "SPRINT", &["None", "Any", "Current"]),
-    ("not-sprint", "SPRINT", &["Current"]),
-    (
-        "release",
-        "RELEASE",
-        &["None", "Any", "Unreleased", "Released"],
-    ),
-    ("not-release", "RELEASE", &["Unreleased", "Released"]),
-    ("kind", "KIND", &[]),
-    ("not-kind", "KIND", &[]),
-    ("or-kind", "KIND", &[]),
-    ("parent", "PARENT", &["None", "Any"]),
-    ("not-parent", "PARENT", &[]),
-    ("state", "STATE", &[]),
-    ("search", "TEXT", &[]),
+/// The filter options (C24; cli.md, Filter options): by long name, the schema type.
+const FILTER_OPTIONS: &[(&str, &str)] = &[
+    ("assignee", "USER"),
+    ("not-assignee", "USER"),
+    ("or-assignee", "USER"),
+    ("tag", "TAG"),
+    ("not-tag", "TAG"),
+    ("or-tag", "TAG"),
+    ("sprint", "SPRINT"),
+    ("not-sprint", "SPRINT"),
+    ("release", "RELEASE"),
+    ("not-release", "RELEASE"),
+    ("kind", "KIND"),
+    ("not-kind", "KIND"),
+    ("or-kind", "KIND"),
+    ("parent", "PARENT"),
+    ("not-parent", "PARENT"),
+    ("state", "STATE"),
+    ("search", "TEXT"),
 ];
+
+/// The special values that the filter option `long` takes, exact (LA36).
+fn special_values(long: &str) -> &'static [&'static str] {
+    let (op, field) = ["not", "or"]
+        .into_iter()
+        .find_map(|op| Some((op, long.strip_prefix(op)?.strip_prefix('-')?)))
+        .unwrap_or(("eq", long));
+    planner_api_types::limits::filter_special_values(field, op)
+}
 
 /// The schema type and special values of `arg` when it is a filter option: the options of
 /// [`FILTER_OPTIONS`] whose value is a filter value (repeatable), never the `--assignee` of
@@ -1479,8 +1483,8 @@ fn filter_option(arg: &Arg) -> Option<(&'static str, &'static [&'static str])> {
     }
     FILTER_OPTIONS
         .iter()
-        .find(|(name, _, _)| *name == long)
-        .map(|(_, kind, specials)| (*kind, *specials))
+        .find(|(name, _)| *name == long)
+        .map(|(_, kind)| (*kind, special_values(long)))
 }
 
 /// The text format a value name stands for, by the convention of the noun modules.
@@ -1711,7 +1715,7 @@ fn conventions() -> Value {
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
         "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z); its seconds and its Z may be left out",
         "users": "users are designated by their numeric user id, in output and in every argument, except --user of member add, member set-role, member remove and wi assign, --assignee of wi create and wi bulk-edit, and the assignee filter options (--assignee, --not-assignee, --or-assignee) of wi list, board show and board cards, which take a user id (digits only) or the user's e-mail address, compared ignoring letter case among active users (the filter options also take None, Any and Me, exact): no match is NOT_FOUND (for a membership verb run planner member search to find the id; for an assignee run planner member list), several are ACC_USER_AMBIGUOUS with matching_users",
-        "filter": "wi list, board show and board cards take the filter options: --<field> is \"is\", --not-<field> \"is not one of\", --or-<field> \"is one of\", for the fields assignee, tag, sprint, release, kind, parent (and --state on wi list), plus --search, the free text matched in the title ignoring letter case (#<id> selects that Work Item); each option is repeatable and sends one value per occurrence; options of different keys and the free text combine with AND; a repeated --tag means every tag given; at most {filter-tokens-max} tokens (each --tag value one token) and {filter-values-max} values per option; special_values (None, Any, Me, Current, Unreleased, Released) are exact, case included, and None and Any go only with the plain option and alone; a value that names nothing is NOT_FOUND with filter_value; the board filter applies to every column, open and closed included, and to each column's count",
+        "filter": "wi list, board show and board cards take the filter options: --<field> is \"is\", --not-<field> \"is not one of\", --or-<field> \"is one of\", for the fields assignee, tag, sprint, release, kind, parent (and --state on wi list), plus --search, the free text matched in the title ignoring letter case (#<id> selects that Work Item); each option is repeatable and sends one value per occurrence; options of different keys and the free text combine with AND; a repeated --tag means every tag given; at most {filter-tokens-max} tokens (each --tag value one token) and {filter-values-max} values per option; special_values ({filter-special-values}) are exact, case included, and None and Any go only with the plain option and alone; a value that names nothing is NOT_FOUND with filter_value; the board filter applies to every column, open and closed included, and to each column's count",
         "tags": "a tag argument (type TAG) takes the tag id (digits only) or its written form, name for a simple tag or name::value for a scoped tag, matched exactly; it is sent as given and the server resolves it; one that names no tag is NOT_FOUND (exit 5) with missing_tags, the values given that name none, and its detail names planner tag list; in a filter option an id is replaced by its written form, which the CLI reads from the tag list, and an id of no tag is the local NOT_FOUND (exit 5)",
         "credentials": "log in once with planner auth login; the CLI refreshes its token by itself and never logs in on its own; PLANNER_TOKEN with PLANNER_DEVICE_ID supplies a setup token (planner auth setup-token), which takes precedence over the stored token; PLANNER_SERVER_URL overrides the configured server URL",
     })
@@ -3780,6 +3784,39 @@ mod tests {
         let text = doc.to_string();
         for gone in ["--after", "\"next\"", "cursor", "BOARD_CURSOR_STALE"] {
             assert!(!text.contains(gone), "{gone}");
+        }
+    }
+
+    /// LA36: the special values of each filter option are those of `planner-api-types`, and its help
+    /// names them all; an operator that takes none has none.
+    #[test]
+    fn the_special_values_of_the_filter_options_are_named_in_the_help() {
+        assert_eq!(special_values("sprint"), ["None", "Any", "Current"]);
+        assert_eq!(special_values("not-release"), ["Unreleased", "Released"]);
+        assert_eq!(special_values("or-assignee"), ["Me"]);
+        assert!(special_values("or-tag").is_empty() && special_values("order").is_empty());
+        let doc = document();
+        let mut seen = 0;
+        for command in doc["commands"].as_array().unwrap() {
+            for arg in command["arguments"].as_array().unwrap() {
+                let Some(specials) = arg["special_values"].as_array() else {
+                    continue;
+                };
+                let help = arg["description"].as_str().unwrap();
+                for special in specials {
+                    seen += 1;
+                    assert!(help.contains(special.as_str().unwrap()), "{arg}");
+                }
+            }
+        }
+        assert!(seen >= 20, "{seen}");
+        let texts = doc.to_string();
+        for text in [
+            "over 2 MiB",
+            "after 30 days",
+            "(None, Any, Me, Current, Unreleased, Released)",
+        ] {
+            assert!(texts.contains(text), "{text}");
         }
     }
 

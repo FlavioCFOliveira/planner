@@ -174,6 +174,8 @@ impl Volume {
                 filter: planner_business_contracts::dto::AppliedFilter::default(),
                 open: 700,
                 closed: 300,
+                all: 1_000,
+                empty: None,
             },
             assignees: AssigneeOptions {
                 members: (2..=6).map(|i| user(i, Some("Rui Costa"))).collect(),
@@ -236,6 +238,7 @@ impl Volume {
                 ),
                 comments: 1_000,
                 changes: 0,
+                all: 1_000,
                 names: ActivityNames::default(),
             },
             board: board_view(&board_entity, &tags, &card_page, true),

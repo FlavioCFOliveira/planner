@@ -22,14 +22,14 @@ use planner_business_contracts::dto::{
     BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions, BoardView, BulkEditChange,
     BulkEditFailure, BulkEditFields, BulkEditItem, BulkEditOptions, BulkEditParents,
     BulkEditRefusal, BulkEditResult, CallerContext, CardColumnView, CardPlace, CardPlacesView,
-    ColumnName, CommentView, ConsentView, CreationOptions, FilterField, FilterOp, FilterOptions,
-    FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
-    GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem, PlanningItems, PlanningTarget,
-    ProfileView, Progress, ProjectContext, ProjectMember, ProjectSwitcher, ReadableProject,
-    ReleaseOption, ReleaseView, ResultPage, SpecialValue, SprintOption, SprintView, TagOptions,
-    TokenView, UserCard, UserRef, UserSearchResult, WorkItemActivityView, WorkItemCandidates,
-    WorkItemDetail, WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView,
-    WorkItemTree, WorkItemTreeNode, WorkItemView,
+    ColumnName, CommentView, ConsentView, CreationOptions, EmptyList, FilterField, FilterOp,
+    FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel,
+    GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem,
+    PlanningItems, PlanningTarget, ProfileView, Progress, ProjectContext, ProjectMember,
+    ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView, ResultPage, SpecialValue,
+    SprintOption, SprintView, TagOptions, TokenView, UserCard, UserRef, UserSearchResult,
+    WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemPageView, WorkItemPanelView,
+    WorkItemRowView, WorkItemRowsView, WorkItemTree, WorkItemTreeNode, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_domain::entities::{
@@ -471,6 +471,7 @@ pub fn board_view(
             wip_limit: column.wip_limit(),
             wip_exceeded: false,
             can_create: can_move && column.kind != BoardColumnKind::Closed,
+            can_configure: false,
         })
         .collect();
     BoardView {
@@ -835,6 +836,9 @@ impl World {
         }
         w.board_tags = board_tags(&w.tag_options.tags, &w.board.columns);
         w.new_board_tags = board_tags(&w.tag_options.tags, &[]);
+        for column in &mut w.board_view.columns {
+            column.can_configure = w.project.can_manage_settings && column.tag.is_some();
+        }
         w.places = card_places(&w);
         w.page = item_page(&w);
         (w.activity, w.activity_at) = item_activity(&w);
@@ -1221,6 +1225,7 @@ fn item_activity(w: &World) -> (WorkItemActivityView, ActivityAt) {
                 page: whole(Vec::new()),
                 comments: 0,
                 changes: 0,
+                all: 0,
                 names: ActivityNames::default(),
             },
             ActivityAt::FIRST,
@@ -1262,6 +1267,7 @@ fn item_activity(w: &World) -> (WorkItemActivityView, ActivityAt) {
                     page: paged(items, 120, 1),
                     comments: 40,
                     changes: 80,
+                    all: 120,
                     names: every_name("Identity and access"),
                 },
                 ActivityAt::FIRST,
@@ -1286,6 +1292,7 @@ fn item_activity(w: &World) -> (WorkItemActivityView, ActivityAt) {
                     page: paged(items, 1_000, 10),
                     comments: 600,
                     changes: 400,
+                    all: 1_000,
                     names: every_name(&payload(200)),
                 },
                 ActivityAt {
@@ -1353,6 +1360,8 @@ fn work_item_rows(w: &World) -> WorkItemRowsView {
         filter: w.wi_filter.clone(),
         open,
         closed,
+        all: open + closed,
+        empty: matches!(w.variant, Variant::Empty).then_some(EmptyList::Project),
     }
 }
 
@@ -1363,6 +1372,8 @@ fn no_rows() -> WorkItemRowsView {
         filter: AppliedFilter::default(),
         open: 0,
         closed: 0,
+        all: 0,
+        empty: Some(EmptyList::Project),
     }
 }
 
@@ -1372,6 +1383,7 @@ fn no_activity() -> WorkItemActivityView {
         page: whole(Vec::new()),
         comments: 0,
         changes: 0,
+        all: 0,
         names: ActivityNames::default(),
     }
 }
@@ -1460,6 +1472,7 @@ fn planning_items(variant: Variant) -> PlanningItems {
                 item(6, WorkItemKind::Task, "Register the client", None),
                 item(7, WorkItemKind::Spike, "Compare the libraries", ana()),
             ],
+            open: 2,
             progress: Some(progress(2, 4)),
         },
         Variant::Maximal => {
@@ -1476,6 +1489,7 @@ fn planning_items(variant: Variant) -> PlanningItems {
                 unstarted: pair(16_777_210, None, None),
                 ongoing: pair(16_777_212, long(), nameless()),
                 completed: pair(16_777_214, None, long()),
+                open: 4,
                 progress: Some(progress(2, 6)),
             }
         }

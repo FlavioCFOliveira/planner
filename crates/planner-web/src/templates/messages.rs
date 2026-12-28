@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 use planner_business_contracts::dto::{
     MAX_BULK_ITEMS, MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS,
 };
+use planner_domain::entities::MAX_TAG_COLUMNS;
 use planner_domain::values::{
     CliDeviceId, Email, LONG_TEXT_MAX_BYTES, Name64, Name200, ProjectName, TagName, TagValue,
     Title, WipLimit,
@@ -316,7 +317,7 @@ pub const FALLBACK_4XX: &str = "The request was refused.";
 /// The message of the generic codes and of every business-rule code: (`code`, `requirement`,
 /// text); a row with a requirement applies to that requirement (architecture.md Error
 /// messages, Business-rule messages).
-const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
+const FIXED_MESSAGES: &[ErrorMessage<&str>] = &[
     // Generic codes.
     (
         "VALIDATION_FAILED",
@@ -630,11 +631,6 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "Another board in this project already has this name. Letter case and accents are ignored.",
     ),
     (
-        "KBN_TOO_MANY_COLUMNS",
-        None,
-        "A board can have at most 50 tag columns.",
-    ),
-    (
         "KBN_POSITION_EXHAUSTED",
         None,
         "This column has no room for another card. Reorder its cards by hand, then try again.",
@@ -687,6 +683,25 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
     ),
 ];
 
+/// A `code`, its requirement and its message.
+type ErrorMessage<T> = (&'static str, Option<&'static str>, T);
+
+/// The catalogue of the alerts, built once: [`FIXED_MESSAGES`] and those that hold a limit of the
+/// business layer.
+static ERROR_MESSAGES: LazyLock<Vec<ErrorMessage<Cow<'static, str>>>> = LazyLock::new(|| {
+    FIXED_MESSAGES
+        .iter()
+        .map(|&(code, requirement, text)| (code, requirement, Cow::Borrowed(text)))
+        .chain([(
+            "KBN_TOO_MANY_COLUMNS",
+            None,
+            Cow::Owned(format!(
+                "A board can have at most {MAX_TAG_COLUMNS} tag columns."
+            )),
+        )])
+        .collect()
+});
+
 /// The message of the alert of a refusal with `code`, `requirement` and `status`
 /// (architecture.md Error messages): the row of `code` and `requirement`, else the first row
 /// of `code`, else the fallback of the status class.
@@ -702,7 +717,7 @@ pub fn error_message(code: &str, requirement: Option<&str>, status: u16) -> &'st
             } else {
                 FALLBACK_4XX
             },
-            |(_, _, text)| text,
+            |(_, _, text)| text.as_ref(),
         )
 }
 

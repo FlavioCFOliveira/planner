@@ -6,10 +6,11 @@ use planner_business::internal::filter;
 use planner_business::internal::input::page_request;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    DEFAULT_PAGE_LIMIT, FilterInput, FilterMode, FilterView, MAX_BULK_ITEMS, MAX_PAGE_LIMIT,
-    MIN_SEARCH_CHARS, PageInput,
+    DEFAULT_PAGE_LIMIT, FilterField, FilterInput, FilterMode, FilterOp, FilterView, MAX_BULK_ITEMS,
+    MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS, PageInput, SpecialValue,
+    USER_SEARCH_RESULTS,
 };
-use planner_domain::entities::{LOGIN_CODE_LIFETIME, MAX_TAG_COLUMNS};
+use planner_domain::entities::{LOGIN_CODE_LIFETIME, MAX_TAG_COLUMNS, REFRESH_LIFETIME};
 use planner_domain::enums::{CommentKind, Role, WorkItemKind};
 use planner_domain::ids::UserId;
 use planner_domain::values::{SessionIdHash, TagName, TagValue, Title, WipLimit};
@@ -30,6 +31,42 @@ fn the_limits_shown_by_the_clients_are_those_applied() {
     assert_eq!(
         i64::from(limits::LOGIN_MINUTES),
         LOGIN_CODE_LIFETIME.whole_minutes()
+    );
+    assert_eq!(limits::USER_SEARCH_RESULTS, USER_SEARCH_RESULTS);
+    assert_eq!(
+        i64::from(limits::REFRESH_DAYS),
+        REFRESH_LIFETIME.whole_days()
+    );
+    assert_eq!(limits::PHOTO_MIB << 20, MAX_PHOTO_BYTES);
+}
+
+/// The special values that a client shows for a field and an operator are those that the business
+/// layer accepts there, in its order, and no field is left out (FR-VIEW-039, FR-VIEW-042).
+#[test]
+fn the_special_values_shown_by_the_clients_are_those_accepted() {
+    let caller = Caller::session(UserId::new(1).expect("id"), SessionIdHash::new([0; 32]));
+    let mut shown = 0;
+    for field in FilterField::ALL {
+        for op in [FilterOp::Is, FilterOp::IsNot, FilterOp::IsOneOf] {
+            let accepted: Vec<&str> = SpecialValue::ALL
+                .iter()
+                .map(|value| value.as_str())
+                .filter(|value| {
+                    let input = FilterInput {
+                        pairs: vec![(op.key(field), (*value).to_owned())],
+                    };
+                    filter::parse(&input, FilterView::List, FilterMode::Request, &caller).is_ok()
+                })
+                .collect();
+            let listed = limits::filter_special_values(field.as_str(), op.as_param());
+            assert_eq!(listed, accepted, "{}", op.key(field));
+            shown += usize::from(!listed.is_empty());
+        }
+    }
+    assert_eq!(
+        shown,
+        limits::FILTER_SPECIAL_VALUES.len(),
+        "an entry of no field"
     );
 }
 

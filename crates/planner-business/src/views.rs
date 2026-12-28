@@ -415,6 +415,7 @@ where
                 assignee: assignee::lookup(&users, row.assignee),
             });
         }
+        items.open = total - closed;
         items.progress = progress(closed, total);
         Ok(items)
     }

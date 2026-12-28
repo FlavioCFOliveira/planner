@@ -26,7 +26,7 @@ pub enum MemberCommand {
     List(ListArgs),
     /// Search active users (members included), by name, display name or e-mail (role owner).
     ///
-    /// Prints the first 20 matches, each {id, display}, and `more`: true when there are more
+    /// Prints the first {user-search-results} matches, each {id, display}, and `more`: true when there are more
     /// (refine --q); users who already hold a role in the project are listed too. The id is
     /// what `member add --user` takes (an e-mail address works too).
     Search(SearchArgs),

@@ -10,9 +10,9 @@ use planner_business_contracts::dto::{
     BoardCardView, BoardColumnSummary, BoardColumnView, BoardConfiguration, BoardPatch,
     BoardReadInput, BoardRef, BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions,
     BoardView, CardColumnView, CardMoveInput, CardPageInput, CardPlace, CardPlacesView,
-    ColumnCardsView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, FilterInput, FilterMode,
-    FilterView, NewBoardInput, NewColumnInput, PageInput, ReleaseOption, RememberedBoard,
-    ResultPage, WorkItemDetail,
+    ColumnCardsView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CreationColumn, FilterInput,
+    FilterMode, FilterView, NewBoardInput, NewColumnInput, PageInput, RECENT_BOARDS, ReleaseOption,
+    RememberedBoard, ResultPage, WorkItemDetail,
 };
 use planner_business_contracts::error::{
     BusinessError, Code, ErrorExtension, ErrorKind, FieldCode, FieldError,
@@ -27,7 +27,7 @@ use planner_domain::entities::{
     Board, BoardCard, BoardCardKey, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, Place,
     Tag, WorkItem, check_tag_columns,
 };
-use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity};
+use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, WorkItemKind};
 use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, TagId, UserId, WorkItemId};
 use planner_domain::time::UtcDate;
 use planner_domain::values::{Name200, ProjectName, WipLimit};
@@ -213,8 +213,6 @@ fn tag_column_ids(board: &Board) -> BTreeMap<TagId, BoardColumnId> {
 
 /// The most boards the switcher lists (FR-KBN-054).
 const SWITCHER_BOARDS: usize = 200;
-/// The most recent boards the switcher lists (FR-KBN-058).
-const RECENT_BOARDS: usize = 4;
 /// The number of boards beyond which the switcher shows the recent boards (FR-KBN-058).
 const RECENT_THRESHOLD: usize = 10;
 
@@ -301,8 +299,8 @@ fn tag_options(tags: Vec<Tag>, columns: &[BoardColumnSummary]) -> BoardTagOption
 /// The board switcher of `boards`, every board of the project (FR-KBN-053, FR-KBN-054,
 /// FR-KBN-058): ordered by `name` after `str::to_lowercase`, ties by id; the first 200 of those
 /// whose lowered name contains the lowered `q`, when given, `more` when others match; the
-/// `recent` ids that still name a board, in the given order, at most 4, only when the project
-/// has more than 10 boards.
+/// `recent` ids that still name a board, in the given order, at most 4, only without a search and
+/// when the project has more than 10 boards. A `q` empty after trimming is no search (FR-PLT-006).
 fn switcher(boards: Vec<BoardRef>, recent: &[u16], q: Option<&str>) -> BoardSwitcher {
     let total = boards.len();
     let mut ordered: Vec<(String, BoardRef)> = boards
@@ -310,8 +308,12 @@ fn switcher(boards: Vec<BoardRef>, recent: &[u16], q: Option<&str>) -> BoardSwit
         .map(|b| (b.name.as_str().to_lowercase(), b))
         .collect();
     ordered.sort_by(|(a, x), (b, y)| a.cmp(b).then(x.id.cmp(&y.id)));
+    let needle = q
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(str::to_lowercase);
     let mut recent_refs = Vec::new();
-    if total > RECENT_THRESHOLD {
+    if needle.is_none() && total > RECENT_THRESHOLD {
         for id in recent {
             if recent_refs.len() == RECENT_BOARDS {
                 break;
@@ -324,10 +326,6 @@ fn switcher(boards: Vec<BoardRef>, recent: &[u16], q: Option<&str>) -> BoardSwit
             }
         }
     }
-    let needle = q
-        .map(str::trim)
-        .filter(|q| !q.is_empty())
-        .map(str::to_lowercase);
     let mut matching = ordered
         .into_iter()
         .filter(|(lower, _)| needle.as_deref().is_none_or(|n| lower.contains(n)))
@@ -615,6 +613,7 @@ where
     )
     .await?;
     let can_write = grant.permission.allows(Need::Write);
+    let can_configure = grant.permission.allows(Need::OwnerWrite);
     let mut users = BTreeMap::new();
     let request = PageRequest {
         offset: 0,
@@ -648,6 +647,7 @@ where
             wip_limit: column.wip_limit(),
             wip_exceeded: wip_exceeded(count, column.wip_limit()),
             can_create: can_write && takes_new_items(column.kind),
+            can_configure: can_configure && column.kind.tag_id().is_some(),
             cards,
         });
     }
@@ -2008,12 +2008,16 @@ where
         project: &str,
         id: u16,
         column_id: u16,
-    ) -> Result<BoardColumnSummary, BusinessError> {
+    ) -> Result<CreationColumn, BusinessError> {
         let (_, board) = self.summary(caller, project, id, Need::Write).await?;
         board
             .columns
             .into_iter()
             .find(|c| c.id.get() == column_id && takes_new_items(c.kind))
+            .map(|column| CreationColumn {
+                column,
+                kinds: WorkItemKind::ALL.to_vec(),
+            })
             .ok_or_else(|| not_found("No column of this board takes new Work Items here."))
     }
 

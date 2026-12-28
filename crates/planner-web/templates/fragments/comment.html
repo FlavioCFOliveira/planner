@@ -16,7 +16,7 @@
 </span>
 {%- endif %}
 </div>
-<div class="comment-text">{{ view.comment.text().as_str() }}</div>
+<div class="comment-text" data-stored="text">{{ view.comment.text().as_str() }}</div>
 </li>
 {%- else %}
 {%- let id = view.comment.id.get() %}
@@ -35,6 +35,6 @@
 </span>
 {%- endif %}
 </div>
-<div class="comment-text">{{ view.comment.text().as_str() }}</div>
+<div class="comment-text" data-stored="text">{{ view.comment.text().as_str() }}</div>
 </li>
 {%- endif %}

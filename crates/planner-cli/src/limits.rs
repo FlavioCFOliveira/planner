@@ -176,8 +176,29 @@ static NAMES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
         ("{filter-values-max}", limits::FILTER_VALUES_MAX.to_string()),
         ("{bulk-items-max}", limits::BULK_ITEMS_MAX.to_string()),
         ("{login-minutes}", limits::LOGIN_MINUTES.to_string()),
+        (
+            "{user-search-results}",
+            limits::USER_SEARCH_RESULTS.to_string(),
+        ),
+        ("{refresh-days}", limits::REFRESH_DAYS.to_string()),
+        ("{photo-mib}", limits::PHOTO_MIB.to_string()),
+        ("{filter-special-values}", special_values().join(", ")),
     ]
 });
+
+/// Every special value of the filter, once.
+fn special_values() -> Vec<&'static str> {
+    let mut found = Vec::new();
+    for value in limits::FILTER_SPECIAL_VALUES
+        .iter()
+        .flat_map(|(_, _, values)| *values)
+    {
+        if !found.contains(value) {
+            found.push(*value);
+        }
+    }
+    found
+}
 
 /// `text` with the lists and the limits it names in braces written out.
 #[must_use]

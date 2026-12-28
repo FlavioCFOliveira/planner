@@ -24,13 +24,15 @@
 </div>
 {%- else if place.is_page() %}
 <section class="card wi-page-desc" id="wi-panel-main" data-panel-section="main">
+{#- The header of the page shows the title; `planner.js` takes the stored one from here (Drafts). #}
+<span data-stored="title" hidden>{{ item.title.as_str() }}</span>
 <div class="card-header">
 <h2 class="card-title">Description</h2>
 </div>
 <div class="card-body">
 {%- else %}
 <section class="wi-panel-section" id="wi-panel-main" data-panel-section="main">
-<h3 id="wi-panel-name">{{ item.title.as_str() }}</h3>
+<h3 id="wi-panel-name" data-stored="title">{{ item.title.as_str() }}</h3>
 {%- endif %}
 {%- if !place.is_page() %}
 <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
@@ -81,7 +83,7 @@
 {%- if item.desc.as_str().is_empty() %}
 <div class="text-secondary"><span class="visually-hidden">Description: </span>None</div>
 {%- else %}
-<div class="desc">{{ item.desc.as_str() }}</div>
+<div class="desc" data-stored="desc">{{ item.desc.as_str() }}</div>
 {%- endif %}
 {%- if place.is_page() %}
 </div>

@@ -36,7 +36,7 @@
 {%- if !lines.is_empty() %}
 <ul class="list-unstyled mb-0 small text-secondary audit-changes">
 {%- for line in lines %}
-<li>{{ line.label }}{% if let Some((before, after)) = line.values %} {% if let Some(c) = before.color() %}{% call m::swatch(c) %}{% endcall +%} {% endif %}{{ before.text() }} → {% if let Some(c) = after.color() %}{% call m::swatch(c) %}{% endcall +%} {% endif %}{{ after.text() }}{% endif %}{{ line.tail }}</li>
+<li>{{ line.label }}{% if let Some((before, after)) = line.values +%} {%+ if let Some(c) = before.color() %}{% call m::swatch(c) %}{% endcall +%} {%+ endif %}{{ before.text() +}} → {%+ if let Some(c) = after.color() %}{% call m::swatch(c) %}{% endcall +%} {%+ endif %}{{ after.text() }}{% endif %}{{ line.tail }}</li>
 {%- endfor %}
 </ul>
 {%- endif %}</td>

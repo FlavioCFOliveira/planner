@@ -35,7 +35,7 @@ use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::views::IViewService;
 use planner_domain::entities::Tag;
 
-use super::extract::{Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from};
+use super::extract::{Act, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from};
 use super::render::{fragment, page, refresh};
 use crate::templates::planning::{
     ReleaseForm, ReleaseFragment, ReleasePage, ReleasesPage, SprintForm, SprintFragment,
@@ -226,7 +226,7 @@ async fn delete_tag<S: IServices>(
     WebPath((p, tag)): WebPath<(String, String)>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     web.run(web.services.tags().delete_tag(&web.caller, &p, &tag))
         .await?;
@@ -398,7 +398,7 @@ async fn delete_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     web.run(web.services.sprints().delete_sprint(&web.caller, &p, id))
         .await?;
@@ -433,7 +433,7 @@ async fn edit_sprint<S: IServices>(
 /// `POST /projects/{p}/sprints/{id}/activate`: the Sprint.
 async fn activate_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     let view = web
         .run(web.services.sprints().activate_sprint(&web.caller, &p, id))
@@ -444,7 +444,7 @@ async fn activate_sprint<S: IServices>(
 /// `POST /projects/{p}/sprints/{id}/close`: the Sprint.
 async fn close_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     let view = web
         .run(web.services.sprints().close_sprint(&web.caller, &p, id))
@@ -593,7 +593,7 @@ async fn delete_release<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     web.run(web.services.releases().delete_release(&web.caller, &p, id))
         .await?;

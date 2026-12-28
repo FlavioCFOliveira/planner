@@ -18,10 +18,10 @@ use common::{CSRF, REQUEST_ID, Variant, World, XSS, at};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, ActivityShow, AppliedFilter, BoardColumnSummary, BoardTagOption,
-    BoardTagOptions, BulkEditFields, BulkEditParents, CardPlacesView, CreationOptions, FilterField,
-    FilterOp, FilterValue, GanttRow, GanttView, LinkRole, PlanningItems, PlanningTarget,
-    ProjectContext, UserCard, WorkItemCandidates, WorkItemPageView, WorkItemRowView,
-    WorkItemRowsView, WorkItemState, WorkItemTree,
+    BoardTagOptions, BulkEditFields, BulkEditParents, CardPlacesView, CreationOptions, EmptyList,
+    FilterField, FilterOp, FilterValue, GanttRow, GanttView, LinkRole, PlanningItems,
+    PlanningTarget, ProjectContext, UserCard, WorkItemCandidates, WorkItemPageView,
+    WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemTree,
 };
 use planner_domain::entities::{AuditChange, AuditValue, Tag};
 use planner_domain::enums::{BoardColumnKind, WorkItemKind};
@@ -410,8 +410,8 @@ fn strs(v: &[String]) -> Vec<&str> {
 
 /// LA29 on the board page (FR-KBN-036, FR-KBN-042, FR-KBN-043, FR-KBN-047…049, FR-KBN-056):
 /// `can_move` adds the move and order URLs and `Move to start` / `Move to end` on each card;
-/// `can_manage_settings` (the owner, FR-KBN-016) adds Configure, `Create list`, `Create new
-/// board` and, on each tag column, the drag URL, the WIP limit form and the `Remove list`
+/// `can_manage_settings` (the owner, FR-KBN-016) adds Configure, `Create list` and `Create new
+/// board`; `can_configure` of a column adds the drag URL, the WIP limit form and the `Remove list`
 /// confirmation, which names that column only (FR-KBN-070); `can_create` of a column adds its "+".
 #[test]
 fn board_flags_drive_the_controls() {
@@ -424,12 +424,13 @@ fn board_flags_drive_the_controls() {
             .iter()
             .map(|c| format!("data-order-url {base}/columns/{}/order", c.id.get())),
     );
-    let mut owner = vec![
+    let owner = vec![
         format!("hx-get {base}/edit"),
         format!("hx-get {base}/columns/new"),
         "hx-get /projects/demo/boards/new".to_owned(),
     ];
-    owner.extend(
+    let mut lists = Vec::new();
+    lists.extend(
         w.board_view
             .columns
             .iter()
@@ -457,12 +458,14 @@ fn board_flags_drive_the_controls() {
             .any(|c| c.kind == BoardColumnKind::Closed),
         "the fixture has a closed column"
     );
-    let (move_urls, owner, writer) = (strs(&move_urls), strs(&owner), strs(&writer));
-    let page = |[can_move, can_manage_settings, can_create]: [bool; 3]| {
+    let (move_urls, owner) = (strs(&move_urls), strs(&owner));
+    let (writer, lists) = (strs(&writer), strs(&lists));
+    let page = |[can_move, can_manage_settings, can_create, can_configure]: [bool; 4]| {
         let mut board = w.board_view.clone();
         board.can_move = can_move;
         for column in &mut board.columns {
             column.can_create &= can_create;
+            column.can_configure = can_configure && column.tag.is_some();
         }
         let mut project = w.project.clone();
         project.can_manage_settings = can_manage_settings;
@@ -475,7 +478,7 @@ fn board_flags_drive_the_controls() {
             },
         )
     };
-    flags("board", [&move_urls, &owner, &writer], |on| {
+    flags("board", [&move_urls, &owner, &writer, &lists], |on| {
         controls(&page(on))
     });
     // `Move to start` / `Move to end` only with `can_move` (FR-KBN-043).
@@ -488,14 +491,14 @@ fn board_flags_drive_the_controls() {
         });
         n
     };
-    assert_eq!(card_moves(&page([false, true, true])), 0);
+    assert_eq!(card_moves(&page([false, true, true, true])), 0);
     let cards: usize = w
         .board_view
         .columns
         .iter()
         .map(|c| c.cards.items.len())
         .sum();
-    assert_eq!(card_moves(&page([true, false, false])), 2 * cards);
+    assert_eq!(card_moves(&page([true, false, false, false])), 2 * cards);
 }
 
 #[test]
@@ -2096,6 +2099,7 @@ fn fr_spr_034_035_fr_rel_028_the_progress_and_the_links() {
             unstarted,
             ongoing,
             completed,
+            open: totals[0] + totals[1],
             progress: (total > 0).then(|| common::progress(totals[2], total)),
         };
         for (page, target, dom) in planning_pages(w, &w.project, &items) {
@@ -4038,9 +4042,136 @@ fn column_item_new_dom(w: &World, column: &BoardColumnSummary) -> Dom {
         &t::boards::ColumnItemNew {
             project: &w.project,
             column,
+            kinds: &planner_domain::enums::WorkItemKind::ALL,
             csrf_token: CSRF,
         },
     )
+}
+
+/// FR-KBN-053, FR-KBN-054: the search of the board switcher asks the server whatever the number of
+/// boards, the last text typed alone, and the script gets no name to search in.
+#[test]
+fn fr_kbn_054_every_search_of_the_boards_is_the_servers() {
+    let w = world(Variant::Typical);
+    for more in [false, true] {
+        let mut board = w.board_view.clone();
+        board.switcher.more = more;
+        let dom = render(
+            "board",
+            &BoardPage {
+                caller: &w.caller,
+                project: &w.project,
+                board: &board,
+            },
+        );
+        let search = &with_any_attr(&dom, "data-board-search")[0];
+        assert_eq!(attr(search, "name").as_deref(), Some("q"), "{more}");
+        let get = attr(search, "hx-get").expect("a request");
+        assert!(
+            get.starts_with("/projects/demo/boards/switcher?current=1"),
+            "{get}"
+        );
+        assert_eq!(attr(search, "hx-sync").as_deref(), Some("this:replace"));
+        assert!(with_any_attr(&dom, "data-board-name").is_empty());
+    }
+}
+
+/// FR-KBN-070, LA36: the answer to the drag of a column names the columns of the board in the order
+/// given, `open` and `closed` with them.
+#[test]
+fn fr_kbn_070_the_answer_to_a_column_drag_is_the_order_given() {
+    let mut columns = world(Variant::Typical).board.columns.clone();
+    columns.swap(1, 2);
+    let dom = render(
+        "column_order",
+        &t::boards::ColumnOrder { columns: &columns },
+    );
+    let shown: Vec<String> = with_any_attr(&dom, "data-column-id")
+        .iter()
+        .filter_map(|n| attr(n, "data-column-id"))
+        .collect();
+    let given: Vec<String> = columns.iter().map(|c| c.id.get().to_string()).collect();
+    assert_eq!(shown, given);
+}
+
+/// architecture.md, Date-times and audit changes: a change of the audit log is read as its line, the
+/// field, the two values and the arrow apart from each other: `state planned → active`.
+#[test]
+fn the_parts_of_an_audit_change_are_set_apart() {
+    let w = world(Variant::Typical);
+    let view = common::change_view(
+        7,
+        10,
+        common::user(2, Some("Ana Silva")),
+        planner_domain::values::DeviceId::Gui,
+        Some(common::every_change()),
+    );
+    let lines: Vec<String> = t::audit::change_lines(&view.entry)
+        .into_iter()
+        .map(|line| match line.values {
+            Some((before, after)) => {
+                let shown = |value: &t::audit::ChangeValue| {
+                    let dot = if value.color().is_some() { " " } else { "" };
+                    format!("{dot}{}", value.text())
+                };
+                format!(
+                    "{} {} → {}{}",
+                    line.label,
+                    shown(&before),
+                    shown(&after),
+                    line.tail
+                )
+            }
+            None => format!("{}{}", line.label, line.tail),
+        })
+        .collect();
+    assert!(lines.iter().filter(|line| line.contains(" → ")).count() > 5);
+    let page = common::whole(vec![view]);
+    let dom = render(
+        "project_audit",
+        &t::audit::ProjectAuditPage {
+            caller: &w.caller,
+            project: Some(&w.project),
+            page: &page,
+            at: at(&page, None),
+        },
+    );
+    let list = &with_class(&dom, "audit-changes")[0];
+    let shown: Vec<String> = element_children(list).iter().map(text).collect();
+    assert_eq!(shown, lines);
+}
+
+/// FR-KBN-078 (architecture.md, Drafts): the answer to a save holds the title and the description as
+/// stored, character by character, and a comment its text, for the script to take.
+#[test]
+fn fr_kbn_078_an_answer_holds_the_text_stored() {
+    let w = world(Variant::Typical);
+    let texts = |dom: &Dom| -> Vec<(String, String)> {
+        with_any_attr(dom, "data-stored")
+            .iter()
+            .map(|n| (attr(n, "data-stored").unwrap_or_default(), html::text(n)))
+            .collect()
+    };
+    let item = &w.panel.detail.item;
+    for place in [PanelPlace::Drawer, PanelPlace::of_page(&w.page)] {
+        let dom = render(
+            "wi_panel_main",
+            &WorkItemPanelMain {
+                project: &w.project,
+                view: &w.panel,
+                edit: false,
+                place,
+                csrf_token: CSRF,
+            },
+        );
+        assert_eq!(
+            texts(&dom),
+            [
+                ("title".to_owned(), item.title.as_str().to_owned()),
+                ("desc".to_owned(), item.desc.as_str().to_owned())
+            ]
+        );
+    }
 }
 
 /// FR-KBN-042, FR-WI-005: the dialog of a column has the mandatory fields only, `kind`, `title`
@@ -6002,6 +6133,7 @@ fn rows_under(filter: AppliedFilter) -> WorkItemRowsView {
         filter,
         open: 12,
         closed: 5,
+        all: 17,
         ..world(Variant::Typical).wi_rows.clone()
     }
 }
@@ -6384,11 +6516,19 @@ fn fr_view_062_the_empty_states() {
     let (none, clear) = ("No Work Items match this filter", "Clear filter");
     let (yet, create) = ("No Work Items yet", "New Work Item");
     let cases = [
-        (filter_of(&[]), (0, 0), yet, create, None),
-        (open(), (0, 0), yet, create, None),
+        (
+            filter_of(&[]),
+            (0, 0),
+            EmptyList::Project,
+            yet,
+            create,
+            None,
+        ),
+        (open(), (0, 0), EmptyList::Project, yet, create, None),
         (
             open(),
             (0, 5),
+            EmptyList::Open,
             "No open Work Items",
             "Show all",
             Some("?order=desc"),
@@ -6396,6 +6536,7 @@ fn fr_view_062_the_empty_states() {
         (
             filter_of(&[state_token(WorkItemState::Closed)]),
             (0, 0),
+            EmptyList::Filter,
             none,
             clear,
             Some("?order=desc"),
@@ -6403,23 +6544,32 @@ fn fr_view_062_the_empty_states() {
         (
             filter_of(&[state_token(WorkItemState::Closed)]),
             (5, 0),
+            EmptyList::Filter,
             none,
             clear,
             Some("?order=desc"),
         ),
-        (searched, (0, 5), none, clear, Some("?order=desc")),
+        (
+            searched,
+            (0, 5),
+            EmptyList::Filter,
+            none,
+            clear,
+            Some("?order=desc"),
+        ),
         (
             filter_of(&[(
                 FilterField::Kind,
                 FilterValue::Kind(planner_domain::enums::WorkItemKind::Spike),
             )]),
             (0, 0),
+            EmptyList::Filter,
             none,
             clear,
             Some("?order=desc"),
         ),
     ];
-    for (filter, (open, closed), title, action, href) in cases {
+    for (filter, (open, closed), why, title, action, href) in cases {
         for can_write in [true, false] {
             let mut project = w.project.clone();
             project.can_write = can_write;
@@ -6428,6 +6578,8 @@ fn fr_view_062_the_empty_states() {
                 filter: filter.clone(),
                 open,
                 closed,
+                all: open + closed,
+                empty: Some(why),
             };
             let dom = wi_rows_dom(w, &project, &rows, Some(ListOrder::Desc));
             let what = format!("{filter:?} {open} {closed} {can_write}");
@@ -7319,6 +7471,7 @@ fn activity_dom(
         page: common::whole(items),
         comments: 3,
         changes: 5,
+        all: 8,
         names,
     };
     render(

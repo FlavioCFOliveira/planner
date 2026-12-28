@@ -12,11 +12,11 @@
 //! | `/projects/{p}/boards/{id}/columns` | POST (`tag`) | 200 with `HX-Redirect` to the board as shown |
 //! | `/projects/{p}/boards/{id}/columns/new` | GET | fragment: the `Create list` form |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}` | PATCH (`wip_limit`, `context`), DELETE | fragment: the column header / 200 with `HX-Redirect` to the board as shown |
-//! | `/projects/{p}/boards/{id}/columns/{column_id}/place` | PUT (`anchor`, `place`) | 204 |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/place` | PUT (`anchor`, `place`) | fragment: the columns of the board, in order |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | fragment: the dialog that creates a Work Item from the column |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET (the filter, `offset`) | fragment: the cards from `offset` |
 //! | `/projects/{p}/boards/{id}/moves` | POST (`wiid`, `from`, `to`; optional `anchor`, `place`) | fragment: where the cards of the Work Item then are on the board as shown, and its counts / 204 outside a board page |
-//! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (repeated `wiid`; `place`) | 204 |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT (repeated `wiid`; `place`) | with `place`, as a move; else 204 |
 //!
 //! The filter is every query pair other than the `offset` of a column's cards, passed as it
 //! comes to the business layer (W21, LA10); every address written back is the canonical form of the
@@ -42,7 +42,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
 use super::extract::{
-    HX_CURRENT_URL, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
+    Act, HX_CURRENT_URL, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
 };
 use super::render::{fragment, no_content, page, redirect, see_other_to};
 use crate::filter::{self, PageParams, WEB_CARD_KEYS};
@@ -50,7 +50,7 @@ use crate::http::p4_origin::PublicOrigin;
 use crate::http::p8_cookies::{self, BoardCookie};
 use crate::templates::boards::{
     BoardConfig, BoardNew, BoardPage, BoardSwitcherItems, BoardsPage, CardPlaces, ColumnCards,
-    ColumnHeader, ColumnItemNew, ColumnNew, ColumnTag,
+    ColumnHeader, ColumnItemNew, ColumnNew, ColumnOrder, ColumnTag,
 };
 
 /// The routes of this module.
@@ -287,16 +287,16 @@ async fn new_form<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> Web
 }
 
 /// `GET /projects/{p}/boards/switcher` (`q`, `current`, the filter): the switcher's board items
-/// whose name contains `q`, each linking with the filter, canonical (FR-KBN-053…055). The
-/// `Recent` section comes with an empty search only.
+/// whose name contains `q`, each linking with the filter, canonical (FR-KBN-053…055). The business
+/// layer decides when the `Recent` section comes, from the boards of the cookie (FR-KBN-058).
 async fn switcher<S: IServices>(
     web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
     headers: HeaderMap,
 ) -> WebResult {
-    let current = web.number::<u16>("current", query.get("current"))?;
-    let q = query.text("q");
+    let current = web.number::<u16>("current", web.once(&query, "current")?)?;
+    let q = web.once(&query, "q")?.map(str::to_owned);
     let pairs = query
         .0
         .into_iter()
@@ -312,12 +312,8 @@ async fn switcher<S: IServices>(
             FilterMode::Remembered,
         ))
         .await?;
-    let recent = if q.as_deref().is_none_or(|q| q.trim().is_empty()) {
-        p8_cookies::remembered_board(&headers)
-            .map_or_else(Vec::new, |cookie| cookie.recent_section())
-    } else {
-        Vec::new()
-    };
+    let recent = p8_cookies::remembered_board(&headers)
+        .map_or_else(Vec::new, |cookie| cookie.recent_section());
     let list = web
         .run(
             web.services
@@ -466,7 +462,7 @@ async fn remove_column<S: IServices>(
     WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     web.run(
         web.services
@@ -478,7 +474,8 @@ async fn remove_column<S: IServices>(
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place` `before` /
-/// `after`): the drag of that tag column beside its neighbour (FR-KBN-047, FR-KBN-070): 204.
+/// `after`): the drag of that tag column beside its neighbour (FR-KBN-047, FR-KBN-070): 200 with the
+/// columns of the board in the order they now have, which `planner.js` gives the page.
 async fn place_column<S: IServices>(
     WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
     Write { web, form }: Write<S>,
@@ -488,20 +485,26 @@ async fn place_column<S: IServices>(
         anchor: form.text("anchor"),
         place: form.text("place"),
     };
-    web.run(
-        web.services
-            .boards()
-            .place_column(&web.caller, &p, id, column_id, &input),
-    )
-    .await?;
-    Ok(no_content())
+    let board = web
+        .run(
+            web.services
+                .boards()
+                .place_column(&web.caller, &p, id, column_id, &input),
+        )
+        .await?;
+    Ok(fragment(
+        StatusCode::OK,
+        &ColumnOrder {
+            columns: &board.columns,
+        },
+    ))
 }
 
 /// `DELETE /projects/{p}/boards/{id}`: 200 with `HX-Redirect` to the board list, never the
 /// remembered board (`all=1`, FR-KBN-057).
 async fn delete<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     web.run(web.services.boards().delete_board(&web.caller, &p, id))
         .await?;
@@ -627,7 +630,7 @@ async fn column_form<S: IServices>(
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
-    let column = web
+    let creation = web
         .run(
             web.services
                 .boards()
@@ -638,7 +641,8 @@ async fn column_form<S: IServices>(
         StatusCode::OK,
         &ColumnItemNew {
             project: &project,
-            column: &column,
+            column: &creation.column,
+            kinds: &creation.kinds,
             csrf_token: web.csrf(),
         },
     ))
@@ -706,40 +710,56 @@ async fn move_card<S: IServices>(
     let moved = web
         .run(web.services.boards().move_card(&web.caller, &p, id, &input))
         .await?;
+    Ok(card_places(&web, &state, &headers, &p, id, moved.item.id.get()).await)
+}
+
+/// Where the cards of the Work Item `wiid` are on the board `id` as shown, after a write that moved
+/// one: the fragment, or 204 when the request comes from no page of this board or the read fails.
+async fn card_places<S: IServices>(
+    web: &Web<S>,
+    state: &WebState<S>,
+    headers: &HeaderMap,
+    p: &str,
+    id: u16,
+    wiid: u32,
+) -> Response {
     let shown =
-        current_board(&state.site.public_origin, &headers, &p).filter(|(shown, _, _)| *shown == id);
+        current_board(&state.site.public_origin, headers, p).filter(|(shown, _, _)| *shown == id);
     let Some((_, _, query)) = shown else {
-        return Ok(no_content());
+        return no_content();
     };
     let filter = FilterInput {
         pairs: filter::query_pairs(Some(query)),
     };
     let boards = web.services.boards();
     let Ok(places) = web
-        .run(boards.card_places(&web.caller, &p, id, moved.item.id.get(), &filter))
+        .run(boards.card_places(&web.caller, p, id, wiid, &filter))
         .await
     else {
-        return Ok(no_content());
+        return no_content();
     };
-    let Ok(project) = web.project(&p).await else {
-        return Ok(no_content());
+    let Ok(project) = web.project(p).await else {
+        return no_content();
     };
-    Ok(fragment(
+    fragment(
         StatusCode::OK,
         &CardPlaces {
             project: &project,
             board_id: id,
             places: &places,
         },
-    ))
+    )
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order` (repeated `wiid`, in the new
-/// order; or one `wiid` and `place` `start` / `end`, FR-KBN-043): 204. A form has one field for
+/// order; or one `wiid` and `place` `start` / `end`, FR-KBN-043). The second answers where the card
+/// then is, as [`move_card`]; the first 204, and the page reads the board again. A form has one field for
 /// the cards of both: a single one with `place` is the card of the second form, and several with
 /// `place` go on as given, for the business layer to refuse.
 async fn reorder<S: IServices>(
     WebPath((p, id, column_id)): WebPath<(String, u16, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
     web.accept(&form, &["place"], &["wiid"])?;
@@ -757,5 +777,10 @@ async fn reorder<S: IServices>(
             .reorder_column(&web.caller, &p, id, column_id, &input),
     )
     .await?;
-    Ok(no_content())
+    // A number, since the business layer took it.
+    let moved = input.wiid.and_then(|wiid| wiid.trim().parse().ok());
+    Ok(match moved {
+        Some(wiid) => card_places(&web, &state, &headers, &p, id, wiid).await,
+        None => no_content(),
+    })
 }

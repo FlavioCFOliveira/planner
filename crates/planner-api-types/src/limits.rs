@@ -78,6 +78,39 @@ pub const FILTER_TOKENS_MAX: usize = 20;
 /// The most values of a filter token (FR-VIEW-044).
 pub const FILTER_VALUES_MAX: usize = 50;
 
+/// The special values of a field of the filter under an operator (FR-VIEW-039, FR-VIEW-042): the
+/// field, the operator as its suggestions name it (`eq`, `not`, `or`), and the values, exact. A
+/// field and an operator that are not here take none.
+pub const FILTER_SPECIAL_VALUES: [(&str, &str, &[&str]); 9] = [
+    ("assignee", "eq", &["None", "Any", "Me"]),
+    ("assignee", "not", &["Me"]),
+    ("assignee", "or", &["Me"]),
+    ("tag", "eq", &["None", "Any"]),
+    ("sprint", "eq", &["None", "Any", "Current"]),
+    ("sprint", "not", &["Current"]),
+    ("release", "eq", &["None", "Any", "Unreleased", "Released"]),
+    ("release", "not", &["Unreleased", "Released"]),
+    ("parent", "eq", &["None", "Any"]),
+];
+
+/// The special values that `field` takes under the operator `op` ([`FILTER_SPECIAL_VALUES`]).
+#[must_use]
+pub fn filter_special_values(field: &str, op: &str) -> &'static [&'static str] {
+    FILTER_SPECIAL_VALUES
+        .iter()
+        .find(|(f, o, _)| *f == field && *o == op)
+        .map_or(&[], |(_, _, values)| values)
+}
+
+/// The most results of a user search (FR-ACC-020).
+pub const USER_SEARCH_RESULTS: u16 = 20;
+
+/// The days without use after which a login token expires (FR-AUTH-026).
+pub const REFRESH_DAYS: u32 = 30;
+
+/// The most mebibytes of a photo file (FR-IDN-006).
+pub const PHOTO_MIB: usize = 2;
+
 /// The most Work Items of a bulk edit, a bulk assignment or a bulk unassignment (FR-VIEW-098).
 pub const BULK_ITEMS_MAX: u32 = 100;
 

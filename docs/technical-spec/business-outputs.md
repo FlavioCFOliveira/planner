@@ -79,7 +79,8 @@ pub struct WorkItemRowView  { pub item: WorkItem, pub assignee: Option<UserRef>,
                               pub tags: Vec<Tag>, pub sprint: Option<SprintOption>, pub overdue: bool,
                               pub open_blockers: u32 }
 pub struct WorkItemRowsView { pub page: ResultPage<WorkItemRowView>, pub filter: AppliedFilter,
-                              pub open: u32, pub closed: u32 }
+                              pub open: u32, pub closed: u32, pub all: u32, pub empty: Option<EmptyList> }
+pub enum   EmptyList        { Project, Open, Filter }
 pub struct CommentView    { pub comment: Comment, pub author: UserRef,
                             pub can_edit: bool, pub can_delete: bool }
 pub struct WorkItemPageView { pub panel: WorkItemPanelView, pub assignee_has_photo: bool, pub overdue: bool,
@@ -88,7 +89,7 @@ pub struct WorkItemPageView { pub panel: WorkItemPanelView, pub assignee_has_pho
                               pub created: Option<AuditEntryView<ProjectAuditEntity>>,
                               pub updated: Option<AuditEntryView<ProjectAuditEntity>> }
 pub struct WorkItemActivityView { pub page: ResultPage<ActivityItem>, pub comments: u32, pub changes: u32,
-                                  pub names: ActivityNames }
+                                  pub all: u32, pub names: ActivityNames }
 pub enum   ActivityItem   { Comment(CommentView), Change(AuditEntryView<ProjectAuditEntity>) }
 pub struct ActivityNames  { pub users: Vec<UserRef>, pub with_photo: Vec<UserId>, pub tags: Vec<Tag>,
                             pub sprints: Vec<SprintOption>, pub releases: Vec<ReleaseOption>,
@@ -114,7 +115,7 @@ pub struct ColumnName     { pub id: BoardColumnId, pub kind: BoardColumnKind, pu
 | `children` | The `Progress` of its children ([Work Item tree](#work-item-tree)), `None` without children. A card has `(closed, total)`: it shows no percentage. | FR-KBN-073, FR-KBN-040 |
 | `assignee_assignable` | The assignee may still be assigned; `false` without one. The option `(not assignable)` comes from it. Two more plain reads for a Work Item with an assignee, the role and the user. (P, rmp #295) | FR-WI-030, FR-WI-033, FR-WI-034 |
 | `WorkItemRowView` | One row of the Work Item list of the WEBSITE: only what the row shows. `assignee`, `assignee_has_photo`, `tags`, `sprint`, `overdue` and `open_blockers` as in `BoardCardView` ([Board read](#board-read)), read by the same code, `planner-business` `internal/rows.rs`. (P, rmp #282) | FR-VIEW-056 |
-| `WorkItemRowsView` | `page`: the rows under the filter, in the order asked; `filter`: the applied filter; `open`, `closed`: the Work Items in each state under the filter without its `state` token, whatever state is applied. Reads: [below](#work-item-rows). (P, rmp #282) | FR-VIEW-052 |
+| `WorkItemRowsView` | `page`: the rows under the filter, in the order asked; `filter`: the applied filter; `open`, `closed`: the Work Items in each state under the filter without its `state` token, whatever state is applied; `all`: both together; `empty`: why the page has no row, `None` when it has rows: `Project` for a project without Work Items, without a filter or under `state` `=` `open` alone; `Open` when every Work Item is closed and the filter is that token alone; `Filter` otherwise. Reads: [below](#work-item-rows). (P, rmp #282; `all`, `empty`: P, rmp #300) | FR-VIEW-052, FR-VIEW-055, FR-VIEW-062 |
 | Comment list | `ResultPage<CommentView>` of one Work Item. | FR-CMT-002 |
 | `CommentView::author` | The author as `UserRef`. | FR-CMT-011, FR-CMT-013, FR-IDN-026 |
 | `can_edit`, `can_delete` | Flags ([below](#rights-and-state-flags)). | LA29 |
@@ -195,7 +196,7 @@ What the panel and the searches ask, of `IWorkItemService`, level **W**, WEBSITE
 | `can_add_child` | Flag ([below](#rights-and-state-flags)). | LA29 |
 | `blocked_by`, `blocks` | The row of each Work Item at the other end of a link, open or closed, in ascending id. | FR-WI-009, FR-WI-017 |
 | `created`, `updated` | The `create` entry of the Work Item and its newest `workitem` entry, each with its actor; equal when nothing changed since the creation, `None` when the audit log has none. A comment is not a change of the Work Item. | FR-AUD-002, FR-IDN-026 |
-| `WorkItemActivityView::page` | The comments of the Work Item and the audit entries with entity `workitem` and its id; `total` counts what `show` selects. The entries of its comments are not listed: the comment itself is. A `CommentView` is that of the comment list, flags included. | FR-CMT-002, FR-AUD-010 |
+| `WorkItemActivityView::page` | The comments of the Work Item and the audit entries with entity `workitem` and its id; `total` counts what `show` selects. `comments`, `changes` and `all`, both together, count whatever `show` (P, rmp #300). The entries of its comments are not listed: the comment itself is. A `CommentView` is that of the comment list, flags included. | FR-CMT-002, FR-AUD-010 |
 | `comments`, `changes` | The number of each, whatever `show` and the page. | FR-CMT-002, FR-AUD-010 |
 | `names` | What the entries of the page refer to, before and after each change, and still exists: actors, comment authors and assignees (`users`; `with_photo`, those with a photo); `tags`; `sprints`; `releases`; `work_items`, from `parent`, `blocked_by` and `blocks`; `boards` and `columns`, from `board_column`. Each list in ascending id, without repetition. An id an entry names and no list has no longer exists, and is shown as `#<id>`. | FR-AUD-018, FR-AUD-021 |
 | `ColumnName` | A column's kind and, for a tag column, its tag. | FR-KBN-002, FR-KBN-003 |
@@ -247,7 +248,8 @@ pub struct BoardView       { pub id: BoardId, pub name: Name200,
                              pub filter: AppliedFilter, pub switcher: BoardSwitcher }
 pub struct BoardColumnView { pub id: BoardColumnId, pub kind: BoardColumnKind, pub tag: Option<Tag>,
                              pub count: u32, pub wip_limit: Option<WipLimit>, pub wip_exceeded: bool,
-                             pub can_create: bool, pub cards: ResultPage<BoardCardView> }
+                             pub can_create: bool, pub can_configure: bool,
+                             pub cards: ResultPage<BoardCardView> }
 pub struct ColumnCardsView { pub page: ResultPage<BoardCardView>, pub filter: AppliedFilter, pub can_move: bool }
 pub struct CardPlacesView  { pub columns: Vec<CardColumnView>, pub card: Option<BoardCardView>,
                              pub filter: AppliedFilter, pub can_move: bool }
@@ -278,7 +280,7 @@ pub struct RememberedBoard { pub board: BoardId, pub filter: AppliedFilter }
 | `overdue` | `planend` < the current UTC date (FR-PLT-005) and the Work Item open; computed with the clock, so by the business layer. | FR-KBN-040 |
 | `open_blockers` | The open Issues blocking the Work Item (`IBlockingRepository::open_blocker_counts`); 0 shows no indicator. | FR-KBN-040, FR-WI-009 |
 | `children` | `(closed, total)` of the Work Item's children (`IWorkItemRepository::child_progress`), `None` without children. Direct children only, unlike the Overview's descendant Tasks (FR-VIEW-025). | FR-KBN-040 |
-| `switcher` | `IBoardService::board_switcher(caller, project, current, recent, q)`: every board of the project (`IBoardRepository` scan of id and name), ordered by `name` after `str::to_lowercase` [S158], ties by id; `boards` the first 200 (of those whose lowered name contains the lowered `q`, when given), `more` when others match. `recent`: the given ids that still name a board of the project, in the given order, at most 4, empty unless the project has more than 10 boards. The WEBSITE marks the current board. | FR-KBN-053, FR-KBN-054, FR-KBN-058 |
+| `switcher` | `IBoardService::board_switcher(caller, project, recent, q)`: every board of the project (`IBoardRepository` scan of id and name), ordered by `name` after `str::to_lowercase` [S158], ties by id; `boards` the first 200 (of those whose lowered name contains the lowered `q`, trimmed of `White_Space`; empty is no search, FR-PLT-006), `more` when others match. `recent`: the given ids that still name a board of the project, in the given order, at most 4 (`dto::RECENT_BOARDS`), empty with a search and unless the project has more than 10 boards. The one rule of the search: the WEBSITE always passes the boards of the cookie and the text as typed, and `planner.js` searches nothing (P, rmp #300). The WEBSITE marks the current board. | FR-KBN-053, FR-KBN-054, FR-KBN-058 |
 | (remembered board) | `IBoardService::remembered_board(caller, project, board: u16, filter: FilterInput) -> Option<RememberedBoard>`: `None` when the board is not a board of the project; otherwise the filter resolved in mode `Remembered`, view `Board`. The caller is permitted by the read check; the result selects only among what that check allows (BR-KBN-007). Envelope: [security.md](security.md#remembered-board-cookie). | FR-KBN-061, FR-KBN-063 |
 | `set_wip_limit` | `IBoardService::set_wip_limit(caller, project, board, column, &ColumnPatch)` → `BoardSummary`; level **W**, role `owner`. `wip_limit`: the JSON number as text, the JSON text or the WEBSITE form field, as received; `null` or an empty text clears. The business layer parses it (whole number, 1–65,535, [web-api.md](web-api.md#board-column-pages)), applies `Board::set_wip_limit`, writes the column and the `modify` `board` entry. | FR-KBN-036, FR-KBN-039 |
 | (reorder to an end) | `IBoardService::reorder_column` input gains `place: Option<String>` with one `wiid`; validated by the unit ([web-api.md](web-api.md#board-column-pages)). | FR-KBN-043 |
@@ -286,7 +288,7 @@ pub struct RememberedBoard { pub board: BoardId, pub filter: AppliedFilter }
 | `BoardCardView::assignee` | As `WorkItemView::assignee`; the users of the distinct assignees of the whole board read, or card page, are read once each, on the read's connection, after the card page statements. (P, rmp #217) | FR-KBN-040 |
 | (card page read) | Set-based, never per card: each card page (the first page of every column of the board read, and each following page) is read with one statement returning the page's cards in card order with the Work Item columns of each (`board_cards` joined with `work_items`, under the filter's `WorkItemQuery`), one statement returning the tags of all the page's Work Items (`work_item_tags` joined with `tags`, `work_item_id IN (…)`), one for their open blocker counts and one for their child progress; the business layer groups them by Work Item in the page's order. A page therefore costs four statements whatever its length, plus one primary-key read of `users` per distinct assignee not already read for the request (P, rmp #217); a request adds one statement for the column counts (one column for a following card page), one each for the project's Sprints and Releases, and the reads that resolve its filter (P, rmp #223). Every statement of one board read, or of one card page request, runs on one pool connection acquired once for the request, not one acquisition per statement. Plain reads after the read permission check, as today; the output is unchanged. Origin: the N+1 found by the indicative performance run (`be7fedd`, [../benchmarks/performance.md](../benchmarks/performance.md), Observed bottlenecks 1; rmp #127, fix #207). (P, rmp #206) | NFR-PERF-003, NFR-PERF-004; DA5 |
 | Move and reorder targets | The board `id` and the column `id`s; the template builds the move and order URLs of the [WEBSITE route map](web-api.md#website-routes) from them. | UC-KBN-001, FR-KBN-015; W7 |
-| (places of a card) | `IBoardService::card_places(caller, project, id, wiid, filter)` → `CardPlacesView`: every column of the board, in board order, with its count and WIP state under the filter; `place` is `None` in a column that does not show the card, and `after` is the `wiid` of the card right before it under the filter, `None` for the first; `card` is `None` when no column shows it. Level **R**, one transaction, one connection; the number of statements does not depend on the number of cards. `NOT_FOUND` for a Work Item that is not in the project. Only the WEBSITE reads it, after a move, so a move through `/api/v1` costs what it did. (P, rmp #295) | FR-KBN-004…006, FR-KBN-019, FR-KBN-034, FR-KBN-035, FR-KBN-037, BR-KBN-003; NFR-PERF-004 |
+| (places of a card) | `IBoardService::card_places(caller, project, id, wiid, filter)` → `CardPlacesView`: every column of the board, in board order, with its count and WIP state under the filter; `place` is `None` in a column that does not show the card, and `after` is the `wiid` of the card right before it under the filter, `None` for the first; `card` is `None` when no column shows it. Level **R**, one transaction, one connection; the number of statements does not depend on the number of cards. `NOT_FOUND` for a Work Item that is not in the project. Only the WEBSITE reads it, after a move or a reorder to an end, so a move through `/api/v1` costs what it did. (P, rmp #295) | FR-KBN-004…006, FR-KBN-019, FR-KBN-034, FR-KBN-035, FR-KBN-037, BR-KBN-003; NFR-PERF-004 |
 | (move result) | `IBoardService::move_card` returns the moved card's `WorkItemDetail` ([above](#work-items-and-comments)), read in the move's transaction after its writes; `/api/v1` returns it (W12); the WEBSITE discards it and answers with `card_places` ([web-api.md](web-api.md#website-routes)). `KBN_SOURCE_AMBIGUOUS` carries the columns holding the card as `Vec<BoardColumnSummary>` in board order, mapped to the problem member `columns`. (P, rmp #206) | FR-KBN-028…030 |
 
 ```rust
@@ -299,7 +301,7 @@ pub struct BoardTagOptions    { pub tags: Vec<BoardTagOption>, pub any_offered: 
 pub struct BoardTagOption     { pub tag: Tag, pub offered: bool }
 ```
 
-`BoardSummary` replaces the domain `Board` as the output of the board list (`ResultPage<BoardSummary>`), of board creation and of board configuration, the changes of one column included: columns in board order, each tag column with its `Tag`, `open` and `closed` with `None` (FR-KBN-027, W13). `wip_limit` and `wip_exceeded` are those of the board read, the count unfiltered, read for the tag columns with a limit only (`count_by_column` without a query; FR-KBN-037, W22; P, rmp #223). The business layer reads the tags of a page's tag columns by id, with plain reads after the read permission check. The WEBSITE board list page renders the names, as before. (P, rmp #206) `IBoardService::creation_column(caller, project, id, column_id)`, level **W**, returns the `BoardColumnSummary` of a column that takes new Work Items, for its create form; `closed`, or a column not on the board, is `NOT_FOUND` (FR-KBN-042). (P, rmp #295)
+`BoardSummary` replaces the domain `Board` as the output of the board list (`ResultPage<BoardSummary>`), of board creation and of board configuration, the changes of one column included: columns in board order, each tag column with its `Tag`, `open` and `closed` with `None` (FR-KBN-027, W13). `wip_limit` and `wip_exceeded` are those of the board read, the count unfiltered, read for the tag columns with a limit only (`count_by_column` without a query; FR-KBN-037, W22; P, rmp #223). The business layer reads the tags of a page's tag columns by id, with plain reads after the read permission check. The WEBSITE board list page renders the names, as before. (P, rmp #206) `IBoardService::creation_column(caller, project, id, column_id)`, level **W**, returns the `CreationColumn { column: BoardColumnSummary, kinds: Vec<WorkItemKind> }` of a column that takes new Work Items, for its create form, `kinds` being every kind, since the Work Item gets no parent (P, rmp #300); `closed`, or a column not on the board, is `NOT_FOUND` (FR-KBN-042). (P, rmp #295)
 
 `BoardSummary::base()` and `BoardView::base()` give the `BoardBase` of the board: its name and the ids of the tags of its tag columns, in order. The WEB API writes it as `base`; `BoardPatch::base` takes it back, and is required with `name` or `tags` (FR-KBN-083; [web-api.md](web-api.md#board-column-writes); P, rmp #299).
 
@@ -307,7 +309,7 @@ pub struct BoardTagOption     { pub tag: Tag, pub offered: bool }
 
 | Field | Content | Source |
 |-------|---------|--------|
-| `can_create` | Flag ([below](#rights-and-state-flags)). | LA29 |
+| `can_create`, `can_configure` | Flags ([below](#rights-and-state-flags)). | LA29 |
 | `can_move` | Flag ([below](#rights-and-state-flags)). | LA29 |
 
 ## Work Item filter
@@ -396,7 +398,8 @@ The Work Items on the item page of a Sprint and of a Release (FR-SPR-030…037, 
 ```rust
 pub enum PlanningTarget  { Sprint(SprintId), Release(ReleaseId) }
 pub struct PlanningItems { pub unstarted: Vec<PlanningItem>, pub ongoing: Vec<PlanningItem>,
-                           pub completed: Vec<PlanningItem>, pub progress: Option<Progress> }
+                           pub completed: Vec<PlanningItem>, pub open: u32,
+                           pub progress: Option<Progress> }
 pub struct PlanningItem  { pub id: WorkItemId, pub kind: WorkItemKind, pub title: Title,
                            pub assignee: Option<UserRef> }
 ```
@@ -407,7 +410,7 @@ pub struct PlanningItem  { pub id: WorkItemId, pub kind: WorkItemKind, pub title
 | `ongoing` | The open Work Items with an assignee, whatever the assignee's current role or state. | FR-SPR-030, FR-WI-033 |
 | `completed` | The closed Work Items, with or without an assignee. | FR-SPR-030 |
 | Order | Ascending `id` in each group; each Work Item in exactly one. | FR-SPR-030, FR-SPR-032 |
-| Counts | The groups are whole, so their lengths are the counts. `progress`, `None` when there is no Work Item, is the `Progress` of the [Work Item tree](#work-item-tree) (LA28). | FR-SPR-031, FR-SPR-033, FR-SPR-034 |
+| Counts | The groups are whole, so their lengths are the counts. `open` counts the first two together, for the link to the open Work Items (FR-SPR-035); the closed ones and the total are those of `progress` (P, rmp #300). `progress`, `None` when there is no Work Item, is the `Progress` of the [Work Item tree](#work-item-tree) (LA28). | FR-SPR-031, FR-SPR-033, FR-SPR-034 |
 
 Build: the rows of `IWorkItemRepository::list_assigned` ([layered-architecture.md](layered-architecture.md#assigned-work-items)), one statement, so the groups and the counts are of one moment; then the `UserRef` of each distinct assignee. With no row, the Sprint or Release is looked up, and an unknown one is refused with `NOT_FOUND`; a row proves that it exists (foreign keys).
 
@@ -516,6 +519,7 @@ LA29. A flag is true when the caller, a session user, holds the right ([security
 | `ReleaseView` | `can_edit`, `can_release`, `can_delete` | `can_write`, and the Release is unreleased | FR-REL-013, FR-REL-019, FR-REL-020 |
 | `BoardView`, `ColumnCardsView`, `CardPlacesView` | `can_move` | `can_write` | FR-KBN-015, UC-KBN-001 |
 | `BoardColumnView` | `can_create` | `can_write`, and the column is not `closed` (P, rmp #295) | FR-KBN-042 |
+| `BoardColumnView` | `can_configure` | `can_manage_settings`, and the column is a tag column: its drag, its WIP limit and `Remove list` (P, rmp #300) | FR-KBN-016, FR-KBN-036, FR-KBN-047, FR-KBN-049 |
 | `WorkItemPageView` | `can_add_child` | `can_write`, the Work Item is open and its kind admits children (P, rmp #295) | FR-VIEW-076, FR-CLS-002 |
 | `TokenView` | `can_revoke` | the opposite of `revoked`: true in the list, which holds active tokens only; false in the row answered by a revocation ([web-api.md](web-api.md#website-routes), `/tokens/{id}/revoke`; U, 2026-12-04) | FR-AUTH-004, FR-AUTH-028, FR-AUTH-044 |
 | `AdminUserView` | `can_deactivate` / `can_reactivate` | the user is active / deactivated | FR-IDN-010, FR-IDN-015, FR-IDN-028, FR-IDN-029 |
@@ -523,4 +527,4 @@ LA29. A flag is true when the caller, a session user, holds the right ([security
 
 The project navigation holds no settings link. The settings controls (membership, board configuration, project description: FR-ACC-008) stay on their own pages (`/projects/{p}/members`, `/projects/{p}/boards/…`, `/projects/{p}`, [web-api.md](web-api.md#website-routes)), each shown when `can_manage_settings` allows (U, 2026-12-01).
 
-Controls with no flag above follow `ProjectContext` (Work Item edit and delete, tag management and comment creation: `can_write`; FR-ACC-004, FR-TAG-011; the assignee select: `can_write`, FR-WI-029, P, rmp #217; on a board, `Move to start` and `Move to end`: `BoardView::can_move`, FR-KBN-043; the WIP limit control, column drag, `Create list`, `Remove list` and `Create new board`: `can_manage_settings`, FR-KBN-036, FR-KBN-047…049, FR-KBN-056; P, rmp #223) or `CallerContext::is_admin` (administrator pages).
+Controls with no flag above follow `ProjectContext` (Work Item edit and delete, tag management and comment creation: `can_write`; FR-ACC-004, FR-TAG-011; the assignee select: `can_write`, FR-WI-029, P, rmp #217; on a board, `Move to start` and `Move to end`: `BoardView::can_move`, FR-KBN-043; `Configure`, `Create list` and `Create new board`: `can_manage_settings`, FR-KBN-016, FR-KBN-048, FR-KBN-056; P, rmp #223) or `CallerContext::is_admin` (administrator pages).
