@@ -6888,6 +6888,106 @@ async fn fr_view_102_the_whole_refusals_at_their_field() {
     assert_eq!(response.status, StatusCode::FORBIDDEN);
 }
 
+/// FR-PLT-010, FR-PLT-034: the alert names the data of the refusal after its message, the entry of
+/// a field-bound refusal and of a refused field after theirs, and the error page as the alert.
+#[tokio::test]
+async fn fr_plt_034_every_refusal_names_its_data() {
+    use planner_business_contracts::error::ErrorExtension;
+    use planner_domain::enums::Role;
+    let write = |method, address: &str, body: &str| {
+        Req::new(method, address)
+            .session()
+            .origin()
+            .htmx()
+            .form(format!("csrf_token={CSRF}&{body}"))
+    };
+
+    // A general error.
+    let app = App::scripted();
+    app.services.work_items().close_work_item.push_err(
+        error(ErrorKind::Conflict, Code::ClsOpenChildren)
+            .with_extension(ErrorExtension::OpenChildren(vec![11, 12])),
+    );
+    let response = app
+        .send(write(Method::POST, "/projects/demo/workitems/10/close", ""))
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let text = response.text();
+    assert!(
+        text.contains(
+            "<p>This Work Item has open children. Close them first. Open children: #11, #12.</p>"
+        ),
+        "{text}"
+    );
+
+    // A refusal shown at its field.
+    let app = App::scripted();
+    app.services.work_items().update_work_item.push_err(
+        error(ErrorKind::Conflict, Code::SprAssignmentFrozen)
+            .with_extension(ErrorExtension::ClosedSprint(Some(3))),
+    );
+    let response = app
+        .send(write(
+            Method::PATCH,
+            "/projects/demo/workitems/10",
+            "sprint=2",
+        ))
+        .await;
+    let text = response.text();
+    assert_eq!(field_entries(text)[0].0, "sprint");
+    assert!(
+        text.contains("or moved out of it. Closed Sprint: #3.</span>"),
+        "{text}"
+    );
+
+    // A refused field.
+    let app = App::scripted();
+    app.services
+        .boards()
+        .reorder_column
+        .push_err(BusinessError::validation(
+            "Refused.",
+            vec![
+                FieldError::new("wiid", FieldCode::NotInColumn, "FR-KBN-025")
+                    .with_work_items([12, 9]),
+            ],
+        ));
+    let response = app
+        .send(write(
+            Method::PUT,
+            "/projects/demo/boards/1/columns/2/order",
+            "wiid=9&wiid=12",
+        ))
+        .await;
+    let text = response.text();
+    assert!(
+        text.contains("A card named is not in this column. Work Items: #9, #12.</span>"),
+        "{text}"
+    );
+
+    // The error page.
+    let app = App::scripted();
+    app.services.projects().get_settings.push_err(
+        error(ErrorKind::Forbidden, Code::Forbidden)
+            .with_requirement("FR-ACC-024")
+            .with_extension(ErrorExtension::RoleRefusal {
+                caller_role: None,
+                required_role: Role::Viewer,
+            }),
+    );
+    let response = app
+        .send(Req::new(Method::GET, "/projects/demo").session())
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    let text = response.text();
+    assert!(
+        text.contains(
+            "You do not have permission to do this. Your role: none. Role needed: viewer."
+        ),
+        "{text}"
+    );
+}
+
 /// FR-TAG-017, FR-VIEW-102: two tags to add of one name refuse the whole bulk edit at the field
 /// `Add tags`, with the rule and both tags; the refusal of one Work Item, after a rename, names
 /// them in its line. FR-TAG-018: a refused new name of a tag is shown at `name` with the rule and
@@ -6941,11 +7041,7 @@ async fn fr_tag_017_018_the_conflicts_of_names_state_the_rule_and_the_data() {
         });
     let response = bulk_post(&app, "wiid=10&add_tags=1&add_tags=2").await;
     assert_eq!(response.status, StatusCode::OK);
-    assert!(
-        response.text().contains(same.trim_end_matches('.')),
-        "{}",
-        response.text()
-    );
+    assert!(response.text().contains(same), "{}", response.text());
 
     let app = App::scripted();
     app.services.tags().update_tag.push_err(

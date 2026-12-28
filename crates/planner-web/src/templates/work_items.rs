@@ -19,7 +19,7 @@ use planner_business_contracts::dto::{
     ProjectContext, ResultPage, TagOptions, UserRef, WorkItemCandidates, WorkItemPageView,
     WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemState,
 };
-use planner_business_contracts::error::{BusinessError, ErrorExtension};
+use planner_business_contracts::error::BusinessError;
 use planner_domain::entities::Tag;
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{TagId, WorkItemId};
@@ -29,7 +29,8 @@ use super::activity::{ACTIVITY, ACTIVITY_ORDER, ACTIVITY_PAGE, Activity, Activit
 use super::filter_bar::FilterBar;
 use super::filters;
 use super::layout::PageCaller;
-use super::messages::{SAME_NAME, error_message};
+use super::messages::error_message;
+use super::names::{self, Names};
 use super::pagination::{ListAddress, ListAt, ListOrder, PageAddress, PageBlock, Separator};
 use super::urls::{ProjectUrl, project_url};
 use crate::error::status_of;
@@ -947,59 +948,10 @@ pub fn refusal_text(error: &BusinessError) -> &'static str {
     )
 }
 
-/// What a refusal names besides its message (FR-PLT-010).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RefusalNames<'a> {
-    /// What `items` are.
-    pub label: &'static str,
-    /// The Work Items that are the reason.
-    pub items: &'a [u32],
-    /// The tags to apply that have the same name (FR-TAG-017), by their written form.
-    pub tags: &'a [String],
-    /// The closed Sprint of the Work Item.
-    pub sprint: Option<u32>,
-    /// The released Release of the Work Item.
-    pub release: Option<u32>,
-}
-
-impl<'a> RefusalNames<'a> {
-    /// What `error` names.
-    #[must_use]
-    pub fn of(error: &'a BusinessError) -> Self {
-        let items = |label, items| Self {
-            label,
-            items,
-            ..Self::default()
-        };
-        match error.extension() {
-            Some(ErrorExtension::OpenChildren(ids)) => items("Open children", ids.as_slice()),
-            Some(ErrorExtension::BlockingIssues(ids)) => items("Open Issues", ids),
-            Some(ErrorExtension::ClosedItems(ids)) => items("Closed Work Items", ids),
-            Some(ErrorExtension::Parent(id)) => items("Parent", std::slice::from_ref(id)),
-            Some(ErrorExtension::ConflictingTags(tags)) => Self {
-                label: SAME_NAME,
-                tags,
-                ..Self::default()
-            },
-            Some(ErrorExtension::ClosedSprint(id)) => Self {
-                sprint: *id,
-                ..Self::default()
-            },
-            Some(ErrorExtension::ReleasedRelease(id)) => Self {
-                release: *id,
-                ..Self::default()
-            },
-            Some(ErrorExtension::Frozen {
-                closed_sprint,
-                released_release,
-            }) => Self {
-                sprint: *closed_sprint,
-                release: *released_release,
-                ..Self::default()
-            },
-            _ => Self::default(),
-        }
-    }
+/// What `error` names besides its message (FR-PLT-010).
+#[must_use]
+pub fn refusal_names(error: &BusinessError) -> Names<'_> {
+    error.extension().map_or([None, None], names::of_extension)
 }
 
 crate::render_size!(

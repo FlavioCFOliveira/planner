@@ -40,7 +40,7 @@ pub enum BoardCommand {
     /// page counted, FR-KBN-035), `wip_limit` (null without one, always null for open and
     /// closed), `wip_exceeded` (count > `wip_limit`, FR-KBN-037), and its
     /// cards: the first {page-limit-default} in card order, as a page whose total is count. While total is above
-    /// 50, `planner board cards --column <ID> --offset 50` prints the following ones. Each card
+    /// {page-limit-default}, `planner board cards --column <ID> --offset {page-limit-default}` prints the following ones. Each card
     /// carries its Work Item's `assignee` ({id, display} or null) and its tags. The filter options select the cards of every column, open and closed included
     /// (FR-KBN-034): see the `filter` convention of planner schema. `base` is the board's
     /// configuration, which board update takes back unchanged as --base.

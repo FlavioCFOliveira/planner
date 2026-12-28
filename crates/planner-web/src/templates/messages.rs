@@ -14,7 +14,6 @@ use std::sync::LazyLock;
 use planner_business_contracts::dto::{
     MAX_BULK_ITEMS, MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS,
 };
-use planner_business_contracts::error::ErrorExtension;
 use planner_domain::values::{
     CliDeviceId, Email, LONG_TEXT_MAX_BYTES, Name64, Name200, ProjectName, TagName, TagValue,
     Title, WipLimit,
@@ -915,29 +914,6 @@ pub fn missing_reference(field: &'static str) -> Bound {
         },
     }
 }
-
-/// What `extension` names, as the sentence that follows the message of its refusal (FR-PLT-010):
-/// the tags of one name of FR-TAG-017, those that do not exist (FR-TAG-021) and the Work Items of
-/// FR-TAG-018. `None` for an extension
-/// that the messages do not name.
-#[must_use]
-pub fn names(extension: &ErrorExtension) -> Option<String> {
-    match extension {
-        ErrorExtension::ConflictingTags(tags) => Some(format!("{SAME_NAME}: {}.", tags.join(", "))),
-        ErrorExtension::MissingTags(tags) => Some(format!("{NO_SUCH_TAG}: {}.", tags.join(", "))),
-        ErrorExtension::ConflictingItems(ids) => {
-            let ids: Vec<String> = ids.iter().map(|id| format!("#{id}")).collect();
-            Some(format!("Work Items: {}.", ids.join(", ")))
-        }
-        _ => None,
-    }
-}
-
-/// What the tags that [`ErrorExtension::MissingTags`] names are, by id or by written form.
-const NO_SUCH_TAG: &str = "Tags that this project does not have";
-
-/// What the tags that [`ErrorExtension::ConflictingTags`] names are.
-pub const SAME_NAME: &str = "Tags with the same name";
 
 /// The entry of a business-rule refusal with `code` and `requirement` on the WEBSITE route
 /// `method` `route` when the code is field-bound there (architecture.md Field-bound

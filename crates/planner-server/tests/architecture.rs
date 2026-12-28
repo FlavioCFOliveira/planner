@@ -12,9 +12,11 @@
 //! * the barriers between the layers that the crate edges cannot show (CLAUDE.md, Layers): the
 //!   tags of a Work Item and the refusals of each shared rule have one file, the business units
 //!   share only internal components, the business layer holds no storage name, the data layer
-//!   and the domain read no clock, the server calls the data layer only to build it, and the
+//!   and the domain read no clock, the server calls the data layer only to build it, the
 //!   applications ask the domain for no rule of the kinds of Work Items and build none of its
-//!   values.
+//!   values, nor a refusal of the business layer, nor a right from another, their templates test no
+//!   state or kind, only the address writer holds the vocabulary of the filter, and the clients, the
+//!   CLI and `planner.js`, refuse no value and hold no list or limit of their own.
 //!
 //! External-crate bans are enforced by `cargo deny check bans` (`deny.toml`); TOQ-028 confirmed
 //! that cargo-deny 0.22.0 accepts workspace members as `wrappers`.
@@ -736,19 +738,7 @@ fn kind_rules_called(text: &str) -> Vec<&'static str> {
 #[test]
 fn the_applications_ask_no_rule_of_the_kinds() {
     let mut sources = production_sources("planner-web");
-    let templates = workspace_root().join("crates/planner-web/templates");
-    let mut folders = vec![templates];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(&folder).expect("read the templates") {
-            let path = entry.expect("a template").path();
-            if path.is_dir() {
-                folders.push(path);
-            } else {
-                let text = fs::read_to_string(&path).expect("read a template");
-                sources.push((path.to_string_lossy().into_owned(), text));
-            }
-        }
-    }
+    sources.extend(templates());
     assert!(
         sources
             .iter()
@@ -1211,6 +1201,557 @@ fn the_searches_of_the_barriers_find_every_form() {
         calls("let pool = lazy_pool(&db); let s = Arc::new(DataSource::new(pool.clone())); f(s);"),
         0
     );
+}
+
+const REFUSALS: &str = "refusals built by planner-web";
+const RIGHTS: &str = "rights computed by planner-web";
+const CONDITIONS: &str = "states and kinds tested by a template";
+const FILTER_WORDS: &str = "words of the filter in planner-web";
+const CLI_RULES: &str = "rules in planner-cli";
+const SCRIPT_RULES: &str = "rules in planner.js";
+
+/// Fails with what `check` found besides its `exceptions`, and with an exception that it no longer
+/// finds.
+fn judge(check: &str, found: &BTreeSet<String>, exceptions: &[&str]) {
+    let known: BTreeSet<&str> = exceptions.iter().copied().collect();
+    let mut problems: Vec<String> = found
+        .iter()
+        .filter(|finding| !known.contains(finding.as_str()))
+        .map(|finding| format!("NEW: {finding}"))
+        .collect();
+    problems.extend(
+        known
+            .iter()
+            .filter(|finding| !found.contains(**finding))
+            .map(|finding| format!("no longer found, take it out of its list: {finding}")),
+    );
+    assert!(
+        problems.is_empty(),
+        "{check} (CLAUDE.md, Layers):\n  {}",
+        problems.join("\n  ")
+    );
+}
+
+/// The templates of `planner-web`, each with its path from `templates/` and its text without its
+/// comments.
+fn templates() -> Vec<(String, String)> {
+    let root = workspace_root().join("crates/planner-web/templates");
+    let mut found = Vec::new();
+    let mut folders = vec![root.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).expect("read the templates") {
+            let path = entry.expect("a template").path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let text = fs::read_to_string(&path).expect("read a template");
+            let name = path.strip_prefix(&root).expect("a file of templates/");
+            found.push((
+                name.to_string_lossy().replace('\\', "/"),
+                between(&text, "{#", "#}").1,
+            ));
+        }
+    }
+    assert!(found.len() > 50, "the templates of planner-web");
+    found.sort();
+    found
+}
+
+/// The parts of `text` between `open` and `close`, and the text without them.
+fn between(text: &str, open: &str, close: &str) -> (Vec<String>, String) {
+    let mut parts = Vec::new();
+    let mut outside = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once(open) {
+        outside.push_str(before);
+        let (part, after) = after.split_once(close).unwrap_or((after, ""));
+        parts.push(part.to_owned());
+        rest = after;
+    }
+    outside.push_str(rest);
+    (parts, outside)
+}
+
+/// The refusals of the business layer that `text` builds: the `Code` of a `BusinessError::new`,
+/// or the name of another constructor.
+fn refusals_built(text: &str) -> Vec<String> {
+    let toks = tokens(text);
+    let mut found = Vec::new();
+    for (i, w) in toks.windows(4).enumerate() {
+        let [
+            Token::Ident(ty),
+            Token::PathSep,
+            Token::Ident(function),
+            Token::Punct('('),
+        ] = w
+        else {
+            continue;
+        };
+        if ty != "BusinessError" {
+            continue;
+        }
+        let code = toks[i + 4..].windows(3).take(12).find_map(|w| match w {
+            [Token::Ident(ty), Token::PathSep, Token::Ident(code)] if ty == "Code" => {
+                Some(code.clone())
+            }
+            _ => None,
+        });
+        found.push(match code {
+            Some(code) if function == "new" => code,
+            _ => function.clone(),
+        });
+    }
+    found
+}
+
+/// CLAUDE.md, Layers; layered-architecture.md LA13, LA23: an application renders the refusals of
+/// the business layer and raises those of its own protocol (`PresentationCode`). The two it builds
+/// besides are no refusal of a value: a section that the address names and does not exist, and a
+/// defect of the page itself.
+#[test]
+fn the_applications_build_no_refusal_of_the_business_layer() {
+    let found = production_sources("planner-web")
+        .iter()
+        .flat_map(|(path, text)| {
+            refusals_built(text)
+                .into_iter()
+                .map(move |refusal| format!("{refusal} in {path}"))
+        })
+        .collect();
+    judge(
+        REFUSALS,
+        &found,
+        &[
+            "NotFound in website/boards.rs",
+            "Internal in website/extract.rs",
+        ],
+    );
+}
+
+/// The rights (`can_…`) that `text` gives a value other than a right of the same name, taken as it
+/// is from an output of the business layer; `fn can_…` too.
+fn rights_computed(text: &str) -> Vec<String> {
+    let toks = tokens(text);
+    let mut found = Vec::new();
+    for (i, tok) in toks.iter().enumerate() {
+        let Token::Ident(right) = tok else { continue };
+        if !right.starts_with("can_") {
+            continue;
+        }
+        if i > 0 && toks[i - 1] == Token::Ident("fn".to_owned()) {
+            found.push(format!("fn {right}"));
+            continue;
+        }
+        let given = match (toks.get(i + 1), toks.get(i + 2)) {
+            // `==` and `=>` are no assignment.
+            (Some(Token::Punct('=')), Some(Token::Punct('=' | '>'))) => continue,
+            (Some(Token::Punct('=' | ':')), Some(_)) => &toks[i + 2..],
+            _ => continue,
+        };
+        let value: Vec<&Token> = given
+            .iter()
+            .take_while(|tok| !matches!(tok, Token::Punct(',' | ';' | '}' | ')')))
+            .collect();
+        let is_type = value.last() == Some(&&Token::Ident("bool".to_owned()));
+        let is_same = value.last() == Some(&&Token::Ident(right.clone()))
+            && value
+                .iter()
+                .all(|tok| matches!(tok, Token::Ident(_) | Token::Punct('.')));
+        if !is_type && !is_same {
+            found.push(right.clone());
+        }
+    }
+    found
+}
+
+/// CLAUDE.md, Layers; layered-architecture.md LA29: an application computes no right. It shows a
+/// control when the business layer says that the user may use it.
+#[test]
+fn the_applications_compute_no_right() {
+    let mut found = BTreeSet::new();
+    for (path, text) in production_sources("planner-web") {
+        found.extend(
+            rights_computed(&text)
+                .into_iter()
+                .map(|right| format!("{right} in {path}")),
+        );
+    }
+    for (path, text) in templates() {
+        for tag in between(&text, "{%", "%}").0 {
+            if tag.trim_start_matches(['-', '+', ' ']).starts_with("let ") {
+                let tag = tag.trim_end_matches(['-', '+', ' ']);
+                found.extend(
+                    rights_computed(tag)
+                        .into_iter()
+                        .map(|right| format!("{right} in {path}")),
+                );
+            }
+        }
+    }
+    judge(RIGHTS, &found, &[]);
+}
+
+/// The conditions of `template` that test the state or the kind of something: they compare a
+/// literal of the domain (`as_str() ==`), or read a kind, a state or a closing date.
+fn states_tested(template: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for tag in between(template, "{%", "%}").0 {
+        let tag = tag.trim_matches(['-', '+', '~', ' ', '\n']);
+        let Some(condition) = ["if ", "else if ", "elif ", "match "]
+            .iter()
+            .find_map(|word| tag.strip_prefix(word))
+        else {
+            continue;
+        };
+        found.extend(
+            condition
+                .split("&&")
+                .flat_map(|part| part.split("||"))
+                .map(|part| part.trim().trim_start_matches('!'))
+                .filter(|part| {
+                    let compares = part.contains("==") || part.contains("!=");
+                    (part.contains("as_str()") && compares)
+                        || [
+                            ".kind()",
+                            ".state()",
+                            "closeddt()",
+                            "releaseddt()",
+                            "WorkItemKind::",
+                        ]
+                        .iter()
+                        .any(|read| part.contains(read))
+                })
+                .map(str::to_owned),
+        );
+    }
+    found
+}
+
+/// CLAUDE.md, Layers; layered-architecture.md LA29: a template decides nothing from a state or a
+/// kind; the business layer gives the fact. The exceptions only choose how a value is shown.
+#[test]
+fn no_template_tests_a_state_or_a_kind() {
+    let found = templates()
+        .iter()
+        .flat_map(|(path, text)| {
+            states_tested(text)
+                .into_iter()
+                .map(move |condition| format!("{condition} in {path}"))
+        })
+        .collect();
+    judge(
+        CONDITIONS,
+        &found,
+        &[
+            // The colour of a badge, and a word beside a title.
+            "view.sprint.state().as_str() == \"active\" in fragments/sprint.html",
+            "view.sprint.state().as_str() == \"closed\" in fragments/sprint.html",
+            "row.item.closeddt().is_some() in fragments/wi_row_body.html",
+            "view.release.releaseddt().is_some() in fragments/release.html",
+            // The date, where there is one.
+            "item.closeddt().is_some() in fragments/wi_panel_main.html",
+            "item.closeddt().is_some() in macros.html",
+            "detail.item.closeddt().is_some() in wi_detail.html",
+            // The heading of the consent page, by the kind of token asked for.
+            "view.kind.as_str() == \"setup-token\" in oauth_consent.html",
+        ],
+    );
+}
+
+/// The special values of the Work Item filter (FR-VIEW-036 to FR-VIEW-040).
+const SPECIAL_VALUES: [&str; 6] = ["None", "Any", "Me", "Current", "Unreleased", "Released"];
+
+/// The words of the filter that `text` holds: a literal that is a special value or a key with an
+/// operator, or a special value of the domain by its name.
+fn filter_words(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = literals(text)
+        .into_iter()
+        .filter(|literal| {
+            SPECIAL_VALUES.contains(&literal.as_str())
+                || ["not[", "or[", "not%5B", "or%5B"]
+                    .iter()
+                    .any(|operator| literal.contains(operator))
+        })
+        .map(|literal| format!("{literal:?}"))
+        .collect();
+    let toks = tokens(text);
+    found.extend(toks.windows(3).filter_map(|w| match w {
+        [Token::Ident(ty), Token::PathSep, Token::Ident(value)]
+            if ty == "SpecialValue" && value.starts_with(char::is_uppercase) =>
+        {
+            Some(format!("SpecialValue::{value}"))
+        }
+        _ => None,
+    }));
+    found
+}
+
+/// CLAUDE.md, Layers; layered-architecture.md LA10: the business layer reads the filter. An
+/// application passes the pairs on; it writes an address from the applied filter, with the keys and
+/// values of the business layer.
+#[test]
+fn the_applications_hold_no_word_of_the_filter() {
+    let found = production_sources("planner-web")
+        .iter()
+        .flat_map(|(path, text)| {
+            filter_words(text)
+                .into_iter()
+                .map(move |word| format!("{word} in {path}"))
+        })
+        .collect();
+    judge(FILTER_WORDS, &found, &[]);
+}
+
+/// The rules of values in `text`, a source of the CLI: an argument whose parser can refuse a value,
+/// a list of values or a limit typed by hand, and the separator of a tag. A
+/// `value_parser` that is a constant is a list of `planner-api-types`.
+fn client_rules(text: &str) -> BTreeSet<&'static str> {
+    let toks = tokens(text);
+    let mut found = BTreeSet::new();
+    for w in toks.windows(3) {
+        match w {
+            [Token::Ident(name), Token::Punct('='), value] if name == "value_parser" => {
+                let is_constant = matches!(value, Token::Ident(parser)
+                    if parser.chars().all(|c| c.is_ascii_uppercase() || c == '_'));
+                if !is_constant {
+                    found.insert("a parser of values");
+                }
+            }
+            [Token::Ident(name), ..] if name == "ValueEnum" => {
+                found.insert("a list of values");
+            }
+            _ => {}
+        }
+    }
+    if literals(text).iter().any(|literal| literal == "::") {
+        found.insert("the written form of a tag");
+    }
+    // The help is written in comments too.
+    let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | ':');
+    if text
+        .split(|c: char| !is_part(c) && c != ',')
+        .map(|word| word.trim_matches([',', '.', ':']).replace([',', '_'], ""))
+        .any(|word| ["50", "200", "65535"].contains(&word.as_str()))
+    {
+        found.insert("a limit typed by hand");
+    }
+    found
+}
+
+/// CLAUDE.md, Layers; layered-architecture.md LA18: the CLI asks and shows. Its commands send each
+/// value as given, and the server refuses it.
+#[test]
+fn the_commands_of_the_cli_hold_no_rule_of_a_value() {
+    let found = production_sources("planner-cli")
+        .iter()
+        .filter(|(path, _)| path.starts_with("cmd/"))
+        .flat_map(|(path, text)| {
+            client_rules(text)
+                .into_iter()
+                .map(move |rule| format!("{rule} in {path}"))
+        })
+        .collect();
+    judge(
+        CLI_RULES,
+        &found,
+        &[
+            // The comment of a type, which no help shows.
+            "a limit typed by hand in cmd/args.rs",
+        ],
+    );
+}
+
+/// The lists that `text` makes a parser of, each by the start of its first argument: the calls of
+/// `listed` besides its definition.
+fn lists_shown(text: &str) -> Vec<String> {
+    let toks = tokens(text);
+    toks.iter()
+        .enumerate()
+        .filter(|(at, tok)| {
+            **tok == Token::Ident("listed".to_owned())
+                && (*at == 0 || toks[at - 1] != Token::Ident("fn".to_owned()))
+                && toks.get(at + 1) == Some(&Token::Punct('('))
+        })
+        .map(|(at, _)| match &toks[at + 2..] {
+            [
+                Token::Punct('&'),
+                Token::Ident(module),
+                Token::PathSep,
+                Token::Ident(list),
+                ..,
+            ] => {
+                format!("{module}::{list}")
+            }
+            _ => "a list typed by hand".to_owned(),
+        })
+        .collect()
+}
+
+/// layered-architecture.md LA36: every list that the CLI shows is one of `planner-api-types`, which
+/// `limits.rs` compares with the business layer.
+#[test]
+fn the_lists_of_the_cli_come_from_the_api_types() {
+    let shown: Vec<String> = production_sources("planner-cli")
+        .iter()
+        .flat_map(|(_, text)| lists_shown(text))
+        .collect();
+    assert!(shown.len() >= 7, "the lists of the CLI: {shown:?}");
+    let others: Vec<&String> = shown
+        .iter()
+        .filter(|list| !list.starts_with("limits::"))
+        .collect();
+    assert!(others.is_empty(), "lists that the CLI holds: {others:?}");
+}
+
+/// The words of the domain in the script `text`, quoted alone as the script compares them; and the
+/// addresses of the WEB API, which the script does not use. `open` and `active`, names of classes
+/// and attributes of the page too, are left out.
+fn script_rules(text: &str) -> BTreeSet<String> {
+    let code: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect();
+    let code = code.join("\n");
+    let words = [
+        "epic",
+        "feature",
+        "userstory",
+        "task",
+        "defect",
+        "refactoring",
+        "spike",
+        "issue",
+        "closed",
+        "planned",
+        "released",
+        "owner",
+        "member",
+        "viewer",
+        "::",
+    ];
+    let mut found: BTreeSet<String> = words
+        .into_iter()
+        .chain(SPECIAL_VALUES)
+        .filter(|word| {
+            ['"', '\'', '`']
+                .iter()
+                .any(|quote| code.contains(&format!("{quote}{word}{quote}")))
+        })
+        .map(|word| format!("{word:?}"))
+        .collect();
+    found.extend(
+        ["/api/", "/oauth/"]
+            .into_iter()
+            .filter(|address| code.contains(address))
+            .map(str::to_owned),
+    );
+    found
+}
+
+/// CLAUDE.md, Layers: the script in the browser holds no business rule and uses the WEBSITE only.
+/// What a search of its text can show is that it names no kind, role, state or special value, does
+/// not split a tag, and calls no address of the WEB API; not that it computes no result.
+#[test]
+fn the_script_of_the_website_names_no_value_of_the_domain() {
+    let path = workspace_root().join("crates/planner-web/assets/js/planner.js");
+    let text = fs::read_to_string(path).expect("read planner.js");
+    judge(SCRIPT_RULES, &script_rules(&text), &[]);
+}
+
+#[test]
+fn the_searches_of_the_applications_and_the_clients_find_every_form() {
+    let none: Vec<String> = Vec::new();
+
+    assert_eq!(
+        refusals_built("web.refused()(BusinessError::new(ErrorKind::NotFound, Code::NotFound, x))"),
+        ["NotFound"]
+    );
+    assert_eq!(
+        refusals_built("BusinessError::validation(DETAIL, errors)"),
+        ["validation"]
+    );
+    assert_eq!(
+        refusals_built("// BusinessError::new(x)\nfn f(e: BusinessError) { e.code() }"),
+        none
+    );
+
+    for text in [
+        "Column { can_move: project.can_write, x }",
+        "let can_edit = context.can_write && item.is_open();",
+        "view.can_close = !view.can_close;",
+        "fn can_add(&self) -> bool { true }",
+    ] {
+        assert_eq!(rights_computed(text).len(), 1, "{text}");
+    }
+    for text in [
+        "Cards { can_move: cards.can_move, page }",
+        "struct S { pub can_move: bool, pub can_block: &'a bool }",
+        "let can_move = board.can_move;",
+        "if view.can_edit == view.can_close {}",
+        "// can_move: project.can_write\nlet s = \"can_move: x\";",
+    ] {
+        assert_eq!(rights_computed(text), none, "{text}");
+    }
+
+    for text in [
+        "{%- if row.item.kind() == WorkItemKind::Issue %}",
+        "{% if a.can_x && column.kind.as_str() != \"closed\" +%}",
+        "{%- else if view.item.closeddt().is_none() -%}",
+        "{% match item.state() %}",
+    ] {
+        assert_eq!(states_tested(text).len(), 1, "{text}");
+    }
+    for text in [
+        "{% if view.can_close %}{{ item.kind().as_str() }}{% endif %}",
+        "{% if section == \"boards\" %}",
+        "{% let kind = item.kind() %}",
+    ] {
+        assert_eq!(states_tested(text), none, "{text}");
+    }
+    assert_eq!(between("a{# x #}b{# y #}", "{#", "#}").1, "ab");
+
+    for text in [
+        "value == \"None\"",
+        "format!(\"not[{field}]\")",
+        "matches!(v, SpecialValue::Any)",
+    ] {
+        assert_eq!(filter_words(text).len(), 1, "{text}");
+    }
+    assert_eq!(
+        filter_words("let x = None; // \"Any\"\nf(\"none\"); SpecialValue::as_str(v)"),
+        none
+    );
+
+    for text in [
+        "#[arg(long, value_parser = designators::tag)] x: T",
+        "#[arg(value_parser = [\"a\", \"b\"])] x: T",
+        "#[derive(Debug, ValueEnum)] enum Kind {}",
+        "text.split_once(\"::\")",
+        "/// Title, 1 to 200 characters.\ntitle: String",
+        "const MAX: u32 = 65_535;",
+        "\"a whole number up to 65,535\"",
+    ] {
+        assert_eq!(client_rules(text).len(), 1, "{text}");
+    }
+    assert!(client_rules("#[arg(long, value_parser = CARD_SIDE)] x: T").is_empty());
+    assert!(client_rules("/// FR-VIEW-050, up to {page-limit-max}, 1.50 or 2005").is_empty());
+
+    assert_eq!(
+        lists_shown(
+            "const fn listed(x: X) {} const A: L = listed(&limits::ROLES, f); listed(&[\"a\"], f)"
+        ),
+        ["limits::ROLES", "a list typed by hand"]
+    );
+
+    for text in [
+        "if (k === \"issue\") x();",
+        "t.split('::')",
+        "fetch(\"/api/v1/me\")",
+    ] {
+        assert_eq!(script_rules(text).len(), 1, "{text}");
+    }
+    assert!(script_rules("// \"issue\"\nc.classList.add(\"active\"); x(\"an issue\");").is_empty());
 }
 
 #[test]

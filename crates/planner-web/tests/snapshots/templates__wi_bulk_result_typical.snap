@@ -6,7 +6,7 @@ expression: "html::normalise(&out)"
 <div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div>
 <div>
 <h3 class="alert-heading">2 Work Items updated, 2 refused</h3>
-<div class="alert-description"><ul class="wi-bulk-refused"><li data-bulk-left="24"><a href="/projects/demo/workitems/24">#24 Pay by card</a>: This Work Item is blocked by an open Issue. Close the Issue or remove the blocking link first. Open Issues: <a href="/projects/demo/workitems/25">#25</a>, <a href="/projects/demo/workitems/26">#26</a></li><li data-bulk-left="27"><span data-bulk-untitled="27">#27</span>: This item was not found. It may have been deleted, or you may not have access to it.</li></ul>
+<div class="alert-description"><ul class="wi-bulk-refused"><li data-bulk-left="24"><a href="/projects/demo/workitems/24">#24 Pay by card</a>: This Work Item is blocked by an open Issue. Close the Issue or remove the blocking link first. Open Issues: <a href="/projects/demo/workitems/25">#25</a>, <a href="/projects/demo/workitems/26">#26</a>.</li><li data-bulk-left="27"><span data-bulk-untitled="27">#27</span>: This item was not found. It may have been deleted, or you may not have access to it.</li></ul>
 </div>
 </div>
 </div>

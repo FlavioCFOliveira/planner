@@ -205,10 +205,13 @@ fn repeatable_wi_usage(mut root: clap::Command) -> clap::Command {
     root
 }
 
-/// Parses `planner <args…>` (`args` without the program name) as `run` does, for the tests.
+/// Parses `planner <args…>` (`args` without the program name) as `run` does, for the tests, which
+/// build the command once.
 #[cfg(test)]
 fn try_parse_from<'a>(args: impl IntoIterator<Item = &'a str>) -> Result<Cli, clap::Error> {
-    command()
+    static COMMAND: std::sync::LazyLock<clap::Command> = std::sync::LazyLock::new(command);
+    COMMAND
+        .clone()
         .try_get_matches_from(std::iter::once("planner").chain(args))
         .and_then(|matches| Cli::from_arg_matches(&matches))
 }
