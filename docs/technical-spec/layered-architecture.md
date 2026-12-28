@@ -652,12 +652,12 @@ What the crate edges cannot show (LA17, LA34 to LA36). (Coordinator, 2026-12-27;
 | The data layer decides nothing | The check of the clock below, for the instant; for the rest, review |
 | The WEBSITE and the WEB API are alike | The [parity test](testing.md#parity-test), both levels |
 
-In `planner-server/tests/architecture.rs`, over the sources without their unit tests; comments do not count. (P, rmp #294, #295, #296)
+In `planner-server/tests/architecture.rs`, over the sources without their unit tests; comments do not count, except in the check of the limits typed in `planner-cli/src/cmd`: the help is written in them. A listed exception that is no longer found fails the test. (P, rmp #294, #295, #296)
 
 | Where | Check |
 |-------|-------|
 | `planner-business/src` | `SPR_ASSIGNMENT_FROZEN`, `REL_ASSIGNMENT_FROZEN`, `SPR_KIND_NOT_ALLOWED` and `REL_KIND_NOT_ALLOWED` are named in `internal/assignment.rs` only, `ACC_LAST_OWNER` and `ACC_LAST_ADMIN` in `internal/last_holders.rs` only. |
-| `planner-business/src` | The tags of a Work Item are written in `internal/tag_names.rs` only. |
+| `planner-business/src` | The tags of a Work Item are written, and a tag is updated, in `internal/tag_names.rs` only. |
 | `planner-business/src` | No unit is used outside its own file, through `crate::` or `super::`, by another unit or by an internal component; only `internal` is shared. |
 | `planner-business/src` | No literal with a word that starts with `uq_`, `fk_` or `ck_`, anywhere in it, or with `planner_{`. |
 | `planner-domain`, data crates | No call of `<Type>::now()` or `<Type>::now_…()`, and no literal with an SQL function that gives the instant: `NOW(`, `SYSDATE(`, `CURDATE(`, `CURTIME(`, `UNIX_TIMESTAMP(`, `UTC_TIMESTAMP`, `UTC_DATE`, `UTC_TIME`, `CURRENT_TIMESTAMP`, `CURRENT_DATE`, `CURRENT_TIME`. |
@@ -667,8 +667,9 @@ In `planner-server/tests/architecture.rs`, over the sources without their unit t
 | `planner-web/src` | No `BusinessError` built, but a `NotFound` in `website/boards.rs`, for a part of a page that the address names and does not exist, and an `Internal` in `website/extract.rs`, for a defect. |
 | `planner-web/src` and its templates | A `can_…` is given only a right of the same name, taken as it is; no `fn can_…`. |
 | Templates | No condition compares `as_str()` or reads `.kind()`, `.state()`, `closeddt()`, `releaseddt()` or `WorkItemKind::`. The exceptions, which only choose how a value is shown, are listed in the test. |
-| `planner-web/src` | No literal `None`, `Any`, `Me`, `Current`, `Unreleased` or `Released`, none with `not[` or `or[`, and no `SpecialValue::<value>`. |
-| `planner-cli/src/cmd` | No `value_parser` but a constant, which is a list of `planner-api-types`; no `ValueEnum`; no literal `::`. |
+| `planner-web/src` | No literal `None`, `Any`, `Me`, `Current`, `Unreleased` or `Released`, none with `not[`, `or[`, `not%5B` or `or%5B`, and no `SpecialValue::<value>`. |
+| `planner-cli/src/cmd` | No `value_parser` but a constant, which is a list of `planner-api-types`; no `ValueEnum`; no literal `::`; none of the limits 50, 200 and 65535 typed by hand, in the code or in the help. The exception, the comment of a type in `cmd/args.rs`, is listed in the test. |
+| `planner-cli/src` | Every list shown (`listed(…)`) is one of `planner_api_types::limits`. |
 | `planner.js` | No kind, role, state or special value quoted alone, no `::`, no `/api/` or `/oauth/`. `open` and `active` are left out, being names of classes too. |
 
 In other tests:

@@ -556,7 +556,7 @@ The alert's heading and message come from the same catalogue, `crate::templates:
 
 ##### Data named
 
-FR-PLT-010, FR-PLT-034. What a refusal carries besides its rule, the extension members of [web-api.md](web-api.md#errors) and `value`, `work_items`, `duplicates` and `limit` of a field, follows its message as sentences `<label>: <values>.` One place writes them, `crate::templates::names`, for the alert, the entry of a field and of a field-bound refusal, the error page and the lines of a bulk edit; data added to a refusal does not compile there until it has its text. Every id is shown as `#<id>`; nothing is read to show a title. Links only in the lines of a bulk edit (Work Items, Sprints, Releases): the alert is plain text, which `planner.js` copies with `textContent`. (P, rmp #295)
+FR-PLT-010, FR-PLT-034. What a refusal carries besides its rule, the extension members of [web-api.md](web-api.md#errors) and `value`, `work_items`, `duplicates` and `limit` of a field, follows its message as sentences `<label>: <values>.` One place writes them, `crate::templates::names`, for the alert, the entry of a field and of a field-bound refusal, the error page and the lines of a bulk edit; data added to a refusal does not compile there until it has its text. Every id is shown as `#<id>`, except in `missing_tags`, `missing_reference`, `filter_value` and `value`, which are shown as given; nothing is read to show a title. Links only in the lines of a bulk edit (Work Items, Sprints, Releases): the alert is plain text, which `planner.js` copies with `textContent`. (P, rmp #295)
 
 | Data | Sentence |
 |------|----------|
@@ -575,11 +575,11 @@ FR-PLT-010, FR-PLT-034. What a refusal carries besides its rule, the extension m
 | `user_id` | User: #35. |
 | `matching_users` | Users with this e-mail address: #4, #9. |
 | `filter_value` | In the filter: tag "nope". |
-| `missing_tags` | Tags that this project does not have: 7, 9. |
+| `missing_tags`, of a bulk edit too | Tags that this project does not have: 7, nope. |
+| `missing_reference` | Sprint: 9. / Release: 9. / Parent: 9. (by its `field`) |
 | `conflicting_tags` | Tags with the same name: p::1, p::2. |
 | `columns` | Columns that hold this card: open, priority::low. |
-| `missing_reference`, and `missing_tags` of a bulk edit | None: the entry names the field |
-| `value` of a field | Value: newest. (not when empty) |
+| `value` of a field | Value: newest. (not when empty or of spaces only) |
 | `work_items`, `duplicates` of a field | Work Items: #9, #12. |
 | `limit` of a field | Limit: 20. (not when the message states it) |
 

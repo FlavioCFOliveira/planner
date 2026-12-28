@@ -84,7 +84,7 @@ LA35, FR-PLT-034 to FR-PLT-036. The WEBSITE and the WEB API are compared at two 
 | `KNOWN` | The deviations still to correct, each with its number. Empty: every deviation found is corrected. The list and its check stay. |
 | Entry of either list | Names operations, fields and variants, and a part of what each application does. The test fails on a difference in no entry, or in two; on a case of an entry that no longer differs, or differs in another way; and on a name that no case has. |
 | Completeness | The test fails when a route offered by both applications has no operation, when one offered by one only is not in `ONE_PATH_ONLY`, when the routes read from the source are not those of the router, and when a member of the business input stays empty though every field of the table is sent. |
-| CLI | `cmd/parity_tests.rs` of `planner-cli`: each command sends the request of its row, and every command that sends an `/api/v1` request has a row. `the_requests_of_the_cli_are_cases_of_the_table`: each of these is a WEB API request of the table, but for the members that the command does not offer (`left_out`, with `why`), and every operation has a command. |
+| CLI | `cmd/parity_tests.rs` of `planner-cli`: each command sends the request of its row, and every command that sends an `/api/v1` request has a row. Each option and argument that has a value in these rows is also given 8 odd values (of another kind, out of range, with spaces, in another case or form); the test fails when the CLI refuses one or does not send it as given. `--out`, which names a local file, is left out. `the_requests_of_the_cli_are_cases_of_the_table`: each of these is a WEB API request of the table, but for the members that the command does not offer (`left_out`, with `why`), and every operation has a command. |
 | Not covered here | What the business layer decides: level 2; and that it reads the same from `Id` and from `IdOrEmail`, and takes an e-mail address in the filter from a token only: `planner-business/tests/input_rules.rs`. |
 
 A new operation offered by both applications is added to `operations()`; the kinds of its fields give its cases.
@@ -102,12 +102,23 @@ A new operation offered by both applications is added to `operations()`; the kin
 |--------|------|
 | Projects | Two equal copies, one for each application. Every case starts from the same state: the rows of both are put back after each one, ids included. |
 | Case | Who asks, the request, the JSON body, from which the form is made, and a part of the expected result. Where one format cannot say what the other does, or a user or a tag is named in two ways, the case gives both bodies or both addresses. |
-| Compared | The status, `code`, `requirement` and fields of a refusal; the data that it names, extension members and the data of a field, against the text of the alert; the rows of every table of the project database, read from `information_schema`; the roles in the project; the entries of both audit logs. For a read: the records shown, their order and their total. |
+| Compared | The status, `code`, `requirement` and fields of a refusal; the data that it names, extension members and the data of a field, against the text of the alert; the rows of every table of the project database, read from `information_schema`; the roles in the project; the entries of both audit logs. For a read: the records shown, their order and their total, which is not compared for the projects, the users found, the Gantt and the cards of one column; for one project or one Work Item, one text of it. |
 | Left out | The instants given by the clock, the ids of the project and of a role, and `deviceid`, which is checked apart (`GUI`, or the device of the token). |
 | Also checked | A refusal and a read change no row. |
+| Completeness | `every_shared_write_has_an_accepted_case`: the test fails when a write that both applications offer, with the same method and path, has no case that is accepted and changes rows. |
 | Entry of a list | One that no longer differs, or differs in another way, fails the test. |
 
 A new write offered by both applications is added to `cases.rs`.
+
+**What no automatic check covers.** The other gaps, an option of the CLI without a row included, are in [Barrier checks](layered-architecture.md#barrier-checks).
+
+| Gap | What the checks see |
+|-----|---------------------|
+| A result that `planner.js` computes | Only the text of the script: the values and addresses it names |
+| A right combined with a state in a condition of a template | A state only when it is read in one of the forms searched and is not a listed exception; never the combination |
+| Two codes with the same message in a line of a bulk edit result | The line of the WEBSITE has no code: level 2 compares its message and the data named |
+| Each field shown by a read | Level 2 compares only what the row Compared gives |
+| The route table in the comment of `planner-web/src/api.rs` | The routes are read from the code, without its comments |
 
 ### Pagination tests
 
