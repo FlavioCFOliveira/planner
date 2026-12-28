@@ -40,7 +40,7 @@ use crate::internal::clock::IClock;
 use crate::internal::designators;
 use crate::internal::filter::{self, LabelSearch};
 use crate::internal::input::{
-    DEFAULT_LIMIT, Fields, invalid_field, page_request, project_path, trimmed,
+    DEFAULT_LIMIT, Fields, invalid_field, page_request, project_path, trimmed, wip_limit,
 };
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::{
@@ -1617,12 +1617,9 @@ fn reorder_of(input: &ColumnOrderInput) -> Result<Reorder, BusinessError> {
 
 /// The new order of a column whose cards are `current`, in card order, when the request names
 /// `wiids` (FR-KBN-025): the named cards take, in the order given, the places those same cards
-/// occupy, every other card keeps its place; `None` when it names no card. A named `wiid` not
-/// in the column is `NOT_IN_COLUMN`, a card named twice `REPEATED` (one `VALIDATION_FAILED`).
-fn subset_order(
-    current: &[WorkItemId],
-    wiids: &[u32],
-) -> Result<Option<Vec<WorkItemId>>, BusinessError> {
+/// occupy, every other card keeps its place. A named `wiid` not in the column is
+/// `NOT_IN_COLUMN`, a card named twice `REPEATED` (one `VALIDATION_FAILED`).
+fn subset_order(current: &[WorkItemId], wiids: &[u32]) -> Result<Vec<WorkItemId>, BusinessError> {
     let present: BTreeSet<WorkItemId> = current.iter().copied().collect();
     let mut named = Vec::with_capacity(wiids.len());
     // FR-KBN-025: every named `wiid` not in the column (listed there only, repeated or not) and
@@ -1654,34 +1651,24 @@ fn subset_order(
         );
     }
     fields.finish()?;
-    if named.is_empty() {
-        return Ok(None);
-    }
     let chosen: BTreeSet<WorkItemId> = named.iter().copied().collect();
     let mut next = named.into_iter();
-    Ok(Some(
-        current
-            .iter()
-            .map(|wiid| {
-                if chosen.contains(wiid) {
-                    next.next().unwrap_or(*wiid)
-                } else {
-                    *wiid
-                }
-            })
-            .collect(),
-    ))
+    Ok(current
+        .iter()
+        .map(|wiid| {
+            if chosen.contains(wiid) {
+                next.next().unwrap_or(*wiid)
+            } else {
+                *wiid
+            }
+        })
+        .collect())
 }
 
 /// The new order of a column whose cards are `current`, in card order, when the request moves
 /// the card `raw` to `end` (FR-KBN-043): the card first or last, every other card keeping its
-/// place relative to the others; `None` when it is already there. A card not in the column is
-/// `NOT_IN_COLUMN`, naming it.
-fn end_order(
-    current: &[WorkItemId],
-    raw: u32,
-    end: End,
-) -> Result<Option<Vec<WorkItemId>>, BusinessError> {
+/// place relative to the others. A card not in the column is `NOT_IN_COLUMN`, naming it.
+fn end_order(current: &[WorkItemId], raw: u32, end: End) -> Result<Vec<WorkItemId>, BusinessError> {
     let Some(wiid) = WorkItemId::new(raw).ok().filter(|w| current.contains(w)) else {
         return Err(BusinessError::validation(
             "The card is not in the column.",
@@ -1691,19 +1678,12 @@ fn end_order(
             ],
         ));
     };
-    let already = match end {
-        End::Start => current.first() == Some(&wiid),
-        End::End => current.last() == Some(&wiid),
-    };
-    if already {
-        return Ok(None);
-    }
     let mut order: Vec<WorkItemId> = current.iter().copied().filter(|w| *w != wiid).collect();
     match end {
         End::Start => order.insert(0, wiid),
         End::End => order.push(wiid),
     }
-    Ok(Some(order))
+    Ok(order)
 }
 
 /// The transaction of a WIP limit change (FR-KBN-036, FR-KBN-039; web-api.md Board column
@@ -1754,41 +1734,16 @@ where
 }
 
 /// The WIP limit of a column `PATCH` (FR-KBN-036; web-api.md Board column pages): absent is
-/// `REQUIRED`; `null` or a text empty after trimming clears it; otherwise the text of a number,
-/// which must be a whole number (`MALFORMED`) from 1 to 65,535 (`OUT_OF_RANGE`, D33).
+/// `REQUIRED`; `null` or a text empty after trimming clears it; otherwise a whole number, read as
+/// that of every field ([`wip_limit`]).
 fn wip_limit_input(patch: &ColumnPatch) -> Result<Option<WipLimit>, BusinessError> {
     let refuse = |code| invalid_field("wip_limit", code, "FR-KBN-036");
     let Some(value) = &patch.wip_limit else {
         return Err(refuse(FieldCode::Required));
     };
-    let Some(text) = value.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
-        return Ok(None);
-    };
-    let in_range = |n: u16| {
-        WipLimit::new(n)
-            .map(Some)
-            .map_err(|_| refuse(FieldCode::OutOfRange))
-    };
-    if let Ok(whole) = text.parse::<i128>() {
-        return u16::try_from(whole)
-            .map_err(|_| refuse(FieldCode::OutOfRange))
-            .and_then(in_range);
-    }
-    // A JSON number written with a fraction or an exponent: whole (`5.0`, `1e3`) or not.
-    match text.parse::<f64>() {
-        Ok(number) if number.is_finite() && number.fract() == 0.0 => {
-            if (1.0..=f64::from(u16::MAX)).contains(&number) {
-                // Display writes a whole `f64` without a fraction (`5`, `1000`).
-                format!("{number}")
-                    .parse::<u16>()
-                    .map_err(|_| refuse(FieldCode::OutOfRange))
-                    .and_then(in_range)
-            } else {
-                Err(refuse(FieldCode::OutOfRange))
-            }
-        }
-        _ => Err(refuse(FieldCode::Malformed)),
-    }
+    trimmed(value.as_deref())
+        .map(|text| wip_limit(text).map_err(refuse))
+        .transpose()
 }
 
 /// The transaction of a column reorder (FR-KBN-015, FR-KBN-025; web-api.md, Board column
@@ -1796,7 +1751,8 @@ fn wip_limit_input(patch: &ColumnPatch) -> Result<Option<WipLimit>, BusinessErro
 /// column is `NOT_IN_COLUMN`, a card named twice `REPEATED` (one `VALIDATION_FAILED`); the
 /// named cards take, in the order given, the places those same cards occupy in the card order
 /// `(position, work_item_id)`, every other card keeps its place, and the column is renumbered
-/// `1…n` in that order (database-schema.md, `board_cards.position` growth); `modify` `board`.
+/// `1…n` in that order (database-schema.md, `board_cards.position` growth); `modify` `board`. An
+/// order equal to the present one writes nothing.
 async fn reorder_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
@@ -1837,11 +1793,12 @@ where
         Reorder::Subset(wiids) => subset_order(&current, wiids)?,
         Reorder::End(raw, end) => end_order(&current, *raw, *end)?,
     };
-    // A request that names no card, or a card already at that end, changes nothing and is not
-    // audited (FR-KBN-025, FR-KBN-043).
-    let Some(order) = order else {
+    // An order equal to the present one, by either form, changes nothing and is not audited: no
+    // card named, cards named as they are, a card already at that end (FR-KBN-025, FR-KBN-043,
+    // FR-AUD-017).
+    if order == current {
         return Ok(());
-    };
+    }
     calls::renumber::<B, P::BoardCards>(repositories.board_cards(), &mut *tx, name, column, &order)
         .await?;
     let mut audit = AuditWriter::for_caller(caller);

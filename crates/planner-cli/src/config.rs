@@ -16,6 +16,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
+use planner_api_types::limits::{CREDENTIAL_BODY_LEN, DEVICE_ID_LEN};
 use rand::TryRng;
 use rand::rngs::SysRng;
 use serde::{Deserialize, Serialize};
@@ -88,7 +89,7 @@ pub struct DeviceId(String);
 
 impl DeviceId {
     /// The length of a `DEVICE-ID`.
-    pub const LEN: usize = 24;
+    pub const LEN: usize = DEVICE_ID_LEN;
 
     /// The alphabet `[A-Za-z0-9]`.
     const ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -584,7 +585,7 @@ impl StatusEnv {
 #[must_use]
 pub fn is_setup_token(token: &str) -> bool {
     token.strip_prefix(SETUP_TOKEN_PREFIX).is_some_and(|rest| {
-        rest.len() == 43
+        rest.len() == CREDENTIAL_BODY_LEN
             && rest
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')

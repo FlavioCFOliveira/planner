@@ -99,6 +99,9 @@ pub const FILTER_SPECIAL_VALUES: [(&str, &str, &[&str]); 9] = [
     ("parent", "eq", &["None", "Any"]),
 ];
 
+/// The special value of no assignee, one of those above.
+pub const FILTER_NO_ASSIGNEE: &str = "None";
+
 /// The special values that `field` takes under the operator `op` ([`FILTER_SPECIAL_VALUES`]).
 #[must_use]
 pub fn filter_special_values(field: &str, op: &str) -> &'static [&'static str] {
@@ -107,6 +110,12 @@ pub fn filter_special_values(field: &str, op: &str) -> &'static [&'static str] {
         .find(|(f, o, _)| *f == field && *o == op)
         .map_or(&[], |(_, _, values)| values)
 }
+
+/// The characters of a `DEVICE-ID`, no more and no fewer (FR-AUTH-013).
+pub const DEVICE_ID_LEN: usize = 24;
+
+/// The characters of a credential after its prefix (security.md SE4).
+pub const CREDENTIAL_BODY_LEN: usize = 43;
 
 /// The most results of a user search (FR-ACC-020).
 pub const USER_SEARCH_RESULTS: u16 = 20;

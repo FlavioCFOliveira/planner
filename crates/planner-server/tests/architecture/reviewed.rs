@@ -463,7 +463,7 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
             "templates/activity.rs release: names.releases.iter().find(|r|u32::from(r.id.get()) == id)",
             "templates/activity.rs sprint: names.sprints.iter().find(|s|u32::from(s.id.get()) == id)",
             "templates/activity.rs tag_set: names.tags.iter().find(|t|u32::from(t.id.get()) == *id)",
-            "templates/activity.rs user: names.users.iter().find(|user|user.id.get() == id).map_or(Part::UnknownUser(id), Part::User)",
+            "templates/activity.rs user: names.users.iter().find(|user|user.id.get() == id).map_or(Part::UnknownUser(user_name(None, id)), Part::User)",
             "templates/activity.rs work_item: names.work_items.iter().find(|item|item.id.get() == id).map_or(Part::DeletedWorkItem(id), |item|Part::WorkItem { id, title: item.title.as_str(), })",
         ],
     },
@@ -585,7 +585,10 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
         ],
     },
     Reviewed {
-        why: "The tag of the column, which its cards leave out (FR-KBN-040), by its id.",
+        why: "The tag of the column, which its cards leave out (FR-KBN-040), by its id, for the page as it \
+     loads. `showTags` in the script says it again for a card that comes later: that is accepted for its cost, \
+     as architecture.md, Card tags, explains. One answer serves every column, and the server would need a \
+     statement per column to know its tag.",
         places: &[
             "templates/boards.rs hides_all: tags.iter().all(|tag|self.is(tag))",
             "templates/boards.rs is: self.0 == Some(tag.id)",

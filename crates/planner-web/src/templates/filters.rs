@@ -110,6 +110,12 @@ impl fmt::Display for DateText {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DateTimeText(Option<UtcDateTime>);
 
+impl From<UtcDateTime> for DateTimeText {
+    fn from(at: UtcDateTime) -> Self {
+        Self(Some(at))
+    }
+}
+
 impl fmt::Display for DateTimeText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Some(datetime) = self.0 else {
@@ -126,6 +132,29 @@ impl fmt::Display for DateTimeText {
             datetime.minute(),
             datetime.second()
         )
+    }
+}
+
+/// The name by which the WEBSITE shows a user: the name to display, or `User #<id>` without one
+/// (LA32, FR-IDN-030). The templates reach it by the macros `user` and `user_name`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UserName<'a> {
+    display: Option<&'a str>,
+    id: u32,
+}
+
+/// The name shown of the user `id`, whose name to display is `display`.
+#[must_use]
+pub const fn user_name(display: Option<&str>, id: u32) -> UserName<'_> {
+    UserName { display, id }
+}
+
+impl fmt::Display for UserName<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.display {
+            Some(display) => f.write_str(display),
+            None => write!(f, "User #{}", self.id),
+        }
     }
 }
 

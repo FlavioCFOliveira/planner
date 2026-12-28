@@ -1656,6 +1656,15 @@ async fn fr_kbn_015_021_025_card_order() {
         "unchanged positions"
     );
     assert_eq!(env.audit_after(since).await.len(), 0, "no entry");
+    // FR-AUD-017: nor does an order equal to the present one, of some cards or of all.
+    let all: Vec<u32> = stored.iter().map(|(wiid, _)| *wiid).collect();
+    for same in [&all[..], &all[1..3], &all[4..]] {
+        reorder(&env, delivery, review_col, same)
+            .await
+            .expect("the order it has");
+        assert_eq!(positions(&env, review_col).await, stored, "{same:?}");
+        assert_eq!(env.audit_after(since).await.len(), 0, "{same:?}");
+    }
 
     // A viewer cannot reorder.
     assert_code(
@@ -2836,9 +2845,21 @@ async fn fr_kbn_036_a_wip_limit_is_judged_alike_on_both_paths() {
         ("1.5", Err("MALFORMED")),
         ("0", Err("OUT_OF_RANGE")),
         ("65536", Err("OUT_OF_RANGE")),
+        ("-1", Err("OUT_OF_RANGE")),
+        // FR-PLT-036: digits only, as in every field that takes a number.
+        ("+5", Err("MALFORMED")),
+        ("1e2", Err("MALFORMED")),
+        ("5.0", Err("MALFORMED")),
+        ("99999999999999999999", Err("MALFORMED")),
         ("", Ok(None)),
     ] {
-        for website in [true, false] {
+        // The form; the JSON text; the JSON number, when it is one.
+        let number = serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .filter(serde_json::Value::is_number);
+        let requests = [Some(None), Some(Some(json!(text))), number.map(Some)];
+        for sent in requests.into_iter().flatten() {
+            let website = sent.is_none();
             // From another limit, so that a refusal and a change can be told apart.
             env.services()
                 .boards()
@@ -2853,7 +2874,7 @@ async fn fr_kbn_036_a_wip_limit_is_judged_alike_on_both_paths() {
                 )
                 .await
                 .expect("limit 9");
-            let what = format!("{text:?}, website {website}");
+            let what = format!("{text:?}, WEB API {sent:?}");
             let (status, refusal) = if website {
                 let response = client
                     .web_form(
@@ -2876,7 +2897,7 @@ async fn fr_kbn_036_a_wip_limit_is_judged_alike_on_both_paths() {
                 let (status, body) = json(
                     client
                         .api(Method::PATCH, &format!("/api/v1{path}"), &token)
-                        .json(&json!({"wip_limit": text}))
+                        .json(&json!({"wip_limit": sent}))
                         .send()
                         .await
                         .expect("body"),

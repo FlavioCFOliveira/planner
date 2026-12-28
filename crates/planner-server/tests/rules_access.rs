@@ -1244,8 +1244,13 @@ async fn fr_auth_038_to_043_053_refresh_reuse_and_logout_over_http() {
         (status, body["code"].as_str()),
         (400, Some("DEVICE_MISMATCH"))
     );
+    let mut current_elsewhere = body;
+    let since = env.platform_audit().await.len();
     let (status, body) = refresh(r1.clone(), DEVICE).await;
-    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        status, 200,
+        "a refresh from another device changes nothing: {body}"
+    );
     let second = fixture_of(&body, DEVICE);
     assert_ne!(second.refresh, first.refresh);
     let path = format!("/api/v1/projects/{PROJECT}");
@@ -1267,6 +1272,41 @@ async fn fr_auth_038_to_043_053_refresh_reuse_and_logout_over_http() {
     );
     let (status, _) = status_of(&env, Method::GET, &path, &second, None).await;
     assert_eq!(status, 401, "FR-AUTH-053: the whole token is revoked");
+    let revocations = env.platform_audit().await.split_off(since);
+    assert_eq!(revocations.len(), 1, "{revocations:?}");
+
+    // FR-AUTH-053 whatever the DEVICE-ID: a replaced credential from another device revokes too,
+    // and its answer is that of a current credential from another device.
+    let code = approve_over_http(&env, session, DEVICE, "login").await;
+    let (_, body) = exchange(&env, DEVICE, &code, "login").await;
+    let replaced = fixture_of(&body, DEVICE)
+        .refresh
+        .expect("refresh credential");
+    let (status, body) = refresh(replaced.clone(), DEVICE).await;
+    assert_eq!(status, 200, "{body}");
+    let current = fixture_of(&body, DEVICE);
+    let since = env.platform_audit().await.len();
+    current_elsewhere["request_id"] = Value::Null;
+    // Again when the token is revoked: the same answer, and no other entry.
+    for _ in 0..2 {
+        let (status, mut body) = refresh(replaced.clone(), OTHER_DEVICE).await;
+        assert_eq!(status, 400, "{body}");
+        body["request_id"] = Value::Null;
+        assert_eq!(body, current_elsewhere);
+        let (status, _) = status_of(&env, Method::GET, &path, &current, None).await;
+        assert_eq!(status, 401, "FR-AUTH-053: the whole token is revoked");
+    }
+    let revocations = env.platform_audit().await.split_off(since);
+    assert_eq!(revocations.len(), 1, "{revocations:?}");
+    assert_eq!(
+        (
+            revocations[0].action,
+            revocations[0].entity,
+            revocations[0].deviceid.as_str(),
+            revocations[0].user
+        ),
+        ("modify", "token", DEVICE, env.member.id)
+    );
 
     let code = approve_over_http(&env, session, DEVICE, "login").await;
     let (_, body) = exchange(&env, DEVICE, &code, "login").await;

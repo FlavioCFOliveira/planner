@@ -17,6 +17,7 @@ use planner_domain::values::ProjectName;
 
 use std::fmt;
 
+use super::filters::user_name;
 use super::pagination::{ListAddress, ListOrder};
 use crate::filter::{self, Canonical, ValueText};
 
@@ -77,10 +78,7 @@ pub struct Plain<'a>(pub &'a FilterValue);
 impl fmt::Display for Plain<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            FilterValue::User(user) => match &user.display {
-                Some(display) => f.write_str(display),
-                None => write!(f, "User #{}", user.id.get()),
-            },
+            FilterValue::User(user) => user_name(user.display.as_deref(), user.id.get()).fmt(f),
             FilterValue::Sprint(sprint) => f.write_str(sprint.name.as_str()),
             FilterValue::Release(release) => f.write_str(release.name.as_str()),
             FilterValue::WorkItem(id) => write!(f, "#{}", id.get()),

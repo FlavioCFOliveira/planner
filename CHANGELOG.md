@@ -192,6 +192,11 @@ See also [Removed](#removed).
   (0.9.10, required by `openidconnect` 4.1.0).
 - WEBSITE: a refusal names what caused it, as the WEB API does: the open children, the blocking
   Issues, the closed Sprint, the role needed and the others, by their id (FR-PLT-010, FR-PLT-034).
+- WEBSITE, WEB API and CLI: a WIP limit is a whole number in digits, as in every other field: `+5`,
+  `1e2` and `5.0`, which were accepted, are refused with `MALFORMED`; so is a number beyond 64 bits,
+  which was `OUT_OF_RANGE` (FR-KBN-036, FR-PLT-036).
+- WEBSITE: an address with `no_assignee`, a parameter that only the WEB API ever had, is refused as an
+  unknown field of the filter; `assignee=none` is still read (FR-VIEW-036, FR-VIEW-046).
 
 ### Removed
 
@@ -220,6 +225,9 @@ See also [Removed](#removed).
 - WEBSITE: the values suggested for `parent` in the filter bar are the Work Items that the same text
   finds in the list: `#abc` and `#+5` are searched in the titles, and only `#` and digits is an id
   (FR-VIEW-041).
+- WEBSITE, WEB API and CLI: naming cards in the order that they already have no longer writes an entry
+  in the audit log (FR-KBN-025, FR-AUD-017).
+- WEBSITE: `New Work Item` with a parent that admits no child says which kinds admit one (FR-WI-016).
 - WEB API: the project read or changed has its own name in the answer, also when the address has spaces
   around it, and so do the addresses given in `Location`; on the WEBSITE, those it sends the browser to.
 - WEBSITE: a column dragged beside one that someone else had removed, and a card moved while someone
@@ -263,6 +271,9 @@ See also [Removed](#removed).
 
 - WEBSITE: a cookie named `%5F%5FHost-planner_session`, which a sibling subdomain can set, is no
   longer read as the session cookie `__Host-planner_session` (`cookie` 0.18.4).
+- WEB API: a refresh credential that was already replaced revokes its token whatever the `DEVICE-ID`
+  sent with it. Sent from another device it was refused, but the token stayed active. The answer is
+  the same as before (FR-AUTH-053).
 
 ## [0.1.0] - 2026-12-09
 

@@ -381,6 +381,13 @@ impl CliDeviceId {
     /// The characters of a device id, no more and no fewer.
     pub const LEN: usize = 24;
 
+    /// The device id written exactly `text`, without spaces around it, so that `GUI` is none
+    /// (FR-AUTH-013, FR-AUTH-023): the form of every device id that a request gives.
+    #[must_use]
+    pub fn exact(text: &str) -> Option<Self> {
+        Self::new(text).ok().filter(|device| device.0 == text)
+    }
+
     /// Trims `input` and checks `^[A-Za-z0-9]{24}$`.
     pub fn new(input: &str) -> Result<Self, ValueError> {
         const REQUIREMENT: &str = "FR-AUTH-013, FR-AUTH-023";
@@ -625,7 +632,7 @@ impl Credential {
             .into_iter()
             .find_map(|kind| {
                 text.strip_prefix(kind.prefix())
-                    .filter(|body| is_base64url_body(body))
+                    .filter(|body| is_random_text(body))
                     .map(|_| Self {
                         kind,
                         text: text.to_owned(),
@@ -665,10 +672,13 @@ impl fmt::Debug for Credential {
     }
 }
 
-/// Whether `body` is 43 characters of the base64url alphabet (RFC 4648 §5, no padding).
-fn is_base64url_body(body: &str) -> bool {
-    body.len() == Credential::BODY_LEN
-        && body
+/// Whether `text` has the form of 32 random bytes: 43 characters of the base64url alphabet
+/// (RFC 4648 §5, no padding). The form of the body of a credential, of a `state`, a `nonce` and a
+/// verifier, and of a PKCE challenge (security.md SE4, SE9).
+#[must_use]
+pub fn is_random_text(text: &str) -> bool {
+    text.len() == Credential::BODY_LEN
+        && text
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
@@ -688,7 +698,7 @@ impl PkceChallenge {
                 ValueRule::Missing,
                 "FR-PLT-006",
             ))
-        } else if is_base64url_body(input) {
+        } else if is_random_text(input) {
             Ok(Self(input.to_owned()))
         } else {
             Err(ValueError::new(

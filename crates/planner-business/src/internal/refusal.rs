@@ -1,12 +1,15 @@
 //! The refusals shared by the units (web-api.md Status mapping, Business-rule codes;
 //! layered-architecture.md LA13, LA22, LA33).
 
+use std::fmt::Display;
+
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::error::{
     BusinessError, Code, ErrorExtension, ErrorKind, FieldCode,
 };
 use planner_data::error::DataError;
 use planner_domain::entities::{EntityError, MAX_TAG_COLUMNS};
+use planner_domain::enums::WorkItemKind;
 
 use crate::internal::assignment::{Plan, Refused};
 use crate::internal::constraints::Table;
@@ -21,8 +24,8 @@ pub fn not_found(detail: &str) -> BusinessError {
     BusinessError::new(ErrorKind::NotFound, Code::NotFound, detail)
 }
 
-/// `NOT_FOUND` for a project that is absent, not active, or not readable by the caller: the
-/// three are indistinguishable (web-api.md Status mapping).
+/// `NOT_FOUND` for a project that is absent or not active, which are indistinguishable (web-api.md
+/// Status mapping). An active project where the caller holds no role is a role refusal (W18).
 #[must_use]
 pub fn project_not_found() -> BusinessError {
     not_found("The project does not exist.")
@@ -32,6 +35,23 @@ pub fn project_not_found() -> BusinessError {
 #[must_use]
 pub fn user_not_found() -> BusinessError {
     not_found("The user does not exist.")
+}
+
+/// The `detail` of a refusal that names `user`, an id of no user, as given (web-api.md Work Item
+/// filter, Refusals).
+#[must_use]
+pub fn no_user_detail(user: impl Display) -> String {
+    format!("No user has user id {user}.")
+}
+
+/// `NOT_FOUND` naming `user`, an id of no user given in the input, with `requirement`: FR-WI-031
+/// for an assignment or a creation, FR-ACC-023 for a member (web-api.md Work Item assignee, Member
+/// designation).
+#[must_use]
+pub fn no_user(user: u32, requirement: &'static str) -> BusinessError {
+    not_found(&no_user_detail(user))
+        .with_requirement(requirement)
+        .with_extension(ErrorExtension::UserId(user))
 }
 
 /// `NOT_FOUND` for a Work Item id that names no Work Item.
@@ -50,8 +70,8 @@ pub fn user_deactivated() -> BusinessError {
     )
 }
 
-/// `FORBIDDEN`: insufficient level or role (security.md, Authorisation; web-api.md Status
-/// mapping).
+/// `FORBIDDEN` without requirement: insufficient level, or a deactivated acting user (security.md,
+/// Authorisation; web-api.md Status mapping).
 #[must_use]
 pub fn forbidden() -> BusinessError {
     BusinessError::new(
@@ -90,7 +110,33 @@ pub fn has_items(
 #[must_use]
 pub fn internal(what: &str) -> BusinessError {
     tracing::error!(defect = what, "business defect");
+    internal_error()
+}
+
+/// `INTERNAL` of a failure that the caller has logged.
+#[must_use]
+pub fn internal_error() -> BusinessError {
     BusinessError::new(ErrorKind::Internal, Code::Internal, "Internal error.")
+}
+
+/// `WI_PARENT_NOT_ALLOWED` (FR-WI-016), naming the kind of the child and the kinds allowed as its
+/// parent (web-api.md Errors, `child_kind`, `allowed_parent_kinds`). Before the kind of the child
+/// is chosen, `child` is `None`: the parent admits no child at all, and the refusal names every
+/// kind that admits one.
+#[must_use]
+pub fn parent_not_allowed(child: Option<WorkItemKind>) -> BusinessError {
+    conflict(
+        Code::WiParentNotAllowed,
+        "FR-WI-016",
+        "The parent's kind is not allowed for this Work Item.",
+    )
+    .with_extension(ErrorExtension::ParentNotAllowed {
+        child_kind: child,
+        allowed_parent_kinds: child.map_or_else(
+            WorkItemKind::parent_kinds,
+            WorkItemKind::allowed_parent_kinds,
+        ),
+    })
 }
 
 /// `REFERENCE_NOT_FOUND` (422 by code, LA33): a referenced row given in the input does not
@@ -120,10 +166,9 @@ pub fn entity_refusal(error: EntityError) -> BusinessError {
         EntityError::TokenAlreadyRevoked => {
             (Code::AuthAlreadyRevoked, "The token is already revoked.")
         }
-        EntityError::WorkItemParentNotAllowed { .. } => (
-            Code::WiParentNotAllowed,
-            "The parent's kind is not allowed for this Work Item.",
-        ),
+        EntityError::WorkItemParentNotAllowed { kind, .. } => {
+            return parent_not_allowed(Some(kind));
+        }
         EntityError::WorkItemSprintNotAllowed(_) => return Refused::Kind(Plan::Sprint).into(),
         EntityError::WorkItemReleaseNotAllowed(_) => return Refused::Kind(Plan::Release).into(),
         EntityError::WorkItemAlreadyClosed => {
@@ -166,20 +211,9 @@ pub fn entity_refusal(error: EntityError) -> BusinessError {
         }
         other => return internal(&format!("unexpected entity refusal: {other}")),
     };
-    let refusal = match error.requirement() {
+    match error.requirement() {
         Some(requirement) => conflict(code, requirement, detail),
-        None => return internal(&format!("entity refusal without requirement: {error}")),
-    };
-    match error {
-        // FR-WI-016: the refusal names the child's kind and the kinds allowed as its parent
-        // (web-api.md Errors, `child_kind`, `allowed_parent_kinds`).
-        EntityError::WorkItemParentNotAllowed { kind, .. } => {
-            refusal.with_extension(ErrorExtension::ParentNotAllowed {
-                child_kind: kind,
-                allowed_parent_kinds: kind.allowed_parent_kinds(),
-            })
-        }
-        _ => refusal,
+        None => internal(&format!("entity refusal without requirement: {error}")),
     }
 }
 

@@ -17,18 +17,9 @@ use planner_domain::ids::{ProjectId, UserId};
 use crate::internal::calls;
 use crate::internal::outputs::{user_label, user_ref};
 use crate::internal::plumbing::central::{project_roles, users};
-use crate::internal::refusal::{conflict, internal, not_found};
+use crate::internal::refusal::{conflict, internal, no_user};
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::OpError;
-
-/// `NOT_FOUND` naming `user`, an id of no user, with `requirement` (FR-WI-031 for an
-/// assignment or creation; web-api.md Work Item assignee).
-#[must_use]
-pub fn no_user(user: u32, requirement: &'static str) -> BusinessError {
-    not_found(&format!("No user has user id {user}."))
-        .with_requirement(requirement)
-        .with_extension(ErrorExtension::UserId(user))
-}
 
 /// `WI_ASSIGNEE_INELIGIBLE` naming `user` (FR-WI-030).
 #[must_use]

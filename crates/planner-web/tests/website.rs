@@ -4916,7 +4916,7 @@ async fn fr_view_048_a_non_canonical_full_page_is_redirected_to_the_canonical_ad
     for query in [
         "sprint=3&assignee=None&search=a%20b",
         "assignee=none&sprint=3&search=a%20b",
-        "no_assignee=true&sprint=3&search=a+b",
+        "assignee=none&sprint=3&search=a+b",
         "assignee=None&sprint=3&search=a+b",
     ] {
         for (base, board) in [

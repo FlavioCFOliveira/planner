@@ -461,7 +461,7 @@ fn extension_members(data: &mut ProblemData, extension: &ErrorExtension) {
             child_kind,
             allowed_parent_kinds,
         } => {
-            data.child_kind = Some(child_kind.as_str().to_owned());
+            data.child_kind = child_kind.map(|kind| kind.as_str().to_owned());
             data.allowed_parent_kinds = Some(
                 allowed_parent_kinds
                     .iter()
@@ -632,7 +632,7 @@ mod tests {
         use planner_domain::enums::WorkItemKind;
         let parent = BusinessError::new(ErrorKind::Conflict, Code::WiParentNotAllowed, "x")
             .with_extension(ErrorExtension::ParentNotAllowed {
-                child_kind: WorkItemKind::Task,
+                child_kind: Some(WorkItemKind::Task),
                 allowed_parent_kinds: WorkItemKind::Task.allowed_parent_kinds(),
             });
         let json = serde_json::to_value(ApiError::business(parent, id()).problem()).unwrap();
@@ -643,7 +643,7 @@ mod tests {
         );
         let none = BusinessError::new(ErrorKind::Conflict, Code::WiParentNotAllowed, "x")
             .with_extension(ErrorExtension::ParentNotAllowed {
-                child_kind: WorkItemKind::Defect,
+                child_kind: Some(WorkItemKind::Defect),
                 allowed_parent_kinds: Vec::new(),
             });
         let json = serde_json::to_value(ApiError::business(none, id()).problem()).unwrap();

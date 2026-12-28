@@ -13,7 +13,7 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
 use planner_data::repositories::{ReleaseFilter, WorkItemFilter};
 use planner_data::source::IDataSource;
-use planner_domain::entities::{NewRelease, Release};
+use planner_domain::entities::{EntityError, NewRelease, Release};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity};
 use planner_domain::ids::ReleaseId;
 use planner_domain::time::UtcDate;
@@ -58,12 +58,11 @@ fn release_not_found() -> BusinessError {
 /// The Release view of `release` with its flags for a caller who may write or not
 /// (business-outputs.md, Rights and state flags; LA29).
 fn view(release: Release, can_write: bool) -> ReleaseView {
-    let unreleased = can_write && release.releaseddt().is_none();
     ReleaseView {
+        can_edit: can_write && release.can_edit(),
+        can_release: can_write && release.can_release(),
+        can_delete: can_write && release.can_delete(),
         release,
-        can_edit: unreleased,
-        can_release: unreleased,
-        can_delete: unreleased,
     }
 }
 
@@ -138,11 +137,7 @@ impl ReleaseEdit {
                 ));
             }
             (Some(ReleaseDate::Set(date)), Some(current)) if date != current => {
-                return Err(conflict(
-                    Code::RelFrozen,
-                    "FR-REL-019",
-                    "The Release is released.",
-                ));
+                return Err(entity_refusal(EntityError::ReleaseAlreadyReleased));
             }
             // Omitted, a cleared date while unreleased, or the same date: no change.
             _ => {}
@@ -237,7 +232,7 @@ where
             }
         }
         Change::Delete => {
-            if release.releaseddt().is_some() {
+            if !release.can_delete() {
                 return Err(conflict(
                     Code::RelDeleteReleased,
                     "FR-REL-020",

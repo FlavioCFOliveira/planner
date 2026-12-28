@@ -32,6 +32,7 @@ use planner_business_contracts::dto::{
     WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
+use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::releases::IReleaseService;
@@ -460,6 +461,13 @@ async fn fr_view_036_046_fr_kbn_063_filter_refusals_aliases_and_remembered_mode(
         "99999",
     );
     // Aliases (FR-VIEW-046).
+    let token = env.token(env.member.id).await;
+    let by_token = &env
+        .services()
+        .authentication()
+        .authenticate_token(Some(&token.secret), Some(&token.device_id))
+        .await
+        .expect("the caller of a token");
     let free = env.wi("task", None).await;
     let assigned = env.wi("task", None).await;
     patch(
@@ -477,13 +485,26 @@ async fn fr_view_036_046_fr_kbn_063_filter_refusals_aliases_and_remembered_mode(
         pairs(&[("no_assignee", "true")]),
     ] {
         assert_eq!(
-            listed(&env, m, &alias).await.expect("alias"),
+            listed(&env, by_token, &alias).await.expect("alias"),
             [free],
             "{alias:?}"
         );
     }
+    // The WEBSITE never had `no_assignee`: a field that the table does not list (FR-VIEW-036).
+    for value in ["true", "false", "yes"] {
+        assert_entries(
+            listed(&env, m, &pairs(&[("no_assignee", value)])).await,
+            &[("no_assignee", UnknownField, "FR-VIEW-036", None, None)],
+        );
+    }
     assert_eq!(
-        listed(&env, m, &pairs(&[("no_assignee", "false")]))
+        listed(&env, m, &pairs(&[("assignee", "none")]))
+            .await
+            .expect("the alias of both"),
+        [free]
+    );
+    assert_eq!(
+        listed(&env, by_token, &pairs(&[("no_assignee", "false")]))
             .await
             .expect("false"),
         [free, assigned]
@@ -491,14 +512,14 @@ async fn fr_view_036_046_fr_kbn_063_filter_refusals_aliases_and_remembered_mode(
     assert_entries(
         listed(
             &env,
-            m,
+            by_token,
             &pairs(&[("no_assignee", "true"), ("assignee", "7")]),
         )
         .await,
         &[("assignee", SingleValue, "FR-VIEW-046", None, None)],
     );
     assert_entries(
-        listed(&env, m, &pairs(&[("no_assignee", "yes")])).await,
+        listed(&env, by_token, &pairs(&[("no_assignee", "yes")])).await,
         &[("no_assignee", Malformed, "FR-VIEW-046", Some("yes"), None)],
     );
     // Remembered mode (FR-KBN-063): the invalid and stale tokens dropped, the others kept,

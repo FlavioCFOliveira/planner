@@ -28,7 +28,7 @@ use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
     DeviceId, Email, IdpSubject, Name64, Name200, PhotoKey, SessionIdHash, ValueError,
-    optional_text,
+    is_random_text, optional_text,
 };
 
 use crate::internal::actor;
@@ -204,12 +204,7 @@ impl Prelogin {
         let mut parts = text.splitn(5, '.');
         let (state, nonce, verifier, expires) =
             (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-        let random = |p: &str| {
-            p.len() == 43
-                && p.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        };
-        if !random(state) || !random(nonce) || !random(verifier) {
+        if ![state, nonce, verifier].into_iter().all(is_random_text) {
             return None;
         }
         let return_to = match parts.next() {

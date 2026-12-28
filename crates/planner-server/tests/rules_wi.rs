@@ -193,6 +193,37 @@ async fn fr_wi_025_too_long_title_at_creation_cites_fr_wi_025() {
     env.stop().await;
 }
 
+/// FR-WI-016: the dialog that creates a Work Item, opened with a parent that admits no child, is
+/// refused with the kinds that admit one; no child is chosen yet, so none is named.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_wi_016_the_create_dialog_names_the_kinds_that_admit_a_child() {
+    let env = Env::start().await;
+    let task = env.wi("task", None).await;
+    let response = env
+        .server
+        .client()
+        .web(
+            Method::GET,
+            &format!("/projects/{PROJECT}/workitems/new?parent={task}"),
+            &env.member.session,
+        )
+        .header("hx-request", "true")
+        .send()
+        .await
+        .expect("the create dialog");
+    assert_eq!(response.status().as_u16(), 409);
+    let page = response.text().await.expect("body");
+    assert!(page.contains("WI_PARENT_NOT_ALLOWED"), "{page}");
+    assert!(
+        page.contains(
+            "Kinds allowed as parent: epic, feature, userstory, defect, refactoring, spike."
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("Its kind"), "{page}");
+    env.stop().await;
+}
+
 /// FR-WI-010 / `WI_KIND_IMMUTABLE`: a Task's kind cannot become `defect`.
 /// FR-WI-016, BR-WI-014, BR-WI-015, BR-WI-016 / `WI_PARENT_NOT_ALLOWED`: an Epic cannot parent a
 /// Task; a Defect cannot take a Feature parent; Epics and Issues never take a parent; every

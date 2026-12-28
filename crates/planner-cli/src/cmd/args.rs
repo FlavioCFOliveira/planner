@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clap::Args;
 use planner_api_types::dto::BulkAssignmentRequest;
+use planner_api_types::limits::FILTER_NO_ASSIGNEE;
 use serde::Serialize;
 
 use crate::client::ApiRequest;
@@ -216,7 +217,7 @@ impl WorkItemFilterArgs {
             }
         }
         if self.no_assignee {
-            request = request.query("assignee", "None");
+            request = request.query("assignee", FILTER_NO_ASSIGNEE);
         }
         let tags: [(&'static str, &[FilterTag]); 3] = [
             ("tag", &self.tag),

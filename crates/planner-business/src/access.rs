@@ -32,7 +32,7 @@ use crate::internal::outputs::{NAMELESS_PREFIX, admin_user_view, found_user_ref,
 use crate::internal::permission::{LockModes, Need, PermissionGrant};
 use crate::internal::plumbing::central::{project_roles, users};
 use crate::internal::refusal::{
-    conflict, forbidden, from_check, from_op, internal, not_found, require_session,
+    conflict, forbidden, from_check, from_op, internal, no_user, not_found, require_session,
     user_deactivated, user_not_found,
 };
 use crate::internal::repositories::ICentralRepositories;
@@ -113,7 +113,7 @@ where
         }
         self.check_read(caller, project, Need::OwnerWrite).await?;
         match user {
-            NamedUser::Id(id) => Err(no_user(id)),
+            NamedUser::Id(id) => Err(no_user(id, "FR-ACC-023")),
             NamedUser::Email(email) => {
                 let active = calls::active_emails::<B, R::Users>(self.central.users(), None)
                     .await
@@ -203,7 +203,7 @@ where
                         return Err(if exists {
                             not_found("The user is not a member of the project.")
                         } else {
-                            no_user(user.get())
+                            no_user(user.get(), "FR-ACC-023")
                         }
                         .into());
                     };
@@ -315,14 +315,6 @@ where
             })
             .await
     }
-}
-
-/// `NOT_FOUND`, requirement FR-ACC-023: the user id `user` given designates no user
-/// (web-api.md Member designation, step 5; `user_id`).
-fn no_user(user: u32) -> BusinessError {
-    not_found(&format!("No user has user id {user}."))
-        .with_requirement("FR-ACC-023")
-        .with_extension(ErrorExtension::UserId(user))
 }
 
 /// The member's `users` row. Users are never deleted (FR-IDN-011), so a plain read in the
@@ -503,7 +495,7 @@ where
                         )
                         .await?;
                     let Some(member) = member else {
-                        return Err(no_user(user.get()).into());
+                        return Err(no_user(user.get(), "FR-ACC-023").into());
                     };
                     if member.is_deactivated() {
                         return Err(user_deactivated().into());

@@ -51,28 +51,71 @@ pub const MAX_POSITION: u32 = u32::MAX;
 /// closed; otherwise each tag column whose tag it carries, or `open` when it carries none.
 #[must_use]
 pub fn target_columns(board: &Board, closed: bool, tags: &BTreeSet<TagId>) -> Vec<BoardColumnId> {
-    let columns = board.columns();
-    if closed {
-        return columns
-            .iter()
-            .filter(|c| c.kind == BoardColumnKind::Closed)
-            .map(|c| c.id)
-            .collect();
-    }
-    let tagged: Vec<BoardColumnId> = columns
-        .iter()
-        .filter(|c| matches!(c.kind, BoardColumnKind::Tag(tag) if tags.contains(&tag)))
-        .map(|c| c.id)
-        .collect();
-    if tagged.is_empty() {
+    columns_showing(&columns_of(board), closed, tags)
+}
+
+/// A column as the rule reads it.
+type Column = (BoardColumnId, BoardColumnKind);
+
+/// The columns of `board`.
+fn columns_of(board: &Board) -> Vec<Column> {
+    board.columns().iter().map(|c| (c.id, c.kind)).collect()
+}
+
+/// [`target_columns`] among `columns`: the one statement of the rule, from which the cards of a new
+/// board, of a column added and of a column removed are worked out too ([`cards_of`]).
+fn columns_showing(columns: &[Column], closed: bool, tags: &BTreeSet<TagId>) -> Vec<BoardColumnId> {
+    let of = |shown: &dyn Fn(BoardColumnKind) -> bool| -> Vec<BoardColumnId> {
         columns
             .iter()
-            .filter(|c| c.kind == BoardColumnKind::Open)
-            .map(|c| c.id)
+            .filter(|(_, kind)| shown(*kind))
+            .map(|(id, _)| *id)
             .collect()
+    };
+    if closed {
+        return of(&|kind| kind == BoardColumnKind::Closed);
+    }
+    let tagged = of(&|kind| matches!(kind, BoardColumnKind::Tag(tag) if tags.contains(&tag)));
+    if tagged.is_empty() {
+        of(&|kind| kind == BoardColumnKind::Open)
     } else {
         tagged
     }
+}
+
+/// The `open` column among `columns`.
+fn open_column(columns: &[Column]) -> Option<BoardColumnId> {
+    columns
+        .iter()
+        .find(|(_, kind)| *kind == BoardColumnKind::Open)
+        .map(|(id, _)| *id)
+}
+
+/// The Work Items that carry a tag, for each tag read.
+type Carrying = [(TagId, BTreeSet<WorkItemId>)];
+
+/// The cards of each of `columns` among `items`, all closed or all open, by [`columns_showing`]:
+/// in ascending id, a column without any left out. `carrying` holds the tags that decide.
+fn cards_of(
+    columns: &[Column],
+    closed: bool,
+    items: &BTreeSet<WorkItemId>,
+    carrying: &Carrying,
+) -> BTreeMap<BoardColumnId, Vec<WorkItemId>> {
+    let mut tags: BTreeMap<WorkItemId, BTreeSet<TagId>> = BTreeMap::new();
+    for (tag, carriers) in carrying {
+        for wiid in carriers.intersection(items) {
+            tags.entry(*wiid).or_default().insert(*tag);
+        }
+    }
+    let none = BTreeSet::new();
+    let mut cards: BTreeMap<BoardColumnId, Vec<WorkItemId>> = BTreeMap::new();
+    for wiid in items {
+        for column in columns_showing(columns, closed, tags.get(wiid).unwrap_or(&none)) {
+            cards.entry(column).or_default().push(*wiid);
+        }
+    }
+    cards
 }
 
 /// The first of `count` positions appended after `max` (`MAX(position)`, `None` for an empty
@@ -253,25 +296,16 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
     {
         async move {
             let (open, closed) = self.open_and_closed::<B>(&mut *tx, project).await?;
-            let mut tagged: BTreeMap<TagId, BTreeSet<WorkItemId>> = BTreeMap::new();
-            for column in board.columns() {
-                if let BoardColumnKind::Tag(tag) = column.kind {
-                    let carrying = self.carrying(&mut *tx, project, tag).await?;
-                    tagged.insert(tag, carrying.intersection(&open).copied().collect());
-                }
+            let columns = columns_of(board);
+            let mut carrying = Vec::new();
+            for tag in columns.iter().filter_map(|(_, kind)| kind.tag_id()) {
+                carrying.push((tag, self.carrying(&mut *tx, project, tag).await?));
             }
-            let any_tag: BTreeSet<WorkItemId> = tagged.values().flatten().copied().collect();
-            let mut columns: Vec<_> = board.columns().iter().collect();
-            columns.sort_by_key(|c| c.id);
-            for column in columns {
-                let members: Vec<WorkItemId> = match column.kind {
-                    BoardColumnKind::Open => open.difference(&any_tag).copied().collect(),
-                    BoardColumnKind::Closed => closed.iter().copied().collect(),
-                    BoardColumnKind::Tag(tag) => tagged
-                        .get(&tag)
-                        .map_or_default(|s| s.iter().copied().collect()),
-                };
-                self.lock_and_append(&mut *tx, project, column.id, &members)
+            let mut cards = cards_of(&columns, false, &open, &carrying);
+            cards.extend(cards_of(&columns, true, &closed, &[]));
+            // In ascending column id (L3).
+            for (column, members) in &cards {
+                self.lock_and_append(&mut *tx, project, *column, members)
                     .await?;
             }
             Ok(())
@@ -306,12 +340,13 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         async move {
             let (open, _) = self.open_and_closed::<B>(&mut *tx, project).await?;
             let carrying = self.carrying(&mut *tx, project, tag).await?;
-            let entering: Vec<WorkItemId> = carrying.intersection(&open).copied().collect();
-            let open_column = board
-                .columns()
-                .iter()
-                .find(|c| c.kind == BoardColumnKind::Open)
-                .map(|c| c.id);
+            let items: BTreeSet<WorkItemId> = carrying.intersection(&open).copied().collect();
+            let mut columns = columns_of(board);
+            let open_column = open_column(&columns);
+            columns.push((column, BoardColumnKind::Tag(tag)));
+            // The new column's tag alone says that they enter it and are not in `open`.
+            let mut cards = cards_of(&columns, false, &items, &[(tag, carrying)]);
+            let entering = cards.remove(&column).unwrap_or_default();
             // Both columns are locked X in ascending id (L3) before either is written.
             let mut order: Vec<BoardColumnId> = open_column.into_iter().chain([column]).collect();
             order.sort();
@@ -320,7 +355,8 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
                     .await?;
             }
             if let Some(open_column) = open_column {
-                for wiid in &entering {
+                let staying = cards.remove(&open_column).unwrap_or_default();
+                for wiid in entering.iter().filter(|wiid| !staying.contains(wiid)) {
                     let key = planner_domain::entities::BoardCardKey {
                         column: open_column,
                         wiid: *wiid,
@@ -398,31 +434,27 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
         WR: IWorkItemRepository<B> + Sync,
     {
         async move {
-            let mut removed_tag = None;
-            let mut remaining = Vec::new();
-            let mut open_column = None;
-            for column in board.columns() {
-                match column.kind {
-                    BoardColumnKind::Tag(tag) if column.id == removed => removed_tag = Some(tag),
-                    BoardColumnKind::Tag(tag) => remaining.push(tag),
-                    BoardColumnKind::Open => open_column = Some(column.id),
-                    BoardColumnKind::Closed => {}
-                }
-            }
-            let (Some(removed_tag), Some(open_column)) = (removed_tag, open_column) else {
+            let (gone, remaining): (Vec<Column>, Vec<Column>) = columns_of(board)
+                .into_iter()
+                .partition(|(id, _)| *id == removed);
+            let removed_tag = gone.first().and_then(|(_, kind)| kind.tag_id());
+            let (Some(removed_tag), Some(open_column)) = (removed_tag, open_column(&remaining))
+            else {
                 return Ok(None);
             };
-            let mut still_tagged = BTreeSet::new();
-            for tag in remaining {
-                still_tagged.extend(self.carrying(&mut *tx, project, tag).await?);
+            let mut carrying = Vec::new();
+            for tag in remaining.iter().filter_map(|(_, kind)| kind.tag_id()) {
+                carrying.push((tag, self.carrying(&mut *tx, project, tag).await?));
             }
-            let entering: Vec<WorkItemId> = self
+            let items: BTreeSet<WorkItemId> = self
                 .carrying(&mut *tx, project, removed_tag)
                 .await?
                 .intersection(open)
-                .filter(|wiid| !still_tagged.contains(wiid))
                 .copied()
                 .collect();
+            let entering = cards_of(&remaining, false, &items, &carrying)
+                .remove(&open_column)
+                .unwrap_or_default();
             Ok(Some((open_column, entering)))
         }
     }
@@ -565,5 +597,46 @@ impl<'a, BR, CR, KR, TR, WR> CardMaintenance<'a, BR, CR, KR, TR, WR> {
             .append(Some(tx), project, column, first, wiids)
             .await
             .on(board_cards::TABLE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FR-KBN-004 to FR-KBN-006: the cards of the columns of a board, worked out for many Work
+    /// Items, are those that each Work Item has by itself.
+    #[test]
+    fn the_cards_of_the_columns_follow_the_columns_of_each_work_item() {
+        let wiid = |n| WorkItemId::new(n).expect("id");
+        let ids = |of: &[u32]| of.iter().copied().map(wiid).collect::<Vec<_>>();
+        let (open, a, b, closed) = (1, 2, 3, 4);
+        let column = BoardColumnId::new;
+        let (first, second) = (TagId::new(10), TagId::new(20));
+        let columns = [
+            (column(open), BoardColumnKind::Open),
+            (column(a), BoardColumnKind::Tag(first)),
+            (column(b), BoardColumnKind::Tag(second)),
+            (column(closed), BoardColumnKind::Closed),
+        ];
+        let items: BTreeSet<WorkItemId> = ids(&[1, 2, 3, 4]).into_iter().collect();
+        // #9 is not among the items; #3 carries both.
+        let carrying = [
+            (first, ids(&[2, 3, 9]).into_iter().collect()),
+            (second, ids(&[3]).into_iter().collect()),
+        ];
+        let cards = cards_of(&columns, false, &items, &carrying);
+        assert_eq!(
+            cards,
+            BTreeMap::from([
+                (column(open), ids(&[1, 4])),
+                (column(a), ids(&[2, 3])),
+                (column(b), ids(&[3])),
+            ])
+        );
+        assert_eq!(
+            cards_of(&columns, true, &items, &carrying),
+            BTreeMap::from([(column(closed), ids(&[1, 2, 3, 4]))])
+        );
     }
 }

@@ -534,8 +534,8 @@ Shared rules are components inside `planner-business`, used by the units and not
 | Bulk edit | `internal/bulk_edit.rs`, used by WorkItems and, for the bulk assignment and unassignment, by Sprints and Releases: the refusals of the whole operation, one transaction per Work Item, and what the kinds selected admit. |
 | Designators | `internal/designators.rs`: the user and the tag that a request names, by `id`, `email` or written form, looked up after the permission check ([web-api.md](web-api.md#member-designation), [web-api.md](web-api.md#tag-designation)). |
 | Eligible assignee | `may_be_assigned` of `internal/assignee.rs` (FR-WI-030): serves the check of a write and the list `AssigneeOptions`. |
-| Card maintenance | [Board card maintenance](data-integrity-and-concurrency.md#board-card-maintenance), used by every unit that moves a WI into or out of a column. |
-| Sprint and Release assignment | `internal/assignment.rs`. Whether a Work Item may go to a Sprint or a Release: the kind first, then the closed Sprint or the released Release (FR-SPR-011, FR-REL-007). One check, used by creation, modification and the bulk edit with its short forms. It also says what is a closed Sprint and a released Release, and, with `frozen_in`, which of the two a Work Item is in: used by the reopening (FR-CLS-006) and the deletion (FR-WI-024). (Coordinator default, OQ-235) |
+| Card maintenance | [Board card maintenance](data-integrity-and-concurrency.md#board-card-maintenance), used by every unit that moves a WI into or out of a column. The rule of FR-KBN-004 to FR-KBN-006 is one function, `columns_showing`; the cards of a new board, of a column added and of a column removed are worked out from it (rmp #302). |
+| Sprint and Release assignment | `internal/assignment.rs`. Whether a Work Item may go to a Sprint or a Release: the kind first, then the closed Sprint or the released Release (FR-SPR-011, FR-REL-007). One check, used by creation, modification and the bulk edit with its short forms. What is a closed Sprint and a released Release is said by the entities ([domain-model.md](domain-model.md#sprint)). It says, with `frozen_in`, which of the two a Work Item is in: used by the reopening (FR-CLS-006) and the deletion (FR-WI-024). (Coordinator default, OQ-235) |
 | Audit writer | Builds the entries of an operation with one `createddt` (L5), each `modify` entry with the `changes` the unit captured ([domain-model.md](domain-model.md#change-capture)). |
 | Change capture | The per-entity `changes_of(before, after)` functions ([domain-model.md](domain-model.md#change-capture)), used by every unit that writes a `modify` entry. (P, rmp #206) |
 | Transaction runner | Begins, commits or rolls back through `IDataSource`; on `DataError::Retryable` rolls back and re-runs the whole operation per L4; on exhaustion returns `RETRY_EXHAUSTED`; maps `InvalidInput`, `CheckViolation` and `Other` to `INTERNAL` with an ERROR log (LA22). |
@@ -658,7 +658,7 @@ In `planner-server/tests/architecture.rs`, over the sources without their unit t
 
 | Where | Check |
 |-------|-------|
-| `planner-business/src` | `SPR_ASSIGNMENT_FROZEN`, `REL_ASSIGNMENT_FROZEN`, `SPR_KIND_NOT_ALLOWED` and `REL_KIND_NOT_ALLOWED` are named in `internal/assignment.rs` only, `ACC_LAST_OWNER` and `ACC_LAST_ADMIN` in `internal/last_holders.rs` only. |
+| `planner-business/src` | `SPR_ASSIGNMENT_FROZEN`, `REL_ASSIGNMENT_FROZEN`, `SPR_KIND_NOT_ALLOWED` and `REL_KIND_NOT_ALLOWED` are named in `internal/assignment.rs` only, `ACC_LAST_OWNER` and `ACC_LAST_ADMIN` in `internal/last_holders.rs` only, `WI_PARENT_NOT_ALLOWED` in `internal/refusal.rs` only. |
 | `planner-business/src` | The tags of a Work Item are written, and a tag is updated, in `internal/tag_names.rs` only. |
 | `planner-business/src` | No unit is used outside its own file, through `crate::` or `super::`, by another unit or by an internal component; only `internal` is shared. |
 | `planner-business/src` | No literal with a word that starts with `uq_`, `fk_` or `ck_`, anywhere in it, or with `planner_{`. |
@@ -674,7 +674,7 @@ In `planner-server/tests/architecture.rs`, over the sources without their unit t
 | `planner-web/src` | No literal `None`, `Any`, `Me`, `Current`, `Unreleased` or `Released`, none with `not[`, `or[`, `not%5B` or `or%5B`, and no `SpecialValue::<value>`. |
 | `planner-cli/src/cmd` | No `value_parser` but a constant, which is a list of `planner-api-types`; no `ValueEnum`; no literal `::`; none of the limits 50, 200 and 65535 typed by hand, in the code or in the help. The exception, the comment of a type in `cmd/args.rs`, is listed in the test. |
 | `planner-cli/src` | Every list shown (`listed(…)`) is one of `planner_api_types::limits`. |
-| `planner-cli/src` | No number of a rule typed in a text shown: before `days`, `MiB`, `matches` or `results`, or after `first` or `most`; no special value of the filter in `schema.rs`. (P, rmp #300) |
+| `planner-cli/src` | No number of a rule typed in a text shown: before `days`, `MiB`, `matches` or `results`, or after `first` or `most`; no literal that is a special value of the filter. (P, rmp #300, #302) |
 | `planner.js` | No kind, role, state or special value quoted alone, no `::`, no `/api/` or `/oauth/`. `open` and `active` are left out, being names of classes too. |
 | `planner.js`, the templates and `planner-web/src/templates` | Every place that compares, chooses, orders or calculates is in a [reviewed list](#reviewed-lists). (P, rmp #301) |
 
@@ -701,6 +701,16 @@ The rules that the second audit moved (`the_rules_corrected_by_the_second_audit_
 | `planner-server/src` | No `::new`, `::parse…` or `::from_literal` on a type of `planner-domain`. |
 | `planner-web/src` | No address of a project written from `{p}` or `{project}`, the text of the request's address; no life of the pre-login cookie; no call of `may_block`. |
 | `planner-data-mariadb/src` | No query selects the name to display: `COALESCE(displayname, …)` only orders. |
+
+The rules that the audit of the rules wrote once (`the_rules_corrected_by_the_audit_of_the_rules_are_written_once`; P, rmp #302):
+
+| Where | Check |
+|-------|-------|
+| `planner-business/src` | No `<`, `>`, `<=` or `>=` beside a value `…expiresdt`. `planner-domain/src/entities.rs` has exactly three. |
+| `planner-business/src` | No `WorkItemKind::Issue`, but in `views.rs`, whose tree leaves the Issues out (FR-VIEW-021): what blocks is `may_block`. |
+| `planner-business/src` | No `SprintState::`, `releaseddt().is_some()` or `releaseddt().is_none()`, but in `views.rs`, whose Gantt chart draws a Release that has a date. `planner-domain/src/entities.rs` tests each state once. |
+| `planner-business/src` | The texts of the refusals shared by the units (a project or a user that does not exist, `FORBIDDEN`, `INTERNAL`, a released Release) are in `internal/refusal.rs` only. |
+| `planner-web/src` and its templates | `User #` is written in `templates/filters.rs` only; `planner-server/tests/limits.rs` compares it with the text by which the business layer orders users (FR-IDN-030). |
 
 In other tests:
 

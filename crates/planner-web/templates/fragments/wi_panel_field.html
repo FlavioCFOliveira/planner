@@ -78,10 +78,10 @@
 {%- match section %}
 {%- when PanelSection::Assignee %}
 {%- for u in c.assignees.members %}
-<option value="{{ u.id.get() }}"{% if section.is_saved(view, u.id.get()) +%} selected{% endif %}>{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</option>
+<option value="{{ u.id.get() }}"{% if section.is_saved(view, u.id.get()) +%} selected{% endif %}>{% call m::user_name(u) %}{% endcall %}</option>
 {%- endfor %}
 {%- if let Some(a) = crate::templates::work_items::not_assignable(view) %}
-<option value="{{ a.id.get() }}" selected>{% if let Some(name) = a.display %}{{ name }}{% else %}User #{{ a.id.get() }}{% endif +%} (not assignable)</option>
+<option value="{{ a.id.get() }}" selected>{% call m::user_name(a) %}{% endcall +%} (not assignable)</option>
 {%- endif %}
 {%- when PanelSection::Sprint %}
 {%- for o in c.options.sprints %}

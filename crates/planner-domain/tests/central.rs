@@ -669,3 +669,35 @@ fn fr_aud_007_platform_audit_entry_restore_keeps_its_fields() {
     );
     assert_eq!(entry.changes(), None);
 }
+
+/// FR-AUTH-002, FR-AUTH-026, FR-AUTH-041, FR-AUTH-052: expired from the moment that `now` reaches
+/// the expiry, for an access credential, a token and a login code.
+#[test]
+fn everything_expires_at_the_moment_of_its_expiry() {
+    let t = token(TokenKind::Login, false);
+    let second = |at: UtcDateTime| {
+        UtcDateTime::from_whole_seconds(at.get() - time::Duration::seconds(1)).unwrap()
+    };
+    assert!(!t.is_access_expired(second(t.access_expiresdt())));
+    assert!(t.is_access_expired(t.access_expiresdt()));
+    assert!(!t.is_expired(t.access_expiresdt()));
+    assert!(!t.is_expired(second(t.expiresdt())) && t.is_active(second(t.expiresdt())));
+    assert!(t.is_expired(t.expiresdt()) && !t.is_active(t.expiresdt()));
+    assert!(!token(TokenKind::Login, true).is_active(second(t.expiresdt())));
+
+    let shown = at(2026, Month::December, 4, 10, 0, 0);
+    let expiry = at(2026, Month::December, 4, 10, 10, 0);
+    let code = AuthCode::restore(
+        hash(9),
+        user_id(4),
+        TokenKind::Login,
+        device(),
+        challenge(),
+        RedirectTarget::PastedCode,
+        shown,
+        expiry,
+        false,
+        None,
+    );
+    assert!(!code.is_expired(second(expiry)) && code.is_expired(expiry));
+}

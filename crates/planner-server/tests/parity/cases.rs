@@ -1386,7 +1386,9 @@ fn cards() -> Vec<Case> {
         write("move a card: beside another without a side", Member, format!("POST /boards/{BOARD}/moves"),
             json!({"wiid": PLAIN, "from": C_OPEN, "to": C_DOING, "anchor": FREE}), "VALIDATION_FAILED"),
         reorder("reorder", Member, json!({"wiids": [FREE, TASK]}).into(), CHANGES),
-        reorder("reorder: the order it has", Member, json!({"wiids": [TASK, FREE]}).into(), CHANGES),
+        reorder("reorder: the order it has", Member, json!({"wiids": [TASK, FREE]}).into(), NO_CHANGE),
+        reorder("reorder: one card, which keeps its place", Member, json!({"wiids": [FREE]}).into(),
+            NO_CHANGE),
         reorder("reorder: a card given twice", Member, json!({"wiids": [FREE, FREE]}).into(), "REPEATED"),
         reorder("reorder: a card of another column", Member, json!({"wiids": [REVIEWED]}).into(),
             "NOT_IN_COLUMN"),
@@ -1416,6 +1418,11 @@ fn cards() -> Vec<Case> {
 fn requests_not_read() -> Vec<Case> {
     let new = |name, who, form, json, expect| write(name, who, "POST /workitems", (form, json), expect);
     let free = format!("PATCH /workitems/{FREE}");
+    // FR-KBN-036, FR-PLT-036: the whole number of every field.
+    let malformed = "[wip_limit MALFORMED FR-KBN-036]";
+    let wip = |name, form, json, expect| {
+        write(name, Owner, format!("PATCH /boards/{BOARD}/columns/{C_DOING}"), (form, json), expect)
+    };
     vec![
         new("a field given twice", Member, "kind=task&title=A&title=B&desc=D",
             r#"{"kind":"task","title":"A","title":"B","desc":"D"}"#, "INVALID_REQUEST"),
@@ -1440,6 +1447,15 @@ fn requests_not_read() -> Vec<Case> {
             "VALIDATION_FAILED"),
         write("a WIP limit that is a text", Owner, format!("PATCH /boards/{BOARD}/columns/{C_DOING}"),
             json!({"wip_limit": "abc"}), "VALIDATION_FAILED"),
+        wip("a WIP limit with a sign", "wip_limit=%2B5", r#"{"wip_limit":"+5"}"#, malformed),
+        wip("a WIP limit with an exponent", "wip_limit=1e2", r#"{"wip_limit":1e2}"#, malformed),
+        wip("a WIP limit with an exponent, as a text", "wip_limit=1e2", r#"{"wip_limit":"1e2"}"#,
+            malformed),
+        wip("a WIP limit with a fraction", "wip_limit=5.0", r#"{"wip_limit":5.0}"#, malformed),
+        wip("a WIP limit beyond 64 bits", "wip_limit=99999999999999999999",
+            r#"{"wip_limit":99999999999999999999}"#, malformed),
+        wip("a WIP limit that is negative", "wip_limit=-1", r#"{"wip_limit":-1}"#,
+            "[wip_limit OUT_OF_RANGE FR-KBN-036]"),
         write("an id that is no number", Member, "POST /workitems/abc/close", Value::Null,
             "INVALID_REQUEST"),
     ]
@@ -1631,6 +1647,7 @@ fn filters() -> Vec<Case> {
         list("filter: of nobody", "assignee=None", "of 69"),
         list("filter: of anybody", "assignee=Any", "of 1"),
         list("filter: of nobody, as it was written once", "assignee=none", "of 69"),
+        list("filter: of nobody, by the old parameter", "no_assignee=true", "of 69"),
         list("filter: not mine", "not%5Bassignee%5D=Me", "of 69"),
         list("filter: the active Sprint", "sprint=Current", "of 0"),
         list("filter: no Sprint", "sprint=None", "of 68"),

@@ -12,7 +12,6 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
 use planner_data::repositories::{BlockingFilter, IBlockingRepository, IWorkItemRepository};
 use planner_domain::entities::{Release, Sprint, WorkItem};
-use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::WorkItemId;
 use planner_domain::values::ProjectName;
 
@@ -121,7 +120,7 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
 
     /// The checks of a reopen of `item`, which the caller holds X, with its Sprint and Release
     /// held S: neither closed nor released (`CLS_REOPEN_FROZEN`, FR-CLS-006); S on the parent,
-    /// not closed (`CLS_PARENT_CLOSED`, FR-CLS-002); for an Issue, S on the Work Items it
+    /// not closed (`CLS_PARENT_CLOSED`, FR-CLS-002); for a kind that may block, S on the Work Items it
     /// blocks, none closed (`CLS_BLOCKS_CLOSED_ITEM`, FR-CLS-003).
     pub fn check_reopen<B>(
         &self,
@@ -159,7 +158,7 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
                     return Err(parent_closed(row.id).into());
                 }
             }
-            if item.kind() == WorkItemKind::Issue {
+            if item.kind().may_block() {
                 let filter = BlockingFilter {
                     involving: Some(item.id),
                 };

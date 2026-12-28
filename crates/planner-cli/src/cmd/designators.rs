@@ -7,6 +7,7 @@
 use std::fmt;
 
 use planner_api_types::dto::{MemberUser, Number};
+use planner_api_types::limits::filter_special_values;
 
 /// Declares the types of values that are passed on as given.
 macro_rules! given {
@@ -113,7 +114,8 @@ impl FilterUser {
     /// The `email` this value designates, when it is neither a special value nor a user id.
     #[must_use]
     pub fn email(&self) -> Option<&str> {
-        let special = matches!(self.0.as_str(), "None" | "Any" | "Me");
+        // The operator `=` takes every special value of the field.
+        let special = filter_special_values("assignee", "eq").contains(&self.0.as_str());
         (!special && !is_digits(&self.0)).then_some(self.0.as_str())
     }
 }
