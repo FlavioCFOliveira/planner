@@ -36,9 +36,9 @@ use std::time::{Duration, Instant};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
-    BoardBase, BoardPatch, BulkEditInput, CardMoveInput, MemberPatch, NewBoardInput,
-    NewColumnInput, NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput,
-    PageInput, TagApplication, TagPatch, UserInput, WorkItemListInput, WorkItemPatch,
+    BoardPatch, BulkEditInput, CardMoveInput, MemberPatch, NewBoardInput, NewColumnInput,
+    NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, PageInput,
+    TagApplication, TagPatch, UserInput, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, ErrorExtension, ErrorKind};
 use planner_business_contracts::services::access::IAccessService;
@@ -916,7 +916,9 @@ async fn two_card_moves_race() {
 
 /// FR-KBN-070: a `Create list` and a `Remove list` of one board at once both apply, whatever
 /// the order, and the third column stays; the cards match the board contents. FR-KBN-068: of
-/// two saves of forms opened on the same configuration, one applies and the other is refused.
+/// two replacements that started from the same configuration, one applies and the other is
+/// refused. One side is a WEBSITE session and the other a token of the WEB API, in turns
+/// (FR-KBN-083, FR-KBN-084).
 #[tokio::test(flavor = "multi_thread")]
 async fn board_column_changes_race() {
     let world = World::start().await;
@@ -934,10 +936,16 @@ async fn board_column_changes_race() {
         .await
         .expect("apply tag");
     let boards = world.server.services().boards();
-    let owner = &world.owner_caller;
+    let session = world.server.session(world.owner).await;
+    let website = world.server.session_caller(&session).await;
     let counts = Counts::start();
     let mut tally = Tally::default();
     for i in 0..N {
+        let (owner, other) = if i % 2 == 0 {
+            (&world.owner_caller, &website)
+        } else {
+            (&website, &world.owner_caller)
+        };
         let add = NewColumnInput {
             tag: Some(off.to_string()),
         };
@@ -945,7 +953,7 @@ async fn board_column_changes_race() {
         let (a, b) = race(
             i,
             boards.add_column(owner, P, id, &add),
-            boards.remove_column(owner, P, id, leaving),
+            boards.remove_column(other, P, id, leaving),
         )
         .await;
         assert_no_failure("Create list", &a);
@@ -973,10 +981,7 @@ async fn board_column_changes_race() {
         assert!(violations.is_empty(), "#{i}: {violations:#?}");
         std::mem::swap(&mut on, &mut off);
 
-        let base = BoardBase {
-            name: board.name.as_str().to_owned(),
-            tags: vec![kept.to_string(), on.to_string()],
-        };
+        let base = board.base();
         let save = |name: &str| BoardPatch {
             name: Some(format!("{name}{i}")),
             tags: Some(vec![kept.to_string(), on.to_string()]),
@@ -986,7 +991,7 @@ async fn board_column_changes_race() {
         let (a, b) = race(
             i,
             boards.update_board(owner, P, id, &first),
-            boards.update_board(owner, P, id, &second),
+            boards.update_board(other, P, id, &second),
         )
         .await;
         assert_no_failure("first save", &a);
@@ -1518,7 +1523,7 @@ async fn rename_between_the_check_of_a_bulk_edit_and_its_work_item() {
         }
     );
     let result = result.expect("the operation itself is accepted");
-    assert_eq!(result.updated, []);
+    assert_eq!(result.accepted(), 0);
     assert_eq!(result.refused.len(), 1);
     let error = &result.refused[0].error;
     assert_eq!(
@@ -1534,6 +1539,68 @@ async fn rename_between_the_check_of_a_bulk_edit_and_its_work_item() {
     );
     assert_eq!(world.tags_of(wiid).await, Vec::<u16>::new());
     assert_eq!(world.log_len().await, since + 1, "the rename alone");
+    direct.close().await;
+    world.server.stop().await;
+}
+
+/// FR-TAG-021: a tag that a bulk edit names by its written form and that is renamed after the whole
+/// operation was checked no longer is the tag asked for: the Work Item that waits is refused, naming
+/// the written form, and does not get the renamed tag.
+#[tokio::test(flavor = "multi_thread")]
+async fn rename_of_a_tag_named_by_its_written_form_during_a_bulk_edit() {
+    let world = World::start().await;
+    let direct = Direct::open(&world.server).await;
+    let services = world.server.services();
+    let owner = &world.owner_caller;
+    let renamed = world.scoped("other", "v").await;
+    let wiid = world.task("waits").await;
+    let mut held = direct.begin().await;
+    WorkItemRepository::new(direct.pool())
+        .get_locked(
+            &mut held,
+            &World::project(),
+            &WorkItemId::new(wiid).expect("an id"),
+            LockMode::Exclusive,
+        )
+        .await
+        .expect("lock the Work Item");
+    let bulk = BulkEditInput {
+        wiids: vec![wiid.to_string()],
+        add_tags: vec!["other::v".to_owned()],
+        ..BulkEditInput::default()
+    };
+    let patch = TagPatch {
+        name: Some("another".to_owned()),
+        ..TagPatch::default()
+    };
+    let (result, ()) = tokio::join!(
+        Box::pin(
+            services
+                .work_items()
+                .bulk_update_work_items(owner, P, &bulk)
+        ),
+        async {
+            // The bulk edit has found the tag and waits for the Work Item.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            services
+                .tags()
+                .update_tag(owner, P, &renamed.to_string(), &patch)
+                .await
+                .expect("no Work Item has the tag");
+            direct.rollback(held).await;
+        }
+    );
+    let result = result.expect("the operation itself is accepted");
+    assert_eq!((result.accepted(), result.refused.len()), (0, 1));
+    let error = &result.refused[0].error;
+    assert_eq!(
+        (error.code().as_str(), error.requirement()),
+        ("NOT_FOUND", Some("FR-TAG-021"))
+    );
+    assert_eq!(
+        error.extension(),
+        Some(&ErrorExtension::MissingTags(vec!["other::v".to_owned()]))
+    );
     direct.close().await;
     world.server.stop().await;
 }

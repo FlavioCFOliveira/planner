@@ -285,7 +285,7 @@ impl IntoResponse for WebError {
         // status and `data-code` unchanged.
         let bound = match (&self.source, &self.route) {
             (Source::Business(error), _)
-                if let Some(ErrorExtension::MissingReference { field }) = error.extension() =>
+                if let Some(ErrorExtension::MissingReference { field, .. }) = error.extension() =>
             {
                 Some(messages::missing_reference(field))
             }

@@ -1973,9 +1973,9 @@ pub struct BoardPatch {
     /// (FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024, FR-TAG-021); `None` leaves the columns as they are, an empty list
     /// removes every tag column.
     pub tags: Option<Vec<String>>,
-    /// The board as the WEBSITE's configuration form was opened with it: the change is refused
-    /// with `KBN_BOARD_CHANGED` when the board differs (FR-KBN-068). `None`, always so from the
-    /// WEB API: no check (FR-KBN-071).
+    /// The configuration the change started from: required with `name` or `tags` (`REQUIRED`,
+    /// FR-KBN-083); a board that no longer has it is refused with `KBN_BOARD_CHANGED`
+    /// (FR-KBN-068).
     pub base: Option<BoardBase>,
 }
 
@@ -2007,29 +2007,61 @@ pub struct BoardTagOption {
     pub offered: bool,
 }
 
-/// The configuration of a board that a change starts from (FR-KBN-068).
+/// The configuration of a board that a change starts from (FR-KBN-068, FR-KBN-083): given with
+/// every board ([`BoardSummary::base`], [`BoardView::base`]) and passed back unchanged. Both
+/// members are required.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardBase {
     /// The name.
-    pub name: String,
-    /// The tag ids of the tag columns, in column order.
-    pub tags: Vec<String>,
+    pub name: Option<String>,
+    /// The tags of the tag columns, by id or by written form (FR-TAG-021), in column order.
+    pub tags: Option<Vec<String>>,
 }
 
-/// `POST /projects/{p}/boards/{id}/columns` (`tag`; WEBSITE): the tag column that `Create list`
-/// adds (FR-KBN-048, FR-KBN-070).
+impl BoardBase {
+    /// The configuration of a board named `name` with columns of the kinds `columns`.
+    fn of(name: &Name200, columns: impl Iterator<Item = BoardColumnKind>) -> Self {
+        Self {
+            name: Some(name.as_str().to_owned()),
+            tags: Some(
+                columns
+                    .filter_map(|kind| kind.tag_id().map(|tag| tag.get().to_string()))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+impl BoardSummary {
+    /// The configuration that a change of this board starts from (FR-KBN-083).
+    #[must_use]
+    pub fn base(&self) -> BoardBase {
+        BoardBase::of(&self.name, self.columns.iter().map(|c| c.kind))
+    }
+}
+
+impl BoardView {
+    /// The configuration that a change of this board starts from (FR-KBN-083).
+    #[must_use]
+    pub fn base(&self) -> BoardBase {
+        BoardBase::of(&self.name, self.columns.iter().map(|c| c.kind))
+    }
+}
+
+/// `POST /projects/{p}/boards/{id}/columns` (`tag`): the tag column added after the last one, on
+/// the WEBSITE by `Create list` (FR-KBN-048, FR-KBN-070, FR-KBN-084).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewColumnInput {
     /// The tag, by id or by written form (FR-TAG-021); absent or empty is refused with `REQUIRED` on `tags`.
     pub tag: Option<String>,
 }
 
-/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`; WEBSITE): the
-/// new place of a tag column (FR-KBN-047, FR-KBN-070). Both members are required.
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`): the new place
+/// of a tag column (FR-KBN-047, FR-KBN-070, FR-KBN-084). Both members are required.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ColumnPlaceInput {
-    /// The neighbour, by column id; one that is no tag column of the board sends the column
-    /// after the last one.
+    /// The neighbour, by column id; the column itself, or one that is no tag column of the
+    /// board, sends the column after the last one.
     pub anchor: Option<String>,
     /// `before` or `after` the `anchor`.
     pub place: Option<String>,
@@ -2068,28 +2100,17 @@ pub struct ColumnPatch {
 }
 
 /// `POST …/sprints/{id}/assign`, `…/unassign`, `…/releases/{id}/assign`, `…/unassign`
-/// (`wiids`): the Work Items of a bulk assignment, as given (FR-SPR-025…029, FR-REL-022…026;
-/// web-api.md Bulk assignment).
+/// (`wiids`): the Work Items of a bulk assignment, a shorter form of the bulk edit, as given
+/// (FR-SPR-025…029, FR-REL-022…026; web-api.md Bulk edit).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BulkAssignmentInput {
     /// The named Work Items, in request order; `None` when the member is absent.
     pub wiids: Option<Vec<String>>,
 }
 
-/// The outcome of an applied bulk assignment or unassignment: the Work Items whose `sprint`
-/// (`release`) changed and those left unchanged, each in request order (FR-SPR-025…028,
-/// FR-REL-022…025; business-outputs.md Sprints and Releases).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BulkAssignmentResult {
-    /// The changed Work Items.
-    pub changed: Vec<WorkItemId>,
-    /// The Work Items accepted unchanged (already in the target of an assign).
-    pub unchanged: Vec<WorkItemId>,
-}
-
-/// The bulk edit of the WEBSITE's Work Item list, `POST /projects/{p}/workitems/bulk`: the Work
-/// Items and the changes made to each of them (FR-VIEW-095…102). `None`, an empty value and an
-/// empty list of tags change nothing; `Some(None)` clears.
+/// The bulk edit, `POST /projects/{p}/workitems/bulk`: the Work Items and the changes made to each
+/// of them (FR-VIEW-095…102, FR-VIEW-104). `None`, an empty value and an empty list of tags change
+/// nothing; `Some(None)` clears.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[allow(
     clippy::option_option,
@@ -2100,11 +2121,11 @@ pub struct BulkEditInput {
     pub wiids: Vec<String>,
     /// `open` or `closed` (FR-WI-007, FR-WI-008).
     pub state: Option<String>,
-    /// The assignee's user id, or cleared (FR-WI-028, FR-WI-030, FR-WI-031).
-    pub assignee: Option<Option<String>>,
-    /// The tags to apply (FR-TAG-005).
+    /// The assignee, or cleared (FR-WI-028, FR-WI-030, FR-WI-031, FR-CLI-018).
+    pub assignee: Option<Option<UserInput>>,
+    /// The tags to apply, each by its id or its written form (FR-TAG-005, FR-TAG-021).
     pub add_tags: Vec<String>,
-    /// The tags to remove; one that is also in `add_tags` ends removed (FR-VIEW-101).
+    /// The tags to remove, given as in `add_tags`; one that is in both ends removed (FR-VIEW-101).
     pub remove_tags: Vec<String>,
     /// The Sprint id, or cleared (FR-WI-018, FR-SPR-020).
     pub sprint: Option<Option<String>>,
@@ -2118,12 +2139,67 @@ pub struct BulkEditInput {
 /// Work Item named is in exactly one place, each list in request order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BulkEditResult {
-    /// The Work Items accepted, those left unchanged included (FR-VIEW-100).
-    pub updated: Vec<WorkItemId>,
+    /// The Work Items changed.
+    pub changed: Vec<BulkEditChange>,
+    /// The Work Items accepted and left unchanged (FR-VIEW-100).
+    pub unchanged: Vec<WorkItemId>,
     /// The Work Items refused, which are unchanged.
     pub refused: Vec<BulkEditRefusal>,
     /// The failure that ended the operation after at least one Work Item was accepted.
     pub failure: Option<BulkEditFailure>,
+}
+
+impl BulkEditResult {
+    /// How many Work Items were accepted, those left unchanged included.
+    #[must_use]
+    pub const fn accepted(&self) -> usize {
+        self.changed.len() + self.unchanged.len()
+    }
+
+    /// Whether every Work Item, only some or none was accepted (FR-VIEW-105).
+    #[must_use]
+    pub const fn outcome(&self) -> BulkOutcome {
+        if self.refused.is_empty() && self.failure.is_none() {
+            BulkOutcome::All
+        } else if self.accepted() > 0 {
+            BulkOutcome::Some
+        } else {
+            BulkOutcome::None
+        }
+    }
+}
+
+/// How many of the Work Items of a bulk edit were accepted (FR-VIEW-105).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkOutcome {
+    /// Every one.
+    All,
+    /// Some, but not every one.
+    Some,
+    /// None.
+    None,
+}
+
+impl BulkOutcome {
+    /// The literal of the outcome: `all`, `some` or `none`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Some => "some",
+            Self::None => "none",
+        }
+    }
+}
+
+/// A Work Item that a bulk edit changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditChange {
+    /// The Work Item.
+    pub id: WorkItemId,
+    /// The tags removed because they have the name of a tag applied, in ascending id (FR-TAG-016,
+    /// FR-CLI-024).
+    pub replaced: Vec<Tag>,
 }
 
 /// A Work Item named in a bulk edit.

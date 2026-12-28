@@ -901,10 +901,11 @@ enum Configure {
         name: Option<Name200>,
         /// The new tag columns, in order, as given.
         tags: Option<Vec<String>>,
-        /// The configuration the board must still have (FR-KBN-068).
+        /// The configuration the board must still have (FR-KBN-068); `None` only when nothing
+        /// is to change (FR-KBN-083).
         base: Option<Base>,
     },
-    /// `Create list`: a column for the tag given after the last tag column (FR-KBN-048).
+    /// A column for the tag given after the last tag column (FR-KBN-048, FR-KBN-084).
     AddColumn(BoardId, String),
     /// The change of one tag column of a board (FR-KBN-070).
     Column(BoardId, ColumnChange),
@@ -912,12 +913,12 @@ enum Configure {
     Delete(BoardId),
 }
 
-/// The change of one tag column, the others being kept (FR-KBN-070).
+/// The change of one tag column, the others being kept (FR-KBN-070, FR-KBN-084).
 #[derive(Debug)]
 enum ColumnChange {
-    /// `Remove list` (FR-KBN-049).
+    /// The removal (FR-KBN-049).
     Remove(BoardColumnId),
-    /// The drag of a column beside its neighbour `anchor` (FR-KBN-047).
+    /// The move of a column beside its neighbour `anchor` (FR-KBN-047).
     Move {
         /// The column.
         column: BoardColumnId,
@@ -928,16 +929,63 @@ enum ColumnChange {
     },
 }
 
-/// The configuration a change starts from: the name as given and the tag columns in order
-/// (FR-KBN-068).
-type Base = (String, Vec<TagId>);
+/// The configuration a change starts from, as given (FR-KBN-068, FR-KBN-083).
+#[derive(Debug)]
+struct Base {
+    /// The name.
+    name: String,
+    /// The tags of the tag columns, in order.
+    tags: Vec<String>,
+}
+
+/// The configuration that `patch` started from. A change of the name or of the tag columns that
+/// states none is refused with `REQUIRED` on `base`, on every interface (FR-KBN-083); one that
+/// states half of it, on the member it lacks.
+fn starting_configuration(patch: &BoardPatch, fields: &mut Fields) -> Option<Base> {
+    let Some(base) = &patch.base else {
+        if patch.name.is_some() || patch.tags.is_some() {
+            fields.refuse("base", FieldCode::Required, "FR-KBN-083");
+        }
+        return None;
+    };
+    let name = fields.required("base.name", base.name.as_deref(), "FR-KBN-083");
+    if base.tags.is_none() {
+        fields.refuse("base.tags", FieldCode::Required, "FR-KBN-083");
+    }
+    name.zip(base.tags.as_ref()).map(|(name, tags)| Base {
+        name: name.to_owned(),
+        tags: tags.clone(),
+    })
+}
 
 /// Whether `board` still has the configuration `base`: its name and its tag columns in order
 /// (FR-KBN-068). Line breaks in the names are not compared, because a browser rewrites them when
-/// it submits a form.
-fn is_unchanged(board: &Board, (base_name, base_tags): &Base) -> bool {
+/// it submits a form. A tag that the project no longer has defines no column of the board. Only a
+/// tag given by its written form costs a read.
+async fn is_unchanged<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    project: &ProjectName,
+    board: &Board,
+    base: &Base,
+) -> Result<bool, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
     let name = |text: &str| text.replace(['\r', '\n'], "");
-    name(board.name.as_str()) == name(base_name) && board.tags() == *base_tags
+    let tags = board.tags();
+    if name(board.name.as_str()) != name(&base.name) || tags.len() != base.tags.len() {
+        return Ok(false);
+    }
+    for (given, tag) in base.tags.iter().zip(tags) {
+        let stated =
+            designators::tag_id::<B, P>(Some(&mut *tx), repositories, project, given).await?;
+        if stated != Some(tag) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The tag columns of `board` after `change`, as the tag list of a configuration change. A
@@ -1152,14 +1200,14 @@ where
             base,
         } => {
             let board = lock_board::<B, P>(&mut *tx, repositories, name, *id).await?;
-            if base
-                .as_ref()
-                .is_some_and(|base| !is_unchanged(&board, base))
+            if let Some(base) = base
+                && !is_unchanged::<B, P>(&mut *tx, repositories, name, &board, base).await?
             {
                 return Err(conflict(
                     Code::KbnBoardChanged,
                     "FR-KBN-068",
-                    "The board changed after its configuration was opened.",
+                    "The board changed meanwhile: its name or its tag columns are no longer those \
+                     that the change started from.",
                 )
                 .into());
             }
@@ -1827,6 +1875,20 @@ where
             .ok_or_else(|| internal("a board summary is missing"))
     }
 
+    /// Runs a board configuration change that leaves a board; returns that board.
+    async fn configured(
+        &self,
+        caller: &Caller,
+        project: &str,
+        change: Configure,
+    ) -> Result<BoardSummary, BusinessError> {
+        let board = self
+            .configure(caller, project, change)
+            .await?
+            .ok_or_else(|| internal("a board configuration change returned no board"))?;
+        self.summary_after_write(project, board).await
+    }
+
     /// Runs a board configuration change in its transaction.
     async fn configure(
         &self,
@@ -1906,15 +1968,8 @@ where
         fields.finish()?;
         let board_name =
             board_name.ok_or_else(|| internal("board input accepted without a name"))?;
-        let board = self
-            .configure(
-                caller,
-                project,
-                Configure::Create(board_name, input.tags.clone()),
-            )
-            .await?
-            .ok_or_else(|| internal("a board creation returned no board"))?;
-        self.summary_after_write(project, board).await
+        let change = Configure::Create(board_name, input.tags.clone());
+        self.configured(caller, project, change).await
     }
 
     async fn get_board(
@@ -2067,28 +2122,15 @@ where
             .name
             .as_deref()
             .and_then(|n| fields.check("name", Name200::new(n), "FR-KBN-022"));
-        let base = patch.base.as_ref().map(|base| {
-            let tags = fields.numbers("tags", &base.tags, "FR-KBN-068");
-            (
-                base.name.clone(),
-                tags.into_iter().map(TagId::new).collect(),
-            )
-        });
+        let base = starting_configuration(patch, &mut fields);
         fields.finish()?;
-        let board = self
-            .configure(
-                caller,
-                project,
-                Configure::Update {
-                    id: BoardId::new(id),
-                    name: new_name,
-                    tags: patch.tags.clone(),
-                    base,
-                },
-            )
-            .await?
-            .ok_or_else(|| internal("a board update returned no board"))?;
-        self.summary_after_write(project, board).await
+        let change = Configure::Update {
+            id: BoardId::new(id),
+            name: new_name,
+            tags: patch.tags.clone(),
+            base,
+        };
+        self.configured(caller, project, change).await
     }
 
     async fn add_column(
@@ -2097,14 +2139,14 @@ where
         project: &str,
         id: u16,
         input: &NewColumnInput,
-    ) -> Result<(), BusinessError> {
+    ) -> Result<BoardSummary, BusinessError> {
         let tag = input
             .tag
             .as_ref()
             .filter(|tag| !tag.trim().is_empty())
             .ok_or_else(|| invalid_field("tags", FieldCode::Required, "FR-KBN-048"))?;
         let change = Configure::AddColumn(BoardId::new(id), tag.clone());
-        self.configure(caller, project, change).await.map(|_| ())
+        self.configured(caller, project, change).await
     }
 
     async fn remove_column(
@@ -2113,11 +2155,10 @@ where
         project: &str,
         id: u16,
         column_id: u16,
-    ) -> Result<(), BusinessError> {
+    ) -> Result<BoardSummary, BusinessError> {
         let change = ColumnChange::Remove(BoardColumnId::new(column_id));
-        self.configure(caller, project, Configure::Column(BoardId::new(id), change))
+        self.configured(caller, project, Configure::Column(BoardId::new(id), change))
             .await
-            .map(|_| ())
     }
 
     async fn place_column(
@@ -2127,7 +2168,7 @@ where
         id: u16,
         column_id: u16,
         input: &ColumnPlaceInput,
-    ) -> Result<(), BusinessError> {
+    ) -> Result<BoardSummary, BusinessError> {
         let mut fields = Fields::new();
         let anchor = fields.required_number("anchor", input.anchor.as_deref(), "FR-KBN-070");
         if input.place.is_none() {
@@ -2143,9 +2184,8 @@ where
             anchor: BoardColumnId::new(anchor),
             place,
         };
-        self.configure(caller, project, Configure::Column(BoardId::new(id), change))
+        self.configured(caller, project, Configure::Column(BoardId::new(id), change))
             .await
-            .map(|_| ())
     }
 
     async fn delete_board(

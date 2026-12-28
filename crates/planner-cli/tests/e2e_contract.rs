@@ -171,7 +171,7 @@ mod local {
     }
 
     /// cli.md, Output: every local `code` and its exit code.
-    const LOCAL_CODES: [(&str, u64); 19] = [
+    const LOCAL_CODES: [(&str, u64); 20] = [
         ("USAGE", 2),
         ("INSECURE_URL", 2),
         ("TOKEN_MISSING", 3),
@@ -191,6 +191,7 @@ mod local {
         ("IO_ERROR", 8),
         ("SERVER_URL_MISSING", 8),
         ("NOT_FOUND", 5),
+        ("WORK_ITEMS_REFUSED", 9),
     ];
 
     /// cli.md, Help and schema: `planner schema` lists exactly the commands and arguments the
@@ -230,7 +231,7 @@ mod local {
             .iter()
             .map(|e| e["code"].as_u64().expect("code"))
             .collect();
-        assert_eq!(exits, [0, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(exits, [0, 2, 3, 4, 5, 6, 7, 8, 9]);
         let locals: BTreeMap<&str, u64> = doc["local_codes"]
             .as_array()
             .expect("local codes")
@@ -388,8 +389,8 @@ mod local {
         let d = detail(&["wi", "nosuchverb"]);
         assert!(
             d.contains(
-                "; valid subcommands of wi: list, show, create, update, assign, unassign, \
-                 delete, close, reopen, tag, untag, block, unblock; see planner wi --help"
+                "; valid subcommands of wi: list, show, create, update, bulk-edit, assign, \
+                 unassign, delete, close, reopen, tag, untag, block, unblock; see planner wi --help"
             ),
             "{d}"
         );

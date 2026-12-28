@@ -2,8 +2,8 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, BulkAssignmentResult, NewReleaseInput, PageInput, ReleaseInput,
-    ReleasePatch, ReleaseView, ResultPage,
+    BulkAssignmentInput, BulkEditResult, NewReleaseInput, PageInput, ReleaseInput, ReleasePatch,
+    ReleaseView, ResultPage,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::releases::IReleaseService;
@@ -46,12 +46,12 @@ fake_service! {
             project: &str => String,
             id: u16 => u16,
             input: &BulkAssignmentInput => BulkAssignmentInput,
-        ) -> BulkAssignmentResult;
+        ) -> BulkEditResult;
         fn unassign(
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
             input: &BulkAssignmentInput => BulkAssignmentInput,
-        ) -> BulkAssignmentResult;
+        ) -> BulkEditResult;
     }
 }

@@ -28,10 +28,11 @@ use planner_testkit::clock::now_ms;
 use std::time::{Duration, Instant};
 
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, CardMoveInput, NewBoardInput, NewCommentInput, NewReleaseInput,
-    NewSprintInput, NewTagInput, PageInput, TagPatch, WorkItemListInput, WorkItemPatch,
+    BulkAssignmentInput, BulkEditResult, CardMoveInput, NewBoardInput, NewCommentInput,
+    NewReleaseInput, NewSprintInput, NewTagInput, PageInput, TagPatch, WorkItemListInput,
+    WorkItemPatch,
 };
-use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
+use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::comments::ICommentService;
@@ -186,12 +187,23 @@ fn bulk(wiids: &[u32]) -> BulkAssignmentInput {
     }
 }
 
-/// The `failures` of a bulk refusal, as `(wiid, code)`.
-fn failures(error: &BusinessError) -> Vec<(u32, Code)> {
-    match error.extension() {
-        Some(ErrorExtension::Failures(f)) => f.iter().map(|f| (f.wiid, f.code)).collect(),
-        other => panic!("no failures: {other:?}"),
-    }
+/// The Work Items that a bulk assignment refused, with the code of each.
+fn refused(result: &BulkEditResult) -> Vec<(u32, Code)> {
+    result
+        .refused
+        .iter()
+        .map(|r| (r.item.wiid, r.error.code()))
+        .collect()
+}
+
+/// The Work Items that a bulk assignment changed.
+fn changed(result: &BulkEditResult) -> Vec<u32> {
+    result.changed.iter().map(|item| item.id.get()).collect()
+}
+
+/// The Work Items that a bulk assignment accepted and left unchanged.
+fn unchanged(result: &BulkEditResult) -> Vec<u32> {
+    result.unchanged.iter().map(|id| id.get()).collect()
 }
 
 /// The filter of the query pairs `pairs` (web-api.md W21).
@@ -399,7 +411,7 @@ async fn fr_view_036_042_filters_combine_and_refuse_their_bad_values() {
 // ---------------------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
+async fn fr_spr_025_029_bulk_assignment_does_what_it_can_and_reports_each_refusal() {
     let env = Env::start().await;
     let sprints = env.services().sprints();
     let s1 = sprint(&env, "S1").await;
@@ -418,11 +430,8 @@ async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
         .assign(&env.member.caller, PROJECT, s2, &bulk(&[t4, d5, u6]))
         .await
         .expect("assign");
-    assert_eq!(
-        done.changed.iter().map(|w| w.get()).collect::<Vec<_>>(),
-        [t4, d5, u6]
-    );
-    assert_eq!(done.unchanged, []);
+    assert_eq!(changed(&done), [t4, d5, u6]);
+    assert_eq!((unchanged(&done), refused(&done)), (vec![], vec![]));
     let entries = log_after(&env, since).await;
     assert_eq!(
         entries
@@ -459,10 +468,8 @@ async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
             ),
         ]
     );
-    assert!(
-        entries.windows(2).all(|w| w[0].createddt == w[1].createddt),
-        "L5"
-    );
+    // Each Work Item has its own transaction, and so its own instant (FR-VIEW-099).
+    assert!(entries.windows(2).all(|w| w[0].createddt <= w[1].createddt));
 
     // An item already in the target is accepted unchanged and absent from the audit.
     let since = log(&env).await.len();
@@ -470,83 +477,112 @@ async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
         .assign(&env.member.caller, PROJECT, s2, &bulk(&[t4]))
         .await
         .expect("again");
-    assert_eq!((again.changed.len(), again.unchanged.len()), (0, 1));
+    assert_eq!((changed(&again), unchanged(&again)), (vec![], vec![t4]));
     assert_eq!(log_after(&env, since).await, []);
 
-    // Refusal: every failing item, first occurrence order, each with its first reason.
+    // FR-SPR-027: each Work Item refused is reported, and does not prevent the others.
     let feature = env.wi("feature", None).await;
     let fresh = env.wi("task", None).await;
     let since = log(&env).await.len();
-    let error = assert_code(
-        sprints
-            .assign(
-                &env.member.caller,
-                PROJECT,
-                s2,
-                &bulk(&[fresh, feature, 999_999, fresh]),
-            )
-            .await,
-        Code::SprBulkRefused,
-    );
-    assert_eq!(error.requirement(), Some("FR-SPR-027"));
+    let done = sprints
+        .assign(
+            &env.member.caller,
+            PROJECT,
+            s2,
+            &bulk(&[feature, fresh, 999_999, t4]),
+        )
+        .await
+        .expect("what it can");
+    assert_eq!((changed(&done), unchanged(&done)), (vec![fresh], vec![t4]));
     assert_eq!(
-        failures(&error),
+        refused(&done),
         [
-            (fresh, Code::Repeated),
             (feature, Code::SprKindNotAllowed),
             (999_999, Code::NotFound)
         ],
-        "first-occurrence order, each with its first reason"
+        "in request order"
     );
-    assert!(
-        log_after(&env, since).await.is_empty(),
-        "no entry on a refusal"
+    let entries = log_after(&env, since).await;
+    assert_eq!(
+        entries.iter().map(|e| e.entityid).collect::<Vec<_>>(),
+        [fresh],
+        "FR-SPR-028: one entry per Work Item changed"
     );
-    assert_eq!(env.get(fresh).await.item.sprint(), None, "nothing changed");
 
-    // Unassign of an item not in the Sprint fails it; empty and absent wiids; unknown target.
-    let error = assert_code(
-        sprints
-            .unassign(&env.member.caller, PROJECT, s2, &bulk(&[t4, fresh]))
-            .await,
-        Code::SprBulkRefused,
-    );
-    assert_eq!(failures(&error), [(fresh, Code::SprNotAssigned)]);
-    assert_eq!(env.get(t4).await.item.sprint().map(SprintId::get), Some(s2));
+    // FR-SPR-026: out of S2: one with no Sprint is accepted unchanged, one in another Sprint is
+    // refused on its own and stays there.
+    let free = env.wi("task", None).await;
+    let elsewhere = wi_titled(&env, "task", "in S1", Some(s1)).await;
     let done = sprints
-        .unassign(&env.member.caller, PROJECT, s2, &bulk(&[t4, d5]))
+        .unassign(
+            &env.member.caller,
+            PROJECT,
+            s2,
+            &bulk(&[t4, free, elsewhere, d5, fresh]),
+        )
         .await
         .expect("unassign");
-    assert_eq!(done.changed.len(), 2);
+    assert_eq!(changed(&done), [t4, d5, fresh]);
+    assert_eq!(unchanged(&done), [free]);
+    assert_eq!(refused(&done), [(elsewhere, Code::SprNotAssigned)]);
+    let refusal = &done.refused[0].error;
+    assert_eq!(refusal.requirement(), Some("FR-SPR-026"));
+    assert!(refusal.detail().contains(&format!("Sprint {s2}")));
     assert_eq!(env.get(t4).await.item.sprint(), None);
-    rules_support::assert_field(
-        sprints
-            .assign(
-                &env.member.caller,
-                PROJECT,
-                s2,
-                &BulkAssignmentInput {
-                    wiids: Some(vec![]),
-                },
-            )
-            .await,
-        "wiids",
-        planner_business_contracts::error::FieldCode::Required,
-    );
-    assert_code(
-        sprints
-            .assign(&env.member.caller, PROJECT, 9_999, &bulk(&[t4]))
-            .await,
-        Code::NotFound,
-    );
-    assert_code(
-        sprints
-            .assign(&env.viewer.caller, PROJECT, s2, &bulk(&[t4]))
-            .await,
-        Code::Forbidden,
+    assert_eq!(
+        env.get(elsewhere).await.item.sprint().map(SprintId::get),
+        Some(s1)
     );
 
-    // Frozen: an assignment to a closed Sprint; an item already in it is still unchanged.
+    // FR-SPR-027: what refuses the whole operation, with nothing changed: no Work Item, one named
+    // twice, more than 100, a Sprint that does not exist, no permission.
+    let since = log(&env).await.len();
+    let too_many: Vec<u32> = (1..=101).collect();
+    for (named, code) in [
+        (&[][..], FieldCode::Required),
+        (&[t4, d5, t4], FieldCode::Repeated),
+        (&too_many, FieldCode::LimitExceeded),
+    ] {
+        for assign in [true, false] {
+            let named = bulk(named);
+            let result = if assign {
+                let result = sprints.assign(&env.member.caller, PROJECT, s2, &named);
+                result.await
+            } else {
+                let result = sprints.unassign(&env.member.caller, PROJECT, s2, &named);
+                result.await
+            };
+            rules_support::assert_field(result, "wiids", code);
+        }
+    }
+    for assign in [true, false] {
+        let named = bulk(&[t4]);
+        let (missing, forbidden) = if assign {
+            (
+                sprints
+                    .assign(&env.member.caller, PROJECT, 9_999, &named)
+                    .await,
+                sprints
+                    .assign(&env.viewer.caller, PROJECT, s2, &named)
+                    .await,
+            )
+        } else {
+            (
+                sprints
+                    .unassign(&env.member.caller, PROJECT, 9_999, &named)
+                    .await,
+                sprints
+                    .unassign(&env.viewer.caller, PROJECT, s2, &named)
+                    .await,
+            )
+        };
+        assert_code(missing, Code::NotFound);
+        assert_code(forbidden, Code::Forbidden);
+    }
+    assert_eq!(log_after(&env, since).await, []);
+
+    // Frozen: an assignment to a closed Sprint is refused on its own, and one already in it is
+    // accepted unchanged.
     let late = env.wi("task", None).await;
     env.close(late).await.expect("close");
     env.close(u6).await.expect("close the story still in S2");
@@ -554,39 +590,27 @@ async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
         .close_sprint(&env.member.caller, PROJECT, s2)
         .await
         .expect("close S2: its items are closed or unassigned");
-    let error = assert_code(
-        sprints
-            .assign(&env.member.caller, PROJECT, s2, &bulk(&[late]))
-            .await,
-        Code::SprBulkRefused,
-    );
-    assert_eq!(failures(&error), [(late, Code::SprAssignmentFrozen)]);
-    let error = assert_code(
-        sprints
-            .assign(&env.member.caller, PROJECT, s1, &bulk(&[u6]))
-            .await,
-        Code::SprBulkRefused,
-    );
+    // Precedence (OQ-235): a Feature named for the closed Sprint reports its kind, not the freeze.
+    let done = sprints
+        .assign(&env.member.caller, PROJECT, s2, &bulk(&[late, u6, feature]))
+        .await
+        .expect("assign to a closed Sprint");
+    assert_eq!((changed(&done), unchanged(&done)), (vec![], vec![u6]));
     assert_eq!(
-        failures(&error),
+        refused(&done),
+        [
+            (late, Code::SprAssignmentFrozen),
+            (feature, Code::SprKindNotAllowed)
+        ]
+    );
+    let done = sprints
+        .assign(&env.member.caller, PROJECT, s1, &bulk(&[u6]))
+        .await
+        .expect("assign out of a closed Sprint");
+    assert_eq!(
+        refused(&done),
         [(u6, Code::SprAssignmentFrozen)],
         "its current Sprint is closed"
-    );
-    // Precedence (web-api.md W11): a Feature named for the closed Sprint reports its kind, not
-    // the freeze. A Feature cannot itself sit in a Sprint (`ck_work_items_sprint_kind`), so the
-    // closed Sprint is the target.
-    let error = assert_code(
-        sprints
-            .assign(&env.member.caller, PROJECT, s2, &bulk(&[feature, late]))
-            .await,
-        Code::SprBulkRefused,
-    );
-    assert_eq!(
-        failures(&error),
-        [
-            (feature, Code::SprKindNotAllowed),
-            (late, Code::SprAssignmentFrozen)
-        ]
     );
     env.stop().await;
 }
@@ -642,14 +666,21 @@ async fn fr_rel_022_026_bulk_release_assignment_over_http() {
     };
     let assign = format!("/api/v1/projects/{PROJECT}/releases/{r1}/assign");
     let (status, body) = post(assign.clone(), json!({"wiids": [t3, i6, t7]})).await;
-    assert_problem(status, &body, 409, "REL_BULK_REFUSED");
-    assert_eq!(body["requirement"], "FR-REL-024");
+    // FR-REL-024: the others are assigned all the same.
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert_eq!(body["outcome"], "some");
+    assert_eq!(body["changed"], json!([t3]));
+    let mut refused = body["refused"].clone();
+    for entry in refused.as_array_mut().expect("refused") {
+        let entry = entry.as_object_mut().expect("an entry");
+        assert!(entry.remove("detail").is_some_and(|text| text.is_string()));
+    }
     assert_eq!(
-        body["failures"],
+        refused,
         json!([
-            {"wiid": i6, "code": "REL_KIND_NOT_ALLOWED", "requirement": "FR-REL-007"},
+            {"id": i6, "code": "REL_KIND_NOT_ALLOWED", "requirement": "FR-REL-007"},
             // t7 would leave the released 0.9.0, which the entry names (FR-REL-015).
-            {"wiid": t7, "code": "REL_ASSIGNMENT_FROZEN", "requirement": "FR-REL-015", "released_release": r0}
+            {"id": t7, "code": "REL_ASSIGNMENT_FROZEN", "requirement": "FR-REL-015", "released_release": r0}
         ])
     );
     // Precedence: an Issue named for the released Release reports the kind, not the freeze.
@@ -658,16 +689,22 @@ async fn fr_rel_022_026_bulk_release_assignment_over_http() {
         json!({"wiids": [i6]}),
     )
     .await;
-    assert_problem(status, &body, 409, "REL_BULK_REFUSED");
-    assert_eq!(body["failures"][0]["code"], "REL_KIND_NOT_ALLOWED");
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert_eq!(body["outcome"], "none");
+    assert_eq!(body["refused"][0]["code"], "REL_KIND_NOT_ALLOWED");
     let (status, body) = post(assign.clone(), json!({"wiids": [f2, t3]})).await;
     assert_eq!(status.as_u16(), 200, "{body}");
-    assert_eq!(body, json!({"changed": [f2, t3], "unchanged": []}));
+    assert_eq!(
+        body,
+        json!({
+            "outcome": "all", "changed": [f2], "unchanged": [t3], "replaced_tags": [], "refused": [],
+        })
+    );
     let (status, body) = post(assign, json!({})).await;
     assert_problem(status, &body, 400, "VALIDATION_FAILED");
     assert_eq!(
         body["errors"],
-        json!([{"field": "wiids", "code": "REQUIRED", "requirement": "FR-REL-024"}])
+        json!([{"field": "wiids", "code": "REQUIRED", "requirement": "FR-VIEW-102"}])
     );
     let (status, body) = post(
         format!("/api/v1/projects/{PROJECT}/releases/{r1}/unassign"),
@@ -1373,10 +1410,7 @@ async fn bulk_assignment_re_runs_when_a_named_item_moved_between_its_read_and_it
     };
     let (done, ()) = tokio::join!(assign, move_it);
     let done = done.expect("assign after the re-run");
-    assert_eq!(
-        done.changed.iter().map(|w| w.get()).collect::<Vec<_>>(),
-        [wi]
-    );
+    assert_eq!(changed(&done), [wi]);
     let entry = log(&env).await.pop().expect("entry");
     assert_eq!(
         entry.changes,
@@ -1412,12 +1446,12 @@ async fn bulk_assignment_and_the_close_of_its_target_end_as_one_serial_order_all
     );
     closed.expect("the close succeeds in either order (the item is closed)");
     let in_sprint = env.get(wi).await.item.sprint().map(SprintId::get);
-    match assigned {
-        Ok(_) => assert_eq!(in_sprint, Some(s)),
-        Err(error) => {
-            assert_eq!(failures(&error), [(wi, Code::SprAssignmentFrozen)]);
-            assert_eq!(in_sprint, None);
-        }
+    let assigned = assigned.expect("the operation itself is accepted in either order");
+    if changed(&assigned) == [wi] {
+        assert_eq!(in_sprint, Some(s));
+    } else {
+        assert_eq!(refused(&assigned), [(wi, Code::SprAssignmentFrozen)]);
+        assert_eq!(in_sprint, None);
     }
     env.stop().await;
 }

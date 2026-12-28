@@ -303,9 +303,8 @@ pub fn tag_not_found_detail(project: &str, given: &[&str]) -> String {
 
 /// `POST projects/{p}/{collection}/{id}/{verb}` with the body `{"wiids": [...]}`: a bulk
 /// assignment (`verb` `assign`) or unassignment (`unassign`) of Work Items to a Sprint or a
-/// Release (`collection` `sprints` or `releases`): the ids in the order given, repeats included, so
-/// that the server reports a repeated id as a failure (web-api.md, Bulk assignment, W11;
-/// FR-SPR-027, FR-REL-024).
+/// Release (`collection` `sprints` or `releases`): the ids in the order given, repeats included,
+/// which the server refuses (web-api.md, W11; FR-SPR-027, FR-REL-024).
 pub fn bulk_request(
     project: &ProjectArg,
     collection: &str,

@@ -8,8 +8,8 @@
 use planner_api_types::dto::{self as api, MemberUser, Number, User};
 use planner_api_types::pagination::Page;
 use planner_business_contracts::dto::{
-    AuditEntryView, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary, BoardView,
-    BulkAssignmentResult, CommentView, GanttSpan, GanttView, ReleaseView, ResultPage, SprintView,
+    AuditEntryView, BoardBase, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary,
+    BoardView, CommentView, GanttSpan, GanttView, ReleaseView, ResultPage, SprintView,
     TagApplication, UserInput, UserRef, WorkItemDetail, WorkItemView,
 };
 use planner_domain::entities::{AuditChange, AuditValue, ChangeDetail, Tag, WorkItem};
@@ -209,6 +209,16 @@ pub fn board_column(column: &BoardColumnSummary) -> api::BoardColumn {
     }
 }
 
+/// The configuration that a change of a board starts from (FR-KBN-083).
+fn board_base(base: BoardBase) -> api::BoardBase {
+    api::BoardBase {
+        name: base.name,
+        tags: base
+            .tags
+            .map(|tags| tags.into_iter().map(api::Number).collect()),
+    }
+}
+
 /// A board with its columns in board order (FR-KBN-001, FR-KBN-016, FR-KBN-023, FR-KBN-027).
 #[must_use]
 pub fn board(board: &BoardSummary) -> api::Board {
@@ -216,15 +226,7 @@ pub fn board(board: &BoardSummary) -> api::Board {
         id: board.id.get(),
         name: board.name.as_str().to_owned(),
         columns: board.columns.iter().map(board_column).collect(),
-    }
-}
-
-/// The outcome of an applied bulk assignment (web-api.md Bulk assignment).
-#[must_use]
-pub fn bulk_result(result: &BulkAssignmentResult) -> api::BulkAssignmentResponse {
-    api::BulkAssignmentResponse {
-        changed: result.changed.iter().map(|w| w.get()).collect(),
-        unchanged: result.unchanged.iter().map(|w| w.get()).collect(),
+        base: board_base(board.base()),
     }
 }
 
@@ -256,6 +258,7 @@ fn board_view_column(column: BoardColumnView) -> api::BoardViewColumn {
 #[must_use]
 pub fn board_view(view: BoardView) -> api::BoardView {
     api::BoardView {
+        base: board_base(view.base()),
         id: view.id.get(),
         name: view.name.as_str().to_owned(),
         columns: view.columns.into_iter().map(board_view_column).collect(),

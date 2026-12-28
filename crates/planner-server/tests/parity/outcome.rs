@@ -3,6 +3,7 @@
 
 use std::fmt::{self, Write as _};
 
+use planner_web::templates::messages::error_message;
 use serde_json::Value;
 
 use crate::cases::{Body, Case, Request, Shown, Who, ids};
@@ -59,6 +60,28 @@ pub struct Outcome {
     data: Vec<String>,
     /// The text of an alert.
     text: String,
+    /// The outcome of a bulk edit that was not refused as a whole.
+    bulk: Option<Bulk>,
+}
+
+/// The outcome of a bulk edit: how many Work Items were accepted, and those refused, in order.
+#[derive(Debug, Default)]
+struct Bulk {
+    accepted: usize,
+    refused: Vec<Refused>,
+}
+
+/// A Work Item that a bulk edit refused.
+#[derive(Debug, Default)]
+struct Refused {
+    id: String,
+    /// On the WEB API: the code and the requirement.
+    code: String,
+    requirement: String,
+    /// On the WEB API: the data named.
+    data: Vec<String>,
+    /// On the WEBSITE: the text of its line, after the Work Item.
+    text: String,
 }
 
 impl Outcome {
@@ -83,17 +106,37 @@ impl fmt::Display for Request {
 }
 
 /// The form that says the same as the JSON body `json`: a list is a repeated field with the name
-/// of one of its values, `null` is empty.
+/// of one of its values, but for the two lists of tags of a bulk edit; `null` is empty, or `none` in
+/// a bulk edit, where an empty value is no change; `base` is a mark and its two members.
 fn form_of(request: &Request, json: &Value) -> String {
+    let nothing = if request.path == "/workitems/bulk" {
+        "none"
+    } else {
+        ""
+    };
     let text = |value: &Value| match value {
-        Value::Null => String::new(),
+        Value::Null => nothing.to_owned(),
         Value::String(text) => text.clone(),
         other => other.to_string(),
     };
     let mut fields: Vec<(&str, String)> = Vec::new();
     for (name, value) in json.as_object().expect("a JSON object") {
-        if let Value::Array(values) = value {
-            let one = name.strip_suffix('s').expect("the name of a list");
+        if name == "base" {
+            fields.push(("base", "1".to_owned()));
+            if let Some(name) = value.get("name") {
+                fields.push(("base_name", text(name)));
+            }
+            let tags = value["tags"].as_array();
+            fields.extend(
+                tags.into_iter()
+                    .flatten()
+                    .map(|tag| ("base_tag", text(tag))),
+            );
+        } else if let Value::Array(values) = value {
+            let one = match name.as_str() {
+                "add_tags" | "remove_tags" => name,
+                _ => name.strip_suffix('s').expect("the name of a list"),
+            };
             fields.extend(values.iter().map(|value| (one, text(value))));
         } else {
             fields.push((name, text(value)));
@@ -265,7 +308,17 @@ impl Clients {
         let mut outcome = Outcome::default();
         if status.is_success() || status.is_redirection() {
             outcome.result = match case.shown {
-                None => "accepted".to_owned(),
+                None => {
+                    if case.is_bulk() {
+                        outcome.bulk = Some(match application {
+                            Application::Website => Bulk::of_website(&text),
+                            Application::WebApi => {
+                                Bulk::of_web_api(&serde_json::from_str(&text).expect("a JSON body"))
+                            }
+                        });
+                    }
+                    "accepted".to_owned()
+                }
                 Some(shown) => match application {
                     Application::Website => format!("shows {}", shown.on_website(&text)),
                     Application::WebApi => {
@@ -355,6 +408,12 @@ fn leaves(json: &Value, found: &mut Vec<String>) {
 /// The values of the member `member`, as the WEBSITE writes them.
 fn data(member: &str, json: &Value, found: &mut Vec<String>) {
     let mut values = Vec::new();
+    // The field is that of the entry of the refusal.
+    let json = if member == "missing_reference" {
+        &json["value"]
+    } else {
+        json
+    };
     leaves(json, &mut values);
     if PLAIN_NUMBERS.contains(&member) {
         for value in &mut values {
@@ -441,17 +500,149 @@ pub fn compare_data(website: &mut Outcome, web_api: &mut Outcome) {
     if website.code != web_api.code {
         return;
     }
-    let words: Vec<&str> = website.text.split([' ', ',', '.', ';', '\n']).collect();
-    let is_named = |value: &&String| {
-        if value.starts_with('#') {
-            words.contains(&value.as_str())
-        } else {
-            website.text.contains(value.as_str())
-        }
-    };
-    let on_website: Vec<String> = web_api.data.iter().filter(is_named).cloned().collect();
+    let on_website = named_in(&website.text, &web_api.data);
     website.named = format!("names [{}]", on_website.join(", "));
     web_api.named = format!("names [{}]", web_api.data.join(", "));
+}
+
+/// Those of `data` that `text` names.
+fn named_in(text: &str, data: &[String]) -> Vec<String> {
+    let words: Vec<&str> = text.split([' ', ',', '.', ';', '\n']).collect();
+    data.iter()
+        .filter(|value| {
+            if value.starts_with('#') {
+                words.contains(&value.as_str())
+            } else {
+                text.contains(value.as_str())
+            }
+        })
+        .cloned()
+        .collect()
+}
+
+/// Puts the outcome of a bulk edit, Work Item by Work Item, before the rows changed. The line of the
+/// WEBSITE has the message of a refusal and no code: a line with the message that the catalogue has
+/// for the code and the requirement of the WEB API states the same rule.
+pub fn compare_bulk(website: &mut Outcome, web_api: &mut Outcome) {
+    let (Some(on_website), Some(on_web_api)) = (website.bulk.take(), web_api.bulk.take()) else {
+        return;
+    };
+    let mut lines = Vec::new();
+    for refused in &on_website.refused {
+        let same = on_web_api.refused.iter().find(|r| r.id == refused.id);
+        lines.push(match same {
+            Some(api)
+                if refused.text.starts_with(error_message(
+                    &api.code,
+                    Some(&api.requirement),
+                    409,
+                )) =>
+            {
+                let named = named_in(&refused.text, &api.data);
+                format!(
+                    "#{} {} ({}) names {named:?}",
+                    api.id, api.code, api.requirement
+                )
+            }
+            _ => format!("#{} {}", refused.id, refused.text),
+        });
+    }
+    let expected: Vec<String> = on_web_api
+        .refused
+        .iter()
+        .map(|r| {
+            format!(
+                "#{} {} ({}) names {:?}",
+                r.id, r.code, r.requirement, r.data
+            )
+        })
+        .collect();
+    for (outcome, accepted, lines) in [
+        (website, on_website.accepted, lines),
+        (web_api, on_web_api.accepted, expected),
+    ] {
+        outcome.result = format!(
+            "{accepted} accepted, refused [{}]; {}",
+            lines.join("; "),
+            outcome.result
+        );
+    }
+}
+
+impl Bulk {
+    /// Reads `fragments/wi_bulk_result.html`.
+    fn of_website(html: &str) -> Self {
+        let first_number = |text: &str| -> usize {
+            let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
+            digits.parse().expect("the number of Work Items updated")
+        };
+        if let Some((_, done)) = html.split_once("<p data-bulk-done>") {
+            return Self {
+                accepted: first_number(done),
+                refused: Vec::new(),
+            };
+        }
+        let (_, heading) = html
+            .split_once("<h3 class=\"alert-heading\">")
+            .expect("the heading of the outcome");
+        let refused = html
+            .split("<li data-bulk-left=\"")
+            .skip(1)
+            .map(|line| {
+                let (id, line) = line.split_once("\">").expect("the id of a line");
+                let line = line.split("</li>").next().unwrap_or(line);
+                // The Work Item, a link or a text, then `: ` and the reason.
+                let (_, reason) = ["</a>: ", "</span>: "]
+                    .iter()
+                    .filter_map(|end| line.split_once(end))
+                    .min_by_key(|(before, _)| before.len())
+                    .expect("the reason of a line");
+                Refused {
+                    id: id.to_owned(),
+                    text: format!(">{reason}")
+                        .split('<')
+                        .filter_map(|part| part.split_once('>'))
+                        .map(|(_, text)| text)
+                        .collect(),
+                    ..Refused::default()
+                }
+            })
+            .collect();
+        Self {
+            accepted: first_number(heading),
+            refused,
+        }
+    }
+
+    /// Reads the answer of a bulk operation of the WEB API.
+    fn of_web_api(json: &Value) -> Self {
+        let count = |member: &str| json[member].as_array().expect("a list").len();
+        let refused = json["refused"].as_array().expect("a list");
+        let refused = refused
+            .iter()
+            .map(|entry| {
+                let mut named = Vec::new();
+                for (member, value) in entry.as_object().expect("an object") {
+                    if member != "id" && !OF_THE_REFUSAL.contains(&member.as_str()) {
+                        data(member, value, &mut named);
+                    }
+                }
+                named.sort();
+                named.dedup();
+                Refused {
+                    id: entry["id"].to_string(),
+                    code: plain(&entry["code"]),
+                    requirement: entry["requirement"].as_str().unwrap_or_default().to_owned(),
+                    data: named,
+                    text: String::new(),
+                }
+            })
+            .collect();
+        Self {
+            accepted: count("changed") + count("unchanged"),
+            refused,
+        }
+    }
 }
 
 /// The text after each `before` in `html` up to `after`, where it is one value.

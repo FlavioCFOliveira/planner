@@ -6,7 +6,10 @@
 //! (FR-KBN-025), or one card and `start` or `end` (FR-KBN-043); whether each card is in the
 //! column, named once, and how positions are exchanged is the service's (LA1). The board read
 //! and the column pages take the filter of web-api.md Work Item filter (W21);
-//! `PATCH …/columns/{column_id}` sets or clears a tag column's WIP limit (W22).
+//! `PATCH …/columns/{column_id}` sets or clears a tag column's WIP limit (W22). Every board
+//! returned gives its `base`, which a `PATCH` of the board passes back (FR-KBN-083); `POST
+//! …/columns`, `DELETE …/columns/{column_id}` and `PUT …/columns/{column_id}/place` change one tag
+//! column and need none (FR-KBN-084; web-api.md Board column writes).
 
 use std::sync::Arc;
 
@@ -15,12 +18,13 @@ use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use planner_api_types::dto::{
     Board, BoardCreateRequest, BoardListResponse, BoardPatchRequest, BoardView, CardMoveRequest,
-    CardPage, ColumnOrderRequest, ColumnPatchRequest, WorkItemDetail,
+    CardPage, ColumnCreateRequest, ColumnOrderRequest, ColumnPatchRequest, ColumnPlaceRequest,
+    WorkItemDetail,
 };
 use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{
-    BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch,
-    FilterInput, NewBoardInput,
+    BoardBase, BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput,
+    ColumnPatch, ColumnPlaceInput, FilterInput, NewBoardInput, NewColumnInput,
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
@@ -50,7 +54,12 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
         .route(
             "/projects/{p}/boards/{id}/columns/{column_id}",
-            patch(set_wip_limit::<S>),
+            patch(set_wip_limit::<S>).delete(remove_column::<S>),
+        )
+        .route("/projects/{p}/boards/{id}/columns", post(add_column::<S>))
+        .route(
+            "/projects/{p}/boards/{id}/columns/{column_id}/place",
+            put(place_column::<S>),
         )
         .route("/projects/{p}/boards/{id}/moves", post(move_card::<S>))
         .route(
@@ -119,8 +128,9 @@ async fn get_board<S: IServices>(
     Ok(Json(convert::board_view(view)))
 }
 
-/// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column `tags`) (FR-KBN-003, FR-KBN-022,
-/// FR-KBN-023).
+/// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column `tags`, `base`) (FR-KBN-003,
+/// FR-KBN-022, FR-KBN-023, FR-KBN-083): the business layer refuses a change without `base`, and
+/// one of a board that no longer has it (FR-KBN-068).
 async fn update_board<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u16)>,
@@ -129,14 +139,70 @@ async fn update_board<S: IServices>(
     let patch = BoardPatch {
         name: body.name,
         tags: body.tags.map(convert::numbers),
-        // The WEB API replaces the columns whatever changed since the caller read them
-        // (FR-KBN-071).
-        base: None,
+        base: body.base.map(|base| BoardBase {
+            name: base.name,
+            tags: base.tags.map(convert::numbers),
+        }),
     };
     let board = api
         .services
         .boards()
         .update_board(&api.caller, &project, id, &patch)
+        .await
+        .map_err(api.refused())?;
+    Ok(Json(convert::board(&board)))
+}
+
+/// `POST /projects/{p}/boards/{id}/columns` (`tag`): one tag column after the last one
+/// (FR-KBN-070, FR-KBN-084); 200 with the board as changed.
+async fn add_column<S: IServices>(
+    api: Api<S>,
+    ApiPath((project, id)): ApiPath<(String, u16)>,
+    ApiJson(body): ApiJson<ColumnCreateRequest>,
+) -> ApiResult<Json<Board>> {
+    let input = NewColumnInput {
+        tag: body.tag.map(convert::number),
+    };
+    let board = api
+        .services
+        .boards()
+        .add_column(&api.caller, &project, id, &input)
+        .await
+        .map_err(api.refused())?;
+    Ok(Json(convert::board(&board)))
+}
+
+/// `DELETE /projects/{p}/boards/{id}/columns/{column_id}`: that tag column only, its tag and the
+/// tags of the Work Items kept (FR-KBN-049, FR-KBN-070, FR-KBN-084); 200 with the board as changed.
+async fn remove_column<S: IServices>(
+    api: Api<S>,
+    ApiPath((project, id, column_id)): ApiPath<(String, u16, u16)>,
+) -> ApiResult<Json<Board>> {
+    let board = api
+        .services
+        .boards()
+        .remove_column(&api.caller, &project, id, column_id)
+        .await
+        .map_err(api.refused())?;
+    Ok(Json(convert::board(&board)))
+}
+
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place` `before` /
+/// `after`): that tag column beside its neighbour (FR-KBN-070, FR-KBN-084); 200 with the board as
+/// changed.
+async fn place_column<S: IServices>(
+    api: Api<S>,
+    ApiPath((project, id, column_id)): ApiPath<(String, u16, u16)>,
+    ApiJson(body): ApiJson<ColumnPlaceRequest>,
+) -> ApiResult<Json<Board>> {
+    let input = ColumnPlaceInput {
+        anchor: body.anchor.map(convert::number),
+        place: body.place,
+    };
+    let board = api
+        .services
+        .boards()
+        .place_column(&api.caller, &project, id, column_id, &input)
         .await
         .map_err(api.refused())?;
     Ok(Json(convert::board(&board)))

@@ -1,4 +1,4 @@
-//! Exit codes 0 and 2–8 (C5).
+//! Exit codes 0 and 2–9 (C5).
 //!
 //! An agent branches on the class of failure without parsing output
 //! (docs/technical-spec/cli.md#exit-codes).
@@ -27,6 +27,9 @@ pub enum Exit {
     /// Local failure: configuration unreadable or invalid, permissions too open or not
     /// settable, no server URL configured, local I/O error.
     Local = 8,
+    /// A bulk operation, not refused as a whole, that refused at least one Work Item, and only
+    /// that: some of the others may have changed (FR-CLI-025).
+    WorkItemsRefused = 9,
 }
 
 impl Exit {
@@ -124,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn numeric_codes_are_0_and_2_to_8() {
+    fn numeric_codes_are_0_and_2_to_9() {
         let all = [
             Exit::Success,
             Exit::Usage,
@@ -134,8 +137,9 @@ mod tests {
             Exit::Conflict,
             Exit::Network,
             Exit::Local,
+            Exit::WorkItemsRefused,
         ];
         let codes: Vec<u8> = all.iter().map(|e| e.code()).collect();
-        assert_eq!(codes, [0, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(codes, [0, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 }

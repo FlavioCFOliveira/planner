@@ -1,13 +1,14 @@
 //! `wi`: Work Item commands (FR-WI-*, FR-CLS-*, FR-TAG-005, FR-TAG-006, FR-VIEW-002,
 //! FR-VIEW-035…046, FR-CLI-001). The assignee arguments take a user id or an `email`, which
 //! the server resolves (cli.md, Assignee arguments, C23; FR-CLI-018…020); `wi list` takes the
-//! filter options (C24); `wi create --tag` applies tags in the same operation (C25, FR-WI-039).
+//! filter options (C24); `wi create --tag` applies tags in the same operation (C25, FR-WI-039);
+//! `wi bulk-edit` is the bulk edit (C27, FR-VIEW-104, FR-CLI-025).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use planner_api_types::dto::{WorkItemCreateRequest, WorkItemPatchRequest};
+use planner_api_types::dto::{BulkEditRequest, WorkItemCreateRequest, WorkItemPatchRequest};
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
@@ -42,6 +43,28 @@ pub enum WiCommand {
     ///
     /// The assignee is not changed here: use `wi assign` and `wi unassign`.
     Update(UpdateArgs),
+    /// Make the same changes to several Work Items, one by one; exit 9 when any is refused.
+    #[command(long_about = concat!(
+        "Make the same changes to several Work Items: the state, the assignee, tags to add and to \
+         remove, the Sprint, the Release and the parent. An option not given changes nothing.\n\n",
+        bulk_rules!(),
+        "\n\nFor each Work Item every change is made or none, the state first; every rule of the \
+         command on one Work Item applies, except that closing a closed Work Item, reopening an \
+         open one and adding a tag that it has are accepted. The order of the --wi does not matter: \
+         a Work Item and its children, or a blocked one and its Issues, close together.\n\n\
+         A Work Item has at most one tag of each name, simple or scoped: --add-tag \
+         prioridade::2-alta removes prioridade or prioridade::1-critica from it, and replaced_tags \
+         names, for each Work Item changed, the tags so removed (FR-TAG-016, FR-CLI-024). Two tags \
+         to add with the same name are refused (`TAG_NAME_CONFLICT`, FR-TAG-017). A tag to add and \
+         to remove ends removed.\n\n\
+         Refused as a whole: no Work Item, more than {bulk-items-max} (`LIMIT_EXCEEDED`) or one \
+         given twice (`REPEATED`); no change (field changes, `REQUIRED`); a user who cannot be \
+         assigned; a tag, Sprint, Release or parent that does not exist (`NOT_FOUND` with \
+         missing_tags, `REFERENCE_NOT_FOUND` with missing_reference); two tags to add with the same \
+         name; no permission to write. A closed Sprint or a released Release refuses each Work Item \
+         on its own."
+    ))]
+    BulkEdit(Box<BulkEditArgs>),
     /// Assign a Work Item to a user, replacing any current assignee; prints the Work Item.
     ///
     /// --user is the user id or the user's e-mail address. Only a user who holds the owner or
@@ -275,6 +298,62 @@ pub struct UpdateArgs {
     clear_release: bool,
 }
 
+/// `wi bulk-edit`: `--<field>` sets a field, `--clear-<field>` sends `null`, an omitted field is
+/// unchanged, as in `wi update`.
+#[derive(Debug, Args)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one independent `--clear-<field>` flag per clearable field"
+)]
+pub struct BulkEditArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// Work Item id; repeat --wi for each Work Item (at least one, at most {bulk-items-max}):
+    /// --wi 39 --wi 31. Sent in the order given as the API field `wiids`, the name a refusal gives it
+    /// (errors[].field); an id given twice refuses the whole operation (`REPEATED`, its duplicates
+    /// listing them).
+    #[arg(long = "wi", value_name = "ID", required = true)]
+    wis: Vec<Id32>,
+    /// Close the Work Items (closed) or reopen them (open), subject to the closing rules.
+    #[arg(long, value_name = "STATE", value_parser = STATE)]
+    state: Option<Choice>,
+    #[arg(
+        long,
+        value_name = "USER",
+        help = args::ASSIGNEE_HELP
+    )]
+    assignee: Option<UserArg>,
+    /// Remove the assignee (sends null).
+    #[arg(long, conflicts_with = "assignee")]
+    clear_assignee: bool,
+    /// A tag to add: its id or its name / `name::value`; repeat for several, no two with the same
+    /// name (FR-TAG-017). Sent as the API field `add_tags`.
+    #[arg(long = "add-tag", value_name = "TAG")]
+    add_tags: Vec<TagArg>,
+    /// A tag to remove: its id or its name / `name::value`; repeat for several. Sent as the API
+    /// field `remove_tags`.
+    #[arg(long = "remove-tag", value_name = "TAG")]
+    remove_tags: Vec<TagArg>,
+    /// New Sprint id.
+    #[arg(long, value_name = "ID")]
+    sprint: Option<Id16>,
+    /// Remove them from their Sprint (sends null).
+    #[arg(long, conflicts_with = "sprint")]
+    clear_sprint: bool,
+    /// New Release id.
+    #[arg(long, value_name = "ID")]
+    release: Option<Id16>,
+    /// Remove them from their Release (sends null).
+    #[arg(long, conflicts_with = "release")]
+    clear_release: bool,
+    /// New parent Work Item id; the allowed parent kinds are those of `wi create --parent`.
+    #[arg(long, value_name = "ID")]
+    parent: Option<Id32>,
+    /// Clear the parent (sends null).
+    #[arg(long, conflicts_with = "parent")]
+    clear_parent: bool,
+}
+
 /// `wi tag` and `wi untag`.
 #[derive(Debug, Args)]
 pub struct TagArgs {
@@ -363,6 +442,22 @@ pub const META: &[Meta] = &[
             "VALIDATION_FAILED",
         ],
         field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
+    },
+    Meta {
+        verb: "bulk-edit",
+        output: "BulkResult",
+        sends: Sends::WriteBody,
+        // Those of the whole operation; those of a Work Item refused are in
+        // `schema::REFUSED_CODES`.
+        codes: &[
+            "WORK_ITEMS_REFUSED",
+            "REFERENCE_NOT_FOUND",
+            "WI_ASSIGNEE_INELIGIBLE",
+            "ACC_USER_AMBIGUOUS",
+            "TAG_NAME_CONFLICT",
+            "VALIDATION_FAILED",
+        ],
+        field_codes: &["REQUIRED", "MALFORMED", "REPEATED", "LIMIT_EXCEEDED"],
     },
     Meta {
         verb: "assign",
@@ -462,6 +557,10 @@ pub fn run(command: WiCommand, ctx: &Context) -> Result<Exit, CliError> {
             a.assignee.iter().filter_map(UserArg::email).collect(),
         )),
         WiCommand::Assign(a) => Some((&a.project, a.user.email().into_iter().collect())),
+        WiCommand::BulkEdit(a) => Some((
+            &a.project,
+            a.assignee.iter().filter_map(UserArg::email).collect(),
+        )),
         _ => None,
     };
     if let Some((project, emails)) = emails
@@ -476,6 +575,12 @@ pub fn run(command: WiCommand, ctx: &Context) -> Result<Exit, CliError> {
         WiCommand::Tag(TagArgs { project, .. }) | WiCommand::Untag(TagArgs { project, .. }) => {
             ctx.rewrite_failure_detail(args::tag_not_found_rewrite(&project.project, "FR-TAG-021"));
         }
+        WiCommand::BulkEdit(a) => {
+            ctx.rewrite_failure_detail(args::tag_not_found_rewrite(
+                &a.project.project,
+                "FR-TAG-021",
+            ));
+        }
         WiCommand::Create(CreateArgs { project, .. }) => {
             ctx.rewrite_failure_detail(args::tag_not_found_rewrite(&project.project, "FR-WI-039"));
         }
@@ -485,7 +590,9 @@ pub fn run(command: WiCommand, ctx: &Context) -> Result<Exit, CliError> {
         WiCommand::List(a) => ctx.tag_written_forms(&a.project.project, &a.filter.tag_ids())?,
         _ => Ok(BTreeMap::new()),
     };
+    let bulk = matches!(command, WiCommand::BulkEdit(_));
     match written {
+        Ok(written) if bulk => ctx.call_bulk(&request(command, &written)?),
         Ok(written) => ctx.call(&request(command, &written)?),
         Err(exit) => Ok(exit),
     }
@@ -546,6 +653,20 @@ pub(super) fn request(
                 assignee: None,
             };
             ApiRequest::patch(&item(&a.project, &a.id)).json(args::body(&body)?)
+        }
+        WiCommand::BulkEdit(a) => {
+            let body = BulkEditRequest {
+                wiids: a.wis.into_iter().map(Id32::number).collect(),
+                state: a.state.map(|state| state.0),
+                assignee: args::patch(a.assignee.map(UserArg::member), a.clear_assignee),
+                add_tags: a.add_tags.into_iter().map(TagArg::number).collect(),
+                remove_tags: a.remove_tags.into_iter().map(TagArg::number).collect(),
+                sprint: args::patch(a.sprint.map(Id16::number), a.clear_sprint),
+                release: args::patch(a.release.map(Id16::number), a.clear_release),
+                parent: args::patch(a.parent.map(Id32::number), a.clear_parent),
+            };
+            ApiRequest::post(&["projects", &a.project.project, "workitems", "bulk"])
+                .json(args::body(&body)?)
         }
         WiCommand::Assign(a) => {
             let body = WorkItemPatchRequest {
@@ -755,6 +876,67 @@ mod tests {
                 format!("/api/v1/projects/p1/workitems/5/tags/{segment}")
             );
         }
+    }
+
+    /// FR-VIEW-104 (C27): each option is its member of the request, as given; an option not given is
+    /// absent, and `--clear-<field>` sends `null`.
+    #[test]
+    fn fr_view_104_bulk_edit_sends_the_changes_given() {
+        let request = wi_request(&[
+            "wi",
+            "bulk-edit",
+            "--project",
+            "p1",
+            "--wi",
+            "12",
+            "--wi",
+            "abc",
+            "--wi",
+            "12",
+            "--state",
+            "closed",
+            "--assignee",
+            "ana@example.com",
+            "--add-tag",
+            "3",
+            "--add-tag",
+            "prioridade::2-alta",
+            "--remove-tag",
+            "bug",
+            "--sprint",
+            "4",
+            "--clear-release",
+            "--parent",
+            "9",
+        ]);
+        assert_eq!(request.method(), Method::POST);
+        assert_eq!(target(&request), "/api/v1/projects/p1/workitems/bulk");
+        assert_eq!(
+            request.body(),
+            Some(&json!({
+                "wiids": [12, "abc", 12], "state": "closed", "assignee": "ana@example.com",
+                "add_tags": [3, "prioridade::2-alta"], "remove_tags": ["bug"], "sprint": 4,
+                "release": null, "parent": 9,
+            }))
+        );
+        let request = wi_request(&[
+            "wi",
+            "bulk-edit",
+            "--project",
+            "p1",
+            "--wi",
+            "12",
+            "--clear-assignee",
+            "--clear-sprint",
+            "--clear-parent",
+        ]);
+        assert_eq!(
+            request.body(),
+            Some(&json!({"wiids": [12], "assignee": null, "sprint": null, "parent": null}))
+        );
+        // No change at all is the server's to refuse (FR-VIEW-102).
+        let request = wi_request(&["wi", "bulk-edit", "--project", "p1", "--wi", "12"]);
+        assert_eq!(request.body(), Some(&json!({"wiids": [12]})));
     }
 
     /// FR-VIEW-040: a tag id of a filter option is sent as its written form.

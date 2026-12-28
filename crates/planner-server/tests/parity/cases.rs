@@ -258,7 +258,19 @@ impl Case {
     /// Whether both requests name the same things in the same way: else a refusal of each names
     /// what that request gave, and the data is not compared.
     pub fn is_said_once(&self) -> bool {
-        self.website.path == self.web_api.path && !matches!(self.website.body, Body::Raw { .. })
+        (self.is_bulk() || self.website.path == self.web_api.path)
+            && !matches!(self.website.body, Body::Raw { .. })
+    }
+
+    /// Whether it changes several Work Items, each on its own.
+    pub fn is_bulk(&self) -> bool {
+        self.website.path == "/workitems/bulk"
+    }
+
+    /// Against another operation of the WEB API with the same meaning.
+    fn against(mut self, request: impl AsRef<str>, body: Value) -> Self {
+        self.web_api = Request::new(request.as_ref(), body.into());
+        self
     }
 
     /// With another address on the WEB API.
@@ -379,7 +391,10 @@ pub fn cases() -> Vec<Case> {
         sprints(),
         releases(),
         boards(),
+        changes_of_boards(),
         cards(),
+        bulk_edits(),
+        bulk_assignments(),
         requests_not_read(),
         reads(),
         filters(),
@@ -834,16 +849,16 @@ fn boards() -> Vec<Case> {
         write("new board: as a member", Member, "POST /boards", json!({"name": "New"}), "FORBIDDEN"),
         write("new board: tags by their written form", Owner, "POST /boards", ("name=New&tag=5&tag=2",
             r#"{"name":"New","tags":["bug","review"]}"#), CHANGES),
-        write("edit board: its name", Owner, format!("PATCH {board}"), json!({"name": "Other"}), CHANGES),
+        write("edit board: its name", Owner, format!("PATCH {board}"), json!({"base": base(), "name": "Other"}), CHANGES),
         write("edit board: the order of its columns", Owner, format!("PATCH {board}"),
-            json!({"tags": [REVIEW, DOING]}), CHANGES),
-        write("edit board: without a column", Owner, format!("PATCH {board}"), json!({"tags": []}),
+            json!({"base": base(), "tags": [REVIEW, DOING]}), CHANGES),
+        write("edit board: without a column", Owner, format!("PATCH {board}"), json!({"base": base(), "tags": []}),
             CHANGES),
-        write("edit board: a tag given twice", Owner, format!("PATCH {board}"), json!({"tags": [DOING,
+        write("edit board: a tag given twice", Owner, format!("PATCH {board}"), json!({"base": base(), "tags": [DOING,
             DOING]}), "KBN_DUPLICATE_COLUMN"),
-        write("edit board: the name of another", Owner, format!("PATCH {board}"), json!({"name": "Plain"}),
+        write("edit board: the name of another", Owner, format!("PATCH {board}"), json!({"base": base(), "name": "Plain"}),
             "KBN_NAME_TAKEN"),
-        write("edit board: as a member", Member, format!("PATCH {board}"), json!({"name": "Other"}),
+        write("edit board: as a member", Member, format!("PATCH {board}"), json!({"base": base(), "name": "Other"}),
             "FORBIDDEN"),
         write("delete board", Owner, format!("DELETE {board}"), Value::Null, CHANGES),
         write("delete board: as a member", Member, format!("DELETE {board}"), Value::Null, "FORBIDDEN"),
@@ -858,6 +873,223 @@ fn boards() -> Vec<Case> {
         limit("WIP limit: as a member", Member, C_DOING, json!({"wip_limit": 3}), "FORBIDDEN"),
         limit("WIP limit: of the column of another board", Owner, C_PLAIN_OPEN, json!({"wip_limit": 3}),
             "NOT_FOUND"),
+    ]
+}
+
+/// The configuration of [`BOARD`], from which a change of it starts (FR-KBN-083).
+fn base() -> Value {
+    json!({"name": "Delivery", "tags": [DOING, REVIEW]})
+}
+
+/// The protection of a board against the changes of others, and the changes of one column
+/// (FR-KBN-068, FR-KBN-070, FR-KBN-083, FR-KBN-084).
+#[rustfmt::skip]
+fn changes_of_boards() -> Vec<Case> {
+    let board = format!("PATCH /boards/{BOARD}");
+    let edit = |name, who, body: Value, expect| write(name, who, &board, body, expect);
+    let add = |name, who, body: Value, expect| {
+        write(name, who, format!("POST /boards/{BOARD}/columns"), body, expect)
+    };
+    let remove = |name, who, column: u32, expect| {
+        write(name, who, format!("DELETE /boards/{BOARD}/columns/{column}"), Value::Null, expect)
+    };
+    let place = |name, who, column: u32, body: Value, expect| {
+        write(name, who, format!("PUT /boards/{BOARD}/columns/{column}/place"), body, expect)
+    };
+    let other = |name: &str, tags: Value| json!({"name": name, "tags": tags});
+    vec![
+        edit("change board: name and columns", Owner, json!({"name": "Other", "tags": [REVIEW, BUG],
+            "base": base()}), CHANGES),
+        edit("change board: nothing", Owner, json!({}), NO_CHANGE),
+        edit("change board: what it has", Owner, json!({"name": "Delivery", "tags": [DOING, REVIEW],
+            "base": base()}), NO_CHANGE),
+        edit("change board: without the start", Owner, json!({"name": "Other"}),
+            "[base REQUIRED FR-KBN-083]"),
+        edit("change board: columns without the start", Owner, json!({"tags": [BUG]}),
+            "[base REQUIRED FR-KBN-083]"),
+        edit("change board: no name, without the start", Owner, json!({"name": ""}), "VALIDATION_FAILED"),
+        edit("change board: without the start as a member", Member, json!({"name": "Other"}),
+            "[base REQUIRED"),
+        edit("change board: a start without its name", Owner, json!({"name": "Other", "base": {"tags": [DOING,
+            REVIEW]}}), "[base.name REQUIRED"),
+        edit("change board: it had another name", Owner, json!({"tags": [BUG], "base": other("Old",
+            json!([DOING, REVIEW]))}), "KBN_BOARD_CHANGED"),
+        edit("change board: a column was added", Owner, json!({"name": "Other", "base": other("Delivery",
+            json!([DOING]))}), "KBN_BOARD_CHANGED"),
+        edit("change board: a column was removed", Owner, json!({"name": "Other", "base": other("Delivery",
+            json!([DOING, REVIEW, BUG]))}), "KBN_BOARD_CHANGED"),
+        edit("change board: its columns were moved", Owner, json!({"name": "Other", "base": other("Delivery",
+            json!([REVIEW, DOING]))}), "KBN_BOARD_CHANGED"),
+        edit("change board: the tag of a column was deleted", Owner, json!({"name": "Other", "base": base()}),
+            "KBN_BOARD_CHANGED")
+            .after(Member, format!("DELETE /tags/{DOING}"), Value::Null),
+        edit("change board: only a WIP limit changed", Owner, json!({"name": "Other", "base": base()}),
+            CHANGES)
+            .after(Owner, format!("PATCH /boards/{BOARD}/columns/{C_DOING}"), json!({"wip_limit": 3})),
+        edit("change board: it changed, and a tag that is not there", Owner, json!({"tags": [NOBODY],
+            "base": other("Old", json!([]))}), "KBN_BOARD_CHANGED"),
+        edit("change board: it changed, and a tag given twice", Owner, json!({"tags": [BUG, BUG],
+            "base": other("Old", json!([]))}), "KBN_BOARD_CHANGED"),
+        edit("change board: it changed, and a name that is taken", Owner, json!({"name": "Plain",
+            "base": other("Old", json!([]))}), "KBN_BOARD_CHANGED"),
+        edit("change board: it changed, as a member", Member, json!({"name": "Other", "base": other("Old",
+            json!([]))}), "FORBIDDEN"),
+        add("add a column", Owner, json!({"tag": BUG}), CHANGES),
+        write("add a column: by its written form", Owner, format!("POST /boards/{BOARD}/columns"),
+            ("tag=5", r#"{"tag":"bug"}"#), CHANGES),
+        add("add a column: one that is there", Owner, json!({"tag": DOING}), "KBN_DUPLICATE_COLUMN"),
+        add("add a column: a tag that is not there", Owner, json!({"tag": NOBODY}), "NOT_FOUND (FR-TAG-021)"),
+        add("add a column: no tag", Owner, json!({}), "[tags REQUIRED"),
+        add("add a column: an empty tag", Owner, json!({"tag": null}), "[tags REQUIRED"),
+        add("add a column: a tag that is not there as a member", Member, json!({"tag": NOBODY}), "FORBIDDEN"),
+        remove("remove a column", Owner, C_DOING, CHANGES),
+        remove("remove a column: open", Owner, C_OPEN, "[column NOT_SETTABLE"),
+        remove("remove a column: closed", Owner, C_CLOSED, "[column NOT_SETTABLE"),
+        remove("remove a column: of another board", Owner, C_PLAIN_OPEN, "NOT_FOUND (FR-KBN-070)"),
+        remove("remove a column: already removed", Owner, C_DOING, "NOT_FOUND (FR-KBN-070)")
+            .after(Owner, format!("DELETE /boards/{BOARD}/columns/{C_DOING}"), Value::Null),
+        remove("remove a column: as a member", Member, C_DOING, "FORBIDDEN"),
+        place("move a column: after", Owner, C_DOING, json!({"anchor": C_REVIEW, "place": "after"}), CHANGES),
+        place("move a column: before", Owner, C_REVIEW, json!({"anchor": C_DOING, "place": "before"}),
+            CHANGES),
+        place("move a column: where it is", Owner, C_DOING, json!({"anchor": C_REVIEW, "place": "before"}),
+            NO_CHANGE),
+        place("move a column: beside itself", Owner, C_DOING, json!({"anchor": C_DOING, "place": "before"}),
+            CHANGES),
+        place("move a column: beside open", Owner, C_DOING, json!({"anchor": C_OPEN, "place": "after"}),
+            CHANGES),
+        place("move a column: beside one that is not there", Owner, C_DOING, json!({"anchor": NOBODY,
+            "place": "after"}), CHANGES),
+        place("move a column: one that is not there", Owner, NOBODY, json!({"anchor": C_DOING,
+            "place": "after"}), "NOT_FOUND (FR-KBN-070)"),
+        place("move a column: open", Owner, C_OPEN, json!({"anchor": C_DOING, "place": "after"}),
+            "[column NOT_SETTABLE"),
+        place("move a column: nothing said", Owner, C_DOING, json!({}), "[anchor REQUIRED"),
+        place("move a column: a wrong neighbour and a wrong side", Owner, C_DOING, json!({"anchor": "abc",
+            "place": "up"}), "[anchor MALFORMED"),
+        place("move a column: as a member", Member, C_DOING, json!({"anchor": C_REVIEW, "place": "after"}),
+            "FORBIDDEN"),
+    ]
+}
+
+/// The bulk edit (FR-VIEW-098 to FR-VIEW-105): the outcome of each Work Item, or the refusal of the
+/// whole operation.
+#[rustfmt::skip]
+fn bulk_edits() -> Vec<Case> {
+    let bulk = |name, who, body: Value, expect| write(name, who, "POST /workitems/bulk", body, expect);
+    let many = |count: u32| (1..=count).collect::<Vec<u32>>();
+    vec![
+        bulk("bulk edit: every field", Member, json!({"wiids": [FREE, REVIEWED], "assignee": OWNER,
+            "add_tags": [SPARE], "remove_tags": [DOING],
+            "sprint": ACTIVE, "release": PLANNED, "parent": STORY}),
+            "2 accepted, refused []; accepted, changes rows"),
+        bulk("bulk edit: what they have", Member, json!({"wiids": [TASK], "assignee": MEMBER,
+            "add_tags": [DOING], "remove_tags": [SPARE], "sprint": NEXT}),
+            "1 accepted, refused []; accepted, changes nothing"),
+        bulk("bulk edit: clear every field", Member, json!({"wiids": [TASK, FREE], "assignee": null,
+            "sprint": null, "release": null, "parent": null}),
+            "2 accepted, refused []; accepted, changes rows"),
+        bulk("bulk edit: an Epic among Tasks to a Sprint", Member, json!({"wiids": [FREE, EPIC, PLAIN],
+            "sprint": ACTIVE}), "2 accepted, refused [#1 SPR_KIND_NOT_ALLOWED"),
+        bulk("bulk edit: an Issue to a Release", Member, json!({"wiids": [FREE_ISSUE, FREE],
+            "release": PLANNED}), "1 accepted, refused [#13 REL_KIND_NOT_ALLOWED"),
+        bulk("bulk edit: one that is not there", Member, json!({"wiids": [FREE, NOBODY], "sprint": ACTIVE}),
+            "1 accepted, refused [#9999 NOT_FOUND"),
+        bulk("bulk edit: to a closed Sprint", Member, json!({"wiids": [IN_CLOSED_SPRINT, FREE, EPIC],
+            "sprint": CLOSED_SPRINT}), "1 accepted, refused [#11 SPR_ASSIGNMENT_FROZEN"),
+        bulk("bulk edit: out of a closed Sprint", Member, json!({"wiids": [IN_CLOSED_SPRINT, FREE],
+            "sprint": ACTIVE}), r##"names ["#1"]"##),
+        bulk("bulk edit: to a released Release", Member, json!({"wiids": [IN_RELEASED, FREE],
+            "release": RELEASED}), "1 accepted, refused [#11 REL_ASSIGNMENT_FROZEN"),
+        bulk("bulk edit: out of a released Release", Member, json!({"wiids": [IN_RELEASED, TASK],
+            "release": null}), r##"names ["#1"]"##),
+        bulk("bulk edit: close, a parent before its child", Member, json!({"wiids": [ISSUE, STORY, TASK],
+            "state": "closed"}), "3 accepted, refused []; accepted, changes rows"),
+        bulk("bulk edit: close, a child before its parent", Member, json!({"wiids": [TASK, STORY, ISSUE],
+            "state": "closed"}), "3 accepted, refused []; accepted, changes rows"),
+        bulk("bulk edit: close, an open child left out", Member, json!({"wiids": [STORY, FREE],
+            "state": "closed"}), r##"#3 CLS_OPEN_CHILDREN (BR-CLS-001) names ["#4"]"##),
+        bulk("bulk edit: close, its Issue left out", Member, json!({"wiids": [TASK, FREE],
+            "state": "closed"}), r##"#4 CLS_BLOCKED_BY_OPEN_ISSUE (BR-CLS-002) names ["#6"]"##),
+        bulk("bulk edit: reopen a parent and its child", Member, json!({"wiids": [OLD_TASK, OLD_STORY],
+            "state": "open"}), "2 accepted, refused []; accepted, changes rows"),
+        bulk("bulk edit: reopen, a closed parent left out", Member, json!({"wiids": [OLD_TASK, DONE],
+            "state": "open"}), "1 accepted, refused [#8 CLS_PARENT_CLOSED"),
+        bulk("bulk edit: a parent of a wrong kind for one", Member, json!({"wiids": [FREE, EPIC],
+            "parent": STORY}), "refused [#1 WI_PARENT_NOT_ALLOWED"),
+        bulk("bulk edit: a tag instead of another of its name", Member, json!({"wiids": [TASK, FREE],
+            "add_tags": [LOW]}), "2 accepted, refused []; accepted, changes rows"),
+        bulk("bulk edit: a tag in both lists", Member, json!({"wiids": [TASK, FREE], "add_tags": [DOING],
+            "remove_tags": [DOING]}), "2 accepted, refused []; accepted, changes rows"),
+        write("bulk edit: tags and a user as each names them", Member, "POST /workitems/bulk",
+            ("wiid=11&add_tags=4&remove_tags=5&assignee=2",
+            r#"{"wiids":[11],"add_tags":["priority::low"],"remove_tags":["bug"],"assignee":"owner-1@example.test"}"#), "1 accepted, refused []; accepted, changes rows"),
+        bulk("bulk edit: two tags of one name", Member, json!({"wiids": [FREE], "add_tags": [HIGH, LOW]}),
+            "TAG_NAME_CONFLICT (FR-TAG-017)"),
+        bulk("bulk edit: no Work Item", Member, json!({"wiids": [], "state": "closed"}),
+            "[wiids REQUIRED FR-VIEW-102]"),
+        bulk("bulk edit: one twice", Member, json!({"wiids": [FREE, FREE], "state": "closed"}),
+            "[wiids REPEATED FR-VIEW-102]"),
+        bulk("bulk edit: one hundred", Member, json!({"wiids": many(100), "add_tags": [SPARE]}),
+            "70 accepted, refused [#71 NOT_FOUND"),
+        bulk("bulk edit: one hundred and one", Member, json!({"wiids": many(101), "state": "closed"}),
+            "[wiids LIMIT_EXCEEDED FR-VIEW-098]"),
+        bulk("bulk edit: no change", Member, json!({"wiids": [FREE]}), "[changes REQUIRED FR-VIEW-102]"),
+        bulk("bulk edit: an unknown state", Member, json!({"wiids": [FREE], "state": "done"}),
+            "[state MALFORMED"),
+        bulk("bulk edit: as a viewer", Viewer, json!({"wiids": [FREE], "state": "closed"}), "FORBIDDEN"),
+        bulk("bulk edit: no Work Item and no change as a viewer", Viewer, json!({"wiids": []}),
+            "VALIDATION_FAILED"),
+        bulk("bulk edit: a tag that is not there as a viewer", Viewer, json!({"wiids": [FREE],
+            "add_tags": [NOBODY]}), "FORBIDDEN"),
+        bulk("bulk edit: a user without a role", Member, json!({"wiids": [FREE], "assignee": OUTSIDER}),
+            "WI_ASSIGNEE_INELIGIBLE"),
+        bulk("bulk edit: nobody", Member, json!({"wiids": [FREE], "assignee": NOBODY}),
+            "NOT_FOUND (FR-WI-031)"),
+        bulk("bulk edit: a tag to add that is not there", Member, json!({"wiids": [FREE], "add_tags": [BUG,
+            NOBODY]}), "404 NOT_FOUND (FR-TAG-021)"),
+        bulk("bulk edit: a tag to remove that is not there", Member, json!({"wiids": [FREE],
+            "remove_tags": [NOBODY]}), "404 NOT_FOUND (FR-TAG-021)"),
+        bulk("bulk edit: a Sprint that is not there", Member, json!({"wiids": [FREE], "sprint": NOBODY}),
+            "422 REFERENCE_NOT_FOUND (FR-VIEW-102)"),
+        bulk("bulk edit: a Release that is not there", Member, json!({"wiids": [FREE], "release": NOBODY}),
+            "422 REFERENCE_NOT_FOUND (FR-VIEW-102)"),
+        bulk("bulk edit: a parent that is not there", Member, json!({"wiids": [FREE], "parent": NOBODY}),
+            "422 REFERENCE_NOT_FOUND (FR-VIEW-102)"),
+        bulk("bulk edit: a tag, a Sprint and a user that are not there", Member, json!({"wiids": [FREE],
+            "add_tags": [NOBODY], "sprint": NOBODY, "assignee": NOBODY}), "refused 404 NOT_FOUND"),
+    ]
+}
+
+/// The bulk assignment of the WEB API, a shorter form of the bulk edit (FR-SPR-029, FR-REL-026),
+/// against the bulk edit of the WEBSITE that says the same.
+#[rustfmt::skip]
+fn bulk_assignments() -> Vec<Case> {
+    let same = |name, who, field: &str, id: Option<u32>, path: String, wiids: Vec<u32>, expect| {
+        write(name, who, "POST /workitems/bulk", json!({"wiids": wiids, field: id}), expect)
+            .against(format!("POST {path}"), json!({"wiids": wiids}))
+    };
+    let sprint = |id: u32, verb: &str| format!("/sprints/{id}/{verb}");
+    let release = |id: u32, verb: &str| format!("/releases/{id}/{verb}");
+    vec![
+        same("assign to a Sprint", Member, "sprint", Some(ACTIVE), sprint(ACTIVE, "assign"), vec![FREE, TASK,
+            EPIC], "2 accepted, refused [#1 SPR_KIND_NOT_ALLOWED"),
+        same("assign to a closed Sprint", Member, "sprint", Some(CLOSED_SPRINT), sprint(CLOSED_SPRINT,
+            "assign"), vec![FREE, IN_CLOSED_SPRINT], "1 accepted, refused [#11 SPR_ASSIGNMENT_FROZEN"),
+        same("assign to a Sprint: one twice", Member, "sprint", Some(ACTIVE), sprint(ACTIVE, "assign"),
+            vec![FREE, FREE], "[wiids REPEATED FR-VIEW-102]"),
+        same("assign to a Sprint: as a viewer", Viewer, "sprint", Some(ACTIVE), sprint(ACTIVE, "assign"),
+            vec![FREE], "FORBIDDEN"),
+        same("take out of a Sprint", Member, "sprint", None, sprint(NEXT, "unassign"), vec![TASK, FREE],
+            "2 accepted, refused []; accepted, changes rows"),
+        same("take out of a closed Sprint", Member, "sprint", None, sprint(CLOSED_SPRINT, "unassign"),
+            vec![IN_CLOSED_SPRINT, FREE], r##"names ["#1"]"##),
+        same("assign to a Release", Member, "release", Some(PLANNED), release(PLANNED, "assign"), vec![FREE,
+            FREE_ISSUE, NOBODY], "1 accepted, refused [#13 REL_KIND_NOT_ALLOWED"),
+        same("assign to a released Release", Member, "release", Some(RELEASED), release(RELEASED, "assign"),
+            vec![FREE], "0 accepted, refused [#11 REL_ASSIGNMENT_FROZEN"),
+        same("take out of a Release", Member, "release", None, release(PLANNED, "unassign"), vec![TASK, FREE],
+            "2 accepted, refused []; accepted, changes rows"),
     ]
 }
 
@@ -932,7 +1164,8 @@ fn requests_not_read() -> Vec<Case> {
         new("a field that does not exist", Member, "kind=task&title=A&desc=D&closeddt=2026-01-01",
             r#"{"kind":"task","title":"A","desc":"D","closeddt":"2026-01-01"}"#, "INVALID_REQUEST"),
         write("a field that does not exist, in a board", Owner, format!("PATCH /boards/{BOARD}"),
-            ("name=Other&colour=red", r#"{"name":"Other","colour":"red"}"#), "INVALID_REQUEST"),
+            ("name=Other&base=1&base_name=Delivery&base_tag=1&base_tag=2&colour=red",
+            r#"{"name":"Other","base":{"name":"Delivery","tags":[1,2]},"colour":"red"}"#), "INVALID_REQUEST"),
         write("a number that is a fraction", Member, &free, json!({"parent": 1.5}),
             "VALIDATION_FAILED () [parent MALFORMED FR-WI-015]"),
         write("a number out of range", Member, &free, json!({"sprint": 70_000}), "VALIDATION_FAILED"),

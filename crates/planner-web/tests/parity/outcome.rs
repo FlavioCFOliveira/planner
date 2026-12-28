@@ -300,8 +300,8 @@ business! {
     access: list_members add_member update_member remove_member search_project_users;
     identity: user_card user_photo;
     work_items: list_work_items list_work_item_rows get_work_item work_item_page
-        work_item_activity create_work_item update_work_item delete_work_item close_work_item
-        reopen_work_item apply_tag remove_tag add_blocking remove_blocking;
+        work_item_activity create_work_item update_work_item bulk_update_work_items delete_work_item
+        close_work_item reopen_work_item apply_tag remove_tag add_blocking remove_blocking;
     comments: list_comments create_comment get_comment update_comment delete_comment;
     tags: list_tags create_tag get_tag update_tag delete_tag;
     sprints: list_sprints create_sprint get_sprint update_sprint delete_sprint activate_sprint
@@ -309,7 +309,7 @@ business! {
     releases: list_releases create_release get_release update_release delete_release
         release_release;
     boards: list_boards create_board get_board column_cards update_board delete_board move_card
-        reorder_column set_wip_limit;
+        reorder_column set_wip_limit add_column remove_column place_column;
     views: gantt;
     audit: project_audit;
 }

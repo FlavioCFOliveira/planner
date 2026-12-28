@@ -1,4 +1,4 @@
-//! `/projects/{p}/workitems[/{id}]`, `…/close`, `…/reopen`, `…/tags/{tag_id}` and
+//! `/projects/{p}/workitems[/{id}]`, `…/bulk` ([`bulk`]), `…/close`, `…/reopen`, `…/tags/{tag_id}` and
 //! `…/blocks/{blocked_id}`: token clients maintain Work Items, their state, tags and blocking
 //! links (FR-WI-*, FR-CLS-*, FR-TAG-005, FR-TAG-006, FR-VIEW-002, FR-VIEW-006).
 //!
@@ -20,8 +20,8 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::work_items::IWorkItemService;
 
-use super::convert;
 use super::extract::{Api, ApiFilterQuery, ApiJson, ApiPath, ApiResult, Created, NO_CONTENT};
+use super::{bulk, convert};
 use crate::filter::API_LIST_KEYS;
 
 /// The routes of this module, relative to `/api/v1`.
@@ -31,6 +31,7 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
             "/projects/{p}/workitems",
             get(list_work_items::<S>).post(create_work_item::<S>),
         )
+        .route("/projects/{p}/workitems/bulk", post(bulk::edit::<S>))
         .route(
             "/projects/{p}/workitems/{id}",
             get(get_work_item::<S>)

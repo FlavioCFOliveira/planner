@@ -79,6 +79,9 @@ Each variant maps one-to-one to the ENUM literal in the schema. `as_str` gives t
 impl WorkItemKind {
     pub const fn may_have_parent_of(self, parent: WorkItemKind) -> bool; // BR-WI-014, BR-WI-016
     pub fn may_have_parent(self) -> bool;                                // some kind may be its parent; BR-WI-014, BR-WI-016
+    pub fn allowed_parent_kinds(self) -> Vec<WorkItemKind>;              // `common_parent_kinds` of this kind alone
+    pub fn common_parent_kinds(kinds: &[WorkItemKind]) -> Vec<WorkItemKind>; // those that all of `kinds` may have as parent; FR-VIEW-096
+    pub fn allowed_child_kinds(self) -> Vec<WorkItemKind>;               // those that may have it as parent; FR-VIEW-076
     pub const fn longest_parent_chain(self) -> u8;                       // the most ancestors it can have; BR-WI-014
     pub const fn may_join_sprint(self) -> bool;                          // FR-SPR-011
     pub const fn may_join_release(self) -> bool;                         // FR-REL-007
@@ -214,7 +217,7 @@ pub struct Tag {
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
 | `NewTag::new(name, value, color, desc)` | No rule beyond the value types. | FR-TAG-002, FR-TAG-012…015 |
-| `Tag::written()` | The written form: `name`, or `name::value`. | BR-TAG-002 |
+| `Tag::written()`, `written_form()`, `cmp_written(other)` | The written form, `name` or `name::value`, as text and as a value to display; and its order, by bytes. No other code writes or orders it. | BR-TAG-002 |
 
 Every field is editable (FR-TAG-009) and its rules are those of its type, so the fields stay public.
 
@@ -309,7 +312,7 @@ pub struct NewBoardColumn { board: BoardId, kind: BoardColumnKind, position: Opt
 | `NewBoard::columns(board)` | After `create` returns the board's id: the `NewBoardColumn` values `open` (no position), each tag at positions 1…n in order, `closed` (no position). The business layer creates each one. | FR-KBN-002, FR-KBN-023 |
 | `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index`, with position `index` + 1, and the existing columns whose position changed (id, new position). `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of tag columns; n appends after the last one. The tag columns from `index` on move up one position; the business layer updates each returned column through `IBoardColumnRepository::update`. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and `index` > n. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
 | `remove_tag_column(column)` | Removes a tag column; the tag columns after it move down one position. Returns the existing columns whose position changed (id, new position); the business layer deletes the column and updates each returned one. Refuses `open` and `closed` (FR-KBN-002). A column not on the board is not found: `NOT_FOUND`, 404 ([web-api.md](web-api.md#status-mapping)); no requirement applies. (U, 2026-11-30) | FR-KBN-002, FR-KBN-003 |
-| `move_tag_column(column, anchor, place: Place)` | Moves a tag column immediately before or after (`Place::Before`, `Place::After`) the tag column `anchor`, or after the last one when `anchor` is not a tag column of the board; beside itself it keeps its place. The others keep their order; positions become 1…n. Returns the columns whose position changed. Refuses `column` as `remove_tag_column`. (U, 2026-12-27) | FR-KBN-047, FR-KBN-070 |
+| `move_tag_column(column, anchor, place: Place)` | Moves a tag column immediately before or after (`Place::Before`, `Place::After`) the tag column `anchor`, or after the last one when `anchor` is the column itself or not a tag column of the board. The others keep their order; positions become 1…n. Returns the columns whose position changed. Refuses `column` as `remove_tag_column`. (U, 2026-12-27; beside itself: coordinator default, OQ-243) | FR-KBN-047, FR-KBN-070, FR-KBN-084 |
 | `tags()` | The tags of the tag columns, in column order. | FR-KBN-023 |
 | `reorder_tag_columns(order)` | Sets the order of the tag columns and their positions 1…n. Returns the columns whose position changed (id, new position); the business layer updates each one. Refuses any `order` that is not a permutation of the board's tag column ids. | FR-KBN-002, FR-KBN-023 |
 | `set_wip_limit(column, limit: Option<WipLimit>)` | Sets or clears the WIP limit of a tag column. Returns the column and its previous value; equal values return `None`, so no write and no audit entry follow (FR-WI-034 principle, TOQ-052). Refuses `open` and `closed` (FR-KBN-036): field error `NOT_SETTABLE` on `wip_limit` ([web-api.md](web-api.md#board-column-pages)). A column not on the board: `NOT_FOUND`, as `remove_tag_column`. (P, rmp #223) | FR-KBN-036, FR-KBN-039 |

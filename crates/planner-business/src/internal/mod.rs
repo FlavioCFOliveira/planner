@@ -5,7 +5,6 @@ pub mod actor;
 pub mod assignee;
 pub mod assignment;
 pub mod audit_writer;
-pub mod bulk_assignment;
 pub mod bulk_edit;
 pub mod calls;
 pub mod cards;

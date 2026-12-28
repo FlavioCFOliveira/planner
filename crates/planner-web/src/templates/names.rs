@@ -13,10 +13,8 @@ use std::fmt;
 use std::slice;
 
 use planner_business_contracts::dto::BoardColumnSummary;
-use planner_business_contracts::error::{BulkFailure, ErrorExtension, FieldError};
+use planner_business_contracts::error::{ErrorExtension, FieldError};
 use planner_domain::enums::{Role, WorkItemKind};
-
-use super::messages::error_message;
 
 /// One kind of thing that a refusal names, written `<label>: <values>.`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,8 +44,6 @@ pub enum Values<'a> {
     Texts(&'a [String]),
     /// The columns of a board: the written form of the tag, or `open` or `closed`.
     Columns(&'a [BoardColumnSummary]),
-    /// The Work Items of a refused bulk assignment, each with its reason.
-    Failures(&'a [BulkFailure]),
     /// A field of the filter and its value.
     Filter(&'static str, &'a str),
     /// A value as given.
@@ -89,14 +85,6 @@ impl fmt::Display for Values<'_> {
                         .map_or(Ok(()), |value| write!(f, "::{}", value.as_str()))
                 }
             }),
-            Self::Failures(failures) => joined(f, failures, |f, failure| {
-                let reason = error_message(failure.code.as_str(), Some(failure.requirement), 409);
-                write!(f, "#{} ({}", failure.wiid, reason.trim_end_matches('.'))?;
-                if let Some(source) = failure.frozen_source {
-                    write!(f, ": #{source}")?;
-                }
-                f.write_str(")")
-            }),
             Self::Filter(field, value) => write!(f, "{field} \"{value}\""),
             Self::Given(value) => f.write_str(value),
             Self::Number(number) => write!(f, "{number}"),
@@ -120,7 +108,6 @@ pub fn of_extension(extension: &ErrorExtension) -> Names<'_> {
     let one = |label, values| [named(label, values), None];
     let items = |label, ids| one(label, Values::WorkItems(ids));
     match extension {
-        ErrorExtension::Failures(failures) => one("Refused", Values::Failures(failures)),
         ErrorExtension::Columns(columns) => {
             one("Columns that hold this card", Values::Columns(columns))
         }
@@ -162,17 +149,25 @@ pub fn of_extension(extension: &ErrorExtension) -> Names<'_> {
         ErrorExtension::FilterValue { field, value } => {
             one("In the filter", Values::Filter(field, value))
         }
-        // The field, which its entry names already (`messages::missing_reference`).
-        ErrorExtension::MissingReference { field: _ } => [None, None],
-        ErrorExtension::MissingTags(tags) => {
-            one("Tags that this project does not have", Values::Texts(tags))
-        }
+        ErrorExtension::MissingReference { field, given } => one(
+            match *field {
+                "sprint" => "Sprint",
+                "release" => "Release",
+                "parent" => "Parent",
+                _ => NO_SUCH_TAG,
+            },
+            Values::Texts(given),
+        ),
+        ErrorExtension::MissingTags(tags) => one(NO_SUCH_TAG, Values::Texts(tags)),
         ErrorExtension::ConflictingTags(tags) => {
             one("Tags with the same name", Values::Texts(tags))
         }
         ErrorExtension::ConflictingItems(ids) => items("Work Items", ids),
     }
 }
+
+/// What the tags that do not exist are, by id or by written form (FR-TAG-021).
+const NO_SUCH_TAG: &str = "Tags that this project does not have";
 
 /// The closed Sprint of the Work Item, when it is in one.
 fn closed(id: Option<u32>) -> Option<Named<'static>> {
@@ -236,7 +231,7 @@ pub fn sentence<'a>(message: &str, names: impl IntoIterator<Item = Option<Named<
 
 #[cfg(test)]
 mod tests {
-    use planner_business_contracts::error::{Code, FieldCode};
+    use planner_business_contracts::error::FieldCode;
     use planner_domain::entities::Tag;
     use planner_domain::enums::BoardColumnKind;
     use planner_domain::ids::{BoardColumnId, TagId};
@@ -249,6 +244,14 @@ mod tests {
         sentence("", of_extension(extension))
             .trim_start()
             .to_owned()
+    }
+
+    /// The value `given` of `field` of a bulk edit, which names nothing.
+    fn missing(field: &'static str, given: &str) -> ErrorExtension {
+        ErrorExtension::MissingReference {
+            field,
+            given: vec![given.to_owned()],
+        }
     }
 
     /// A column of kind `kind`, with the tag `priority::<value>` when there is a value.
@@ -274,24 +277,6 @@ mod tests {
     fn every_extension_has_its_text() {
         use ErrorExtension as E;
         for (extension, expected) in [
-            (
-                E::Failures(vec![
-                    BulkFailure {
-                        wiid: 5,
-                        code: Code::SprKindNotAllowed,
-                        requirement: "FR-SPR-011",
-                        frozen_source: None,
-                    },
-                    BulkFailure {
-                        wiid: 7,
-                        code: Code::SprDeleteClosed,
-                        requirement: "FR-SPR-020",
-                        frozen_source: Some(2),
-                    },
-                ]),
-                "Refused: #5 (Epics and Features cannot be assigned to a Sprint), #7 (A closed \
-                 Sprint cannot be deleted: #2).",
-            ),
             (
                 E::Columns(vec![
                     column(BoardColumnKind::Open, None),
@@ -364,7 +349,13 @@ mod tests {
                 },
                 "In the filter: tag \"nope\".",
             ),
-            (E::MissingReference { field: "sprint" }, ""),
+            (missing("sprint", "9"), "Sprint: 9."),
+            (missing("release", "9"), "Release: 9."),
+            (missing("parent", "9"), "Parent: 9."),
+            (
+                missing("add_tags", "nope"),
+                "Tags that this project does not have: nope.",
+            ),
             (
                 E::MissingTags(vec!["7".to_owned(), "nope".to_owned()]),
                 "Tags that this project does not have: 7, nope.",

@@ -5,8 +5,8 @@
 //! to [`ONE_PATH_ONLY`], with the requirement that says so.
 
 use crate::cases::{
-    EMPTY, EMPTY_AMONG_OTHERS, Extra, FRACTION, NEGATIVE, NOT_A_NUMBER, NOTHING_SENT, OTHER,
-    REPEATED, SPACES, TOO_BIG, TWICE, UNKNOWN,
+    ABSENT, CLEARED, EMAIL, EMPTY, EMPTY_AMONG_OTHERS, EMPTY_TEXT, EVERY_FIELD, Extra, FRACTION,
+    NEGATIVE, NOT_A_NUMBER, NOTHING_SENT, OTHER, REPEATED, SPACES, TOO_BIG, TWICE, UNKNOWN, VALID,
 };
 
 /// One operation offered by both applications under the same method and path (`/api/v1` before it
@@ -351,6 +351,14 @@ pub fn operations() -> Vec<Operation> {
             ),
         ]),
         operation(
+            "Edit several Work Items",
+            ("POST", "/projects/{p}/workitems/bulk"),
+            &[],
+            "work_items.bulk_update_work_items",
+        )
+        .input(Input::ByHand)
+        .extra(bulk_edit_requests()),
+        operation(
             "Delete a Work Item",
             ("DELETE", "/projects/{p}/workitems/{id}"),
             &[10],
@@ -587,8 +595,8 @@ pub fn operations() -> Vec<Operation> {
         )
         .input(Input::Filter),
         Operation {
-            // What the board had when its form was opened: only the WEBSITE states it
-            // (FR-KBN-071).
+            // The configuration that the change started from has its requests below; without it,
+            // the request goes on to business, which refuses it (FR-KBN-083).
             left_empty: &["base: None"],
             ..operation(
                 "Edit a board",
@@ -597,13 +605,37 @@ pub fn operations() -> Vec<Operation> {
                 "boards.update_board",
             )
             .fields(vec![text("name", "Delivery"), tags()])
-            .extra(vec![Extra::body(
-                "base",
-                "the form states the board it was opened with",
-                "name=Delivery&tag=3&base=1&base_name=Old&base_tag=2",
-                r#"{"name":"Delivery","tags":[3]}"#,
-            )])
+            .extra(base_requests())
         },
+        operation(
+            "Add a column to a board",
+            ("POST", "/projects/{p}/boards/{id}/columns"),
+            &[1],
+            "boards.add_column",
+        )
+        .fields(vec![id16("tag", "3")])
+        .extra(vec![Extra::body(
+            "tag",
+            "by written form",
+            "tag=p%3A%3Ahigh",
+            r#"{"tag":"p::high"}"#,
+        )]),
+        operation(
+            "Remove a column of a board",
+            ("DELETE", "/projects/{p}/boards/{id}/columns/{column_id}"),
+            &[1, 2],
+            "boards.remove_column",
+        ),
+        operation(
+            "Move a column of a board",
+            ("PUT", "/projects/{p}/boards/{id}/columns/{column_id}/place"),
+            &[1, 2],
+            "boards.place_column",
+        )
+        .fields(vec![
+            id16("anchor", "3"),
+            text_or("place", "before", &["after", "BEFORE", "start"]),
+        ]),
         operation(
             "Delete a board",
             ("DELETE", "/projects/{p}/boards/{id}"),
@@ -813,6 +845,171 @@ fn reorder_requests() -> Vec<Extra> {
     .collect()
 }
 
+/// The requests of a bulk edit: in the form, `none` clears and an empty value is no change
+/// (FR-VIEW-095); in JSON, `null` clears.
+#[allow(clippy::too_many_lines, reason = "one table, one row per request")]
+fn bulk_edit_requests() -> Vec<Extra> {
+    [
+        (
+            EVERY_FIELD,
+            VALID,
+            "wiid=12&wiid=10&state=closed&assignee=2&add_tags=3&remove_tags=1&sprint=2&release=1\
+             &parent=11",
+            r#"{"wiids":[12,10],"state":"closed","assignee":2,"add_tags":[3],"remove_tags":[1],"sprint":2,"release":1,"parent":11}"#,
+        ),
+        (
+            EVERY_FIELD,
+            CLEARED,
+            "wiid=10&assignee=none&sprint=none&release=none&parent=none",
+            r#"{"wiids":[10],"assignee":null,"sprint":null,"release":null,"parent":null}"#,
+        ),
+        ("(body)", NOTHING_SENT, "", "{}"),
+        ("wiids", ABSENT, "state=closed", r#"{"state":"closed"}"#),
+        (
+            "wiids",
+            EMPTY,
+            "wiid=&state=closed",
+            r#"{"wiids":[""],"state":"closed"}"#,
+        ),
+        (
+            "wiids",
+            TWICE,
+            "wiid=10&wiid=10&state=closed",
+            r#"{"wiids":[10,10],"state":"closed"}"#,
+        ),
+        (
+            "wiids",
+            NOT_A_NUMBER,
+            "wiid=abc&state=closed",
+            r#"{"wiids":["abc"],"state":"closed"}"#,
+        ),
+        (
+            "wiids",
+            FRACTION,
+            "wiid=1.5&state=closed",
+            r#"{"wiids":[1.5],"state":"closed"}"#,
+        ),
+        (
+            "wiids",
+            NEGATIVE,
+            "wiid=-1&state=closed",
+            r#"{"wiids":[-1],"state":"closed"}"#,
+        ),
+        (
+            "wiids",
+            TOO_BIG,
+            "wiid=4294967296&state=closed",
+            r#"{"wiids":[4294967296],"state":"closed"}"#,
+        ),
+        ("state", ABSENT, "wiid=10", r#"{"wiids":[10]}"#),
+        ("state", EMPTY, "wiid=10&state=", r#"{"wiids":[10],"state":""}"#),
+        (
+            "state",
+            "another value",
+            "wiid=10&state=Closed",
+            r#"{"wiids":[10],"state":"Closed"}"#,
+        ),
+        (
+            "state",
+            REPEATED,
+            "wiid=10&state=open&state=closed",
+            r#"{"wiids":[10],"state":"open","state":"closed"}"#,
+        ),
+        (
+            "assignee",
+            EMPTY_TEXT,
+            "wiid=10&assignee=",
+            r#"{"wiids":[10],"assignee":""}"#,
+        ),
+        (
+            "assignee",
+            EMAIL,
+            "wiid=10&assignee=ana%40example.com",
+            r#"{"wiids":[10],"assignee":"ana@example.com"}"#,
+        ),
+        (
+            "add_tags",
+            "by written form",
+            "wiid=10&add_tags=3&add_tags=p%3A%3Ahigh",
+            r#"{"wiids":[10],"add_tags":[3,"p::high"]}"#,
+        ),
+        (
+            "add_tags",
+            EMPTY,
+            "wiid=10&add_tags=",
+            r#"{"wiids":[10],"add_tags":[""]}"#,
+        ),
+        (
+            "remove_tags",
+            TWICE,
+            "wiid=10&remove_tags=3&remove_tags=3",
+            r#"{"wiids":[10],"remove_tags":[3,3]}"#,
+        ),
+        (
+            "sprint",
+            EMPTY_TEXT,
+            "wiid=10&sprint=",
+            r#"{"wiids":[10],"sprint":""}"#,
+        ),
+        (
+            "sprint",
+            NOT_A_NUMBER,
+            "wiid=10&sprint=abc",
+            r#"{"wiids":[10],"sprint":"abc"}"#,
+        ),
+        (
+            "release",
+            NEGATIVE,
+            "wiid=10&release=-1",
+            r#"{"wiids":[10],"release":-1}"#,
+        ),
+        (
+            "parent",
+            TOO_BIG,
+            "wiid=10&parent=4294967296",
+            r#"{"wiids":[10],"parent":4294967296}"#,
+        ),
+        (
+            OTHER,
+            UNKNOWN,
+            "wiid=10&state=closed&bogus=1",
+            r#"{"wiids":[10],"state":"closed","bogus":1}"#,
+        ),
+    ]
+    .into_iter()
+    .map(|(field, variant, form, json)| Extra::body(field, variant, form, json))
+    .collect()
+}
+
+/// The configuration that a change of a board started from (FR-KBN-083).
+fn base_requests() -> Vec<Extra> {
+    [
+        (
+            "as the board was read",
+            "name=Delivery&tag=3&base=1&base_name=Old&base_tag=2",
+            r#"{"name":"Delivery","tags":[3],"base":{"name":"Old","tags":[2]}}"#,
+        ),
+        (
+            "a board without tag columns",
+            "name=Delivery&base=1&base_name=Old",
+            r#"{"name":"Delivery","base":{"name":"Old","tags":[]}}"#,
+        ),
+        (
+            "without the name",
+            "name=Delivery&base=1&base_tag=2",
+            r#"{"name":"Delivery","base":{"tags":[2]}}"#,
+        ),
+        (
+            "a tag by its written form, an empty one and no number",
+            "name=Delivery&base=1&base_name=Old&base_tag=p%3A%3Ahigh&base_tag=&base_tag=-1",
+            r#"{"name":"Delivery","base":{"name":"Old","tags":["p::high","",-1]}}"#,
+        ),
+    ]
+    .into_iter()
+    .map(|(variant, form, json)| Extra::body("base", variant, form, json))
+    .collect()
+}
+
 /// Routes that one application only offers.
 pub struct OnePathOnly {
     /// Offered by the WEB API; else by the WEBSITE.
@@ -827,7 +1024,8 @@ pub struct OnePathOnly {
 pub const ONE_PATH_ONLY: &[OnePathOnly] = &[
     OnePathOnly {
         web_api: true,
-        requirement: "FR-SPR-029, FR-REL-026: the bulk assignment",
+        requirement: "FR-SPR-029, FR-REL-026: the bulk assignment, a shorter form of the bulk edit, \
+                      which the WEBSITE offers",
         routes: &[
             ("POST", "/projects/{p}/sprints/{id}/assign"),
             ("POST", "/projects/{p}/sprints/{id}/unassign"),
@@ -888,21 +1086,11 @@ pub const ONE_PATH_ONLY: &[OnePathOnly] = &[
     },
     OnePathOnly {
         web_api: false,
-        requirement: "FR-VIEW-064, FR-VIEW-095: the bulk edit",
+        requirement: "FR-VIEW-064, FR-VIEW-095, FR-VIEW-096: the panel of the bulk edit",
         routes: &[
             ("GET", "/projects/{p}/workitems/bulk"),
-            ("POST", "/projects/{p}/workitems/bulk"),
             ("GET", "/projects/{p}/workitems/bulk/fields"),
             ("GET", "/projects/{p}/workitems/bulk/parents"),
-        ],
-    },
-    OnePathOnly {
-        web_api: false,
-        requirement: "FR-KBN-070, FR-KBN-071: one column of a board at a time",
-        routes: &[
-            ("POST", "/projects/{p}/boards/{id}/columns"),
-            ("DELETE", "/projects/{p}/boards/{id}/columns/{column_id}"),
-            ("PUT", "/projects/{p}/boards/{id}/columns/{column_id}/place"),
         ],
     },
     OnePathOnly {

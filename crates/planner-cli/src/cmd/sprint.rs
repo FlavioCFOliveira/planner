@@ -43,25 +43,30 @@ pub enum SprintCommand {
     /// (or out of this one with `planner sprint unassign <this-id> --project <p> --wi <id>
     /// ...`).
     Close(IdArgs),
-    /// Assign Work Items to this Sprint, all-or-nothing; prints {changed, unchanged}.
-    ///
-    /// One all-or-nothing operation (FR-SPR-025, FR-SPR-027): each --wi leaves its current Sprint for this one under the rules of a single
-    /// assignment (no Epic or Feature; neither this Sprint nor its current one closed); one
-    /// already in this Sprint is accepted unchanged. Prints {changed, unchanged}, the ids in
-    /// request order. If any item fails, nothing changes and the 409 `SPR_BULK_REFUSED` problem
-    /// lists every failing item in failures: [{wiid, code, requirement}], code `REPEATED`,
-    /// `NOT_FOUND`, `SPR_KIND_NOT_ALLOWED` or `SPR_ASSIGNMENT_FROZEN`; a `SPR_ASSIGNMENT_FROZEN`
-    /// entry also gives `closed_sprint`: the id of the item's current Sprint when that one is
-    /// closed, null when this Sprint is the closed one (FR-SPR-020).
+    /// Assign Work Items to this Sprint, one by one; exit 9 when any is refused.
+    #[command(long_about = concat!(
+        "Assign Work Items to this Sprint: the short form of wi bulk-edit --sprint <ID>, with the same \
+         rules and the same result.\n\n",
+        bulk_rules!(),
+        "\n\nRefused on its own: an Epic or a Feature (`SPR_KIND_NOT_ALLOWED`); any but those already in it \
+         when this Sprint is closed, and one whose current Sprint is closed \
+         (`SPR_ASSIGNMENT_FROZEN`, whose closed_sprint gives that current Sprint, null when it is this \
+         one).\n\n\
+         Refused as a whole: a Sprint that does not exist (`NOT_FOUND`, exit 5); no Work Item, more \
+         than {bulk-items-max} (`LIMIT_EXCEEDED`) or one given twice (`REPEATED`, exit 2)."
+    ))]
     Assign(BulkArgs),
-    /// Remove Work Items from this Sprint, all-or-nothing; prints {changed, unchanged}.
-    ///
-    /// One all-or-nothing operation (FR-SPR-026, FR-SPR-027): each --wi must be in this Sprint, which must not be closed; its sprint
-    /// becomes null. Prints {changed, unchanged}, the ids in request order (unchanged is empty:
-    /// an item not in the Sprint fails). If any item fails, nothing changes and the 409
-    /// `SPR_BULK_REFUSED` problem lists every failing item in failures: [{wiid, code,
-    /// requirement}], code `REPEATED`, `NOT_FOUND`, `SPR_NOT_ASSIGNED` or `SPR_ASSIGNMENT_FROZEN`;
-    /// a `SPR_ASSIGNMENT_FROZEN` entry also gives `closed_sprint`, this Sprint's id (FR-SPR-020).
+    /// Remove Work Items from this Sprint, one by one; exit 9 when any is refused.
+    #[command(long_about = concat!(
+        "Remove Work Items from this Sprint: the short form of wi bulk-edit --clear-sprint, with the \
+         same rules and the same result, for the Work Items of this Sprint only.\n\n",
+        bulk_rules!(),
+        "\n\nOne with no Sprint is accepted unchanged. Refused on its own: one in another Sprint \
+         (`SPR_NOT_ASSIGNED`); one in this Sprint when it is closed (`SPR_ASSIGNMENT_FROZEN`, whose \
+         closed_sprint is its id).\n\n\
+         Refused as a whole: a Sprint that does not exist (`NOT_FOUND`, exit 5); no Work Item, more \
+         than {bulk-items-max} (`LIMIT_EXCEEDED`) or one given twice (`REPEATED`, exit 2)."
+    ))]
     Unassign(BulkArgs),
 }
 
@@ -92,7 +97,7 @@ pub struct BulkArgs {
     id: Id16,
     /// Work Item id; repeat --wi for each Work Item (at least one): --wi 39 --wi 31. Sent in the
     /// order given as the API field `wiids`, the name a refusal gives it (errors[].field); an
-    /// id given twice fails as `REPEATED`.
+    /// id given twice refuses the whole operation (`REPEATED`, its duplicates listing them).
     #[arg(long = "wi", value_name = "ID", required = true)]
     wis: Vec<Id32>,
 }
@@ -193,23 +198,32 @@ pub const META: &[Meta] = &[
     },
     Meta {
         verb: "assign",
-        output: "BulkAssignment",
+        output: "BulkResult",
         sends: Sends::WriteBody,
-        codes: &["SPR_BULK_REFUSED", "VALIDATION_FAILED"],
-        field_codes: &["MALFORMED"],
+        codes: &["WORK_ITEMS_REFUSED", "VALIDATION_FAILED"],
+        field_codes: &["MALFORMED", "REPEATED", "LIMIT_EXCEEDED"],
     },
     Meta {
         verb: "unassign",
-        output: "BulkAssignment",
+        output: "BulkResult",
         sends: Sends::WriteBody,
-        codes: &["SPR_BULK_REFUSED", "VALIDATION_FAILED"],
-        field_codes: &["MALFORMED"],
+        codes: &["WORK_ITEMS_REFUSED", "VALIDATION_FAILED"],
+        field_codes: &["MALFORMED", "REPEATED", "LIMIT_EXCEEDED"],
     },
 ];
 
 /// Runs a `sprint` command.
 pub fn run(command: SprintCommand, ctx: &Context) -> Result<Exit, CliError> {
-    ctx.call(&request(command)?)
+    let bulk = matches!(
+        command,
+        SprintCommand::Assign(_) | SprintCommand::Unassign(_)
+    );
+    let request = request(command)?;
+    if bulk {
+        ctx.call_bulk(&request)
+    } else {
+        ctx.call(&request)
+    }
 }
 
 /// The request of a `sprint` command.
@@ -283,7 +297,7 @@ mod tests {
     }
 
     /// web-api.md W11: one POST per direction, body {"wiids": [...]} in the order given,
-    /// repeats included (the server reports them, FR-SPR-027).
+    /// repeats included (the server refuses them, FR-SPR-027).
     #[test]
     fn bulk_commands_send_the_ids_in_order() {
         for verb in ["assign", "unassign"] {

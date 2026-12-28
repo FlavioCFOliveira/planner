@@ -186,12 +186,8 @@ fn retag(wiids: &[u32], add: &[u16], remove: &[u16]) -> BulkEditInput {
 /// A bulk edit that every Work Item accepts.
 async fn bulk_ok(env: &Env, input: &BulkEditInput) {
     let result = bulk(env, input).await.expect("bulk edit");
-    let updated: Vec<String> = result
-        .updated
-        .iter()
-        .map(|id| id.get().to_string())
-        .collect();
-    assert_eq!(updated, input.wiids, "{result:?}");
+    assert!(result.refused.is_empty(), "{result:?}");
+    assert_eq!(result.accepted(), input.wiids.len(), "{result:?}");
 }
 
 async fn board(env: &Env, name: &str, tags: &[u16]) -> u16 {
@@ -727,7 +723,9 @@ async fn fr_tag_020_tags_stored_before_the_rule_stay_until_one_is_applied() {
     bulk_ok(
         &env,
         &BulkEditInput {
-            assignee: Some(Some(env.member.id.to_string())),
+            assignee: Some(Some(planner_business_contracts::dto::UserInput::from(
+                env.member.id,
+            ))),
             ..retag(&[wi], &[frontend], &[])
         },
     )

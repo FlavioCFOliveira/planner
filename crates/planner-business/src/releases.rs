@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, BulkAssignmentResult, NewReleaseInput, PageInput, ReleaseInput,
-    ReleasePatch, ReleaseView, ResultPage,
+    BulkAssignmentInput, BulkEditResult, NewReleaseInput, PageInput, ReleaseInput, ReleasePatch,
+    ReleaseView, ResultPage,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::releases::IReleaseService;
@@ -20,7 +20,7 @@ use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200, ProjectName};
 
 use crate::internal::audit_writer::AuditWriter;
-use crate::internal::bulk_assignment::{self, Direction, Target};
+use crate::internal::bulk_edit::{self, Direction, Target};
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
@@ -297,38 +297,6 @@ where
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
-    /// Runs a bulk assignment or unassignment of the Release `id` in its transaction
-    /// (web-api.md Bulk assignment).
-    async fn bulk(
-        &self,
-        caller: &Caller,
-        project: &str,
-        id: u16,
-        (input, direction): (&BulkAssignmentInput, Direction),
-    ) -> Result<BulkAssignmentResult, BusinessError> {
-        let name = project_path(project)?;
-        let target = Target::Release(id);
-        let wiids = bulk_assignment::named(input, target)?;
-        let (central, clock, repositories) =
-            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
-        let (name, wiids) = (&name, wiids.as_slice());
-        self.deps
-            .runner()
-            .run(|mut tx| async move {
-                let result = bulk_assignment::bulk_in_tx::<B, C, R, P>(
-                    &mut tx,
-                    (central, clock, repositories),
-                    caller,
-                    name,
-                    (target, direction),
-                    wiids,
-                )
-                .await;
-                (tx, result)
-            })
-            .await
-    }
-
     /// Runs a change of the Release `id` in its transaction.
     async fn change(
         &self,
@@ -536,9 +504,9 @@ where
         project: &str,
         id: u16,
         input: &BulkAssignmentInput,
-    ) -> Result<BulkAssignmentResult, BusinessError> {
-        self.bulk(caller, project, id, (input, Direction::Assign))
-            .await
+    ) -> Result<BulkEditResult, BusinessError> {
+        let place = (Target::Release(id), Direction::Assign);
+        bulk_edit::bulk_assignment(&self.deps, caller, project, place, input).await
     }
 
     async fn unassign(
@@ -547,8 +515,8 @@ where
         project: &str,
         id: u16,
         input: &BulkAssignmentInput,
-    ) -> Result<BulkAssignmentResult, BusinessError> {
-        self.bulk(caller, project, id, (input, Direction::Unassign))
-            .await
+    ) -> Result<BulkEditResult, BusinessError> {
+        let place = (Target::Release(id), Direction::Unassign);
+        bulk_edit::bulk_assignment(&self.deps, caller, project, place, input).await
     }
 }

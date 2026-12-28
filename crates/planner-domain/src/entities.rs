@@ -1630,8 +1630,8 @@ impl Board {
     }
 
     /// Moves the tag column `column` immediately before or after the tag column `anchor`, or
-    /// after the last tag column when `anchor` is not a tag column of the board; beside itself
-    /// it keeps its place (FR-KBN-047, FR-KBN-070). The other tag columns keep their order.
+    /// after the last tag column when `anchor` is the column itself or not a tag column of the
+    /// board (FR-KBN-047, FR-KBN-070, FR-KBN-084). The other tag columns keep their order.
     /// Returns the columns whose position changed, for the business layer to update. Refuses
     /// `column` as [`Self::remove_tag_column`] does.
     pub fn move_tag_column(
@@ -1641,9 +1641,6 @@ impl Board {
         place: Place,
     ) -> Result<Vec<BoardColumn>, EntityError> {
         let at = self.tag_column_index(column)?;
-        if anchor == column {
-            return Ok(Vec::new());
-        }
         let mut tags = self.tag_columns().to_vec();
         let moved = tags.remove(at);
         let to = tags

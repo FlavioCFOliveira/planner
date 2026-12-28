@@ -135,6 +135,11 @@ async fn columns(env: &Env, board: u16) -> Vec<BoardColumnKind> {
         .collect()
 }
 
+/// The configuration of `board` as it is, which a change states (FR-KBN-083).
+async fn base(env: &Env, board: u16) -> Option<BoardBase> {
+    Some(view(env, board, &FilterInput::default()).await.base())
+}
+
 /// The column id of `kind` on `board`.
 async fn column(env: &Env, board: u16, kind: BoardColumnKind) -> u16 {
     view(env, board, &FilterInput::default())
@@ -794,6 +799,7 @@ async fn fr_kbn_001_to_006_016_022_board_columns_contents_and_configuration_righ
     );
     let patch = BoardPatch {
         tags: Some(vec![doing.to_string()]),
+        base: base(&env, delivery).await,
         ..BoardPatch::default()
     };
     let boards = env.services().boards();
@@ -817,6 +823,7 @@ async fn fr_kbn_001_to_006_016_022_board_columns_contents_and_configuration_righ
         assert_eq!(error.requirement(), Some("FR-KBN-022"));
         let rename = BoardPatch {
             name: Some(name.to_owned()),
+            base: base(&env, admins).await,
             ..BoardPatch::default()
         };
         assert_code(
@@ -867,6 +874,7 @@ async fn fr_kbn_020_023_024_column_configuration() {
             review.to_string(),
             doing.to_string(),
         ]),
+        base: base(&env, delivery).await,
         ..BoardPatch::default()
     };
     assert_code(
@@ -876,6 +884,7 @@ async fn fr_kbn_020_023_024_column_configuration() {
 
     let swapped = BoardPatch {
         tags: Some(vec![review.to_string(), doing.to_string()]),
+        base: base(&env, delivery).await,
         ..BoardPatch::default()
     };
     boards
@@ -900,6 +909,7 @@ async fn fr_kbn_020_023_024_column_configuration() {
     assert_eq!(columns(&env, wide).await.len(), 52);
     let add = BoardPatch {
         tags: Some(many.clone().iter().map(ToString::to_string).collect()),
+        base: base(&env, wide).await,
         ..BoardPatch::default()
     };
     assert_code(
@@ -910,11 +920,11 @@ async fn fr_kbn_020_023_024_column_configuration() {
     env.stop().await;
 }
 
-/// FR-KBN-068, FR-KBN-071 / `KBN_BOARD_CHANGED`: the configuration form opened before `qa` was
+/// FR-KBN-068, FR-KBN-083 / `KBN_BOARD_CHANGED`: the configuration form opened before `qa` was
 /// added is refused and changes nothing; after a WIP limit or a card move it is applied; a
-/// change without a base replaces the whole list.
+/// change without a base is refused.
 #[tokio::test(flavor = "multi_thread")]
-async fn fr_kbn_068_071_a_stale_configuration_is_refused() {
+async fn fr_kbn_068_083_a_stale_configuration_is_refused() {
     let env = Env::start().await;
     let boards = env.services().boards();
     let owner = &env.owner.caller;
@@ -927,8 +937,8 @@ async fn fr_kbn_068_071_a_stale_configuration_is_refused() {
         name: Some(name.to_owned()),
         tags: Some(tags.iter().map(ToString::to_string).collect()),
         base: Some(BoardBase {
-            name: "Delivery".to_owned(),
-            tags: base.iter().map(ToString::to_string).collect(),
+            name: Some("Delivery".to_owned()),
+            tags: Some(base.iter().map(ToString::to_string).collect()),
         }),
     };
     boards
@@ -992,11 +1002,204 @@ async fn fr_kbn_068_071_a_stale_configuration_is_refused() {
         tags: Some(vec![qa.to_string()]),
         ..BoardPatch::default()
     };
-    boards
-        .update_board(owner, PROJECT, b, &whole)
+    assert_field(
+        boards.update_board(owner, PROJECT, b, &whole).await,
+        "base",
+        FieldCode::Required,
+    );
+    assert_eq!(
+        columns(&env, b).await,
+        [OPEN, tag_column(review), tag_column(doing), CLOSED]
+    );
+
+    env.stop().await;
+}
+
+/// FR-KBN-083, FR-KBN-084, FR-PLT-034, over HTTP, WEBSITE and WEB API on one board. A `PATCH` of
+/// `/api/v1` passes back the `base` of the board list or of the board read; a change of the
+/// WEBSITE since then refuses it, and the other way round, with the same code and requirement; a
+/// column added, moved or removed through one interface keeps the changes made through the other;
+/// each refusal is the same on both.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_083_084_both_interfaces_protect_the_changes_of_the_other() {
+    let env = Env::start().await;
+    let http = env.server.client();
+    let token = env.token(env.owner.id).await;
+    let session = &env.owner.session;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let qa = tag(&env, "qa").await;
+    let b = board(&env, "Delivery", &[doing, review]).await;
+    let web = format!("/projects/{PROJECT}/boards/{b}");
+    let api = format!("/api/v1{web}");
+    let get = async |path: &str| {
+        let (status, body) = json(
+            http.api(Method::GET, path, &token)
+                .send()
+                .await
+                .expect("GET"),
+        )
+        .await;
+        assert_eq!(status.as_u16(), 200, "{body}");
+        body
+    };
+    let send = async |method: Method, path: String, body: Option<Value>| {
+        let mut request = http.api(method, &path, &token);
+        if let Some(body) = body {
+            request = request
+                .header("content-type", "application/json")
+                .body(body.to_string());
+        }
+        json(request.send().await.expect("api")).await
+    };
+    let form = async |method: Method, path: String, fields: &[(&str, &str)]| {
+        let response = http
+            .web_form(method, &path, session, fields)
+            .header("hx-request", "true")
+            .send()
+            .await
+            .expect("web");
+        let status = response.status().as_u16();
+        (status, response.text().await.expect("body"))
+    };
+    let names = |board: &Value| -> Vec<String> {
+        board["columns"]
+            .as_array()
+            .expect("columns")
+            .iter()
+            .filter_map(|c| c["tag"]["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let id_of = |board: &Value, name: &str| {
+        board["columns"]
+            .as_array()
+            .expect("columns")
+            .iter()
+            .find(|c| c["tag"]["name"] == name)
+            .unwrap_or_else(|| panic!("no column {name}: {board}"))["id"]
+            .as_u64()
+            .expect("id")
+    };
+
+    // The board as an agent reads it, alone and in the list.
+    let read = get(&api).await;
+    let given = json!({"name": "Delivery", "tags": [doing, review]});
+    assert_eq!(read["base"], given);
+    let list = get(&format!("/api/v1/projects/{PROJECT}/boards")).await;
+    assert_eq!(list["items"][0]["base"], given);
+
+    // Someone adds `qa` on the WEBSITE: the replacement of the agent is refused.
+    let qa_text = qa.to_string();
+    let (status, text) = form(Method::POST, format!("{web}/columns"), &[("tag", &qa_text)]).await;
+    assert_eq!(status, 200, "{text}");
+    let replace = |base: &Value| json!({"tags": [review], "base": base});
+    let (status, problem) = send(Method::PATCH, api.clone(), Some(replace(&read["base"]))).await;
+    assert_problem(status, &problem, 409, "KBN_BOARD_CHANGED");
+    assert_eq!(problem["requirement"], "FR-KBN-068");
+    // Without the configuration: the refusal names it.
+    let (status, problem) = send(Method::PATCH, api.clone(), Some(json!({"tags": []}))).await;
+    assert_problem(status, &problem, 400, "VALIDATION_FAILED");
+    let required = json!([{"field": "base", "code": "REQUIRED", "requirement": "FR-KBN-083"}]);
+    assert_eq!(problem["errors"], required);
+    let (status, text) = form(Method::PATCH, web.clone(), &[("name", "Mine")]).await;
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("FR-KBN-083"), "{text}");
+    assert_eq!(names(&get(&api).await), ["doing", "review", "qa"]);
+
+    // The columns that the agent read before `qa`: each change keeps it (FR-KBN-084).
+    let (doing_col, review_col) = (id_of(&read, "doing"), id_of(&read, "review"));
+    let place = json!({"anchor": doing_col, "place": "before"});
+    let (status, moved) = send(
+        Method::PUT,
+        format!("{api}/columns/{review_col}/place"),
+        Some(place),
+    )
+    .await;
+    assert_eq!(status.as_u16(), 200, "{moved}");
+    assert_eq!(names(&moved), ["review", "doing", "qa"]);
+    assert_eq!(moved["base"]["tags"], json!([review, doing, qa]));
+    let own = json!({"anchor": review_col, "place": "before"});
+    let (_, moved) = send(
+        Method::PUT,
+        format!("{api}/columns/{review_col}/place"),
+        Some(own),
+    )
+    .await;
+    assert_eq!(
+        names(&moved),
+        ["doing", "qa", "review"],
+        "beside itself: last"
+    );
+    let column = format!("columns/{doing_col}");
+    let (status, removed) = send(Method::DELETE, format!("{api}/{column}"), None).await;
+    assert_eq!(status.as_u16(), 200, "{removed}");
+    assert_eq!(names(&removed), ["qa", "review"]);
+
+    // Gone: the same refusal on both, for the removal and for the move.
+    let (status, problem) = send(Method::DELETE, format!("{api}/{column}"), None).await;
+    assert_problem(status, &problem, 404, "NOT_FOUND");
+    assert_eq!(problem["requirement"], "FR-KBN-070");
+    let (status, text) = form(Method::DELETE, format!("{web}/{column}"), &[]).await;
+    assert_eq!(status, 404, "{text}");
+    assert!(text.contains("FR-KBN-070"), "{text}");
+    // By written form, and refused for a tag already there or that does not exist.
+    let add = async |tag: Value| {
+        send(
+            Method::POST,
+            format!("{api}/columns"),
+            Some(json!({"tag": tag})),
+        )
         .await
-        .expect("no base");
-    assert_eq!(columns(&env, b).await, [OPEN, tag_column(qa), CLOSED]);
+    };
+    let (status, added) = add(json!("doing")).await;
+    assert_eq!(status.as_u16(), 200, "{added}");
+    assert_eq!(names(&added), ["qa", "review", "doing"]);
+    let (status, problem) = add(json!(doing)).await;
+    assert_problem(status, &problem, 409, "KBN_DUPLICATE_COLUMN");
+    let (status, problem) = add(json!("nosuch")).await;
+    assert_problem(status, &problem, 404, "NOT_FOUND");
+    assert_eq!(problem["missing_tags"], json!(["nosuch"]));
+
+    // The form of the WEBSITE was opened before the agent saves: it is refused in turn.
+    let (status, saved) = send(Method::PATCH, api.clone(), Some(replace(&added["base"]))).await;
+    assert_eq!(status.as_u16(), 200, "{saved}");
+    assert_eq!(names(&saved), ["review"]);
+    let (doing_text, review_text) = (doing.to_string(), review.to_string());
+    let stale = [
+        ("name", "Mine"),
+        ("columns", "1"),
+        ("tag", &*qa_text),
+        ("base", "1"),
+        ("base_name", "Delivery"),
+        ("base_tag", &*qa_text),
+        ("base_tag", &*review_text),
+        ("base_tag", &*doing_text),
+    ];
+    let (status, text) = form(Method::PATCH, web.clone(), &stale).await;
+    assert_eq!(status, 409, "{text}");
+    assert!(text.contains("KBN_BOARD_CHANGED"), "{text}");
+
+    // FR-KBN-016: a `member` changes no column through the WEB API either.
+    let member = env.token(env.member.id).await;
+    for (method, path, body) in [
+        (Method::PATCH, api.clone(), replace(&saved["base"])),
+        (
+            Method::POST,
+            format!("{api}/columns"),
+            json!({"tag": "nosuch"}),
+        ),
+        (Method::DELETE, format!("{api}/{column}"), Value::Null),
+    ] {
+        let mut request = http.api(method, &path, &member);
+        if !body.is_null() {
+            request = request
+                .header("content-type", "application/json")
+                .body(body.to_string());
+        }
+        let (status, problem) = json(request.send().await.expect("api")).await;
+        assert_problem(status, &problem, 403, "FORBIDDEN");
+    }
+    assert_eq!(get(&api).await["base"], saved["base"]);
 
     env.stop().await;
 }
@@ -1737,7 +1940,7 @@ async fn fr_kbn_015_016_025_board_refusals_over_http() {
     let (status, body) = json(
         client
             .api(Method::PATCH, &base, &token)
-            .json(&json!({"name": "Renamed"}))
+            .json(&json!({"name": "Renamed", "base": {"name": "x", "tags": []}}))
             .send()
             .await
             .expect("PATCH board"),

@@ -19,10 +19,10 @@ pub mod volume;
 use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, AdminUserView, AppliedFilter, AppliedToken, AssigneeOptions,
     AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef,
-    BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions, BoardView, BulkEditFailure,
-    BulkEditFields, BulkEditItem, BulkEditOptions, BulkEditParents, BulkEditRefusal,
-    BulkEditResult, CallerContext, CardColumnView, CardPlace, CardPlacesView, ColumnName,
-    CommentView, ConsentView, CreationOptions, FilterField, FilterOp, FilterOptions,
+    BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions, BoardView, BulkEditChange,
+    BulkEditFailure, BulkEditFields, BulkEditItem, BulkEditOptions, BulkEditParents,
+    BulkEditRefusal, BulkEditResult, CallerContext, CardColumnView, CardPlace, CardPlacesView,
+    ColumnName, CommentView, ConsentView, CreationOptions, FilterField, FilterOp, FilterOptions,
     FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
     GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem, PlanningItems, PlanningTarget,
     ProfileView, Progress, ProjectContext, ProjectMember, ProjectSwitcher, ReadableProject,
@@ -919,16 +919,25 @@ pub fn bulk_refusal(
     }
 }
 
+/// The Work Item `id`, changed by a bulk edit that replaced none of its tags.
+fn bulk_change(id: u32) -> BulkEditChange {
+    BulkEditChange {
+        id: wid(id),
+        replaced: Vec::new(),
+    }
+}
+
 /// The outcome of a bulk edit: every Work Item accepted; two refused; or, with every kind of
 /// reason, one that ended in a failure.
 fn bulk_result(variant: Variant) -> BulkEditResult {
     match variant {
         Variant::Empty => BulkEditResult {
-            updated: vec![wid(10)],
+            changed: vec![bulk_change(10)],
             ..BulkEditResult::default()
         },
         Variant::Typical => BulkEditResult {
-            updated: vec![wid(10), wid(20)],
+            changed: vec![bulk_change(10)],
+            unchanged: vec![wid(20)],
             refused: vec![
                 bulk_refusal(
                     bulk_item(24, Some("Pay by card")),
@@ -943,7 +952,8 @@ fn bulk_result(variant: Variant) -> BulkEditResult {
             failure: None,
         },
         Variant::Maximal => BulkEditResult {
-            updated: vec![wid(10), wid(20)],
+            changed: vec![bulk_change(10)],
+            unchanged: vec![wid(20)],
             refused: [
                 (
                     Code::ClsOpenChildren,

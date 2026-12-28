@@ -24,6 +24,7 @@
 //! | `/projects/{p}/members/{user_id}` | PATCH, DELETE |
 //! | `/projects/{p}/user-search` | GET |
 //! | `/projects/{p}/workitems` | GET, POST |
+//! | `/projects/{p}/workitems/bulk` | POST |
 //! | `/projects/{p}/workitems/{id}` | GET, PATCH, DELETE |
 //! | `/projects/{p}/workitems/{id}/close` | POST |
 //! | `/projects/{p}/workitems/{id}/reopen` | POST |
@@ -37,11 +38,18 @@
 //! | `/projects/{p}/sprints/{id}` | GET, PATCH, DELETE |
 //! | `/projects/{p}/sprints/{id}/activate` | POST |
 //! | `/projects/{p}/sprints/{id}/close` | POST |
+//! | `/projects/{p}/sprints/{id}/assign` | POST |
+//! | `/projects/{p}/sprints/{id}/unassign` | POST |
 //! | `/projects/{p}/releases` | GET, POST |
 //! | `/projects/{p}/releases/{id}` | GET, PATCH, DELETE |
 //! | `/projects/{p}/releases/{id}/release` | POST |
+//! | `/projects/{p}/releases/{id}/assign` | POST |
+//! | `/projects/{p}/releases/{id}/unassign` | POST |
 //! | `/projects/{p}/boards` | GET, POST |
 //! | `/projects/{p}/boards/{id}` | GET, PATCH, DELETE |
+//! | `/projects/{p}/boards/{id}/columns` | POST |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}` | PATCH, DELETE |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/place` | PUT |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET |
 //! | `/projects/{p}/boards/{id}/moves` | POST |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT |
@@ -60,6 +68,7 @@ use planner_business_contracts::services::registry::IServices;
 
 pub mod auth;
 pub mod boards;
+pub mod bulk;
 pub mod comments;
 pub mod convert;
 pub mod extract;

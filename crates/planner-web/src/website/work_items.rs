@@ -323,7 +323,7 @@ async fn bulk_edit<S: IServices>(
     let input = BulkEditInput {
         wiids: form.texts("wiid"),
         state: form.text("state"),
-        assignee: bulk_change(&form, "assignee"),
+        assignee: bulk_change(&form, "assignee").map(|user| user.map(UserInput::Id)),
         add_tags: form.texts("add_tags"),
         remove_tags: form.texts("remove_tags"),
         sprint: bulk_change(&form, "sprint"),

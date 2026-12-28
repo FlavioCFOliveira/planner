@@ -1558,9 +1558,6 @@ fn the_commands_of_the_cli_hold_no_rule_of_a_value() {
         &[
             // The comment of a type, which no help shows.
             "a limit typed by hand in cmd/args.rs",
-            // To correct: the help of `board show` writes the page size, 50, instead of
-            // `{page-limit-default}`.
-            "a limit typed by hand in cmd/board.rs",
         ],
     );
 }

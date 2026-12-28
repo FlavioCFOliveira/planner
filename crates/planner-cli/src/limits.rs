@@ -112,6 +112,13 @@ pub const CARD_SIDE: Listed = listed(&limits::CARD_SIDES, |side| match side {
     _ => "",
 });
 
+/// The parser of the side of the `--anchor` of a column move.
+pub const COLUMN_SIDE: Listed = listed(&limits::CARD_SIDES, |side| match side {
+    "before" => "Immediately before the anchor column",
+    "after" => "Immediately after the anchor column",
+    _ => "",
+});
+
 /// The parser of the end of a column in a reorder.
 pub const COLUMN_END: Listed = listed(&limits::COLUMN_ENDS, |end| match end {
     "start" => "First in the column",
@@ -167,6 +174,7 @@ static NAMES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
         ("{search-term-min}", limits::SEARCH_TERM_MIN.to_string()),
         ("{filter-tokens-max}", limits::FILTER_TOKENS_MAX.to_string()),
         ("{filter-values-max}", limits::FILTER_VALUES_MAX.to_string()),
+        ("{bulk-items-max}", limits::BULK_ITEMS_MAX.to_string()),
         ("{login-minutes}", limits::LOGIN_MINUTES.to_string()),
     ]
 });
@@ -234,6 +242,7 @@ mod tests {
             ROLE,
             ORDER,
             CARD_SIDE,
+            COLUMN_SIDE,
             COLUMN_END,
             COMMENT_KIND,
         ] {

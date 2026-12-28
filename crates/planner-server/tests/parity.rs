@@ -46,7 +46,7 @@ use std::time::Instant;
 
 use cases::{Case, cases};
 use differences::{ALLOWED, Aspect, Difference, KNOWN};
-use outcome::{Application, Clients, Outcome, compare_data};
+use outcome::{Application, Clients, Outcome, compare_bulk, compare_data};
 use projects::Projects;
 use routes::Route;
 
@@ -111,6 +111,7 @@ async fn compare_all(clients: &Clients, projects: &mut Projects) -> Vec<Compared
         if case.is_said_once() {
             compare_data(&mut website, &mut web_api);
         }
+        compare_bulk(&mut website, &mut web_api);
         projects.put_back().await;
         compared.push(Compared {
             case,
@@ -183,7 +184,7 @@ fn every_shared_write_has_an_accepted_case() {
         .filter(|route| {
             !cases
                 .iter()
-                .any(|case| case.expect == cases::CHANGES && goes_to(&case.web_api, route))
+                .any(|case| case.expect.ends_with(cases::CHANGES) && goes_to(&case.web_api, route))
         })
         .map(ToString::to_string)
         .collect();
