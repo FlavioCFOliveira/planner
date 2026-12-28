@@ -1,7 +1,7 @@
 ---
 title: Domain model
 status: draft
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-28
 related: [layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, ../functional-spec/work-items.md, ../functional-spec/audit-log.md, ../functional-spec/glossary.md]
 ---
 
@@ -43,7 +43,7 @@ pub struct UtcDateTime(time::PrimitiveDateTime); // UTC by construction, whole s
 pub struct UtcDateTimeMs(time::PrimitiveDateTime); // UTC, truncated to the millisecond; DATETIME(3), FR-PLT-009 (DM8)
 
 // Ids: AUTO_INCREMENT, never reused, gaps allowed; width per entity (database-schema.md D2).
-// u16 = SMALLINT UNSIGNED; u32 = MEDIUMINT UNSIGNED (checked ≤ 16,777,215) or INT UNSIGNED.
+// u16 = SMALLINT UNSIGNED; u32 = MEDIUMINT UNSIGNED (checked ≤ THREE_BYTE_ID_MAX, 16,777,215) or INT UNSIGNED.
 pub struct ProjectId(u16);     pub struct SprintId(u16);       pub struct ReleaseId(u16);
 pub struct BoardId(u16);       pub struct BoardColumnId(u16);  pub struct TagId(u16);
 pub struct UserId(u32);        pub struct ProjectRoleId(u32);  pub struct TokenId(u32);   // MEDIUMINT
@@ -52,13 +52,13 @@ pub struct CommentId(u32);     pub struct RefreshCredentialId(u32);             
 pub struct AuditEntryId(u32);  // INT in project databases, MEDIUMINT in the central database
 ```
 
-sqlx maps `time::Date` to `DATE` and `time::PrimitiveDateTime` to `DATETIME` [S29], microseconds included in the binary protocol [S156]. `PrimitiveDateTime` carries no offset; `UtcDateTime` is constructed only from a UTC instant truncated to whole seconds, and `UtcDateTimeMs` only from one truncated to the millisecond (`Time::truncate_to_millisecond` [S155]), or from a stored or parsed value whose sub-millisecond part is zero, so every value either holds is UTC (NFR-DATA-001). `UtcDateTimeMs::to_whole_seconds()` truncates; there is no conversion the other way.
+sqlx maps `time::Date` to `DATE` and `time::PrimitiveDateTime` to `DATETIME` [S29], microseconds included in the binary protocol [S156]. `PrimitiveDateTime` carries no offset; `UtcDateTime` is constructed only from a UTC instant truncated to whole seconds, and `UtcDateTimeMs` only from one truncated to the millisecond (`Time::truncate_to_millisecond` [S155]), or from a stored or parsed value whose sub-millisecond part is zero, so every value either holds is UTC (NFR-DATA-001). `UtcDateTimeMs::to_whole_seconds()` truncates; there is no conversion the other way. Neither type reads a clock: `UtcDateTimeMs::from_system_time` converts the instant it is given. `parse_local`, on both types, parses the form of `parse` without the final `Z`.
 
 Ids are distinct types, so ids of different entities cannot be confused at compile time. Project-scoped ids are unique only within their project (BR-PRJ-001). They are meaningful only together with the `ProjectId` of the request.
 
 ## Enumerations
 
-Each variant maps one-to-one to the ENUM literal in the schema.
+Each variant maps one-to-one to the ENUM literal in the schema. `as_str` gives the literal and `from_literal` reads it: it is the same in the API, the pages and the storage.
 
 | Enum | Variants → DB literal | Source |
 |------|-----------------------|--------|
@@ -78,6 +78,8 @@ Each variant maps one-to-one to the ENUM literal in the schema.
 ```rust
 impl WorkItemKind {
     pub const fn may_have_parent_of(self, parent: WorkItemKind) -> bool; // BR-WI-014, BR-WI-016
+    pub fn may_have_parent(self) -> bool;                                // some kind may be its parent; BR-WI-014, BR-WI-016
+    pub const fn longest_parent_chain(self) -> u8;                       // the most ancestors it can have; BR-WI-014
     pub const fn may_join_sprint(self) -> bool;                          // FR-SPR-011
     pub const fn may_join_release(self) -> bool;                         // FR-REL-007
 }
@@ -212,6 +214,7 @@ pub struct Tag {
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
 | `NewTag::new(name, value, color, desc)` | No rule beyond the value types. | FR-TAG-002, FR-TAG-012…015 |
+| `Tag::written()` | The written form: `name`, or `name::value`. | BR-TAG-002 |
 
 Every field is editable (FR-TAG-009) and its rules are those of its type, so the fields stay public.
 
@@ -301,7 +304,8 @@ pub struct NewBoardColumn { board: BoardId, kind: BoardColumnKind, position: Opt
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
-| `NewBoard::new(name, tags)` | Columns `open`, one per tag in the given order, `closed`. Refuses a tag given twice and more than 50 tags. | FR-KBN-002, FR-KBN-003, FR-KBN-020, FR-KBN-022, FR-KBN-023, FR-KBN-024 |
+| `check_tag_columns(tags)` | The tags of the tag columns, in column order. Refuses a tag given twice and more than 50 tags. | FR-KBN-020, FR-KBN-024 |
+| `NewBoard::new(name, tags)` | Columns `open`, one per tag in the given order, `closed`. Refuses as `check_tag_columns`. | FR-KBN-002, FR-KBN-003, FR-KBN-020, FR-KBN-022, FR-KBN-023, FR-KBN-024 |
 | `NewBoard::columns(board)` | After `create` returns the board's id: the `NewBoardColumn` values `open` (no position), each tag at positions 1…n in order, `closed` (no position). The business layer creates each one. | FR-KBN-002, FR-KBN-023 |
 | `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index`, with position `index` + 1, and the existing columns whose position changed (id, new position). `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of tag columns; n appends after the last one. The tag columns from `index` on move up one position; the business layer updates each returned column through `IBoardColumnRepository::update`. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and `index` > n. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
 | `remove_tag_column(column)` | Removes a tag column; the tag columns after it move down one position. Returns the existing columns whose position changed (id, new position); the business layer deletes the column and updates each returned one. Refuses `open` and `closed` (FR-KBN-002). A column not on the board is not found: `NOT_FOUND`, 404 ([web-api.md](web-api.md#status-mapping)); no requirement applies. (U, 2026-11-30) | FR-KBN-002, FR-KBN-003 |
@@ -319,7 +323,7 @@ The removal of a column whose tag is deleted is a database cascade, not a `Board
 | Name present and unique, ignoring case and diacritics | FR-KBN-022 | T, D |
 | First column `open`, last column `closed`, exactly one of each | FR-KBN-002 | T (every constructor builds both; no method removes or moves them), D (`fixed_kind`), S (created in the same transaction) |
 | No tag twice | FR-KBN-020 | T, D |
-| At most 50 tag columns | FR-KBN-024 | T (`NewBoard::new`, `add_tag_column`, on the board as read) |
+| At most 50 tag columns | FR-KBN-024 | T (`check_tag_columns` in `NewBoard::new`, `add_tag_column`, on the board as read) |
 | WIP limit only on tag columns, ≥ 1 | FR-KBN-036 | T (`WipLimit`, `set_wip_limit`), D (`ck_board_columns_wip`) |
 | Order of the intermediate columns | FR-KBN-023 | T (`add_tag_column`, `remove_tag_column`, `move_tag_column`, `reorder_tag_columns`: positions 1…n in order), D (`position`) |
 | Column contents follow FR-KBN-004…006; persisted order; append at bottom | FR-KBN-015, FR-KBN-021 | S ([board card maintenance](data-integrity-and-concurrency.md#board-card-maintenance)) |

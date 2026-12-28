@@ -1,7 +1,7 @@
 ---
 title: CLI
 status: draft
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-28
 related: [web-api.md, security.md, architecture.md, database-schema.md, ../functional-spec/cli.md, ../functional-spec/tags.md, ../functional-spec/users-and-identity.md, ../functional-spec/actors-and-roles.md, ../functional-spec/cli-authentication.md, ../functional-spec/project-views.md, ../functional-spec/sprints.md, ../functional-spec/releases.md, ../functional-spec/kanban-boards.md]
 ---
 
@@ -63,6 +63,8 @@ Each project-scoped command takes `--project <name>`. The set equals FR-CLI-005 
 | `schema` | (none); optional `<group> [<subcommand>]` ([Help and schema](#help-and-schema)) | local |
 | `device-id` | `show` | local: prints the device's `DEVICE-ID`, the one the consent page shows for `planner auth login` (FR-AUTH-032) |
 | `config` | `set-server` | local. `set-token` is removed: the CLI accepts no credential entered by hand (FR-AUTH-045). |
+
+Not there yet: the bulk edit (FR-VIEW-104, FR-VIEW-105), the new rule of the bulk assignment (FR-SPR-027, FR-REL-024), and the protection and single-column operations of the boards (FR-KBN-083, FR-KBN-084), decided by the user on 2026-12-28 (OQ-239). Tasks #298 and #299 bring them to the WEB API and the CLI; this file states the CLI as it is.
 
 Absent by FR-CLI-006: token list, revocation of any token but the CLI's own (`auth logout`), credential entry by hand, project create/delete, user (de)activation, administrator status, profile edits, central audit log. Membership search is present (FR-CLI-006 as amended, FR-ACC-019).
 
@@ -135,7 +137,7 @@ C15, FR-PLT-034, FR-CLI-011. This is the target; the code follows in rmp #295. (
 - A value that is not a number, for a member that takes one, is sent as a JSON string, so that the server refuses it as it refuses any other value of that field ([web-api.md](web-api.md#field-numbers)).
 - The help and `planner schema` list the allowed values and the limits, from `planner-api-types`; clap does not enforce them.
 - The CLI's own settings are no value of an operation, and it still checks them: the server URL, `PLANNER_TOKEN`, `PLANNER_DEVICE_ID`, and the pasted code of a login.
-- One exception, while FR-VIEW-040 states it (FR-PLT-035): a tag `id` in a tag filter option ([Tag arguments](#tag-arguments)).
+- One exception, stated by FR-VIEW-040 and kept by FR-PLT-035 (U, 2026-12-28, OQ-239.5): a tag `id` in a tag filter option ([Tag arguments](#tag-arguments)).
 
 A command's `codes` and `field_codes` list a server refusal exactly when some value that the command sends can meet it, so the field refusals above are listed.
 
@@ -261,7 +263,7 @@ C17, FR-CLI-014, FR-CLI-015, FR-TAG-021. (Coordinator default, 2026-12-27, OQ-23
 | Arguments | `wi tag --tag`, `wi untag --tag`, `tag show <TAG>`, `tag update <TAG>`, `tag delete <TAG>`, `board create --column-tag`, `board update --column-tag` (repeatable, order kept), `wi create --tag` (repeatable), and the tag filter options (C24), whose `None` and `Any` are special values, not written forms |
 | Value | Sent as given, percent-encoded in a path. The server reads digits only as a tag `id`, anything else as a written form ([web-api.md](web-api.md#tag-designation)). The CLI reads no tag list for it. |
 | No such tag | The server's 404 `NOT_FOUND`, exit 5, with `status`. Its `detail` is replaced by `No tag of project <p> is written <values>; run planner tag list --project <p> for the valid tags.`, `<values>` being those the refusal names (FR-CLI-015). Another refusal that comes first, such as 403, is reported instead. |
-| Filter | A written form is sent as given. An `id` is not a value of the filter on the server (FR-VIEW-040), so the CLI replaces it by its written form, read from `GET /api/v1/projects/{p}/tags?limit=200` and the following pages until it is found. An `id` of no tag is a local failure, `NOT_FOUND`, exit 5, no `status`, with the `detail` above; a non-2xx response to the listing is reported as that response. The command's request is then not sent. This difference is one of FR-PLT-035 and stays until OQ-239 is decided. (P, rmp #223) |
+| Filter | A written form is sent as given. An `id` is not a value of the filter on the server (FR-VIEW-040), so the CLI replaces it by its written form, read from `GET /api/v1/projects/{p}/tags?limit=200` and the following pages until it is found. An `id` of no tag is a local failure, `NOT_FOUND`, exit 5, no `status`, with the `detail` above; a non-2xx response to the listing is reported as that response. The command's request is then not sent. This difference is one of FR-PLT-035 and stays (U, 2026-12-28, OQ-239.5). (P, rmp #223) |
 
 ### User arguments
 
