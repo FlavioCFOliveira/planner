@@ -441,7 +441,7 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "OUT_OF_RANGE",
-        "A number outside what is allowed: --limit outside 1 to {page-limit-max} or a negative --offset (value: the value given), or a WIP limit outside 1 to {wip-limit-max}",
+        "A number outside what is allowed: --limit outside 1 to {page-limit-max} or a negative --offset (value: the value given), or a WIP limit outside 1 to {wip-limit-max}; a date or a date-time whose UTC date is not from {date-first} to {date-last}, with accepted: {from, to}, the first and the last date accepted (FR-PLT-037)",
     ),
     (
         "END_BEFORE_START",
@@ -517,7 +517,7 @@ const API_CODES: &[ApiCode] = &[
         "VALIDATION_FAILED",
         400,
         None,
-        "A field rule refused a value; errors[] gives each field with a field_codes code and its requirement, the Work Item ids as work_items (NOT_IN_COLUMN) or duplicates (REPEATED of a board reorder or of a bulk operation), the refused filter value as value (MALFORMED, OPERATOR_NOT_ALLOWED of a filter option; MALFORMED, OUT_OF_RANGE of a paging option) and the limit exceeded as limit (LIMIT_EXCEEDED: {filter-tokens-max} tokens, {filter-values-max} values, {bulk-items-max} Work Items)",
+        "A field rule refused a value; errors[] gives each field with a field_codes code and its requirement, the Work Item ids as work_items (NOT_IN_COLUMN) or duplicates (REPEATED of a board reorder or of a bulk operation), the refused filter value as value (MALFORMED, OPERATOR_NOT_ALLOWED of a filter option; MALFORMED, OUT_OF_RANGE of a paging option) and the limit exceeded as limit (LIMIT_EXCEEDED: {filter-tokens-max} tokens, {filter-values-max} values, {bulk-items-max} Work Items), and the dates accepted as accepted, {from, to} (OUT_OF_RANGE of a date or a date-time)",
     ),
     api(
         "TOKEN_INVALID",
@@ -1661,9 +1661,10 @@ const PROBLEM_EXTENSIONS: &[&str] = &[
 
 /// The members an `errors[]` entry can carry besides `field`, `code` and `requirement`
 /// (web-api.md Errors; `planner_api_types::problem::ProblemFieldError`): `value` on the
-/// filter's `MALFORMED` and `OPERATOR_NOT_ALLOWED` entries, `limit` on `LIMIT_EXCEEDED`
+/// filter's `MALFORMED` and `OPERATOR_NOT_ALLOWED` entries, `limit` on `LIMIT_EXCEEDED`, `accepted`
+/// on `OUT_OF_RANGE` of a date
 /// (cli.md, Local validation; rmp #223).
-const FIELD_ERROR_EXTENSIONS: &[&str] = &["work_items", "duplicates", "value", "limit"];
+const FIELD_ERROR_EXTENSIONS: &[&str] = &["work_items", "duplicates", "value", "limit", "accepted"];
 
 /// The convention `stderr`: the failure object, naming every extension member of a server
 /// problem from [`PROBLEM_EXTENSIONS`] and [`FIELD_ERROR_EXTENSIONS`].
@@ -1713,7 +1714,7 @@ fn conventions() -> Value {
         "bulk": "wi bulk-edit, and its short forms sprint assign, sprint unassign, release assign and release unassign, change up to {bulk-items-max} Work Items one by one: one that is refused does not stop the others, and a change that sets what is already so is accepted. Exit 0, the BulkResult on stdout: every Work Item was accepted. Exit 9, the failure object WORK_ITEMS_REFUSED on stderr with the members of BulkResult: at least one was refused; outcome some: those in changed stay changed; outcome none: nothing changed. The code of each entry of refused is one of the command's refused_codes, described in api_codes, whose status and exit are those of the command on one Work Item. Any refusal of the whole operation has its own code and exit, and nothing changed. A failure of the server in the middle (exit 7) carries bulk_progress: changed, unchanged, replaced_tags and refused so far, failed (the Work Item at which it failed: read it, since its change may have been made) and not_reached (unchanged). When the server gives no answer (exit 7), detail says that it is not known whether the changes were applied. Running it again with the same Work Items is safe: what is already so is accepted",
         "patch": "on update commands and on wi bulk-edit an omitted option leaves the field unchanged; --clear-<field> sets it to null",
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
-        "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z); its seconds and its Z may be left out",
+        "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z); its seconds and its Z may be left out; every date is from {date-first} to {date-last}, in UTC",
         "users": "users are designated by their numeric user id, in output and in every argument, except --user of member add, member set-role, member remove and wi assign, --assignee of wi create and wi bulk-edit, and the assignee filter options (--assignee, --not-assignee, --or-assignee) of wi list, board show and board cards, which take a user id (digits only) or the user's e-mail address, compared ignoring letter case among active users (the filter options also take None, Any and Me, exact): no match is NOT_FOUND (for a membership verb run planner member search to find the id; for an assignee run planner member list), several are ACC_USER_AMBIGUOUS with matching_users",
         "filter": "wi list, board show and board cards take the filter options: --<field> is \"is\", --not-<field> \"is not one of\", --or-<field> \"is one of\", for the fields assignee, tag, sprint, release, kind, parent (and --state on wi list), plus --search, the free text matched in the title ignoring letter case (#<id> selects that Work Item); each option is repeatable and sends one value per occurrence; options of different keys and the free text combine with AND; a repeated --tag means every tag given; at most {filter-tokens-max} tokens (each --tag value one token) and {filter-values-max} values per option; special_values ({filter-special-values}) are exact, case included, and None and Any go only with the plain option and alone; a value that names nothing is NOT_FOUND with filter_value; the board filter applies to every column, open and closed included, and to each column's count",
         "tags": "a tag argument (type TAG) takes the tag id (digits only) or its written form, name for a simple tag or name::value for a scoped tag, matched exactly; it is sent as given and the server resolves it; one that names no tag is NOT_FOUND (exit 5) with missing_tags, the values given that name none, and its detail names planner tag list; in a filter option an id is replaced by its written form, which the CLI reads from the tag list, and an id of no tag is the local NOT_FOUND (exit 5)",
@@ -2526,7 +2527,9 @@ mod tests {
     /// to compile here until the schema names it.
     fn full_problem() -> planner_api_types::problem::Problem {
         use planner_api_types::dto::BoardColumn;
-        use planner_api_types::problem::{Problem, ProblemData, ProblemFieldError};
+        use planner_api_types::problem::{
+            Problem, ProblemData, ProblemDateRange, ProblemFieldError,
+        };
 
         let entry = ProblemFieldError {
             field: "wiid".into(),
@@ -2536,6 +2539,10 @@ mod tests {
             work_items: Some(vec![1]),
             duplicates: Some(vec![1]),
             limit: Some(20),
+            accepted: Some(ProblemDateRange {
+                from: "1000-01-01".into(),
+                to: "9999-12-31".into(),
+            }),
         };
         Problem {
             title: "Conflict".into(),
@@ -3213,6 +3220,40 @@ mod tests {
         assert_eq!(paged, expected);
     }
 
+    /// FR-PLT-037: every command that sends a date declares the refusal of one outside those
+    /// accepted, and the document states them.
+    #[test]
+    fn the_commands_that_take_a_date_declare_its_range() {
+        let doc = document();
+        for path in [
+            ["wi", "create"],
+            ["wi", "update"],
+            ["sprint", "create"],
+            ["sprint", "update"],
+            ["release", "create"],
+            ["release", "update"],
+            ["release", "release"],
+        ] {
+            let command = command_doc(&doc, &path);
+            assert!(
+                command["field_codes"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("OUT_OF_RANGE")),
+                "{path:?}"
+            );
+        }
+        for text in [&doc["conventions"]["dates"], &doc["field_codes"]] {
+            let text = text.to_string();
+            for date in [
+                planner_api_types::limits::DATE_FIRST,
+                planner_api_types::limits::DATE_LAST,
+            ] {
+                assert!(text.contains(date), "{text}");
+            }
+        }
+    }
+
     /// No command can produce `NOT_A_PERMUTATION` (the server's board update refuses a repeated
     /// tag as `KBN_DUPLICATE_COLUMN` first): the catalogue does not describe it.
     #[test]
@@ -3401,7 +3442,7 @@ mod tests {
                 "USAGE",
                 "VALIDATION_FAILED",
             ],
-            &["MALFORMED", "REQUIRED"],
+            &["MALFORMED", "OUT_OF_RANGE", "REQUIRED"],
         ),
         (
             &["wi", "reopen"],

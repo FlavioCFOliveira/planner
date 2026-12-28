@@ -22,7 +22,7 @@ use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::views::IViewService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::{Order, PageRequest};
-use planner_data::query::{Search, WorkItemQuery};
+use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
     AssignedTo, OutlineScope, ProjectRoleFilter, ReleaseFilter, SprintFilter, TagFilter,
     WorkItemFilter, WorkItemOutline,
@@ -30,7 +30,7 @@ use planner_data::repositories::{
 use planner_data::source::IDataSource;
 use planner_domain::entities::{Release, Sprint, Tag, WorkItem};
 use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{ProjectId, ReleaseId, SprintId, UserId, WorkItemId};
+use planner_domain::ids::{ProjectId, ReleaseId, SprintId, UserId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::ProjectName;
 use time::Date;
@@ -597,47 +597,25 @@ where
         })
     }
 
-    /// The Work Items a `parent` suggestion offers for `text`: the Work Item `#<id>` when it
-    /// exists, otherwise up to 21 Work Items whose title contains `text`, as the free text
-    /// matches (FR-VIEW-041).
+    /// The Work Items a `parent` suggestion offers for `text`: up to 21 of those that the same
+    /// text selects as the free text of the filter (FR-VIEW-041).
     async fn parent_candidates(
         &self,
         name: &ProjectName,
         text: &str,
     ) -> Result<Vec<FilterValue>, BusinessError> {
-        let repositories = &*self.deps.project;
-        if let Some(digits) = text.strip_prefix('#') {
-            let id = digits
-                .parse::<u32>()
-                .ok()
-                .and_then(|n| WorkItemId::new(n).ok());
-            return Ok(match id {
-                Some(id)
-                    if work_items::exists::<B, P::WorkItems>(
-                        repositories.work_items(),
-                        None,
-                        name,
-                        &id,
-                    )
-                    .await
-                    .map_err(from_op)? =>
-                {
-                    vec![FilterValue::WorkItem(id)]
-                }
-                _ => Vec::new(),
-            });
-        }
-        let query = WorkItemQuery {
+        let mut query = WorkItemQuery {
             conditions: Vec::new(),
-            search: Some(Search::Title(text.to_owned())),
+            search: None,
         };
+        query.search = Some(filter::search(text, &mut query));
         let request = PageRequest {
             offset: 0,
             limit: u16::try_from(SUGGESTIONS + 1).unwrap_or(u16::MAX),
             order: Order::Asc,
         };
         Ok(calls::list_view::<B, P::WorkItems>(
-            repositories.work_items(),
+            self.deps.project.work_items(),
             None,
             name,
             &query,
@@ -1067,7 +1045,7 @@ fn task_counts(
         while let Some(ancestor) = at {
             links += 1;
             if links > MAX_LINKS {
-                return Err("work item outline parent chain longer than 3 links");
+                return Err("work item outline parent chain longer than the kinds admit");
             }
             let (closed, total) = &mut counts[ancestor];
             *total = total.saturating_add(1);
@@ -1152,7 +1130,7 @@ mod tests {
                 vec![row(1, Epic, None, true), row(2, Feature, Some(1), false)],
             ),
             (
-                "parent chain longer than 3 links",
+                "parent chain longer than the kinds admit",
                 vec![
                     row(1, Feature, Some(4), false),
                     row(2, UserStory, Some(1), false),

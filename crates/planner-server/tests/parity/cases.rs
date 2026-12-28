@@ -154,6 +154,8 @@ pub struct Request {
     /// After `/projects/<project>`; or `/projects` itself, or a path under `/users`.
     pub path: String,
     pub body: Body,
+    /// Whether the address has spaces around the name of the project.
+    pub spaced: bool,
 }
 
 impl Request {
@@ -163,6 +165,7 @@ impl Request {
             method: method.to_owned(),
             path: path.to_owned(),
             body,
+            spaced: false,
         }
     }
 
@@ -174,7 +177,9 @@ impl Request {
         {
             self.path.clone()
         } else {
-            format!("/projects/{project}{}", self.path.trim_end_matches('/'))
+            let space = if self.spaced { "%20" } else { "" };
+            let path = self.path.trim_end_matches('/');
+            format!("/projects/{space}{project}{space}{path}")
         }
     }
 }
@@ -289,6 +294,13 @@ impl Case {
     /// While the database fails every update of the Work Item `wiid`.
     fn failing_at(mut self, wiid: u32) -> Self {
         self.failing = Some(wiid);
+        self
+    }
+
+    /// With spaces around the name of the project in both addresses (FR-PRJ-005, FR-PLT-006).
+    fn with_spaces(mut self) -> Self {
+        self.website.spaced = true;
+        self.web_api.spaced = true;
         self
     }
 
@@ -461,6 +473,8 @@ pub fn cases() -> Vec<Case> {
         reads(),
         fields_of_reads(),
         filters(),
+        dates(),
+        names_with_spaces(),
     ]
     .into_iter()
     .flatten()
@@ -1510,6 +1524,12 @@ fn filters() -> Vec<Case> {
         list("filter: closed", "state=closed", "of 5"),
         list("filter: a text", "search=userstory", r#"["3", "7"] of 2"#),
         list("filter: an id", "search=%2311", r#"["11"] of 1"#),
+        // FR-VIEW-041: only `#` and digits is an id.
+        list("filter: an id of nothing", "search=%239999", "of 0"),
+        list("filter: `#` and letters", "search=%23abc", r#"["14"] of 1"#)
+            .after(Member, format!("PATCH /workitems/{PLAIN}"), json!({"title": "Fix #abc and #+5"})),
+        list("filter: `#` and a number with a sign", "search=%23%2B5", r#"["14"] of 1"#)
+            .after(Member, format!("PATCH /workitems/{PLAIN}"), json!({"title": "Fix #abc and #+5"})),
         list("filter: several fields", "kind=task&state=open&tag=doing&search=task", r#"["4", "11"] of 2"#),
         list("filter: a field that does not exist", "colour=red", "UNKNOWN_FIELD"),
         list("filter: an operator that does not exist", "or%5Bsprint%5D=1", "OPERATOR_NOT_ALLOWED"),
@@ -1531,5 +1551,93 @@ fn filters() -> Vec<Case> {
             "assignee=9999&colour=red", "assignee=nobody%40example.test&colour=red", "UNKNOWN_FIELD"),
         two("filter: nobody by e-mail address, and a wrong kind", "assignee=9999&kind=bug",
             "assignee=nobody%40example.test&kind=bug", "[kind MALFORMED"),
+    ]
+}
+
+/// FR-PLT-037: the dates accepted, in every operation that takes one, and those just outside.
+#[rustfmt::skip]
+fn dates() -> Vec<Case> {
+    let new = |name, body: Value, expect| write(name, Member, "POST /workitems", item("task", &body), expect);
+    let edit = |name, body: Value, expect| {
+        write(name, Member, format!("PATCH /workitems/{FREE}"), body, expect)
+    };
+    let sprint = |name, start: &str, end: &str, expect| write(name, Member, "POST /sprints",
+        json!({"name": "Dates", "startdt": start, "enddt": end}), expect);
+    let edit_sprint = |name, body: Value, expect| {
+        write(name, Member, format!("PATCH /sprints/{NEXT}"), body, expect)
+    };
+    let release = |name, date: &str, expect| write(name, Member, "POST /releases",
+        json!({"name": "Dates", "plandt": date}), expect);
+    let edit_release = |name, date: &str, expect| {
+        write(name, Member, format!("PATCH /releases/{PLANNED}"), json!({"plandt": date}), expect)
+    };
+    let released = |name, date: &str, expect| write(name, Member,
+        format!("POST /releases/{EMPTY_RELEASE}/release"), json!({"releaseddt": date}), expect);
+    vec![
+        new("dates: new item, the first and the last", json!({"planstart": "1000-01-01",
+            "planend": "9999-12-31", "starteddt": "9999-12-31T23:59:59.999Z"}), CHANGES),
+        new("dates: new item, before the first", json!({"planstart": "0026-12-01",
+            "planend": "0999-12-31", "starteddt": "0999-12-31T23:59:59.999Z"}),
+            "[planstart OUT_OF_RANGE FR-PLT-037, planend OUT_OF_RANGE FR-PLT-037, starteddt OUT_OF_RANGE FR-PLT-037]"),
+        new("dates: new item, after the last", json!({"planstart": "10000-01-01",
+            "starteddt": "10000-01-01T00:00:00Z"}),
+            "[planstart OUT_OF_RANGE FR-PLT-037, starteddt OUT_OF_RANGE FR-PLT-037]"),
+        edit("dates: edit item, the first", json!({"planstart": "1000-01-01", "planend": "1000-01-01",
+            "starteddt": "1000-01-01T00:00:00Z"}), CHANGES),
+        edit("dates: edit item, the last", json!({"planstart": "9999-12-31", "planend": "9999-12-31",
+            "starteddt": "9999-12-31T23:59"}), CHANGES),
+        edit("dates: edit item, a start before the first", json!({"planstart": "0999-12-31"}),
+            "[planstart OUT_OF_RANGE"),
+        edit("dates: edit item, an end typed with two digits", json!({"planend": "0026-12-01"}),
+            "[planend OUT_OF_RANGE"),
+        edit("dates: edit item, an instant before the first", json!({"starteddt": "0999-12-31T23:59:59Z"}),
+            "[starteddt OUT_OF_RANGE"),
+        edit("dates: edit item, an instant after the last", json!({"starteddt": "10000-01-01T00:00:00Z"}),
+            "[starteddt OUT_OF_RANGE"),
+        // Another offset is refused as before, whatever the instant is in UTC.
+        edit("dates: edit item, an offset over the first", json!({"starteddt": "1000-01-01T00:30:00+01:00"}),
+            "[starteddt MALFORMED FR-WI-026]"),
+        edit("dates: edit item, an offset over the last", json!({"starteddt": "9999-12-31T23:30:00-01:00"}),
+            "[starteddt MALFORMED FR-WI-026]"),
+        sprint("dates: new Sprint, the first and the last", "1000-01-01", "9999-12-31", CHANGES),
+        sprint("dates: new Sprint, before the first", "0026-12-01", "0999-12-31",
+            "[startdt OUT_OF_RANGE FR-PLT-037, enddt OUT_OF_RANGE FR-PLT-037]"),
+        sprint("dates: new Sprint, after the last", "2026-12-01", "10000-01-01", "[enddt OUT_OF_RANGE"),
+        edit_sprint("dates: edit Sprint, the first and the last", json!({"startdt": "1000-01-01",
+            "enddt": "9999-12-31"}), CHANGES),
+        edit_sprint("dates: edit Sprint, before the first", json!({"startdt": "0999-12-31"}),
+            "[startdt OUT_OF_RANGE"),
+        edit_sprint("dates: edit Sprint, an end typed with two digits", json!({"enddt": "0026-12-01"}),
+            "[enddt OUT_OF_RANGE"),
+        release("dates: new Release, the first", "1000-01-01", CHANGES),
+        release("dates: new Release, the last", "9999-12-31", CHANGES),
+        release("dates: new Release, before the first", "0999-12-31", "[plandt OUT_OF_RANGE"),
+        edit_release("dates: edit Release, the first", "1000-01-01", CHANGES),
+        edit_release("dates: edit Release, the last", "9999-12-31", CHANGES),
+        edit_release("dates: edit Release, a year typed with two digits", "0026-12-01",
+            "[plandt OUT_OF_RANGE"),
+        released("dates: release, the first", "1000-01-01", CHANGES),
+        released("dates: release, before the first", "0999-12-31", "[releaseddt OUT_OF_RANGE"),
+        released("dates: release, a year typed with two digits", "0026-12-01", "[releaseddt OUT_OF_RANGE"),
+        released("dates: release, the last", "9999-12-31", "REL_DATE_IN_FUTURE"),
+    ]
+}
+
+/// The name of the project in the address with spaces around it, which the business layer takes off
+/// (FR-PLT-006): the answers have the name, and so have the addresses they give.
+#[rustfmt::skip]
+fn names_with_spaces() -> Vec<Case> {
+    let named = |name, request: &str, body: Value| write(name, Owner, request, body, CHANGES).with_spaces();
+    vec![
+        read("a name with spaces: read the project", Viewer, Shown::Project, "/", FIRST, "shows ")
+            .with_spaces(),
+        read("a name with spaces: list Work Items", Viewer, Shown::WorkItems, "/workitems", FIRST, "of 70")
+            .with_spaces(),
+        named("a name with spaces: edit the project", "PATCH /", json!({"desc": "New."})),
+        named("a name with spaces: new tag", "POST /tags", json!({"name": "spaced"})),
+        named("a name with spaces: new board", "POST /boards", json!({"name": "Spaced", "tags": []})),
+        named("a name with spaces: edit a board", &format!("PATCH /boards/{BOARD}"), json!({"base": base(), "name": "Spaced"})),
+        named("a name with spaces: delete a board", &format!("DELETE /boards/{PLAIN_BOARD}"), Value::Null),
+        named("a name with spaces: delete a Work Item", &format!("DELETE /workitems/{PLAIN}"), Value::Null),
     ]
 }

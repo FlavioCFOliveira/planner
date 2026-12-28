@@ -13,7 +13,7 @@ use planner_domain::ids::{
     BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
-use planner_domain::values::{CliDeviceId, Name200, ProjectName, Title, WipLimit};
+use planner_domain::values::{CliDeviceId, LongText, Name200, ProjectName, Title, WipLimit};
 
 use crate::error::BusinessError;
 
@@ -79,6 +79,15 @@ pub struct CallerContext {
     /// `hx-headers:inherited` attribute; returned by the Authentication unit with the session
     /// `Caller` (security.md, CSRF, step 2).
     pub csrf_token: String,
+}
+
+/// The name and the settings of a project (FR-PRJ-010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectSettingsView {
+    /// The name, as the project has it, however the request wrote it.
+    pub name: ProjectName,
+    /// The description.
+    pub desc: Option<LongText>,
 }
 
 /// The project of a project page and the caller's rights on it.
@@ -1020,6 +1029,14 @@ impl WorkItemState {
             Self::Closed => "closed",
         }
     }
+
+    /// The state written exactly `text`, letter case included.
+    #[must_use]
+    pub fn from_literal(text: &str) -> Option<Self> {
+        [Self::Open, Self::Closed]
+            .into_iter()
+            .find(|state| state.as_str() == text)
+    }
 }
 
 /// A value of an applied token, resolved (business-outputs.md Work Item filter, Resolve).
@@ -1609,6 +1626,9 @@ pub struct LoginRedirect {
     /// by the business layer; the presentation layer only seals it (P8; security.md,
     /// Pre-login cookie).
     pub prelogin: String,
+    /// The cookie `Max-Age` in seconds: how long `prelogin` is accepted (security.md, Pre-login
+    /// cookie).
+    pub max_age: u32,
 }
 
 /// The session created by a successful login, `GET /auth/callback` (security.md, OIDC login,

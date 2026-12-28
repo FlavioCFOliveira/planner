@@ -166,14 +166,26 @@ pub const META: &[Meta] = &[
         output: "Sprint",
         sends: Sends::WriteBody,
         codes: &["SPR_NAME_TAKEN", "ID_SPACE_EXHAUSTED", "VALIDATION_FAILED"],
-        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED", "END_BEFORE_START"],
+        field_codes: &[
+            "REQUIRED",
+            "TOO_LONG",
+            "MALFORMED",
+            "OUT_OF_RANGE",
+            "END_BEFORE_START",
+        ],
     },
     Meta {
         verb: "update",
         output: "Sprint",
         sends: Sends::WriteBody,
         codes: &["SPR_NAME_TAKEN", "SPR_FROZEN", "VALIDATION_FAILED"],
-        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED", "END_BEFORE_START"],
+        field_codes: &[
+            "REQUIRED",
+            "TOO_LONG",
+            "MALFORMED",
+            "OUT_OF_RANGE",
+            "END_BEFORE_START",
+        ],
     },
     Meta {
         verb: "delete",

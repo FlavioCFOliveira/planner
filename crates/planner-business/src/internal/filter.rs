@@ -483,11 +483,9 @@ fn raw_value(field: FilterField, value: &str, caller: &Caller) -> Result<Raw, &'
         FilterField::Kind => WorkItemKind::from_literal(value)
             .map(Raw::Kind)
             .ok_or("FR-VIEW-036"),
-        FilterField::State => match value {
-            "open" => Ok(Raw::State(WorkItemState::Open)),
-            "closed" => Ok(Raw::State(WorkItemState::Closed)),
-            _ => Err("FR-VIEW-036"),
-        },
+        FilterField::State => WorkItemState::from_literal(value)
+            .map(Raw::State)
+            .ok_or("FR-VIEW-036"),
         _ => Err("FR-VIEW-036"),
     }
 }

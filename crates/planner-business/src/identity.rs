@@ -12,7 +12,7 @@ use planner_business_contracts::dto::{
     AdminUserView, LoginCallbackInput, LoginRedirect, LoginSession, PageInput, PhotoInput,
     ProfilePatch, ProfileView, ResultPage, UserCard,
 };
-use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
@@ -38,10 +38,10 @@ use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::consumed_prelogins::ConsumedPrelogins;
 use crate::internal::identity_provider::{IIdentityProvider, IdpError, IdpIdentity};
-use crate::internal::input::{Fields, invalid_field, page_request, user_path};
+use crate::internal::input::{Fields, page_request, user_path};
 use crate::internal::last_holders::{self, Leaving};
 use crate::internal::outputs::{admin_user_view, profile_view, user_card};
-use crate::internal::photo::{MAX_FILE_BYTES, process_blocking};
+use crate::internal::photo::process_blocking;
 use crate::internal::plumbing::central::{project_roles, projects, sessions, users};
 use crate::internal::refusal::{
     entity_refusal, forbidden, from_op, internal, require_session, user_not_found,
@@ -50,8 +50,9 @@ use crate::internal::repositories::ICentralRepositories;
 use crate::internal::secrets::{base64url, constant_time_eq, random_32, sha256};
 use crate::internal::tx_runner::{OpError, TxRunner, map_data_error};
 
-/// The lifetime of the pre-login cookie content, 10 minutes (security.md, Pre-login cookie).
-const PRELOGIN_LIFETIME: time::Duration = time::Duration::minutes(10);
+/// The lifetime of the pre-login cookie and of its content, 10 minutes in seconds (security.md,
+/// Pre-login cookie).
+const PRELOGIN_LIFETIME: u32 = 10 * 60;
 
 /// The Identity unit (LA2 naming: `IIdentityService` / `IdentityService`), over the data
 /// source `D`, the clock `C`, the central repositories `R`, the Identity Provider `I` and the
@@ -70,6 +71,21 @@ pub struct IdentityService<B, D, C, R, I, P> {
     /// The pre-login cookies already accepted for a code exchange (#188).
     consumed: ConsumedPrelogins,
     backend: PhantomData<fn() -> B>,
+}
+
+/// The `sub` of the first administrator that the operator configured as `text` (FR-ACC-012),
+/// checked at startup.
+///
+/// # Errors
+///
+/// Why `text` is no `sub`, a sentence without its subject, which the configuration names.
+pub fn first_admin_subject(text: &str) -> Result<IdpSubject, String> {
+    IdpSubject::new(text).map_err(|_| {
+        format!(
+            "is not an OIDC subject (1-{} printable ASCII characters, no space at either end; DM1)",
+            IdpSubject::MAX
+        )
+    })
 }
 
 impl<B, D, C, R, I, P> IdentityService<B, D, C, R, I, P> {
@@ -312,9 +328,6 @@ where
         target: UserId,
         content: &[u8],
     ) -> Result<ProfileView, BusinessError> {
-        if content.len() > MAX_FILE_BYTES {
-            return Err(invalid_field("photo", FieldCode::TooLong, "FR-IDN-006"));
-        }
         let webp = process_blocking(content.to_vec()).await?;
         let mut key = [0_u8; 16];
         rand::fill(&mut key);
@@ -753,7 +766,7 @@ where
             nonce: base64url(&random_32()),
             verifier: base64url(&random_32()),
             expires: unix_seconds(self.clock.now().to_whole_seconds())
-                + PRELOGIN_LIFETIME.whole_seconds(),
+                + i64::from(PRELOGIN_LIFETIME),
             return_to: return_to
                 .and_then(|path| return_path(path, &self.consent_path))
                 .map(str::to_owned),
@@ -766,6 +779,7 @@ where
         Ok(LoginRedirect {
             authorization_url,
             prelogin: prelogin.encode(),
+            max_age: PRELOGIN_LIFETIME,
         })
     }
 

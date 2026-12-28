@@ -163,15 +163,13 @@ impl Changes {
     fn parse(input: &BulkEditInput) -> Result<(Self, Option<Option<NamedUser>>), BusinessError> {
         let mut fields = Fields::new();
         let wiids = named_items(&mut fields, &input.wiids)?;
-        let state = match trimmed(input.state.as_deref()) {
-            None => None,
-            Some("open") => Some(WorkItemState::Open),
-            Some("closed") => Some(WorkItemState::Closed),
-            Some(_) => {
+        let state = trimmed(input.state.as_deref()).and_then(|text| {
+            let state = WorkItemState::from_literal(text);
+            if state.is_none() {
                 fields.refuse("state", FieldCode::Malformed, "FR-VIEW-095");
-                None
             }
-        };
+            state
+        });
         let assignee = match input.assignee.as_ref() {
             None => None,
             Some(None) => Some(None),

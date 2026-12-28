@@ -8,9 +8,9 @@
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    ProjectContext, ProjectMember, ReadableProject, ResultPage, UserSearchResult, WorkItemTree,
+    ProjectContext, ProjectMember, ProjectSettingsView, ReadableProject, ResultPage,
+    UserSearchResult, WorkItemTree,
 };
-use planner_domain::entities::ProjectSettings;
 
 use super::layout::PageCaller;
 use super::pagination::{ListAddress, ListAt, PageBlock};
@@ -49,7 +49,7 @@ pub struct ProjectPage<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The project settings: `desc`.
-    pub settings: &'a ProjectSettings,
+    pub settings: &'a ProjectSettingsView,
     /// The Work Item tree.
     pub tree: &'a WorkItemTree,
 }
@@ -62,7 +62,7 @@ pub struct ProjectDesc<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The project settings: `desc`.
-    pub settings: &'a ProjectSettings,
+    pub settings: &'a ProjectSettingsView,
 }
 
 /// `fragments/project_desc_form.html`: the `desc` form of `/projects/{p}/edit`, submitted with
@@ -73,7 +73,7 @@ pub struct ProjectDescForm<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The project settings: `desc`.
-    pub settings: &'a ProjectSettings,
+    pub settings: &'a ProjectSettingsView,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }

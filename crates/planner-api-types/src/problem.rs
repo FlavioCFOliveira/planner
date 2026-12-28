@@ -178,6 +178,19 @@ pub struct ProblemFieldError {
     /// Items of a bulk edit (FR-VIEW-098).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// The dates accepted, on an `OUT_OF_RANGE` entry of a date or a date-time (FR-PLT-037).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<ProblemDateRange>,
+}
+
+/// `accepted`: `{"from", "to"}`, two dates `YYYY-MM-DD`, both accepted (web-api.md Errors,
+/// FR-PLT-037).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProblemDateRange {
+    /// The first date accepted.
+    pub from: String,
+    /// The last date accepted.
+    pub to: String,
 }
 
 #[cfg(test)]
@@ -253,6 +266,7 @@ mod tests {
             work_items,
             duplicates,
             limit: None,
+            accepted: None,
         };
         let problem = problem(
             400,
@@ -340,6 +354,7 @@ mod tests {
                     work_items: None,
                     duplicates: None,
                     limit: None,
+                    accepted: None,
                 }],
                 ..ProblemData::default()
             },
@@ -436,6 +451,10 @@ mod tests {
                     work_items: Some(vec![1]),
                     duplicates: Some(vec![2]),
                     limit: None,
+                    accepted: Some(ProblemDateRange {
+                        from: "1000-01-01".to_owned(),
+                        to: "9999-12-31".to_owned(),
+                    }),
                 }],
                 columns: Some(vec![crate::dto::BoardColumn {
                     id: 1,

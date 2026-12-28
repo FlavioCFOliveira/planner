@@ -164,6 +164,8 @@ static NAMES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
             limits::PAGE_LIMIT_DEFAULT.to_string(),
         ),
         ("{page-limit-max}", limits::PAGE_LIMIT_MAX.to_string()),
+        ("{date-first}", limits::DATE_FIRST.to_owned()),
+        ("{date-last}", limits::DATE_LAST.to_owned()),
         ("{wip-limit-max}", limits::WIP_LIMIT_MAX.to_string()),
         (
             "{board-tag-columns-max}",

@@ -6,7 +6,7 @@
 //!   lifetime. It is read as is and handed to the Authentication unit.
 //! * `__Host-planner_login`: the pre-login payload the Identity unit produced, encrypted with
 //!   `PLANNER_COOKIE_KEY` by `axum-extra`'s `PrivateCookieJar` (authenticated encryption),
-//!   `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`. A cookie the current key cannot
+//!   `HttpOnly; Secure; SameSite=Lax; Path=/`, `Max-Age` as the Identity unit gives it. A cookie the current key cannot
 //!   decrypt is tried with `PLANNER_COOKIE_KEY_PREVIOUS`; one neither key decrypts is absent.
 //!   Its content (verifier, `state`, `nonce`, expiry) is produced and checked by the business
 //!   layer; P8 only seals and unseals it.
@@ -34,9 +34,6 @@ pub const SESSION_COOKIE: &str = "__Host-planner_session";
 
 /// The pre-login cookie's name (security.md, Pre-login cookie).
 pub const LOGIN_COOKIE: &str = "__Host-planner_login";
-
-/// The pre-login cookie's `Max-Age`, 10 minutes (security.md, Pre-login cookie).
-pub const LOGIN_MAX_AGE_SECS: i64 = 600;
 
 /// The remembered-project cookie's name (security.md, Remembered-project cookie).
 pub const PROJECT_COOKIE: &str = "__Host-planner_project";
@@ -292,25 +289,25 @@ pub fn remembered_board(headers: &HeaderMap) -> Option<BoardCookie> {
         .and_then(|cookie| parse_board_cookie(cookie.value()))
 }
 
-/// The remembered-board cookie of `project`: `board` with the canonical filter query `query`
+/// The remembered-board cookie of the project `name`: `board` with the canonical filter query `query`
 /// and the boards shown before it, `Secure; HttpOnly; SameSite=Lax;
 /// Path=/projects/<p>/boards; Max-Age=31536000` (security.md, Remembered-board cookie).
 #[must_use]
-pub fn remember_board(project: &str, board: u16, query: &str, recent: &[u16]) -> Cookie<'static> {
+pub fn remember_board(name: &str, board: u16, query: &str, recent: &[u16]) -> Cookie<'static> {
     Cookie::build((BOARD_COOKIE, board_cookie_value(board, query, recent)))
         .http_only(true)
         .secure(true)
         .same_site(SameSite::Lax)
-        .path(format!("/projects/{project}/boards"))
+        .path(format!("/projects/{name}/boards"))
         .max_age(time::Duration::seconds(BOARD_MAX_AGE_SECS))
         .build()
 }
 
 /// The response cookies that set the pre-login cookie: `payload`, encrypted with the current
 /// key, for 10 minutes.
-pub fn seal_login(keys: &CookieKeys, payload: String) -> PrivateCookieJar {
+pub fn seal_login(keys: &CookieKeys, payload: String, max_age: u32) -> PrivateCookieJar {
     let mut cookie = base(LOGIN_COOKIE, payload);
-    cookie.set_max_age(time::Duration::seconds(LOGIN_MAX_AGE_SECS));
+    cookie.set_max_age(time::Duration::seconds(i64::from(max_age)));
     PrivateCookieJar::new(keys.current.clone()).add(cookie)
 }
 
@@ -512,12 +509,12 @@ mod tests {
     #[test]
     fn login_cookie_is_sealed_and_unsealed_with_either_key() {
         let old = CookieKeys::new(key(1), None);
-        let response = seal_login(&old, "payload".to_owned()).into_response();
+        let response = seal_login(&old, "payload".to_owned(), 321).into_response();
         let cookies = set_cookies(&response);
         assert_eq!(cookies.len(), 1);
         assert!(cookies[0].starts_with("__Host-planner_login="));
         assert!(!cookies[0].contains("payload"));
-        assert!(cookies[0].contains("Max-Age=600"));
+        assert!(cookies[0].contains("Max-Age=321"));
         has_attributes(&cookies[0]);
         let request = request_with(&cookies[0]);
         assert_eq!(unseal_login(&old, &request).as_deref(), Some("payload"));

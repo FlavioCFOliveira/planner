@@ -18,7 +18,7 @@ use planner_data::repositories::{
     IProjectAuditLogRepository, IProjectRepository, IProjectRoleRepository,
     IRefreshCredentialRepository, ISessionRepository, ISprintRepository, ITagRepository,
     ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, OutlineScope,
-    UserSearch, WorkItemEnds, WorkItemOutline,
+    UserFound, UserSearch, WorkItemEnds, WorkItemOutline,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -816,7 +816,7 @@ where
 pub fn search_users<'a, B, R>(
     repository: &'a R,
     search: &'a UserSearch<'_>,
-) -> impl Future<Output = Result<Vec<(UserId, Option<String>)>, OpError>> + Send + 'a
+) -> impl Future<Output = Result<Vec<UserFound>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: IUserRepository<B> + Sync,

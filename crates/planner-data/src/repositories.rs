@@ -59,6 +59,18 @@ pub struct UserSearch<'a> {
     pub limit: u16,
 }
 
+/// A user found by [`IUserRepository::search_by_display_name`], with the two names that the
+/// business layer chooses the one to display from (FR-IDN-021).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserFound {
+    /// The user.
+    pub id: UserId,
+    /// Column `name`.
+    pub name: Option<String>,
+    /// Column `displayname`.
+    pub displayname: Option<String>,
+}
+
 /// Repository of `planner`.`users` (R C U).
 pub trait IUserRepository<B: IDataBackend>:
     IRepository<Scope = CentralScope, Id = UserId, Entity = User, Filter = UserFilter>
@@ -82,17 +94,16 @@ pub trait IUserRepository<B: IDataBackend>:
     ) -> impl Future<Output = Result<Vec<User>, DataError>> + Send;
 
     /// The users `search` selects whose `name`, `displayname` or `email` contains its term,
-    /// ignoring case and diacritics, ordered by the name to display (`displayname`, else `name`,
-    /// else the text `search` gives) ignoring case and diacritics, ties by ascending id, at most
+    /// ignoring case and diacritics, ordered by `displayname`, else `name`, else the text `search`
+    /// gives, ignoring case and diacritics, ties by ascending id, at most
     /// `limit` rows (web-api.md User search; FR-ACC-020, FR-IDN-030). Serves both the project
-    /// search and the administrator search (FR-ACC-019, FR-ACC-021). Each row is the user id and
-    /// the name to display (`displayname`, else `name`; `None` when both are NULL, whatever text
-    /// orders the row; FR-IDN-031). Refuses `limit` = 0 (LA19).
+    /// search and the administrator search (FR-ACC-019, FR-ACC-021). Each row has both names as
+    /// stored, whatever text orders it. Refuses `limit` = 0 (LA19).
     fn search_by_display_name(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         search: &UserSearch<'_>,
-    ) -> impl Future<Output = Result<Vec<(UserId, Option<String>)>, DataError>> + Send;
+    ) -> impl Future<Output = Result<Vec<UserFound>, DataError>> + Send;
 
     /// The id and `email` of every active user (`is_deactivated = 0`) whose `email` is not
     /// NULL, in ascending id: the candidates of a membership operation that designates the user

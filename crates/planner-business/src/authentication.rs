@@ -326,8 +326,12 @@ impl<B, D, C, R> AuthenticationService<B, D, C, R> {
             _ => return Err(invalid("The state is missing, repeated or malformed.")),
         };
         let deviceid = match single(params, "device_id") {
-            Ok(Some(value)) => device_id(value)
-                .ok_or_else(|| invalid("The device_id is not 24 letters and digits."))?,
+            Ok(Some(value)) => device_id(value).ok_or_else(|| {
+                invalid(&format!(
+                    "The device_id is not {} letters and digits.",
+                    CliDeviceId::LEN
+                ))
+            })?,
             _ => return Err(invalid("The device_id is missing or repeated.")),
         };
         let kind = match single(params, "token_kind") {
@@ -994,7 +998,10 @@ where
         device: Option<&str>,
     ) -> impl Future<Output = Result<CliDeviceId, BusinessError>> + Send {
         std::future::ready(device.and_then(device_id).ok_or_else(|| {
-            request_invalid("The device_id is missing or not 24 letters and digits.")
+            request_invalid(&format!(
+                "The device_id is missing or not {} letters and digits.",
+                CliDeviceId::LEN
+            ))
         }))
     }
 

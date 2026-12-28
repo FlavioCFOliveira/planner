@@ -77,10 +77,11 @@ async fn create_release<S: IServices>(
         .create_release(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/releases/{}", release.release.id.get()),
+    api.created(
+        &project,
+        format_args!("/releases/{}", release.release.id.get()),
         convert::release(&release),
-    ))
+    )
 }
 
 /// `GET /projects/{p}/releases/{id}`.

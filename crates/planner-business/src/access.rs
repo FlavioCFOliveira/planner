@@ -7,7 +7,7 @@ use std::sync::Arc;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AdminUserView, MIN_SEARCH_CHARS, MemberPatch, NewMemberInput, PageInput, ProjectMember,
-    ResultPage, USER_SEARCH_RESULTS, UserInput, UserRef, UserSearchResult,
+    ResultPage, USER_SEARCH_RESULTS, UserInput, UserSearchResult,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -28,7 +28,7 @@ use crate::internal::clock::IClock;
 use crate::internal::designators::{NamedUser, user_of_email};
 use crate::internal::input::{Fields, invalid_field, page_request, project_path, user_path};
 use crate::internal::last_holders::{Leaving, keep_an_administrator, keep_an_owner};
-use crate::internal::outputs::{NAMELESS_PREFIX, admin_user_view, user_ref};
+use crate::internal::outputs::{NAMELESS_PREFIX, admin_user_view, found_user_ref, user_ref};
 use crate::internal::permission::{LockModes, Need, PermissionGrant};
 use crate::internal::plumbing::central::{project_roles, users};
 use crate::internal::refusal::{
@@ -149,10 +149,7 @@ where
         let more = rows.len() > shown;
         rows.truncate(shown);
         Ok(UserSearchResult {
-            items: rows
-                .into_iter()
-                .map(|(id, display)| UserRef { id, display })
-                .collect(),
+            items: rows.into_iter().map(found_user_ref).collect(),
             more,
         })
     }

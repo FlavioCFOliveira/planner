@@ -25,6 +25,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use cookie::Key;
+use planner_business::identity::first_admin_subject;
 use planner_domain::values::IdpSubject;
 use planner_web::http::p1_client_address::TrustedProxies;
 use planner_web::http::p2_rate_limit::RateLimitConfig;
@@ -381,14 +382,8 @@ impl<S: Source> Loader<'_, S> {
             .map(|value| Self::cookie_key(&value, "PLANNER_COOKIE_KEY_PREVIOUS"))
             .transpose()?;
 
-        let first_admin_sub =
-            IdpSubject::new(&self.required("PLANNER_FIRST_ADMIN_SUB")?).map_err(|_| {
-                ConfigError::new(
-                    "PLANNER_FIRST_ADMIN_SUB",
-                    "is not an OIDC subject (1-255 printable ASCII characters, no space at \
-                     either end; DM1)",
-                )
-            })?;
+        let first_admin_sub = first_admin_subject(&self.required("PLANNER_FIRST_ADMIN_SUB")?)
+            .map_err(|reason| ConfigError::new("PLANNER_FIRST_ADMIN_SUB", reason))?;
         let photo_dir = PathBuf::from(self.required("PLANNER_PHOTO_DIR")?);
 
         let defaults = RateLimitConfig::default();

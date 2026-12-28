@@ -22,6 +22,7 @@ use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{FilterInput, PageInput};
 use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::auth::ApiCaller;
@@ -69,6 +70,32 @@ impl<S> Api<S> {
     pub fn refused(&self) -> impl FnOnce(BusinessError) -> ApiError + use<S> {
         let request_id = self.request_id.clone();
         move |error| ApiError::business(error, request_id)
+    }
+
+    /// The answer that created `body`, found at `path` in the project that `project`, the text of
+    /// the request's address, names: the name in the `Location` is the business layer's.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a text that is no project name, which the operation has given before.
+    pub fn created<T>(
+        &self,
+        project: &str,
+        path: std::fmt::Arguments<'_>,
+        body: T,
+    ) -> ApiResult<Created<T>>
+    where
+        S: IServices,
+    {
+        let name = self
+            .services
+            .projects()
+            .project_name(project)
+            .map_err(self.refused())?;
+        Ok(Created::at(
+            format_args!("/projects/{}{path}", name.as_str()),
+            body,
+        ))
     }
 
     /// A 400 `INVALID_REQUEST` with `detail` (P6).

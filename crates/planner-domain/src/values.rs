@@ -494,6 +494,9 @@ text_value!(
 );
 
 impl IdpSubject {
+    /// Maximum length, in characters.
+    pub const MAX: usize = 255;
+
     /// Checks 1–255 characters, each in 0x20–0x7E, with no space at either end (DM1). The input
     /// is **not** trimmed: values copied from the Identity Provider are exempt from FR-PLT-006,
     /// and the subject is an exact, case-sensitive key (BR-IDN-001). The empty value and any
@@ -512,7 +515,7 @@ impl IdpSubject {
                 ValueRule::Malformed,
                 REQUIREMENT,
             ))
-        } else if bytes.len() > 255 {
+        } else if bytes.len() > Self::MAX {
             Err(ValueError::new(
                 "IdpSubject",
                 ValueRule::TooLong,

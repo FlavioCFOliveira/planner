@@ -343,6 +343,8 @@ macro_rules! fake_service {
             $(
                 fn $method:ident($($arg:ident: $arg_ty:ty => $own_ty:ty),* $(,)?) -> $out:ty;
             )*
+            // What the fake answers by itself: written out, neither scripted nor recorded.
+            $(itself { $($written:tt)* })?
         }
     ) => {
         $(#[$meta])*
@@ -399,6 +401,7 @@ macro_rules! fake_service {
                     )))
                 }
             )*
+            $($($written)*)?
         }
     };
 }

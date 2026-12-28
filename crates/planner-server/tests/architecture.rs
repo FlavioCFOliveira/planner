@@ -2045,3 +2045,133 @@ fn only_paths_from_the_implementation_crate_are_uses() {
     );
     assert_eq!(used("use planner_business::units::*;"), ["*"]);
 }
+
+/// The words of the sentences of `text` that are a number above 1, or a range of numbers: a limit
+/// typed by hand. An id of a requirement is no number, and the reason of a lint no sentence.
+fn limits_typed(text: &str) -> Vec<String> {
+    let number = |word: &str| word.replace([',', '_'], "").parse::<u64>().ok();
+    let reasons: BTreeSet<String> = text
+        .split("reason = \"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next().map(str::to_owned))
+        .collect();
+    literals(text)
+        .into_iter()
+        .filter(|literal| literal.contains(' ') && !reasons.contains(literal))
+        .filter(|literal| {
+            // `step 2` names a step of a document.
+            literal
+                .replace("step ", "step-")
+                .split_whitespace()
+                .map(|word| word.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
+                .any(|word| {
+                    let mut ends = word.split(['-', '\u{2013}']).map(number);
+                    ends.clone().all(|end| end.is_some())
+                        && ends.any(|end| end.is_some_and(|end| end > 1))
+                })
+        })
+        .collect()
+}
+
+/// Whether `text` writes an address of a project with the text of a request's address, `p` or
+/// `project`, in place of the name that the business layer gives.
+fn echoed_addresses(text: &str) -> usize {
+    let text: String = text.split_whitespace().collect();
+    ["format!(\"", "format_args!(\""]
+        .iter()
+        .flat_map(|open| text.split(open).skip(1))
+        .filter(|rest| {
+            ["/projects/{p}", "/projects/{project}"]
+                .iter()
+                .any(|echo| rest.starts_with(echo))
+        })
+        .count()
+}
+
+/// CLAUDE.md, Layers: each rule written once, in the business layer (#301).
+#[test]
+fn the_rules_corrected_by_the_second_audit_stay_in_their_layer() {
+    let mut found = BTreeSet::new();
+    for name in [
+        "planner-domain",
+        "planner-business-contracts",
+        "planner-business",
+    ] {
+        for (path, text) in production_sources(name) {
+            found.extend(
+                limits_typed(&text)
+                    .into_iter()
+                    .map(|sentence| format!("a limit typed in {name}/src/{path}: {sentence}")),
+            );
+        }
+    }
+    for (path, text) in production_sources("planner-business") {
+        if path != "internal/filter.rs" && text.contains("strip_prefix('#')") {
+            found.insert(format!("`#<id>` read in planner-business/src/{path}"));
+        }
+    }
+    for (path, text) in production_sources("planner-server") {
+        for value in domain_values_built(&text) {
+            found.insert(format!("{value} in planner-server/src/{path}"));
+        }
+    }
+    for (path, text) in production_sources("planner-web") {
+        if echoed_addresses(&text) > 0 {
+            found.insert(format!("the text of an address in planner-web/src/{path}"));
+        }
+        if tokens(&text).contains(&Token::Ident("may_block".to_owned()))
+            && text.contains("may_block()")
+        {
+            found.insert(format!("may_block asked in planner-web/src/{path}"));
+        }
+        if text.contains("LOGIN_MAX_AGE") {
+            found.insert(format!("the life of a login in planner-web/src/{path}"));
+        }
+    }
+    for (path, text) in production_sources("planner-data-mariadb") {
+        for sql in literals(&text) {
+            if sql.contains("COALESCE(displayname") && !sql.contains("ORDER BY") {
+                found.insert(format!(
+                    "the name to display in planner-data-mariadb/src/{path}"
+                ));
+            }
+            let selected = sql.split(" FROM ").next().unwrap_or(&sql);
+            if selected.contains("COALESCE(displayname") && selected.starts_with("SELECT") {
+                found.insert(format!(
+                    "the name to display in planner-data-mariadb/src/{path}"
+                ));
+            }
+        }
+    }
+    judge("rules outside their one place", &found, &[]);
+}
+
+#[test]
+fn the_searches_of_the_second_audit_find_every_form() {
+    for text in [
+        "f(\"A board has at most 50 tag columns.\")",
+        "f(\"1-255 printable characters\")",
+        "f(\"at most 16,777,215 bytes\")",
+    ] {
+        assert_eq!(limits_typed(text).len(), 1, "{text}");
+    }
+    for text in [
+        "f(\"broken (FR-WI-005, FR-WI-025)\")",
+        "f(\"at most {MAX} columns\")",
+        "#[expect(x, reason = \"see 100013 there\")]",
+        "f(\"1 Work Item\")",
+        "f(\"operations.md Deployment step 2, then\")",
+    ] {
+        assert_eq!(limits_typed(text), Vec::<String>::new(), "{text}");
+    }
+    assert_eq!(
+        echoed_addresses(
+            "redirect_to(&format!(\n \"/projects/{p}/boards\")); format_args!(\"/projects/{project}/x\")"
+        ),
+        2
+    );
+    assert_eq!(
+        echoed_addresses(".route(\"/projects/{p}/tags\", x) format!(\"/projects/{}{rest}\", name)"),
+        0
+    );
+}

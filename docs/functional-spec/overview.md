@@ -43,7 +43,7 @@ Future scope, not required now: the CLI on Windows ([FR-CLI-007](cli.md#function
 
 ### Same rules on every interface
 
-Directed by the user on 2026-12-27 (OQ-234). FR-PLT-036 is a coordinator default (OQ-237).
+Directed by the user on 2026-12-27 (OQ-234). FR-PLT-036 (OQ-237) and FR-PLT-037 (OQ-246) are coordinator defaults.
 
 - FR-PLT-034: WHERE an operation, a read included, is offered through more than one of the WEBSITE, the WEB API and the CLI, it SHALL have in each of them the same rules, the same meaning of its input, the same result and the same refusal, which states the same rule and names the same data (FR-PLT-010). WHERE a request breaks several rules, the refusal SHALL NOT depend on the interface. No interface SHALL drop, default, correct or refuse a value on its own account. Only the presentation MAY differ: the format, the wording and the layout, including a value that a form shows already chosen and sends (FR-CMT-015), a confirm step (FR-PLT-018), and the command that a CLI failure names (FR-CLI-015, FR-CLI-019). The usage failure of a CLI invocation that names an unknown command or option, or lacks a required argument, concerns the form of the invocation and not a value (NFR-USE-003). The `deviceid` of an audit log entry still tells the origin of the request (FR-AUD-005).
 - FR-PLT-035: The following differences, which other requirements state, SHALL be the only exceptions to FR-PLT-034. Decided by the user on 2026-12-28 (OQ-239.4, OQ-239.5):
@@ -57,6 +57,7 @@ Directed by the user on 2026-12-27 (OQ-234). FR-PLT-036 is a coordinator default
 
   Bulk assignment and bulk unassignment, offered through the WEB API and the CLI, are not a difference of rules: they are a shorter form of the bulk edit (FR-SPR-029, FR-REL-026).
 - FR-PLT-036: IF a request gives, for a field that takes a number, such as an `id`, a value that is not a number, THEN the system SHALL refuse the request as it refuses any other invalid value of that field, and the refusal SHALL name the field and state the rule broken (FR-PLT-010). Coordinator default (OQ-237).
+- FR-PLT-037: Every field that takes a date or a date-time SHALL accept only values from 1000-01-01 to 9999-12-31, both days included in full. The check SHALL be made on the value in UTC, that is, WHERE a field accepts a date-time with an offset from UTC, after its conversion to UTC; this requirement does not say which fields accept an offset. IF a request gives such a field a value outside this range, THEN the system SHALL refuse the request as it refuses any other invalid value of that field, in the same way on the WEBSITE, in the WEB API and in the CLI (FR-PLT-034), and the refusal SHALL name the field and state the dates accepted (FR-PLT-010). Coordinator default of 2026-12-28, for the user to confirm (OQ-246).
 
 ### WEBSITE forms
 
@@ -130,6 +131,7 @@ Decided by the user on 2026-12-27 (OQ-150 to OQ-153, OQ-158). The points marked 
 - Given a user with the `viewer` role and a tag that does not exist, when the user applies that tag to a Work Item by its `id` or by its written form, through the WEB API or the CLI, then each request is refused for lack of permission (FR-PLT-034, FR-TAG-021).
 - Given a request that carries a value which one interface does not use or accept, when it is made through that interface, then the value is not ignored or changed without notice: the request is refused, and the refusal is the one that the other interfaces give (FR-PLT-034).
 - Given a Work Item, when a user gives `abc` as its `parent` through the WEBSITE, the WEB API or the CLI, then each request is refused, the refusal names the field `parent` and states the rule broken, and the Work Item is unchanged (FR-PLT-036).
+- Given a Work Item, when a user gives `0026-12-01` as its `planstart`, for example because the year was typed as 26, through the WEBSITE, the WEB API or the CLI, then each request is refused, the refusal names the field `planstart` and states the dates accepted, and the Work Item is unchanged; when the user gives `1000-01-01` or `9999-12-31`, then each request is accepted (FR-PLT-037).
 
 ## Glossary References
 

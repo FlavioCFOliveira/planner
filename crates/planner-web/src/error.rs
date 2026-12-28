@@ -18,7 +18,9 @@ use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use planner_api_types::dto::BulkProgress;
-use planner_api_types::problem::{Problem, ProblemData, ProblemFieldError, ProblemFilterValue};
+use planner_api_types::problem::{
+    Problem, ProblemData, ProblemDateRange, ProblemFieldError, ProblemFilterValue,
+};
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 
 use crate::http::p2_rate_limit::RateLimited;
@@ -429,6 +431,10 @@ pub fn problem_data(error: &BusinessError) -> ProblemData {
                 work_items: field.work_items.clone(),
                 duplicates: field.duplicates.clone(),
                 limit: field.limit,
+                accepted: field.accepted.map(|dates| ProblemDateRange {
+                    from: dates.from.format(),
+                    to: dates.to.format(),
+                }),
             })
             .collect(),
         ..ProblemData::default()
@@ -789,7 +795,7 @@ mod tests {
     /// `errors` entries (FR-KBN-025, FR-KBN-031).
     #[test]
     fn members_of_2026_12_09_on_their_problems_only() {
-        use planner_business_contracts::error::{FieldCode, FieldError};
+        use planner_business_contracts::error::{DateRange, FieldCode, FieldError};
         use planner_domain::enums::Role;
         let cases = [
             (
@@ -843,6 +849,8 @@ mod tests {
                 FieldError::new("wiid", FieldCode::NotInColumn, "FR-KBN-025")
                     .with_work_items([8, 7, 8]),
                 FieldError::new("wiid", FieldCode::Repeated, "FR-KBN-025").with_duplicates([3]),
+                FieldError::new("enddt", FieldCode::OutOfRange, "FR-PLT-037")
+                    .with_accepted(DateRange::ACCEPTED),
             ],
         );
         let json = serde_json::to_value(ApiError::business(error, id()).problem()).unwrap();
@@ -850,7 +858,9 @@ mod tests {
             json["errors"],
             serde_json::json!([
                 {"field": "wiid", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-025", "work_items": [7, 8]},
-                {"field": "wiid", "code": "REPEATED", "requirement": "FR-KBN-025", "duplicates": [3]}
+                {"field": "wiid", "code": "REPEATED", "requirement": "FR-KBN-025", "duplicates": [3]},
+                {"field": "enddt", "code": "OUT_OF_RANGE", "requirement": "FR-PLT-037",
+                    "accepted": {"from": "1000-01-01", "to": "9999-12-31"}}
             ])
         );
     }

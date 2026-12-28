@@ -13,12 +13,15 @@ use planner_business_contracts::dto::{
 use planner_domain::entities::{LOGIN_CODE_LIFETIME, MAX_TAG_COLUMNS, REFRESH_LIFETIME};
 use planner_domain::enums::{CommentKind, Role, WorkItemKind};
 use planner_domain::ids::UserId;
+use planner_domain::time::UtcDate;
 use planner_domain::values::{SessionIdHash, TagName, TagValue, Title, WipLimit};
 
 #[test]
 fn the_limits_shown_by_the_clients_are_those_applied() {
     assert_eq!(limits::PAGE_LIMIT_DEFAULT, DEFAULT_PAGE_LIMIT);
     assert_eq!(limits::PAGE_LIMIT_MAX, MAX_PAGE_LIMIT);
+    assert_eq!(limits::DATE_FIRST, UtcDate::MIN.format());
+    assert_eq!(limits::DATE_LAST, UtcDate::MAX.format());
     assert_eq!(limits::WIP_LIMIT_MAX, WipLimit::MAX);
     assert_eq!(limits::BOARD_TAG_COLUMNS_MAX, MAX_TAG_COLUMNS);
     assert_eq!(limits::TITLE_MAX, Title::MAX);

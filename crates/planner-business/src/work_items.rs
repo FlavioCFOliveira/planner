@@ -24,7 +24,7 @@ use planner_data::repositories::{
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    Blocking, BlockingKey, EntityError, NewWorkItem, ParentRef, WorkItem,
+    Blocking, BlockingKey, EntityError, NewWorkItem, ParentRef, WORK_ITEM_FIELDS, WorkItem,
 };
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
@@ -807,7 +807,7 @@ where
             admits_children,
             // `can_close`: the caller may write and the Work Item is open.
             can_add_child: detail.can_close && admits_children,
-            may_block: work_item_detail::may_block(kind),
+            may_block: kind.may_block(),
             blocked_by: linked(&detail.blocked_by),
             blocks: linked(&detail.blocks),
             created: entry(ends.created)?,
@@ -1639,19 +1639,10 @@ where
         );
     }
     for (other, item_changes) in modified {
-        let mut ordered = item_changes;
-        ordered.sort_by_key(|c| field_position(c.field()));
+        let ordered = changes::in_field_order(WORK_ITEM_FIELDS, item_changes);
         audit.project_modify(ProjectAuditEntity::WorkItem, other.get(), ordered);
     }
     write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await
-}
-
-/// The position of a Work Item field in the order of web-api.md Audit entries.
-fn field_position(field: &str) -> usize {
-    planner_domain::entities::WORK_ITEM_FIELDS
-        .iter()
-        .position(|f| f.name == field)
-        .unwrap_or(usize::MAX)
 }
 
 /// The `blocked_by` and `blocks` changes of `wiid`, whose links before the operation are
@@ -1941,7 +1932,7 @@ where
                 conditions.push(Condition::KindIn(vec![WorkItemKind::Issue]));
                 conditions.push(Condition::NotBlocking(id));
             }
-            LinkRole::Blocks if !work_item_detail::may_block(item.kind()) => {
+            LinkRole::Blocks if !item.kind().may_block() => {
                 return Err(entity_refusal(EntityError::BlockerNotIssue(item.kind())));
             }
             LinkRole::Blocks => conditions.push(Condition::NotBlockedBy(id)),

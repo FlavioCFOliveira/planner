@@ -10,7 +10,7 @@ use planner_data::repositories::{
     AuthCodeFilter, CentralAuditLogFilter, IAuthCodeRepository, ICentralAuditLogRepository,
     IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository, ISessionRepository,
     ITokenRepository, IUserRepository, ProjectFilter, ProjectRoleFilter, RefreshCredentialFilter,
-    SessionFilter, TokenFilter, UserFilter, UserSearch,
+    SessionFilter, TokenFilter, UserFilter, UserFound, UserSearch,
 };
 use planner_domain::entities::{
     AuditEntry, AuthCode, NewAuditEntry, NewAuthCode, NewProject, NewProjectRole,
@@ -165,14 +165,14 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         search: &UserSearch<'_>,
-    ) -> Result<Vec<(UserId, Option<String>)>, DataError> {
+    ) -> Result<Vec<UserFound>, DataError> {
         self.faults.check()?;
         check_limit(Self::TABLE, search.limit)?;
         let term = search.term.to_lowercase();
         self.data.read(tx, |state| {
             let contains =
                 |value: Option<&str>| value.is_some_and(|v| v.to_lowercase().contains(&term));
-            let mut hits: Vec<(String, UserId, Option<String>)> = state
+            let mut hits: Vec<(String, UserFound)> = state
                 .central
                 .users
                 .rows
@@ -184,25 +184,27 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
                         || contains(u.email())
                 })
                 .map(|u| {
-                    let display = u
-                        .displayname
-                        .as_ref()
-                        .map(|d| d.as_str().to_owned())
-                        .or_else(|| u.name().map(str::to_owned));
+                    let found = UserFound {
+                        id: u.id,
+                        name: u.name().map(str::to_owned),
+                        displayname: u.displayname.as_ref().map(|d| d.as_str().to_owned()),
+                    };
                     // A user without a name sorts by the caller's text and the id (web-api.md
                     // User search; FR-ACC-020, FR-IDN-030), lower-cased like the other keys.
-                    let order = display
+                    let order = found
+                        .displayname
                         .clone()
+                        .or_else(|| found.name.clone())
                         .unwrap_or_else(|| format!("{}{}", search.nameless_prefix, u.id.get()))
                         .to_lowercase();
-                    (order, u.id, display)
+                    (order, found)
                 })
                 .collect();
-            hits.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+            hits.sort_by(|a, b| (&a.0, a.1.id).cmp(&(&b.0, b.1.id)));
             Ok(hits
                 .into_iter()
                 .take(usize::from(search.limit))
-                .map(|(_, id, display)| (id, display))
+                .map(|(_, found)| found)
                 .collect())
         })
     }

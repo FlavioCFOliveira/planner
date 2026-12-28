@@ -26,15 +26,15 @@ use planner_business_contracts::dto::{
     FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel,
     GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem,
     PlanningItems, PlanningTarget, ProfileView, Progress, ProjectContext, ProjectMember,
-    ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView, ResultPage, SpecialValue,
-    SprintOption, SprintView, TagOptions, TokenView, UserCard, UserRef, UserSearchResult,
-    WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemPageView, WorkItemPanelView,
-    WorkItemRowView, WorkItemRowsView, WorkItemTree, WorkItemTreeNode, WorkItemView,
+    ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView, ResultPage,
+    SpecialValue, SprintOption, SprintView, TagOptions, TokenView, UserCard, UserRef,
+    UserSearchResult, WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemPageView,
+    WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemTree, WorkItemTreeNode,
+    WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_domain::entities::{
-    AuditChange, AuditEntry, AuditValue, Board, Comment, ParentRef, ProjectSettings, Release,
-    Sprint, Tag, WorkItem,
+    AuditChange, AuditEntry, AuditValue, Board, Comment, ParentRef, Release, Sprint, Tag, WorkItem,
 };
 use planner_domain::enums::{
     AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity, Role,
@@ -718,7 +718,7 @@ pub struct World {
     pub variant: Variant,
     pub caller: PageCaller,
     pub project: ProjectContext,
-    pub settings: ProjectSettings,
+    pub settings: ProjectSettingsView,
     pub projects: ResultPage<ReadableProject>,
     pub project_item: ReadableProject,
     pub members: ResultPage<ProjectMember>,
@@ -1603,7 +1603,10 @@ fn empty() -> World {
             can_write: false,
             can_manage_settings: false,
         },
-        settings: ProjectSettings { desc: None },
+        settings: ProjectSettingsView {
+            name: project_name("demo"),
+            desc: None,
+        },
         projects: whole(Vec::new()),
         project_item: ReadableProject {
             name: project_name("demo"),
@@ -1931,7 +1934,8 @@ fn typical() -> World {
             is_admin: false,
             csrf_token: CSRF.to_owned(),
         }),
-        settings: ProjectSettings {
+        settings: ProjectSettingsView {
+            name: project_name("demo"),
             desc: Some(long("The planner project.\nScrum and Kanban.")),
         },
         projects: paged(
@@ -2503,7 +2507,8 @@ fn maximal() -> World {
             can_write: true,
             can_manage_settings: true,
         },
-        settings: ProjectSettings {
+        settings: ProjectSettingsView {
+            name: name.clone(),
             desc: Some(long(&text)),
         },
         projects: paged(

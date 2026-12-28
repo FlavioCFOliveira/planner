@@ -164,21 +164,19 @@ pub fn current_list<'h>(public: &PublicOrigin, headers: &'h HeaderMap, p: &str) 
 
 /// The board page as shown, filter included, for the `HX-Redirect` of a board-context write:
 /// the same-origin path and query of `HX-Current-URL` on `/projects/{p}/boards/{id}` (of board
-/// `id` when given), otherwise `/projects/{p}/boards/{id}`, or `/projects/{p}/boards` without
-/// an id (web-api.md WEBSITE routes, Write responses).
+/// `id` when given), otherwise that of `id` under `list`, the address of the project's boards, or
+/// `list` without an id (web-api.md WEBSITE routes, Write responses).
 #[must_use]
 pub fn board_return(
     public: &PublicOrigin,
     headers: &HeaderMap,
     p: &str,
+    list: &str,
     id: Option<u16>,
 ) -> String {
     match current_board(public, headers, p) {
         Some((shown, path, _)) if id.is_none_or(|id| id == shown) => path.to_owned(),
-        _ => id.map_or_else(
-            || format!("/projects/{p}/boards"),
-            |id| format!("/projects/{p}/boards/{id}"),
-        ),
+        _ => id.map_or_else(|| list.to_owned(), |id| format!("{list}/{id}")),
     }
 }
 
@@ -220,7 +218,7 @@ async fn boards<S: IServices>(
             .await?
         {
             return Ok(see_other_to(&filter::address(
-                &format!("/projects/{p}/boards/{}", remembered.board.get()),
+                &web.in_project(&p, format_args!("/boards/{}", remembered.board.get()))?,
                 &filter::canonical_query(&remembered.filter),
             )));
         }
@@ -232,7 +230,7 @@ async fn boards<S: IServices>(
                 .list_boards(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&format!("/projects/{p}/boards"), "all=1", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/boards")?, "all=1", list.total) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -262,10 +260,8 @@ async fn create<S: IServices>(
     let board = web
         .run(web.services.boards().create_board(&web.caller, &p, &input))
         .await?;
-    Ok(redirect_to(&format!(
-        "/projects/{p}/boards/{}",
-        board.id.get()
-    )))
+    let address = web.in_project(&p, format_args!("/boards/{}", board.id.get()))?;
+    Ok(redirect_to(&address))
 }
 
 /// `GET /projects/{p}/boards/new`: the create form, with the role of the `POST`.
@@ -363,7 +359,7 @@ async fn board<S: IServices>(
     let canonical = filter::canonical_query(&board.filter);
     if !web.htmx && uri.query().unwrap_or_default() != canonical {
         return Ok(see_other_to(&filter::address(
-            &format!("/projects/{p}/boards/{}", board.id.get()),
+            &web.in_project(&p, format_args!("/boards/{}", board.id.get()))?,
             &canonical,
         )));
     }
@@ -389,13 +385,22 @@ async fn board<S: IServices>(
 }
 
 /// 200 with `HX-Redirect` to the board `id` as shown, filter included ([`board_return`]).
-fn redirect_to_board<S>(state: &WebState<S>, headers: &HeaderMap, p: &str, id: u16) -> Response {
-    redirect_to(&board_return(
-        &state.site.public_origin,
+fn redirect_to_board<S: IServices>(
+    state: &WebState<S>,
+    web: &Web<S>,
+    headers: &HeaderMap,
+    p: &str,
+    id: u16,
+) -> WebResult {
+    let list = web.in_project(p, "/boards")?;
+    let public = &state.site.public_origin;
+    Ok(redirect_to(&board_return(
+        public,
         headers,
         p,
+        &list,
         Some(id),
-    ))
+    )))
 }
 
 /// `PATCH /projects/{p}/boards/{id}` (`name`; with `columns=1`, repeated `tag`; with `base=1`,
@@ -432,7 +437,7 @@ async fn update<S: IServices>(
             .update_board(&web.caller, &p, id, &patch),
     )
     .await?;
-    Ok(redirect_to_board(&state, &headers, &p, id))
+    redirect_to_board(&state, &web, &headers, &p, id)
 }
 
 /// `POST /projects/{p}/boards/{id}/columns` (`tag`): `Create list`, one tag column after the
@@ -453,7 +458,7 @@ async fn add_column<S: IServices>(
             .add_column(&web.caller, &p, id, &input),
     )
     .await?;
-    Ok(redirect_to_board(&state, &headers, &p, id))
+    redirect_to_board(&state, &web, &headers, &p, id)
 }
 
 /// `DELETE /projects/{p}/boards/{id}/columns/{column_id}`: `Remove list`, that tag column only
@@ -470,7 +475,7 @@ async fn remove_column<S: IServices>(
             .remove_column(&web.caller, &p, id, column_id),
     )
     .await?;
-    Ok(redirect_to_board(&state, &headers, &p, id))
+    redirect_to_board(&state, &web, &headers, &p, id)
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place` `before` /
@@ -508,7 +513,7 @@ async fn delete<S: IServices>(
 ) -> WebResult {
     web.run(web.services.boards().delete_board(&web.caller, &p, id))
         .await?;
-    Ok(redirect_to(&format!("/projects/{p}/boards?all=1")))
+    Ok(redirect_to(&web.in_project(&p, "/boards?all=1")?))
 }
 
 /// `GET /projects/{p}/boards/{id}/edit`: the configuration form, with the role of the `PATCH`

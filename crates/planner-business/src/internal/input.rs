@@ -10,7 +10,7 @@ use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use planner_business_contracts::dto::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, PageInput};
-use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
+use planner_business_contracts::error::{BusinessError, DateRange, FieldCode, FieldError};
 use planner_data::page::{Order, PageRequest};
 use planner_domain::ids::{UserId, WorkItemId};
 use planner_domain::time::{MsParseError, UtcDate, UtcDateTime, UtcDateTimeMs};
@@ -233,19 +233,45 @@ impl Fields {
     }
 
     /// A date member `YYYY-MM-DD` (web-api.md Representation): absent or empty after trimming
-    /// is `None`; another form is `MALFORMED` citing `requirement`.
+    /// is `None`; another form is `MALFORMED` citing `requirement`, and a date that no field
+    /// accepts is `OUT_OF_RANGE`, stating those accepted (FR-PLT-037).
     pub fn date(
         &mut self,
         field: &'static str,
         value: Option<&str>,
         requirement: &'static str,
     ) -> Option<UtcDate> {
-        let text = trimmed(value)?;
-        let date = UtcDate::parse(text);
-        if date.is_none() {
-            self.refuse(field, FieldCode::Malformed, requirement);
+        let parse = |text: &str| UtcDate::parse(text).ok_or(requirement);
+        self.accepted(field, accepted_date(trimmed(value)?, parse, |date| *date))
+    }
+
+    /// The value of `result`, or `None` after recording why the date was refused: outside those
+    /// accepted, or not of its form, citing the requirement given.
+    fn accepted<T>(
+        &mut self,
+        field: &'static str,
+        result: Result<T, DateRefusal<&'static str>>,
+    ) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(DateRefusal::NotAccepted) => {
+                self.refuse_date(field);
+                None
+            }
+            Err(DateRefusal::Form(requirement)) => {
+                self.refuse(field, FieldCode::Malformed, requirement);
+                None
+            }
         }
-        date
+    }
+
+    /// Records that `field` accepts only the dates of [`DateRange::ACCEPTED`], which the refusal
+    /// states (FR-PLT-037).
+    fn refuse_date(&mut self, field: &'static str) {
+        self.push(
+            FieldError::new(field, FieldCode::OutOfRange, "FR-PLT-037")
+                .with_accepted(DateRange::ACCEPTED),
+        );
     }
 
     /// A required date member: `REQUIRED` citing `required` when absent (FR-PLT-006 when empty
@@ -273,51 +299,46 @@ impl Fields {
 
     /// A date-time member `YYYY-MM-DDTHH:MM:SS`, optionally followed by `Z`, in UTC (web-api.md
     /// Representation, WEBSITE routes): absent or empty after trimming is `None`; another form,
-    /// another offset or a fraction is `MALFORMED` citing `requirement`.
+    /// another offset or a fraction is `MALFORMED` citing `requirement`; the date is one of those
+    /// accepted, as in [`Fields::date`].
     pub fn date_time(
         &mut self,
         field: &'static str,
         value: Option<&str>,
         requirement: &'static str,
     ) -> Option<UtcDateTime> {
-        let text = trimmed(value)?;
-        let at = parse_date_time(text);
-        if at.is_none() {
-            self.refuse(field, FieldCode::Malformed, requirement);
-        }
-        at
+        let parse = |text: &str| parse_date_time(text).ok_or(requirement);
+        let at = accepted_date(trimmed(value)?, parse, |at| at.date());
+        self.accepted(field, at)
     }
 
     /// A millisecond date-time member, `starteddt` (web-api.md Representation, Date-time
     /// FR-PLT-009): `YYYY-MM-DDTHH:MM:SS`, optionally `.` and 1 to 3 digits, optionally `Z`;
     /// `YYYY-MM-DDTHH:MM` is the whole minute (FR-WI-012); absent or empty after trimming is `None`.
     /// Four or more fractional digits or another offset are `MALFORMED` citing FR-WI-026, so no
-    /// value is truncated; any other form is `MALFORMED` citing `requirement`.
+    /// value is truncated; any other form is `MALFORMED` citing `requirement`. The date, in UTC,
+    /// is one of those accepted, as in [`Fields::date`].
     pub fn date_time_ms(
         &mut self,
         field: &'static str,
         value: Option<&str>,
         requirement: &'static str,
     ) -> Option<UtcDateTimeMs> {
-        let text = trimmed(value)?;
-        let parsed = match text.strip_suffix('Z') {
-            Some(body) => UtcDateTimeMs::parse_local(body),
-            None => UtcDateTimeMs::parse(text).or_else(|e| match e {
-                MsParseError::Precision => Err(e),
-                MsParseError::Malformed => UtcDateTimeMs::parse_local(text),
-            }),
+        let parse = |text: &str| {
+            match text.strip_suffix('Z') {
+                Some(body) => UtcDateTimeMs::parse_local(body),
+                None => UtcDateTimeMs::parse(text).or_else(|e| match e {
+                    MsParseError::Precision => Err(e),
+                    MsParseError::Malformed => UtcDateTimeMs::parse_local(text),
+                }),
+            }
+            .map_err(|e| match e {
+                MsParseError::Precision => "FR-WI-026",
+                MsParseError::Malformed => requirement,
+            })
         };
-        match parsed {
-            Ok(at) => Some(at),
-            Err(MsParseError::Precision) => {
-                self.refuse(field, FieldCode::Malformed, "FR-WI-026");
-                None
-            }
-            Err(MsParseError::Malformed) => {
-                self.refuse(field, FieldCode::Malformed, requirement);
-                None
-            }
-        }
+        let at = accepted_date(trimmed(value)?, parse, |at| at.date());
+        self.accepted(field, at)
     }
 
     /// The change of an optional millisecond date-time member of a `PATCH` ([`Fields::patch`]
@@ -397,6 +418,40 @@ impl Fields {
                 "One or more fields are invalid.",
                 self.errors,
             ))
+        }
+    }
+}
+
+/// Why the text of a date or a date-time is refused.
+enum DateRefusal<E> {
+    /// It is outside the dates accepted (FR-PLT-037).
+    NotAccepted,
+    /// It is not of its form.
+    Form(E),
+}
+
+/// What `parse` reads in `text`, when its UTC date, `date`, is one of those accepted (FR-PLT-037).
+/// The forms have years of four digits, so a year with more, which a date control of a browser can
+/// send, is after the last date accepted when the rest is of the form.
+fn accepted_date<T, E>(
+    text: &str,
+    parse: impl Fn(&str) -> Result<T, E>,
+    date: impl Fn(&T) -> UtcDate,
+) -> Result<T, DateRefusal<E>> {
+    match parse(text) {
+        Ok(value) if date(&value).is_accepted() => Ok(value),
+        Ok(_) => Err(DateRefusal::NotAccepted),
+        Err(error) => {
+            let later = text
+                .split_once('-')
+                .filter(|(year, _)| is_digits(year) && year.trim_start_matches('0').len() > 4)
+                // Any year of four digits will do; this one has a 29 February.
+                .is_some_and(|(_, rest)| parse(&format!("2000-{rest}")).is_ok());
+            Err(if later {
+                DateRefusal::NotAccepted
+            } else {
+                DateRefusal::Form(error)
+            })
         }
     }
 }

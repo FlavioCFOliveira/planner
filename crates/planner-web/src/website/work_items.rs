@@ -169,7 +169,7 @@ async fn list<S: IServices>(
                 .list_work_item_rows(&web.caller, &p, &input),
         )
         .await?;
-    let path = format!("/projects/{p}/workitems");
+    let path = web.in_project(&p, "/workitems")?;
     let address = ListAddress {
         path: path.as_str(),
         query: filter::canonical(&view.filter),
@@ -245,6 +245,7 @@ async fn create<S: IServices>(
             &state.site.public_origin,
             &headers,
             &p,
+            &web.in_project(&p, "/boards")?,
             None,
         )));
     }
@@ -497,8 +498,9 @@ async fn detail<S: IServices>(
         pagination::beyond(at.page, activity.page.total),
     );
     if last != (None, None) {
+        let name = web.project_name(&p)?;
         let item = ItemUrl {
-            project: &p,
+            project: name.as_str(),
             wiid: id,
             children_page: last.0.unwrap_or(children_page),
             activity: at.at_page(last.1.unwrap_or(at.page)),
@@ -861,7 +863,7 @@ async fn delete<S: IServices>(
     .await?;
     Ok(match Place::of(&Fields::default(), &query) {
         Place::Drawer => empty(),
-        Place::Page => redirect_to(&format!("/projects/{p}/workitems?state=open&order=desc")),
+        Place::Page => redirect_to(&web.in_project(&p, "/workitems?state=open&order=desc")?),
     })
 }
 
@@ -1344,7 +1346,7 @@ async fn activity_section<S: IServices>(
         },
     );
     let address = ItemUrl {
-        project: p,
+        project: project.name.as_str(),
         wiid: wiid.get(),
         children_page: shown.children_page,
         activity: at,

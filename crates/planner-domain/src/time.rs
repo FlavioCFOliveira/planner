@@ -18,7 +18,32 @@ use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct UtcDate(Date);
 
+/// The first and the last date that a field accepts (FR-PLT-037): the one place that writes them.
+const FIRST_AND_LAST: ((i32, Month, u8), (i32, Month, u8)) =
+    ((1000, Month::January, 1), (9999, Month::December, 31));
+
+/// The date of [`FIRST_AND_LAST`]; an impossible one does not compile.
+const fn constant((year, month, day): (i32, Month, u8)) -> UtcDate {
+    match Date::from_calendar_date(year, month, day) {
+        Ok(date) => UtcDate(date),
+        Err(_) => panic!("a calendar date"),
+    }
+}
+
 impl UtcDate {
+    /// The first date that a field accepts (FR-PLT-037).
+    pub const MIN: Self = constant(FIRST_AND_LAST.0);
+
+    /// The last date that a field accepts (FR-PLT-037).
+    pub const MAX: Self = constant(FIRST_AND_LAST.1);
+
+    /// Whether a field accepts this date, [`UtcDate::MIN`] and [`UtcDate::MAX`] included
+    /// (FR-PLT-037).
+    #[must_use]
+    pub fn is_accepted(self) -> bool {
+        (Self::MIN..=Self::MAX).contains(&self)
+    }
+
     /// Wraps a calendar date. A `time::Date` carries no time of day and no offset, so every
     /// value is a valid UTC date (FR-PLT-005).
     #[must_use]
@@ -74,6 +99,12 @@ impl UtcDateTime {
     #[must_use]
     pub const fn get(self) -> PrimitiveDateTime {
         self.0
+    }
+
+    /// Its UTC date.
+    #[must_use]
+    pub const fn date(self) -> UtcDate {
+        UtcDate(self.0.date())
     }
 
     /// Parses `YYYY-MM-DDTHH:MM:SSZ` (W4): whole seconds, the `Z` required; `None` for any
@@ -143,6 +174,12 @@ impl UtcDateTimeMs {
     #[must_use]
     pub const fn get(self) -> PrimitiveDateTime {
         self.0
+    }
+
+    /// Its UTC date.
+    #[must_use]
+    pub const fn date(self) -> UtcDate {
+        UtcDate(self.0.date())
     }
 
     /// The milliseconds of the second, 0–999.

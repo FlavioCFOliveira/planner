@@ -80,13 +80,14 @@ async fn login<S: IServices>(
         Ok(LoginRedirect {
             authorization_url,
             prelogin,
+            max_age,
         }) => {
             let Ok(location) = HeaderValue::try_from(authorization_url) else {
                 tracing::error!("the authorization URL is not a valid header value");
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             };
             (
-                p8_cookies::seal_login(&state.site.cookie_keys, prelogin),
+                p8_cookies::seal_login(&state.site.cookie_keys, prelogin, max_age),
                 render::see_other(location),
             )
                 .into_response()

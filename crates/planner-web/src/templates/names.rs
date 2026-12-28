@@ -13,7 +13,7 @@ use std::fmt;
 use std::slice;
 
 use planner_business_contracts::dto::BoardColumnSummary;
-use planner_business_contracts::error::{ErrorExtension, FieldError};
+use planner_business_contracts::error::{DateRange, ErrorExtension, FieldError};
 use planner_domain::enums::{Role, WorkItemKind};
 
 /// One kind of thing that a refusal names, written `<label>: <values>.`
@@ -50,6 +50,8 @@ pub enum Values<'a> {
     Given(&'a str),
     /// A number.
     Number(u32),
+    /// The first and the last date accepted.
+    Dates(DateRange),
 }
 
 /// `values` with `, ` between them, each written by `write`.
@@ -88,6 +90,9 @@ impl fmt::Display for Values<'_> {
             Self::Filter(field, value) => write!(f, "{field} \"{value}\""),
             Self::Given(value) => f.write_str(value),
             Self::Number(number) => write!(f, "{number}"),
+            Self::Dates(DateRange { from, to }) => {
+                write!(f, "{} to {}", from.format(), to.format())
+            }
         }
     }
 }
@@ -188,7 +193,7 @@ fn released(id: Option<u32>) -> Option<Named<'static>> {
 /// What a field error names besides its field; `message` is the text
 /// it follows, which may state the limit itself.
 #[must_use]
-pub fn of_field<'a>(error: &'a FieldError, message: &str) -> [Option<Named<'a>>; 4] {
+pub fn of_field<'a>(error: &'a FieldError, message: &str) -> [Option<Named<'a>>; 5] {
     // Without `..`: a member added to the entry needs its text here.
     let FieldError {
         field: _,
@@ -198,6 +203,7 @@ pub fn of_field<'a>(error: &'a FieldError, message: &str) -> [Option<Named<'a>>;
         work_items,
         duplicates,
         limit,
+        accepted,
     } = error;
     [
         value
@@ -213,6 +219,7 @@ pub fn of_field<'a>(error: &'a FieldError, message: &str) -> [Option<Named<'a>>;
         limit
             .filter(|limit| !message.contains(&limit.to_string()))
             .map(|limit| ("Limit", Values::Number(limit))),
+        accepted.map(|dates| ("Dates accepted", Values::Dates(dates))),
     ]
     .map(|named| named.map(|(label, values)| Named { label, values }))
 }
@@ -402,6 +409,11 @@ mod tests {
                 error(FieldCode::LimitExceeded).with_limit(100),
                 "At most 100 Work Items.",
                 "At most 100 Work Items.",
+            ),
+            (
+                error(FieldCode::OutOfRange).with_accepted(DateRange::ACCEPTED),
+                "M.",
+                "M. Dates accepted: 1000-01-01 to 9999-12-31.",
             ),
         ] {
             assert_eq!(sentence(message, of_field(&error, message)), expected);

@@ -478,6 +478,7 @@ The catalogue `crate::templates::messages` of `planner-web` maps an entry to its
 | `MALFORMED` | `color` | Choose a colour. |
 | `MALFORMED` | `planstart`, `planend`, `startdt`, `enddt`, `plandt`, `releaseddt` | Enter a date as YYYY-MM-DD. |
 | `MALFORMED` | `starteddt` | Enter a UTC date and time as YYYY-MM-DDTHH:MM:SS. |
+| `OUT_OF_RANGE` | A date or a date-time (FR-PLT-037) | The generic message below, followed by what the refusal of the business layer states: Dates accepted: 1000-01-01 to 9999-12-31. |
 | `MALFORMED` | `kind`, `role`, `order`, `place`, `sprint`, `release`, `user`, `owners`, `tags`, `assignee` | Choose a value from the list. |
 | `MALFORMED` | `parent`, `wiid`, `anchor` | Enter a Work Item id (a whole number above 0). |
 | `MALFORMED` | `from`, `to`, `anchor` (FR-KBN-070) | Enter a column id (a whole number above 0). |

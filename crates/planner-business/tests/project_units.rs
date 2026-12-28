@@ -6601,3 +6601,68 @@ async fn fr_view_104_a_bulk_edit_takes_the_designations_of_the_web_api() {
     let fields: Vec<_> = error.errors().iter().map(|e| e.field.as_ref()).collect();
     assert_eq!(fields, ["changes"]);
 }
+
+/// FR-VIEW-041, FR-VIEW-047: the `parent` suggestions for a text are the Work Items that the same
+/// text selects as the free text of the filter; only `#` and digits is an id.
+#[tokio::test]
+async fn fr_view_041_the_parent_suggestions_are_those_of_the_free_text() {
+    use planner_business_contracts::dto::{FilterValue, FilterView};
+    let p = Proj::new().await;
+    let mut all = Vec::new();
+    for title in [
+        "First",
+        "Fix #abc",
+        "Fix #+2",
+        "Fix #",
+        "Fix #2 again",
+        "Sixth",
+    ] {
+        all.push(p.wi("userstory", title).await);
+    }
+    let last = *all.last().expect("the Work Items");
+    let listed = async |q: &str| -> Vec<u32> {
+        let input = WorkItemListInput {
+            filter: FilterInput {
+                pairs: vec![("search".to_owned(), q.to_owned())],
+            },
+            ..WorkItemListInput::default()
+        };
+        let unit = p.w.work_items_unit();
+        let found = unit.list_work_items(&p.viewer_c(), p.name, &input).await;
+        let views = found.expect("list").page.items;
+        views.iter().map(|view| view.item.id.get()).collect()
+    };
+    let suggested = async |q: &str| -> Vec<u32> {
+        let views = p.w.views();
+        let found = views
+            .filter_suggestions(
+                &p.viewer_c(),
+                p.name,
+                FilterView::List,
+                Some("parent"),
+                Some("eq"),
+                Some(q),
+            )
+            .await
+            .expect("suggestions");
+        let ids = found.values.iter().filter_map(|value| match value {
+            FilterValue::WorkItem(id) => Some(id.get()),
+            _ => None,
+        });
+        ids.collect()
+    };
+    for (q, want) in [
+        (format!("#{last}"), vec![last]),
+        (format!(" #{last} "), vec![last]),
+        ("#abc".to_owned(), vec![all[1]]),
+        ("#+2".to_owned(), vec![all[2]]),
+        ("#".to_owned(), all[1..5].to_vec()),
+        ("#2 ag".to_owned(), vec![all[4]]),
+        ("#0".to_owned(), Vec::new()),
+        ("#99999999999".to_owned(), Vec::new()),
+        ("fix".to_owned(), all[1..5].to_vec()),
+    ] {
+        assert_eq!(listed(&q).await, want, "the list, {q:?}");
+        assert_eq!(suggested(&q).await, want, "the suggestions, {q:?}");
+    }
+}

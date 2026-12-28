@@ -110,10 +110,11 @@ async fn create_work_item<S: IServices>(
         .create_work_item(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/workitems/{}", view.item.id.get()),
+    api.created(
+        &project,
+        format_args!("/workitems/{}", view.item.id.get()),
         convert::work_item_view(&view),
-    ))
+    )
 }
 
 /// `GET /projects/{p}/workitems/{id}`.

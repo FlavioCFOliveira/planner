@@ -100,10 +100,11 @@ async fn create_board<S: IServices>(
         .create_board(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/boards/{}", board.id.get()),
+    api.created(
+        &project,
+        format_args!("/boards/{}", board.id.get()),
         convert::board(&board),
-    ))
+    )
 }
 
 /// `GET /projects/{p}/boards/{id}` (the filter without `state`, W21): the columns, each with

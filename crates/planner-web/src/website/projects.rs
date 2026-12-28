@@ -169,7 +169,7 @@ async fn members<S: IServices>(
                 .list_members(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&format!("/projects/{p}/members"), "", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/members")?, "", list.total) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -252,7 +252,7 @@ async fn remove_member<S: IServices>(
     Ok(deleted_from(
         &state.site.public_origin,
         &headers,
-        &format!("/projects/{p}/members"),
+        &web.in_project(&p, "/members")?,
     ))
 }
 

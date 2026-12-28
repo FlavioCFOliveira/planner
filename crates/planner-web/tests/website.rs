@@ -2896,6 +2896,7 @@ async fn login(app: &App) -> String {
     app.services.identity().login_start.push_ok(LoginRedirect {
         authorization_url: "https://idp.example/authorize?state=s1".to_owned(),
         prelogin: PRELOGIN.to_owned(),
+        max_age: 321,
     });
     let response = app.send(Req::get("/auth/login")).await;
     assert_eq!(
@@ -2918,7 +2919,8 @@ async fn login(app: &App) -> String {
         "secure",
         "samesite=lax",
         "path=/",
-        "max-age=600",
+        // As the Identity unit gives it.
+        "max-age=321",
     ] {
         assert!(
             attributes.iter().any(|a| a == attribute),
@@ -7643,5 +7645,59 @@ async fn fr_view_098_a_viewer_gets_no_bulk_edit() {
         .await;
     for control in ["data-bulk-open", "data-wi-bulk", "data-bulk-item"] {
         assert!(!response.text().contains(control), "{control}");
+    }
+}
+
+/// LA28: the addresses that an answer gives have the name of the project as the business layer reads
+/// it, not the text of the request's address.
+#[tokio::test]
+async fn an_answer_gives_addresses_with_the_name_of_the_project() {
+    for (request, header, starts) in [
+        (
+            Req::new(Method::POST, "/projects/%20demo%0A/boards").form("name=B"),
+            "hx-redirect",
+            "/projects/demo/boards/",
+        ),
+        (
+            Req::new(Method::DELETE, "/projects/%20demo%0A/boards/1"),
+            "hx-redirect",
+            "/projects/demo/boards?all=1",
+        ),
+        (
+            Req::new(Method::PATCH, "/projects/%20demo%0A/boards/1").form("name=B"),
+            "hx-redirect",
+            "/projects/demo/boards/1",
+        ),
+        (
+            Req::new(
+                Method::DELETE,
+                "/projects/%20demo%0A/workitems/10?place=page",
+            ),
+            "hx-redirect",
+            "/projects/demo/workitems?",
+        ),
+        (
+            Req::get("/projects/%20demo%0A/tags?page=9999"),
+            "location",
+            "/projects/demo/tags",
+        ),
+        (
+            Req::get("/projects/%20demo%0A/workitems/10?children_page=9999"),
+            "location",
+            "/projects/demo/workitems/10",
+        ),
+    ] {
+        let app = App::scripted();
+        let request = match header {
+            "location" => request.session(),
+            _ => request.web_write(),
+        };
+        let response = app.send(request).await;
+        let address = response.header(header).unwrap_or_default();
+        assert!(
+            address.starts_with(starts),
+            "{starts}: {address:?}, {}",
+            response.text()
+        );
     }
 }

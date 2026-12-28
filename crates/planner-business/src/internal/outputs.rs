@@ -4,7 +4,9 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AdminUserView, CommentView, ProfileView, Progress, UserCard, UserRef,
 };
+use planner_data::repositories::UserFound;
 use planner_domain::entities::{Comment, User};
+use planner_domain::values::Name200;
 
 use crate::internal::permission::EffectivePermission;
 
@@ -21,17 +23,28 @@ pub fn user_label(user: &UserRef) -> String {
         .unwrap_or_else(|| format!("{NAMELESS_PREFIX}{}", user.id.get()))
 }
 
-/// The user as it appears in an output: the name to display is `displayname`, else `name`,
-/// absent when the profile has neither (FR-IDN-021, FR-IDN-030, FR-IDN-031).
+/// The name to display of a profile: `displayname`, else `name`, absent when it has neither
+/// (FR-IDN-021, FR-IDN-030, FR-IDN-031).
+fn name_to_display<T>(displayname: Option<T>, name: Option<T>) -> Option<T> {
+    displayname.or(name)
+}
+
+/// The user as it appears in an output.
 #[must_use]
 pub fn user_ref(user: &User) -> UserRef {
+    let displayname = user.displayname.as_ref().map(Name200::as_str);
     UserRef {
         id: user.id,
-        display: user
-            .displayname
-            .as_ref()
-            .map(|d| d.as_str().to_owned())
-            .or_else(|| user.name().map(str::to_owned)),
+        display: name_to_display(displayname, user.name()).map(str::to_owned),
+    }
+}
+
+/// The user that a search found, as it appears in an output.
+#[must_use]
+pub fn found_user_ref(found: UserFound) -> UserRef {
+    UserRef {
+        id: found.id,
+        display: name_to_display(found.displayname, found.name),
     }
 }
 

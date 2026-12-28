@@ -143,7 +143,16 @@ const fn tags() -> Field {
 }
 
 /// Values of a date.
-const DATES: &[&str] = &["2026-02-30", "07/12/2026", "2026-12-07T00:00:00Z"];
+const DATES: &[&str] = &[
+    "2026-02-30",
+    "07/12/2026",
+    "2026-12-07T00:00:00Z",
+    "0026-12-01",
+    "0999-12-31",
+    "1000-01-01",
+    "9999-12-31",
+    "10000-01-01",
+];
 
 /// Values of `starteddt`: without `Z`, with 1 to 4 fractional digits, with an offset, with spaces
 /// inside, a date alone.
@@ -158,6 +167,13 @@ const DATE_TIMES: &[&str] = &[
     "2026-12-07T10:11:12+01:00",
     "2026-12-07 10:11:12",
     "2026-12-07",
+    "0026-12-01T09:00:00Z",
+    "0999-12-31T23:59:59.999Z",
+    "1000-01-01T00:00:00Z",
+    "1000-01-01T00:30:00+01:00",
+    "9999-12-31T23:59:59.999Z",
+    "9999-12-31T23:30:00-01:00",
+    "10000-01-01T00:00:00Z",
 ];
 
 /// An operation without input that asks `business` through both applications.

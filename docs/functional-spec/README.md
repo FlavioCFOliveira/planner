@@ -17,7 +17,7 @@ The specification was bootstrapped on 2026-11-23 from the functional description
 
 | File | Purpose |
 |------|---------|
-| [overview.md](overview.md) | Product goal, scope, interfaces and technology constraints, the confirm and Cancel actions of every WEBSITE form, paged lists (limit, offset, total and the WEBSITE pagination block), and the rule that an operation is the same on every interface, with its exceptions. |
+| [overview.md](overview.md) | Product goal, scope, interfaces and technology constraints, the confirm and Cancel actions of every WEBSITE form, paged lists (limit, offset, total and the WEBSITE pagination block), the rule that an operation is the same on every interface, with its exceptions, and the dates accepted. |
 | [glossary.md](glossary.md) | Definitions of every domain term used in the specification. |
 | [actors-and-roles.md](actors-and-roles.md) | Actors, per-project roles and the platform administrator. |
 | [users-and-identity.md](users-and-identity.md) | OIDC delegation and the planner user profile. |

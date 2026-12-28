@@ -43,6 +43,7 @@ use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, Err
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
+use planner_domain::values::ProjectName;
 
 use super::render;
 use super::switcher::{self, PageRoute, ShownProject};
@@ -475,6 +476,34 @@ impl<S: IServices> Web<S> {
             shown.set(&context.name);
         }
         Ok(context)
+    }
+
+    /// The name of the project that `project`, the text of the request's address, names, as the
+    /// business layer reads it, for the addresses that an answer gives.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a text that is no project name, which every operation gives.
+    pub fn project_name(&self, project: &str) -> Result<ProjectName, WebError> {
+        self.services
+            .projects()
+            .project_name(project)
+            .map_err(self.refused())
+    }
+
+    /// The address `/projects/<name><rest>` of the project that `project` names
+    /// ([`Web::project_name`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Web::project_name`].
+    pub fn in_project(
+        &self,
+        project: &str,
+        rest: impl std::fmt::Display,
+    ) -> Result<String, WebError> {
+        let name = self.project_name(project)?;
+        Ok(format!("/projects/{}{rest}", name.as_str()))
     }
 
     /// An optional number field: absent or empty is `None`; otherwise it must parse (P6).

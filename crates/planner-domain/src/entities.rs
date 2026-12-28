@@ -1901,10 +1901,6 @@ const fn field(name: &'static str, kind: AuditFieldKind) -> AuditField {
     AuditField { name, kind }
 }
 
-/// The literals of a Sprint's `state` (FR-SPR-005).
-const SPRINT_STATES: &[&str] = &["planned", "active", "closed"];
-/// The literals of a project role (FR-ACC-002).
-const ROLES: &[&str] = &["owner", "member", "viewer"];
 /// The literals of a user's `state` (FR-IDN-010, FR-IDN-015).
 pub const USER_STATES: &[&str] = &["active", "deactivated"];
 
@@ -1946,7 +1942,7 @@ const SPRINT_FIELDS: &[AuditField] = &[
     field("goal", AuditFieldKind::NameOnly),
     field("startdt", AuditFieldKind::Date),
     field("enddt", AuditFieldKind::Date),
-    field("state", AuditFieldKind::Literal(SPRINT_STATES)),
+    field("state", AuditFieldKind::Literal(SprintState::LITERALS)),
 ];
 const RELEASE_FIELDS: &[AuditField] = &[
     field("name", AuditFieldKind::Text),
@@ -1963,7 +1959,7 @@ const USER_FIELDS: &[AuditField] = &[
     field("admin", AuditFieldKind::Bool),
     field("state", AuditFieldKind::Literal(USER_STATES)),
 ];
-const ROLE_FIELDS: &[AuditField] = &[field("role", AuditFieldKind::Literal(ROLES))];
+const ROLE_FIELDS: &[AuditField] = &[field("role", AuditFieldKind::Literal(Role::LITERALS))];
 const TOKEN_FIELDS: &[AuditField] = &[field("revoked", AuditFieldKind::Bool)];
 
 /// An entity named by an audit entry, with the fields a `modify` entry may list (web-api.md
@@ -2224,7 +2220,7 @@ impl Blocking {
         blocked: WorkItemId,
     ) -> Result<Self, EntityError> {
         let (blocker, kind) = blocker;
-        if !matches!(kind, WorkItemKind::Issue) {
+        if !kind.may_block() {
             return Err(EntityError::BlockerNotIssue(kind));
         }
         if blocker.get() == blocked.get() {
