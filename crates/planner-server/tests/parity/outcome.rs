@@ -3,6 +3,8 @@
 
 use std::fmt::{self, Write as _};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use planner_web::templates::messages::error_message;
 use serde_json::Value;
 
@@ -10,12 +12,17 @@ use crate::cases::{Body, Case, Request, Shown, Who, ids};
 use crate::differences::Aspect;
 use crate::projects::Projects;
 use crate::rules_support::{Env, PROJECT, named};
+use crate::shown::plain;
 use crate::support::{
     Method, NewUser, Response, SessionFixture, TestClient, TokenFixture, form_urlencoded,
 };
 
 /// The project of the WEB API; that of the WEBSITE is [`PROJECT`].
 const OTHER_PROJECT: &str = "q";
+
+/// A picture of one pixel.
+const PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM44aAAAAL8ASlRYbKsAAAAAElFTkSuQmCC";
 
 /// Through which application a request goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -176,6 +183,15 @@ impl Clients {
         for (user, known) in [(outsider.id, ids::OUTSIDER), (former, ids::FORMER)] {
             assert_eq!(user, known, "the ids in parity/cases.rs");
         }
+        let mut nameless = NewUser::new("without-name");
+        (nameless.name, nameless.displayname) = (None, None);
+        assert_eq!(server.insert_user(&nameless).await, ids::NAMELESS);
+        // More users than a search gives.
+        for at in 0..25 {
+            server
+                .insert_user(&NewUser::new(&format!("crowd-{at}")))
+                .await;
+        }
         let mut actors = Vec::new();
         for (who, id) in [
             (Who::Owner, env.owner.id),
@@ -190,10 +206,30 @@ impl Clients {
                 token: server.token(id).await,
             });
         }
-        Self {
+        let clients = Self {
             http: server.client(),
             actors,
-        }
+        };
+        clients.set_photo(Who::Member).await;
+        clients
+    }
+
+    /// Gives `who` a photo, which only the WEBSITE offers.
+    async fn set_photo(&self, who: Who) {
+        let png = STANDARD.decode(PNG).expect("base64");
+        let mut body = b"--part\r\nContent-Disposition: form-data; name=\"photo\"; \
+            filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\n"
+            .to_vec();
+        body.extend(png);
+        body.extend(b"\r\n--part--\r\n");
+        let sent = self
+            .http
+            .web(Method::PUT, "/profile/photo", &self.actor(who).session)
+            .header("hx-request", "true")
+            .header("content-type", "multipart/form-data; boundary=part")
+            .body(body);
+        let response = sent.send().await.expect("an answer");
+        assert!(response.status().is_success(), "{:?}", response.status());
     }
 
     fn actor(&self, who: Who) -> &Actor {
@@ -208,11 +244,7 @@ impl Clients {
         let actor = self.actor(who);
         let method: Method = request.method.parse().expect("a method");
         let project = application.project();
-        // `/projects` itself, or a path of the project.
-        let path = match request.path.strip_prefix("/projects") {
-            Some(_) => request.path.clone(),
-            None => format!("/projects/{project}{}", request.path.trim_end_matches('/')),
-        };
+        let path = request.address(project);
         let sent = match application {
             Application::WebApi => {
                 let sent = self
@@ -313,7 +345,8 @@ impl Clients {
             response = followed.send().await.expect("an answer");
         }
         let status = response.status();
-        let text = response.text().await.expect("a body");
+        let bytes = response.bytes().await.expect("a body");
+        let text = String::from_utf8_lossy(&bytes);
 
         let mut outcome = Outcome::default();
         if status.is_success() || status.is_redirection() {
@@ -329,6 +362,7 @@ impl Clients {
                     }
                     "accepted".to_owned()
                 }
+                Some(Shown::Photo) => format!("shows a photo {bytes:?}"),
                 Some(shown) => match application {
                     Application::Website => format!("shows {}", shown.on_website(&text)),
                     Application::WebApi => {
@@ -740,136 +774,6 @@ impl Bulk {
                 not_reached: not_reached.iter().map(|id| format!("#{id}")).collect(),
             }),
             ..Self::of_web_api(progress)
-        }
-    }
-}
-
-/// The text after each `before` in `html` up to `after`, where it is one value.
-fn marks(html: &str, before: &str, after: &str) -> Vec<String> {
-    html.split(before)
-        .skip(1)
-        .filter_map(|rest| rest.split_once(after))
-        .map(|(value, _)| value.to_owned())
-        .filter(|value| !value.is_empty() && !value.contains(['<', '"']))
-        .collect()
-}
-
-/// The numbers after each `before` in `html` that `after` follows.
-fn numbers(html: &str, before: &str, after: &str) -> Vec<String> {
-    let mut found = marks(html, before, after);
-    found.retain(|value| value.bytes().all(|byte| byte.is_ascii_digit()));
-    found
-}
-
-/// The number of records that the pagination block of a list states (FR-PLT-029).
-fn total(html: &str) -> String {
-    marks(html, "<p class=\"m-0 text-secondary\">", " record")
-        .pop()
-        .unwrap_or_else(|| "0".to_owned())
-}
-
-/// `json` as text without quotes.
-fn plain(json: &Value) -> String {
-    json.as_str()
-        .map_or_else(|| json.to_string(), str::to_owned)
-}
-
-/// The member `name` of each of `items`.
-fn each(items: &Value, name: &str) -> Vec<String> {
-    let items = items.as_array().expect("a list");
-    items.iter().map(|item| plain(&item[name])).collect()
-}
-
-impl Shown {
-    /// What the page `html` shows: which records, in their order, and how many there are.
-    fn on_website(self, html: &str) -> String {
-        let records = |found: Vec<String>| format!("{found:?} of {}", total(html));
-        match self {
-            Self::WorkItems => records(numbers(html, "<li class=\"wi-row\" data-wiid=\"", "\"")),
-            Self::Tags => records(numbers(html, "/tags/", "/edit\"")),
-            Self::Sprints => records(numbers(html, "/sprints/", "\">")),
-            Self::Releases => records(numbers(html, "/releases/", "\">")),
-            Self::Boards => records(numbers(html, "<a href=\"/projects/p/boards/", "\">")),
-            Self::Members => records(numbers(html, "hx-patch=\"/projects/p/members/", "\"")),
-            Self::Comments => records(numbers(html, "id=\"comment-", "\"")),
-            Self::Audit => records(marks(
-                html,
-                "<td class=\"text-secondary text-nowrap\">",
-                " UTC",
-            )),
-            Self::Projects => format!("{:?}", marks(html, "<td><a href=\"/projects/", "\">")),
-            Self::Users => format!("{:?}", numbers(html, "name=\"user\" value=\"", "\"")),
-            Self::Gantt => format!("{:?}", numbers(html, "y=\"16\">#", " ")),
-            Self::Cards => format!("{:?}", numbers(html, "board-card\" data-wiid=\"", "\"")),
-            Self::Board => {
-                let columns: Vec<String> = html
-                    .split("<section class=\"board-column")
-                    .skip(1)
-                    .map(|column| {
-                        format!(
-                            "{}: {:?} of {}",
-                            numbers(column, "data-column-id=\"", "\"")[0],
-                            numbers(column, "board-card\" data-wiid=\"", "\""),
-                            numbers(column, "data-count=\"", "\"")[0],
-                        )
-                    })
-                    .collect();
-                columns.join("; ")
-            }
-            Self::Text(expected, _) => {
-                if html.contains(expected) {
-                    expected.to_owned()
-                } else {
-                    "something else".to_owned()
-                }
-            }
-        }
-    }
-
-    /// What the body `json` shows, written as [`Self::on_website`] does.
-    fn on_web_api(self, json: &Value) -> String {
-        let records = |found: Vec<String>| format!("{found:?} of {}", json["total"]);
-        let ids = || each(&json["items"], "id");
-        match self {
-            Self::WorkItems
-            | Self::Tags
-            | Self::Sprints
-            | Self::Releases
-            | Self::Boards
-            | Self::Comments => records(ids()),
-            Self::Members => {
-                let members = json["items"].as_array().expect("a list");
-                records(members.iter().map(|m| plain(&m["user"]["id"])).collect())
-            }
-            // The WEBSITE shows seconds (FR-PLT-008).
-            Self::Audit => records(
-                each(&json["items"], "createddt")
-                    .iter()
-                    .map(|instant| instant[..19].replace('T', " "))
-                    .collect(),
-            ),
-            Self::Projects => format!("{:?}", each(&json["items"], "name")),
-            Self::Users | Self::Cards => format!("{:?}", ids()),
-            Self::Gantt => format!("{:?}", each(&json["rows"], "wiid")),
-            Self::Board => {
-                let columns = json["columns"].as_array().expect("columns");
-                let columns: Vec<String> = columns
-                    .iter()
-                    .map(|column| {
-                        format!(
-                            "{}: {:?} of {}",
-                            column["id"],
-                            each(&column["cards"]["items"], "id"),
-                            column["count"]
-                        )
-                    })
-                    .collect();
-                columns.join("; ")
-            }
-            Self::Text(_, pointer) => {
-                let value = json.pointer(pointer);
-                value.map_or_else(|| "nothing".to_owned(), plain)
-            }
         }
     }
 }
