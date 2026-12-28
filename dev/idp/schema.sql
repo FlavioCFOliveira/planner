@@ -1,6 +1,6 @@
 -- Schema of the resoc identity provider 0.2.0: db/schema.sql of its release commit bac95d1,
--- copied unchanged below this header. Loaded by dev/compose.yaml (service idp-mariadb, first
--- start) and by the OIDC test fixture of planner-testkit. Replace it together with the image tag.
+-- copied unchanged below this header. Used only by the automatic tests: loaded by the OIDC test
+-- fixture of planner-testkit. Replace it together with the fixture's image tag.
 
 -- Application schema of the IDP.
 --

@@ -2,8 +2,8 @@
 //! OIDC tests (testing.md › Integration tests, OIDC; security.md SE1 [S46]).
 //!
 //! Two containers: MariaDB 12.3 with the database `idp`, loaded on its first start with the
-//! `IdP`'s schema and the development seed of `dev/idp/` (the planner client and the accounts of
-//! [`ACCOUNTS`], shared with `dev/compose.yaml`) plus the test-only clients of
+//! `IdP`'s schema and the test seed of `dev/idp/` (the planner client and the accounts of
+//! [`ACCOUNTS`]) plus the test-only clients of
 //! [`EXPLICIT_CLIENT_ID`] and [`EXPLICIT_RS256_CLIENT_ID`]; and the `IdP`'s FRONTEND (`registry.flavio.dev/resoc-idp-frontend`),
 //! the OIDC provider, with signing keys generated for the run.
 //!
@@ -11,8 +11,7 @@
 //! shares the host's network namespace and listens on `127.0.0.1:<port>`: the issuer is
 //! `http://127.0.0.1:<port>`, which the server under test and the test's own HTTP client both
 //! reach. Plain HTTP keeps the server under test on its normal trust store (a private CA would
-//! need `SSL_CERT_FILE`, process-wide); the development environment runs the same `IdP` over
-//! HTTPS (`dev/compose.yaml`).
+//! need `SSL_CERT_FILE`, process-wide).
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, TcpListener};
@@ -34,10 +33,10 @@ use crate::mariadb::{CONTAINER_LABEL, PID_LABEL, is_stale};
 /// The `IdP`'s schema (`dev/idp/schema.sql`, its release's `db/schema.sql`).
 pub const SCHEMA_SQL: &str = include_str!("../../../dev/idp/schema.sql");
 
-/// The development seed (`dev/idp/seed.sql`): the planner client and the accounts.
+/// The test seed (`dev/idp/seed.sql`): the planner client and the accounts.
 pub const SEED_SQL: &str = include_str!("../../../dev/idp/seed.sql");
 
-/// The image tag of FRONTEND, the same as `dev/compose.yaml`'s.
+/// The image tag of FRONTEND, of the release `dev/idp/schema.sql` comes from.
 pub const IMAGE_TAG: &str = "0.2.0";
 
 /// The planner client of the seed (`PLANNER_OIDC_CLIENT_ID`): ES256 ID tokens, the `IdP`'s
@@ -109,7 +108,7 @@ pub struct IdpAccount {
     pub email: &'static str,
 }
 
-/// `admin1`: the subject of `PLANNER_FIRST_ADMIN_SUB` in the development environment.
+/// `admin1`: the subject of `PLANNER_FIRST_ADMIN_SUB` in the tests.
 pub const ADMIN1: IdpAccount = IdpAccount {
     username: "admin1",
     password: "admin1-dev-password",

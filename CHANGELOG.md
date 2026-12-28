@@ -102,6 +102,9 @@ See also [Removed](#removed).
 
 #### Other changes
 
+- Local development environment: `dev/compose.yaml` runs MariaDB only. The identity provider is the
+  quality environment's, with a client and accounts asked of its administrator
+  ([CONTRIBUTING.md](CONTRIBUTING.md#local-environment)). The automatic tests still start their own.
 - WEB API and WEBSITE: a query parameter that a route does not have is refused with 400
   `INVALID_REQUEST` on every route. The WEB API ignored it on the routes that take none, and the
   WEBSITE on some of its pages; a page also took the first of a parameter given twice, and an upload

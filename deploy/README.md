@@ -69,7 +69,7 @@ client id and secret in `PLANNER_OIDC_ISSUER`, `PLANNER_OIDC_CLIENT_ID` and
 Example, the resoc identity provider: register the client on the back office's client pages,
 with method secret, scopes `openid profile email` and redirect URI
 `<PLANNER_PUBLIC_URL>/auth/callback`; its `client_id` is a UUID and its secret is shown once, on
-creation. [../dev/idp/seed.sql](../dev/idp/seed.sql) holds the development client.
+creation.
 
 ## 5. Start the server
 
