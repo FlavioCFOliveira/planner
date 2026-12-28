@@ -84,13 +84,13 @@ fake_service! {
             caller: &Caller => Caller,
             project: &str => String,
             id: u32 => u32,
-            tag_id: u16 => u16,
+            tag: &str => String,
         ) -> TagApplication;
         fn remove_tag(
             caller: &Caller => Caller,
             project: &str => String,
             id: u32 => u32,
-            tag_id: u16 => u16,
+            tag: &str => String,
         ) -> WorkItemDetail;
         fn add_blocking(
             caller: &Caller => Caller,

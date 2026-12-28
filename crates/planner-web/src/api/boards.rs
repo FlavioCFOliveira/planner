@@ -5,9 +5,8 @@
 //! The column order body names any subset of the column's cards in their new relative order
 //! (FR-KBN-025), or one card and `start` or `end` (FR-KBN-043); whether each card is in the
 //! column, named once, and how positions are exchanged is the service's (LA1). The board read
-//! and the column pages take the filter of web-api.md Work Item filter (W21), whose `email`
-//! values of `assignee` are resolved here before the call; `PATCH …/columns/{column_id}` sets
-//! or clears a tag column's WIP limit (W22).
+//! and the column pages take the filter of web-api.md Work Item filter (W21);
+//! `PATCH …/columns/{column_id}` sets or clears a tag column's WIP limit (W22).
 
 use std::sync::Arc;
 
@@ -26,7 +25,6 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
 
-use super::assignee;
 use super::convert;
 use super::extract::{
     Api, ApiFilterQuery, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input,
@@ -85,7 +83,7 @@ async fn create_board<S: IServices>(
 ) -> ApiResult<Created<Board>> {
     let input = NewBoardInput {
         name: body.name,
-        tags: body.tags,
+        tags: convert::tags(body.tags),
     };
     let board = api
         .services
@@ -108,10 +106,8 @@ async fn get_board<S: IServices>(
     ApiPath((project, id)): ApiPath<(String, u16)>,
     query: ApiFilterQuery,
 ) -> ApiResult<Json<BoardView>> {
-    let mut filter = FilterInput { pairs: query.0 };
-    assignee::resolve_filter_emails(&api, &project, &mut filter).await?;
     let input = BoardReadInput {
-        filter,
+        filter: FilterInput { pairs: query.0 },
         recent: Vec::new(),
     };
     let view = api
@@ -132,7 +128,7 @@ async fn update_board<S: IServices>(
 ) -> ApiResult<Json<Board>> {
     let patch = BoardPatch {
         name: body.name,
-        tags: body.tags,
+        tags: body.tags.map(convert::tags),
         // The WEB API replaces the columns whatever changed since the caller read them
         // (FR-KBN-071).
         base: None,
@@ -168,8 +164,7 @@ async fn column_cards<S: IServices>(
     ApiPath((project, id, column_id)): ApiPath<(String, u16, u16)>,
     query: ApiFilterQuery,
 ) -> ApiResult<Json<CardPage>> {
-    let (mut filter, page) = api.split(query, API_CARD_KEYS)?;
-    assignee::resolve_filter_emails(&api, &project, &mut filter).await?;
+    let (filter, page) = api.split(query, API_CARD_KEYS)?;
     let input = CardPageInput {
         filter,
         limit: page.limit,
@@ -193,10 +188,10 @@ async fn move_card<S: IServices>(
     ApiJson(body): ApiJson<CardMoveRequest>,
 ) -> ApiResult<Json<WorkItemDetail>> {
     let input = CardMoveInput {
-        wiid: body.wiid,
-        from: body.from,
-        to: body.to,
-        anchor: body.anchor,
+        wiid: body.wiid.map(convert::number),
+        from: body.from.map(convert::number),
+        to: body.to.map(convert::number),
+        anchor: body.anchor.map(convert::number),
         place: body.place,
     };
     let detail = api
@@ -218,8 +213,8 @@ async fn reorder_column<S: IServices>(
     ApiJson(body): ApiJson<ColumnOrderRequest>,
 ) -> ApiResult<impl IntoResponse> {
     let input = ColumnOrderInput {
-        wiids: body.wiids,
-        wiid: body.wiid,
+        wiids: convert::numbers(body.wiids),
+        wiid: body.wiid.map(convert::number),
         place: body.place,
     };
     api.services

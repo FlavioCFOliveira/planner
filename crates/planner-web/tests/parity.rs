@@ -13,6 +13,7 @@
 //! | `parity/differences.rs` | the differences accepted: by requirement, or to be corrected |
 //! | `parity/routes.rs` | the routes of both applications, read from their source |
 //! | `parity/outcome.rs` | what a request did |
+//! | `parity/cli_requests.json` | what the commands of the CLI send, tested there too |
 //!
 //! The rules behind the business layer are not run here: a rule that business applies in a
 //! different order by operation (D22) needs level 2, with the real services and the database.
@@ -40,6 +41,7 @@ use differences::{ALLOWED, Aspect, Difference, KNOWN};
 use harness::{App, Req};
 use operations::{Input, ONE_PATH_ONLY, Operation, operations};
 use outcome::{Outcome, web_api_outcome, website_outcome};
+use serde_json::Value;
 
 /// The two outcomes of a case.
 struct Compared {
@@ -277,6 +279,118 @@ async fn the_routes_read_from_the_source_are_those_of_the_router() {
             assert_eq!(allowed, methods, "{address}: router (left), source (right)");
         }
     }
+}
+
+/// One command of the CLI and the request it sends (`parity/cli_requests.json`). The unit test
+/// `cmd::parity_tests` of `planner-cli` proves that the command sends it; this file, that it is one
+/// of the requests compared here.
+struct CliRequest {
+    /// The operation; none for a route that the WEBSITE does not have.
+    operation: Option<String>,
+    command: String,
+    method: String,
+    address: String,
+    body: Option<Value>,
+    /// The members of the body that the command does not offer, `why` saying why.
+    left_out: Vec<String>,
+}
+
+impl CliRequest {
+    /// Every row of the table.
+    fn all() -> Vec<Self> {
+        let rows: Vec<Value> = serde_json::from_str(include_str!("parity/cli_requests.json"))
+            .expect("cli_requests.json");
+        let text = |value: &Value| value.as_str().expect("a text").to_owned();
+        let texts = |value: &Value| -> Vec<String> {
+            value.as_array().into_iter().flatten().map(text).collect()
+        };
+        rows.iter()
+            .map(|row| {
+                assert_eq!(row["left_out"].is_null(), row["why"].is_null(), "{row}");
+                Self {
+                    operation: row["operation"].as_str().map(str::to_owned),
+                    command: texts(&row["command"]).join(" "),
+                    method: text(&row["method"]),
+                    address: text(&row["address"]),
+                    body: row.get("body").cloned(),
+                    left_out: texts(&row["left_out"]),
+                }
+            })
+            .collect()
+    }
+
+    /// Whether it is the WEB API request of `case`, but for the members left out.
+    fn is(&self, case: &Case) -> bool {
+        let parts = |address: &str| {
+            let (path, query) = address.split_once('?').unwrap_or((address, ""));
+            let mut query: Vec<String> = query.split('&').map(str::to_owned).collect();
+            query.sort_unstable();
+            (path.to_owned(), query)
+        };
+        let sent = &case.web_api;
+        // An operation without input has no body in the table.
+        let body = sent.body.as_deref().map(|body| {
+            let mut body: Value = serde_json::from_str(body).expect("a JSON body");
+            if let Some(members) = body.as_object_mut() {
+                members.retain(|name, _| !self.left_out.contains(name));
+            }
+            body
+        });
+        sent.method == self.method
+            && parts(&sent.address) == parts(&self.address)
+            && body == self.body
+    }
+}
+
+/// The commands of the CLI ask the WEB API for what this test compares with the WEBSITE.
+#[test]
+fn the_requests_of_the_cli_are_cases_of_the_table() {
+    let requests = CliRequest::all();
+    let mut problems = Vec::new();
+    let one_path_only: BTreeSet<_> = ONE_PATH_ONLY
+        .iter()
+        .filter(|only| only.web_api)
+        .flat_map(|only| only.routes)
+        .map(|(method, route)| routes::key(method, route))
+        .collect();
+    for request in &requests {
+        let command = &request.command;
+        let Some(name) = &request.operation else {
+            let route = request.address.trim_start_matches("/api/v1").split('/');
+            let route: Vec<&str> = route
+                .map(|part| match part {
+                    "demo" => "{}",
+                    id if id.parse::<u32>().is_ok() => "{}",
+                    part => part,
+                })
+                .collect();
+            if !one_path_only.contains(&routes::key(&request.method, &route.join("/"))) {
+                problems.push(format!("{command}: no operation is given"));
+            }
+            continue;
+        };
+        let cases: Vec<Case> = operations()
+            .iter()
+            .filter(|operation| operation.name == name)
+            .flat_map(cases_of)
+            .collect();
+        if !cases.iter().any(|case| request.is(case)) {
+            problems.push(format!("{command}: its request is no case of `{name}`"));
+        }
+    }
+    for operation in operations() {
+        if !requests
+            .iter()
+            .any(|request| request.operation.as_deref() == Some(operation.name))
+        {
+            problems.push(format!("no command of the CLI for `{}`", operation.name));
+        }
+    }
+    report(
+        &problems,
+        "Every operation of tests/parity/operations.rs has a command in \
+         tests/parity/cli_requests.json, and its request is one of its cases.",
+    );
 }
 
 /// The names tell the operations apart in `differences.rs`.

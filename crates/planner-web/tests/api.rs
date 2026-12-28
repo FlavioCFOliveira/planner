@@ -17,7 +17,7 @@ use harness::{
     App, DEVICE, LOOPBACK, PendingBody, Req, SECRET, SlowServices, assert_no_operation, error, key,
     operations_called, token_caller,
 };
-use planner_business_contracts::dto::PageInput;
+use planner_business_contracts::dto::{PageInput, UserInput};
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
 use planner_web::http::p2_rate_limit::RateLimitConfig;
@@ -593,9 +593,6 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
             .json(r#"{"user": true}"#),
         Req::new(Method::POST, "/api/v1/projects/demo/members")
             .bearer()
-            .json(r#"{"user": 4294967296}"#),
-        Req::new(Method::POST, "/api/v1/projects/demo/members")
-            .bearer()
             .body(Body::from(r#"{"user": 3}"#)),
         Req::get("/api/v1/projects?colour=red").bearer(),
         // No list takes a cursor, and a page parameter comes once (web-api.md Pagination).
@@ -609,14 +606,10 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
         Req::new(Method::PATCH, "/api/v1/projects/demo/members/99999999999")
             .bearer()
             .json(r#"{"role": "member"}"#),
-        Req::get("/api/v1/projects/demo/tags/70000").bearer(),
-        // FR-KBN-026: a non-integer `anchor` is INVALID_REQUEST, as for `wiid`.
+        // A JSON text where a number is expected; a number of any size is the business layer's.
         Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
             .bearer()
             .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": "eleven", "place": "before"}"#),
-        Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
-            .bearer()
-            .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": -1, "place": "after"}"#),
     ];
     for request in cases {
         let app = App::scripted();
@@ -641,7 +634,7 @@ async fn a_card_move_passes_its_position_on() {
     for (body, anchor, place) in [
         (
             r#"{"wiid": 10, "from": 1, "to": 2, "anchor": 11, "place": "before"}"#,
-            Some(11),
+            Some("11"),
             Some("before"),
         ),
         (
@@ -663,7 +656,7 @@ async fn a_card_move_passes_its_position_on() {
         let calls = app.services.boards().move_card.calls();
         let input = &calls[0].3;
         assert_eq!(
-            (input.anchor, input.place.as_deref()),
+            (input.anchor.as_deref(), input.place.as_deref()),
             (anchor, place),
             "{body}"
         );
@@ -1391,8 +1384,12 @@ async fn w12_a_card_move_returns_the_moved_work_item_and_from_is_optional() {
     assert_eq!(detail.json(), body, "the move body equals the single read");
     let calls = app.services.boards().move_card.calls();
     assert_eq!(
-        (calls[0].3.wiid, calls[0].3.from, calls[0].3.to),
-        (Some(10), None, Some(2))
+        (
+            calls[0].3.wiid.as_deref(),
+            calls[0].3.from.as_deref(),
+            calls[0].3.to.as_deref()
+        ),
+        (Some("10"), None, Some("2"))
     );
 }
 
@@ -1529,7 +1526,7 @@ async fn w11_bulk_assignment_routes_pass_the_wiids_and_return_changed_and_unchan
         let calls = method.calls();
         assert_eq!(
             (calls[0].2, calls[0].3.wiids.clone()),
-            (2, Some(vec![4, 6])),
+            (2, Some(vec!["4".to_owned(), "6".to_owned()])),
             "{path}"
         );
     }
@@ -1545,88 +1542,70 @@ async fn w11_bulk_assignment_routes_pass_the_wiids_and_return_changed_and_unchan
     assert_eq!(response.problem()["code"], "INVALID_REQUEST");
 }
 
-/// W17, FR-CLI-018: an `email` designates the user in the `POST` body and in the `{user}`
-/// segment; the business layer resolves it (permission first), then the operation runs on the
-/// id. Digits are an id and are not resolved. An encoded `/` (`%2F`) reaches the handler
-/// decoded (TOQ-055 check: `a%2Fb@example.com`).
+/// W17, FR-CLI-018: an `email` designates the user in the `POST` body and in the `{user}` segment.
+/// It reaches the business layer as given, which resolves it; the application asks nothing else. An
+/// encoded `/` (`%2F`) reaches the handler decoded (TOQ-055 check: `a%2Fb@example.com`).
 #[tokio::test]
 async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
-    let app = App::scripted();
-    app.services.access().resolve_user_email.push_ok(7);
-    let response = app
-        .send(
-            Req::new(Method::POST, "/api/v1/projects/demo/members")
-                .bearer()
-                .json(r#"{"user": "Ana@Example.com", "role": "member"}"#),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
-    let resolved = app.services.access().resolve_user_email.calls();
-    assert_eq!(resolved.len(), 1);
-    assert_eq!(
-        (resolved[0].1.as_str(), resolved[0].2.as_str()),
-        ("demo", "Ana@Example.com")
-    );
-    let added = app.services.access().add_member.calls();
-    assert_eq!(added[0].2.user, Some(7));
-
-    let app = App::scripted();
-    app.services.access().resolve_user_email.push_ok(9);
-    let response = app
-        .send(
-            Req::new(
-                Method::PATCH,
-                "/api/v1/projects/demo/members/a%2Fb@example.com",
+    for (user, want) in [
+        (
+            r#""Ana@Example.com""#,
+            UserInput::IdOrEmail("Ana@Example.com".to_owned()),
+        ),
+        (r#""""#, UserInput::IdOrEmail(String::new())),
+        ("7", UserInput::Id("7".to_owned())),
+        ("4294967296", UserInput::Id("4294967296".to_owned())),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::POST, "/api/v1/projects/demo/members")
+                    .bearer()
+                    .json(format!(r#"{{"user": {user}, "role": "member"}}"#)),
             )
-            .bearer()
-            .json(r#"{"role": "viewer"}"#),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
-    let resolved = app.services.access().resolve_user_email.calls();
-    assert_eq!(resolved[0].2, "a/b@example.com");
-    assert_eq!(app.services.access().update_member.calls()[0].2, 9);
+            .await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+        let added = app.services.access().add_member.calls();
+        assert_eq!(added[0].2.user, Some(want), "{user}");
+        assert_eq!(operations_called(&app.services).len(), 1, "{user}");
+    }
 
-    let app = App::scripted();
-    app.services.access().resolve_user_email.push_ok(4);
-    let response = app
-        .send(
-            Req::new(
-                Method::DELETE,
-                "/api/v1/projects/demo/members/team%2Bx%40example.com",
+    for (segment, want) in [
+        ("a%2Fb@example.com", "a/b@example.com"),
+        ("team%2Bx%40example.com", "team+x@example.com"),
+        ("3", "3"),
+        ("+1", "+1"),
+    ] {
+        let want = if want == "3" {
+            UserInput::from(3)
+        } else {
+            UserInput::IdOrEmail(want.to_owned())
+        };
+        let address = format!("/api/v1/projects/demo/members/{segment}");
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::PATCH, &address)
+                    .bearer()
+                    .json(r#"{"role": "viewer"}"#),
             )
-            .bearer(),
-        )
-        .await;
-    assert_eq!(
-        response.status,
-        StatusCode::NO_CONTENT,
-        "{}",
-        response.text()
-    );
-    assert_eq!(
-        app.services.access().resolve_user_email.calls()[0].2,
-        "team+x@example.com"
-    );
-    assert_eq!(app.services.access().remove_member.calls()[0].2, 4);
-
-    // Digits: the id as before, no resolution.
-    let app = App::scripted();
-    let response = app
-        .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
-        .await;
-    assert_eq!(response.status, StatusCode::NO_CONTENT);
-    assert_eq!(app.services.access().resolve_user_email.call_count(), 0);
-    assert_eq!(app.services.access().remove_member.calls()[0].2, 3);
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+        assert_eq!(app.services.access().update_member.calls()[0].2, want);
+        let app = App::scripted();
+        let response = app.send(Req::new(Method::DELETE, &address).bearer()).await;
+        assert_eq!(response.status, StatusCode::NO_CONTENT, "{segment}");
+        assert_eq!(app.services.access().remove_member.calls()[0].2, want);
+        assert_eq!(operations_called(&app.services).len(), 1, "{segment}");
+    }
 }
 
-/// FR-CLI-019, FR-CLI-020: a refusal of the resolution is the problem, and the operation is
-/// not called (nothing changes).
+/// FR-CLI-019, FR-CLI-020: the refusal of an e-mail address is the problem.
 #[tokio::test]
-async fn fr_cli_019_020_an_unresolved_email_is_refused_and_changes_nothing() {
+async fn fr_cli_019_020_the_refusal_of_an_email_is_the_problem() {
     use planner_business_contracts::error::ErrorExtension;
     let app = App::scripted();
-    app.services.access().resolve_user_email.push_err(
+    app.services.access().add_member.push_err(
         BusinessError::new(
             ErrorKind::NotFound,
             Code::NotFound,
@@ -1643,10 +1622,9 @@ async fn fr_cli_019_020_an_unresolved_email_is_refused_and_changes_nothing() {
         .await;
     assert_eq!(response.status, StatusCode::NOT_FOUND);
     assert_eq!(response.problem()["requirement"], "FR-CLI-019");
-    assert_eq!(app.services.access().add_member.call_count(), 0);
 
     let app = App::scripted();
-    app.services.access().resolve_user_email.push_err(
+    app.services.access().remove_member.push_err(
         BusinessError::new(ErrorKind::Conflict, Code::AccUserAmbiguous, "Ambiguous.")
             .with_requirement("FR-CLI-020")
             .with_extension(ErrorExtension::MatchingUsers(vec![4, 9])),
@@ -1664,7 +1642,6 @@ async fn fr_cli_019_020_an_unresolved_email_is_refused_and_changes_nothing() {
     let problem = response.problem();
     assert_eq!(problem["code"], "ACC_USER_AMBIGUOUS");
     assert_eq!(problem["matching_users"], serde_json::json!([4, 9]));
-    assert_eq!(app.services.access().remove_member.call_count(), 0);
 }
 
 /// FR-IDN-032: `/api/v1/users/{id}/photo` answers a user without a photo with the 404
@@ -1858,17 +1835,15 @@ async fn refusals_of_2026_12_09_reach_the_wire_with_their_members() {
 /// W21, W20 (web-api.md Work Item filter, Values, steps 3 and 7; FR-VIEW-039, FR-VIEW-040,
 /// FR-VIEW-046, FR-CLI-018, FR-CLI-019): on the list, the board read and a card page, every
 /// filter pair reaches the business layer as given (digits, special values, the deprecated
-/// aliases, an empty or repeated `assignee`, which the business layer refuses), except an
-/// `email` value of `assignee`, `not[assignee]` or `or[assignee]`, which is resolved first
-/// (`UserEmailPurpose::Filter`) and passed as the user id; a failed resolution is the refusal,
-/// with no read. The Gantt read takes no assignee (400 `INVALID_REQUEST`, no operation).
+/// aliases, an empty or repeated `assignee`, an `email`), and the application asks nothing else: the
+/// business layer resolves an `email`. The Gantt read takes no assignee (400 `INVALID_REQUEST`, no
+/// operation).
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "one case per row of web-api.md Work Item filter, Values"
 )]
 async fn w21_the_assignee_tokens_reach_the_business_layer() {
-    use planner_business_contracts::dto::UserEmailPurpose;
     let lists = [
         "/api/v1/projects/demo/workitems",
         "/api/v1/projects/demo/boards/1",
@@ -1910,6 +1885,10 @@ async fn w21_the_assignee_tokens_reach_the_business_layer() {
                 vec![pair("assignee", "7"), pair("assignee", "8")],
             ),
             ("assignee=4294967296", vec![pair("assignee", "4294967296")]),
+            (
+                "or%5Bassignee%5D=Ana%40Example.com&tag=x",
+                vec![pair("or[assignee]", "Ana@Example.com"), pair("tag", "x")],
+            ),
             ("", vec![]),
         ] {
             let app = App::scripted();
@@ -1923,46 +1902,7 @@ async fn w21_the_assignee_tokens_reach_the_business_layer() {
                 response.text()
             );
             assert_eq!(pairs_of(&app), want, "{base}?{query}");
-            assert!(
-                app.services.access().resolve_user_email.calls().is_empty(),
-                "{base}?{query}: no resolution"
-            );
         }
-        // E-mail addresses: resolved for the filter, then passed as the user id.
-        for key in ["assignee", "not%5Bassignee%5D", "or%5Bassignee%5D"] {
-            let app = App::scripted();
-            let response = app
-                .send(Req::get(&format!("{base}?{key}=Ana%40Example.com&tag=x")).bearer())
-                .await;
-            assert_eq!(response.status, StatusCode::OK, "{}", response.text());
-            let resolved = app.services.access().resolve_user_email.calls();
-            assert_eq!(
-                (resolved[0].2.as_str(), resolved[0].3),
-                ("Ana@Example.com", UserEmailPurpose::Filter)
-            );
-            let decoded = key.replace("%5B", "[").replace("%5D", "]");
-            assert_eq!(
-                pairs_of(&app),
-                [pair(&decoded, "3"), pair("tag", "x")],
-                "{base} {key}"
-            );
-        }
-        // An e-mail of no user: the resolution's refusal, no read.
-        let app = App::scripted();
-        app.services.access().resolve_user_email.push_err(
-            BusinessError::new(ErrorKind::NotFound, Code::NotFound, "No active user.")
-                .with_requirement("FR-CLI-019"),
-        );
-        let what = format!("{base}?assignee=nobody%40example.com");
-        let response = app.send(Req::get(&what).bearer()).await;
-        assert_eq!(response.status, StatusCode::NOT_FOUND, "{what}");
-        assert_eq!(response.problem()["requirement"], "FR-CLI-019", "{what}");
-        assert!(
-            operations_called(&app.services)
-                .iter()
-                .all(|op| op.contains("resolve_user_email")),
-            "{what}"
-        );
     }
     let app = App::scripted();
     let response = app
@@ -1974,23 +1914,31 @@ async fn w21_the_assignee_tokens_reach_the_business_layer() {
 }
 
 /// W20 (web-api.md Work Item assignee, Input; FR-WI-028, FR-WI-034, FR-WI-038): the `PATCH`
-/// `assignee` absent is unchanged, `null` unassigns, a number assigns, a string is an `email`
-/// resolved for the `Assignment` purpose (level W); the `POST` `assignee` likewise, absent and
-/// `null` both no assignee. An empty or blank string is 400 `VALIDATION_FAILED` `MALFORMED`, a
-/// number beyond 32 bits or another JSON type 400 `INVALID_REQUEST`, with no operation.
+/// `assignee` absent is unchanged, `null` unassigns, a number is an id and a string an `email`, an
+/// empty one and a number of any size included, for the business layer to judge; the `POST`
+/// `assignee` likewise, absent and `null` both no assignee. Another JSON type is 400
+/// `INVALID_REQUEST`, with no operation.
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "one case per row of web-api.md Work Item assignee"
 )]
 async fn w20_the_assignee_of_the_create_and_patch_bodies() {
-    use planner_business_contracts::dto::UserEmailPurpose;
     let patch = "/api/v1/projects/demo/workitems/10";
+    let id = |text: &str| UserInput::Id(text.to_owned());
+    let email = |text: &str| UserInput::IdOrEmail(text.to_owned());
     for (body, want) in [
         (r#"{"title": "T"}"#, None),
         (r#"{"assignee": null}"#, Some(None)),
-        (r#"{"assignee": 7}"#, Some(Some(7))),
-        (r#"{"assignee": " ana@example.com "}"#, Some(Some(3))),
+        (r#"{"assignee": 7}"#, Some(Some(id("7")))),
+        (r#"{"assignee": 4294967296}"#, Some(Some(id("4294967296")))),
+        (r#"{"assignee": 1.5}"#, Some(Some(id("1.5")))),
+        (r#"{"assignee": ""}"#, Some(Some(email("")))),
+        (r#"{"assignee": "   "}"#, Some(Some(email("   ")))),
+        (
+            r#"{"assignee": " ana@example.com "}"#,
+            Some(Some(email(" ana@example.com "))),
+        ),
     ] {
         let app = App::scripted();
         let response = app
@@ -2009,22 +1957,17 @@ async fn w20_the_assignee_of_the_create_and_patch_bodies() {
             want,
             "{body}"
         );
-        let resolved = app.services.access().resolve_user_email.calls();
-        if body.contains('@') {
-            assert_eq!(
-                (resolved[0].2.as_str(), resolved[0].3),
-                (" ana@example.com ", UserEmailPurpose::Assignment)
-            );
-        } else {
-            assert!(resolved.is_empty(), "{body}");
-        }
+        assert_eq!(operations_called(&app.services).len(), 1, "{body}");
     }
     let create = "/api/v1/projects/demo/workitems";
     for (assignee, want) in [
         ("", None),
         (r#", "assignee": null"#, None),
-        (r#", "assignee": 7"#, Some(7)),
-        (r#", "assignee": "ana@example.com""#, Some(3)),
+        (r#", "assignee": 7"#, Some(id("7"))),
+        (
+            r#", "assignee": "ana@example.com""#,
+            Some(email("ana@example.com")),
+        ),
     ] {
         let body = format!(r#"{{"kind": "task", "title": "T", "desc": "d"{assignee}}}"#);
         let app = App::scripted();
@@ -2045,61 +1988,19 @@ async fn w20_the_assignee_of_the_create_and_patch_bodies() {
             "{body}"
         );
     }
-    for (method, path, body, code) in [
-        (
-            Method::PATCH,
-            patch,
-            r#"{"assignee": ""}"#,
-            "VALIDATION_FAILED",
-        ),
-        (
-            Method::PATCH,
-            patch,
-            r#"{"assignee": "   "}"#,
-            "VALIDATION_FAILED",
-        ),
-        (
-            Method::PATCH,
-            patch,
-            r#"{"assignee": 4294967296}"#,
-            "INVALID_REQUEST",
-        ),
-        (
-            Method::PATCH,
-            patch,
-            r#"{"assignee": {"id": 7}}"#,
-            "INVALID_REQUEST",
-        ),
-        (
-            Method::PATCH,
-            patch,
-            r#"{"assignee": true}"#,
-            "INVALID_REQUEST",
-        ),
-        (
-            Method::POST,
-            create,
-            r#"{"kind": "task", "title": "T", "desc": "d", "assignee": ""}"#,
-            "VALIDATION_FAILED",
-        ),
+    for (method, path, body) in [
+        (Method::PATCH, patch, r#"{"assignee": {"id": 7}}"#),
+        (Method::PATCH, patch, r#"{"assignee": true}"#),
         (
             Method::POST,
             create,
             r#"{"kind": "task", "title": "T", "desc": "d", "assignee": [7]}"#,
-            "INVALID_REQUEST",
         ),
     ] {
         let app = App::scripted();
-        let response = app
-            .send(Req::new(method.clone(), path).bearer().json(body))
-            .await;
+        let response = app.send(Req::new(method, path).bearer().json(body)).await;
         assert_eq!(response.status, StatusCode::BAD_REQUEST, "{body}");
-        let problem = response.problem();
-        assert_eq!(problem["code"], code, "{body}: {problem}");
-        if code == "VALIDATION_FAILED" {
-            assert_eq!(problem["errors"][0]["field"], "assignee", "{body}");
-            assert_eq!(problem["errors"][0]["code"], "MALFORMED", "{body}");
-        }
+        assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{body}");
         assert_no_operation(&app.services, body);
     }
 }
@@ -2283,7 +2184,10 @@ async fn the_filter_value_missing_tags_and_limit_members_are_written() {
     app.services.work_items().create_work_item.push_err(
         BusinessError::new(ErrorKind::NotFound, Code::NotFound, "No tag has these ids.")
             .with_requirement("FR-WI-039")
-            .with_extension(ErrorExtension::MissingTags(vec![7, 9])),
+            .with_extension(ErrorExtension::MissingTags(vec![
+                "7".to_owned(),
+                "9".to_owned(),
+            ])),
     );
     let response = app
         .send(
@@ -2299,11 +2203,11 @@ async fn the_filter_value_missing_tags_and_limit_members_are_written() {
         response.text()
     );
     let problem = response.problem();
-    assert_eq!(problem["missing_tags"], serde_json::json!([7, 9]));
+    assert_eq!(problem["missing_tags"], serde_json::json!(["7", "9"]));
     assert!(problem.get("filter_value").is_none());
     assert_eq!(
         app.services.work_items().create_work_item.calls()[0].2.tags,
-        [3, 7, 9]
+        ["3", "7", "9"]
     );
 }
 
@@ -2364,11 +2268,11 @@ async fn w22_the_wip_limit_patch() {
 async fn w23_the_reorder_to_an_end() {
     let path = "/api/v1/projects/demo/boards/1/columns/2/order";
     for (body, wiid, place) in [
-        (r#"{"wiid": 4, "place": "end"}"#, Some(4), Some("end")),
-        (r#"{"wiid": 4, "place": "start"}"#, Some(4), Some("start")),
-        (r#"{"wiid": 4, "place": "top"}"#, Some(4), Some("top")),
+        (r#"{"wiid": 4, "place": "end"}"#, Some("4"), Some("end")),
+        (r#"{"wiid": 4, "place": "start"}"#, Some("4"), Some("start")),
+        (r#"{"wiid": 4, "place": "top"}"#, Some("4"), Some("top")),
         (r#"{"place": "end"}"#, None, Some("end")),
-        (r#"{"wiid": 4}"#, Some(4), None),
+        (r#"{"wiid": 4}"#, Some("4"), None),
     ] {
         let app = App::scripted();
         let response = app
@@ -2381,23 +2285,27 @@ async fn w23_the_reorder_to_an_end() {
             response.text()
         );
         let call = &app.services.boards().reorder_column.calls()[0].4;
-        assert_eq!((call.wiid, call.place.as_deref()), (wiid, place), "{body}");
+        assert_eq!(
+            (call.wiid.as_deref(), call.place.as_deref()),
+            (wiid, place),
+            "{body}"
+        );
         assert!(call.wiids.is_empty(), "{body}");
     }
     for (body, wiids, wiid, place) in [
         (
             r#"{"wiids": [4, 5], "wiid": 4, "place": "end"}"#,
-            vec![4, 5],
-            Some(4),
+            vec!["4", "5"],
+            Some("4"),
             Some("end"),
         ),
         (
             r#"{"wiids": [4], "place": "end"}"#,
-            vec![4],
+            vec!["4"],
             None,
             Some("end"),
         ),
-        (r#"{"wiids": [4], "wiid": 4}"#, vec![4], Some(4), None),
+        (r#"{"wiids": [4], "wiid": 4}"#, vec!["4"], Some("4"), None),
     ] {
         let app = App::scripted();
         app.services
@@ -2414,8 +2322,12 @@ async fn w23_the_reorder_to_an_end() {
         assert_eq!(response.problem()["code"], "VALIDATION_FAILED", "{body}");
         let call = &app.services.boards().reorder_column.calls()[0].4;
         assert_eq!(
-            (&call.wiids, call.wiid, call.place.as_deref()),
-            (&wiids, wiid, place),
+            (
+                call.wiids.iter().map(String::as_str).collect::<Vec<_>>(),
+                call.wiid.as_deref(),
+                call.place.as_deref()
+            ),
+            (wiids, wiid, place),
             "{body}"
         );
     }

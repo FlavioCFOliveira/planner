@@ -116,10 +116,10 @@ pub struct Problem {
     /// with requirement FR-VIEW-045 (web-api.md Work Item filter).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter_value: Option<ProblemFilterValue>,
-    /// The tag ids given that name no tag of the project, ascending, of `NOT_FOUND` with
-    /// requirement FR-WI-039.
+    /// The tags given, by id or by written form, that the project does not have, as given, of
+    /// `NOT_FOUND` with requirement FR-TAG-021, or FR-WI-039 for a creation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub missing_tags: Option<Vec<u32>>,
+    pub missing_tags: Option<Vec<String>>,
     /// The written forms of the tags to apply that have the `name` of another one, in byte order,
     /// of `TAG_NAME_CONFLICT` with requirement FR-TAG-017.
     #[serde(default, skip_serializing_if = "Option::is_none")]

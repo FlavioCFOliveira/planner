@@ -20,7 +20,7 @@ use harness::{
 };
 use planner_business_contracts::dto::{
     ActivityShow, ColumnCardsView, LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput,
-    PageInput, PlanningItems, PlanningTarget, ProjectSwitcher, TagPatch,
+    PageInput, PlanningItems, PlanningTarget, ProjectSwitcher, TagPatch, UserInput,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
@@ -3244,25 +3244,82 @@ async fn a_number_field_that_does_not_parse_is_invalid_request() {
         assert!(response.text().contains("INVALID_REQUEST"));
         assert_no_operation(&app.services, "");
     }
-    // A list page takes no `limit` and gives none: the page size is the business layer's.
+    // A list page takes no `limit`, nor any other name (D24 of the layer audit), and gives none: the
+    // page size is the business layer's.
+    for query in ["limit=10", "bogus=1", "page=1&page=2"] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("/admin/projects?{query}")).session())
+            .await;
+        assert_html(&response, StatusCode::BAD_REQUEST, query);
+        assert!(response.text().contains("INVALID_REQUEST"), "{query}");
+        assert_no_operation(&app.services, query);
+    }
     let app = App::scripted();
-    app.send(Req::get("/admin/projects?limit=201").session())
-        .await;
+    app.send(Req::get("/admin/projects").session()).await;
     assert_eq!(
         app.services.projects().list_projects.calls()[0].1.limit,
         None
     );
-    // A write's number field.
+}
+
+/// D24 of the layer audit: a form with a field that the route does not have, or with one that takes
+/// one value given twice, is refused as the WEB API refuses the same body, with no operation; the
+/// token of the form is no field of it.
+#[tokio::test]
+async fn a_form_with_an_unknown_or_a_repeated_field_is_invalid_request() {
+    for (method, uri, form) in [
+        (
+            Method::POST,
+            "/projects/demo/workitems",
+            "kind=task&title=T&bogus=1",
+        ),
+        (
+            Method::POST,
+            "/projects/demo/workitems",
+            "kind=task&title=T&title=U",
+        ),
+        (
+            Method::PATCH,
+            "/projects/demo/workitems/10",
+            "parent=1&parent=2",
+        ),
+        (Method::PATCH, "/projects/demo", "desc=D&name=other"),
+        (
+            Method::POST,
+            "/projects/demo/members",
+            "user=3&user=4&role=member",
+        ),
+        (Method::POST, "/projects/demo/tags", "name=a&colour=red"),
+        (Method::POST, "/projects/demo/sprints", "name=S&name=T"),
+        (
+            Method::POST,
+            "/projects/demo/boards/1/moves",
+            "wiid=10&to=2&to=3",
+        ),
+        (
+            Method::PATCH,
+            "/projects/demo/boards/1/columns/2",
+            "wip_limit=5&wip_limit=6",
+        ),
+        (Method::POST, "/admin/projects", "name=a&owner=1&bogus=1"),
+    ] {
+        let app = App::scripted();
+        let response = app.send(Req::new(method, uri).web_write().form(form)).await;
+        let what = format!("{uri} {form}");
+        assert_html(&response, StatusCode::BAD_REQUEST, &what);
+        assert!(response.text().contains("INVALID_REQUEST"), "{what}");
+        assert_no_operation(&app.services, &what);
+    }
     let app = App::scripted();
     let response = app
         .send(
-            Req::new(Method::POST, "/projects/demo/boards/1/moves")
+            Req::new(Method::POST, "/projects/demo/tags")
                 .web_write()
-                .form("wiid=ten&from=1&to=2"),
+                .form(format!("csrf_token={CSRF}&name=a")),
         )
         .await;
-    assert_html(&response, StatusCode::BAD_REQUEST, "wiid=ten");
-    assert_no_operation(&app.services, "");
+    assert!(response.status.is_success(), "{}", response.text());
 }
 
 /// One field entry of an error fragment: `(data-field, data-code, data-requirement)`.
@@ -3287,134 +3344,131 @@ fn field_entries(html: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// web-api.md WEBSITE form numbers: a WEBSITE write's number field that is neither empty nor a
-/// number after trimming is 400 `VALIDATION_FAILED` with one `MALFORMED` entry per field, on
-/// the functional field name, citing the field's requirement, refused together without calling
-/// the business layer; on an htmx request, retargeted to `#errors`. The `/api/v1` refusal of
-/// the same input stays `INVALID_REQUEST` (`api.rs`, invalid requests).
+/// FR-PLT-034, FR-PLT-036 (web-api.md, Field numbers): the numbers of a form reach the business layer
+/// as given, whatever they are; its refusal is shown beside each field, retargeted to `#errors` on an
+/// htmx request.
 #[tokio::test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "one row per route of web-api.md WEBSITE form numbers"
-)]
-async fn website_form_numbers_that_do_not_parse_are_field_errors() {
-    let malformed = |field: &str, requirement: &str| {
+async fn the_numbers_of_a_form_are_the_business_layers_to_refuse() {
+    let app = App::scripted();
+    app.send(
+        Req::new(Method::POST, "/projects/demo/workitems")
+            .web_write()
+            .form("kind=task&title=T&parent=ten&sprint=%201x%20&release=-1&tag=1&tag=two&tag="),
+    )
+    .await;
+    let input = app.services.work_items().create_work_item.calls()[0]
+        .2
+        .clone();
+    assert_eq!(
         (
-            field.to_owned(),
-            "MALFORMED".to_owned(),
-            requirement.to_owned(),
-        )
-    };
-    let cases: Vec<(Method, &str, &str, Vec<Entry>)> = vec![
-        (
-            Method::POST,
-            "/projects/demo/workitems",
-            "kind=task&title=T&parent=ten&sprint=x&release=-1",
-            vec![
-                malformed("parent", "FR-WI-015"),
-                malformed("sprint", "FR-SPR-010"),
-                malformed("release", "FR-REL-006"),
-            ],
+            input.parent.as_deref(),
+            input.sprint.as_deref(),
+            input.release.as_deref()
         ),
-        (
-            Method::PATCH,
-            "/projects/demo/workitems/10",
-            "title=T&parent=%201x%20&sprint=&release=",
-            vec![malformed("parent", "FR-WI-015")],
-        ),
-        (
-            Method::POST,
-            "/projects/demo/members",
-            "user=rita&role=member",
-            vec![malformed("user", "FR-ACC-009")],
-        ),
-        (
-            Method::POST,
-            "/admin/projects",
-            "name=zzx&owner=1&owner=a&owner=b",
-            vec![malformed("owners", "FR-ACC-015")],
-        ),
-        (
-            Method::POST,
-            "/projects/demo/boards",
-            "name=B&tag=1&tag=two",
-            vec![malformed("tags", "FR-KBN-003")],
-        ),
-        (
-            Method::PATCH,
-            "/projects/demo/boards/1",
-            "name=B&tag=x",
-            vec![malformed("tags", "FR-KBN-003")],
-        ),
-        (
-            Method::PATCH,
-            "/projects/demo/boards/1",
-            "name=B&tag=1&base=1&base_name=B&base_tag=x",
-            vec![malformed("tags", "FR-KBN-068")],
-        ),
-        (
-            Method::POST,
-            "/projects/demo/boards/1/columns",
-            "tag=x",
-            vec![malformed("tags", "FR-KBN-048")],
-        ),
-        (
-            Method::PUT,
-            "/projects/demo/boards/1/columns/2/place",
-            "anchor=x&place=after",
-            vec![malformed("anchor", "FR-KBN-070")],
-        ),
-        (
-            Method::POST,
-            "/projects/demo/boards/1/moves",
-            "wiid=ten&from=one&to=2.5&anchor=x&place=before",
-            vec![
-                malformed("wiid", "UC-KBN-001"),
-                malformed("from", "UC-KBN-001"),
-                malformed("to", "UC-KBN-001"),
-                malformed("anchor", "FR-KBN-026"),
-            ],
-        ),
-        (
-            Method::PUT,
-            "/projects/demo/boards/1/columns/2/order",
-            "wiid=10&wiid=x&wiid=y",
-            vec![malformed("wiid", "FR-KBN-025")],
-        ),
+        (Some("ten"), Some(" 1x "), Some("-1"))
+    );
+    assert_eq!(input.tags, ["1", "two", ""]);
+    let app = App::scripted();
+    app.send(
+        Req::new(Method::POST, "/admin/projects")
+            .web_write()
+            .form("name=zzx&owner=1&owner=a"),
+    )
+    .await;
+    assert_eq!(
+        app.services.projects().create_project.calls()[0].1.owners,
+        ["1", "a"]
+    );
+    let app = App::scripted();
+    app.send(
+        Req::new(Method::PATCH, "/projects/demo/boards/1")
+            .web_write()
+            .form("name=B&tag=x&base=1&base_name=B&base_tag=y"),
+    )
+    .await;
+    let patch = app.services.boards().update_board.calls()[0].3.clone();
+    assert_eq!(patch.tags, Some(vec!["x".to_owned()]));
+    assert_eq!(patch.base.expect("base").tags, ["y"]);
+    let app = App::scripted();
+    app.send(
+        Req::new(Method::PUT, "/projects/demo/boards/1/columns/2/place")
+            .web_write()
+            .form("anchor=x&place=after"),
+    )
+    .await;
+    assert_eq!(
+        app.services.boards().place_column.calls()[0]
+            .4
+            .anchor
+            .as_deref(),
+        Some("x")
+    );
+}
+
+/// The refusal of those numbers: one entry for each field.
+#[tokio::test]
+async fn the_refusal_of_the_numbers_of_a_form_names_each_field() {
+    let entries = [
+        ("wiid", "UC-KBN-001"),
+        ("from", "UC-KBN-001"),
+        ("to", "UC-KBN-001"),
+        ("anchor", "FR-KBN-026"),
     ];
-    for (method, uri, form, want) in cases {
-        for htmx in [false, true] {
-            let app = App::scripted();
-            let mut request = Req::new(method.clone(), uri).session().origin().form(form);
-            if htmx {
-                request = request.htmx();
-            }
-            let response = app.send(request).await;
-            let what = format!("{method} {uri} {form} htmx {htmx}");
-            assert_html(&response, StatusCode::BAD_REQUEST, &what);
-            let text = response.text();
-            assert!(
-                text.contains("data-code=\"VALIDATION_FAILED\""),
-                "{what}: {text}"
-            );
-            assert!(!text.contains("INVALID_REQUEST"), "{what}: {text}");
-            assert_eq!(field_entries(text), want, "{what}");
-            assert!(
-                text.contains("Enter a Work Item id (a whole number above 0).")
-                    || text.contains("Enter a column id (a whole number above 0).")
-                    || text.contains("Choose a value from the list."),
-                "{what}: {text}"
-            );
-            assert!(!text.contains("Enter a whole number."), "{what}: {text}");
-            assert_eq!(response.is_page(), !htmx, "{what}");
-            if htmx {
-                assert_eq!(response.header("hx-retarget"), Some("#errors"), "{what}");
-                assert_eq!(response.header("hx-reswap"), Some("innerHTML"), "{what}");
-            }
-            assert_no_operation(&app.services, &what);
+    for htmx in [false, true] {
+        let app = App::scripted();
+        app.services
+            .boards()
+            .move_card
+            .push_err(BusinessError::validation(
+                "One or more fields are invalid.",
+                entries
+                    .iter()
+                    .map(|(field, requirement)| {
+                        FieldError::new(*field, FieldCode::Malformed, requirement)
+                    })
+                    .collect(),
+            ));
+        let mut request = Req::new(Method::POST, "/projects/demo/boards/1/moves")
+            .session()
+            .origin()
+            .form("wiid=ten&from=one&to=2.5&anchor=x&place=before");
+        if htmx {
+            request = request.htmx();
+        }
+        let response = app.send(request).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, "move");
+        let input = app.services.boards().move_card.calls()[0].3.clone();
+        assert_eq!(
+            [input.wiid, input.from, input.to, input.anchor],
+            ["ten", "one", "2.5", "x"].map(|text| Some(text.to_owned()))
+        );
+        let text = response.text();
+        assert_eq!(
+            field_entries(text),
+            entries.map(|(field, requirement)| (
+                field.to_owned(),
+                "MALFORMED".to_owned(),
+                requirement.to_owned()
+            ))
+        );
+        for message in [
+            "Enter a Work Item id (a whole number above 0).",
+            "Enter a column id (a whole number above 0).",
+        ] {
+            assert!(text.contains(message), "{message}: {text}");
+        }
+        assert_eq!(response.is_page(), !htmx);
+        if htmx {
+            assert_eq!(response.header("hx-retarget"), Some("#errors"));
+            assert_eq!(response.header("hx-reswap"), Some("innerHTML"));
         }
     }
-    // Other WEBSITE numbers (page parameters and path values) keep 400 INVALID_REQUEST.
+}
+
+/// W21, P6: the page parameters of the WEBSITE are its own to refuse; a filter value is the business
+/// layer's.
+#[tokio::test]
+async fn a_page_is_refused_by_the_website_and_a_filter_value_by_business() {
     let app = App::scripted();
     let response = app
         .send(Req::get("/projects/demo/workitems?page=x").session())
@@ -3446,26 +3500,6 @@ async fn website_form_numbers_that_do_not_parse_are_field_errors() {
 
 #[tokio::test]
 async fn a_card_move_form_carries_its_position() {
-    // FR-KBN-026: a non-integer `anchor` is 400 VALIDATION_FAILED on `anchor` before any
-    // operation (web-api.md WEBSITE form numbers).
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::new(Method::POST, "/projects/demo/boards/1/moves")
-                .web_write()
-                .form("wiid=10&from=1&to=2&anchor=eleven&place=before"),
-        )
-        .await;
-    assert_html(&response, StatusCode::BAD_REQUEST, "anchor");
-    assert_eq!(
-        field_entries(response.text()),
-        [(
-            "anchor".to_owned(),
-            "MALFORMED".to_owned(),
-            "FR-KBN-026".to_owned()
-        )]
-    );
-    assert_no_operation(&app.services, "");
     // `anchor` and `place` reach the service as sent.
     let app = App::scripted();
     let response = app
@@ -3484,8 +3518,8 @@ async fn a_card_move_form_carries_its_position() {
     let calls = app.services.boards().move_card.calls();
     let input = &calls[0].3;
     assert_eq!(
-        (input.anchor, input.place.as_deref()),
-        (Some(11), Some("after"))
+        (input.anchor.as_deref(), input.place.as_deref()),
+        (Some("11"), Some("after"))
     );
 }
 
@@ -3720,7 +3754,7 @@ async fn the_tag_edit_form_clears_or_sets_the_colour() {
         assert_eq!(response.status, StatusCode::OK, "{color_none}");
         let calls = app.services.tags().update_tag.calls();
         let (_, project, id, patch) = calls.last().expect("one update_tag call");
-        assert_eq!((project.as_str(), *id), ("demo", 2));
+        assert_eq!((project.as_str(), id.as_str()), ("demo", "2"));
         assert_eq!(
             patch,
             &TagPatch {
@@ -4090,7 +4124,7 @@ async fn fr_prj_017_home_redirects_to_the_current_project() {
 #[tokio::test]
 async fn fr_prj_012_the_project_list_page_lists_the_switcher_projects() {
     let app = App::scripted();
-    let response = app.send(Req::get("/projects?page=2").session()).await;
+    let response = app.send(Req::get("/projects").session()).await;
     assert_html(&response, StatusCode::OK, "/projects");
     let text = response.text();
     for name in ["demo", "ops", "website"] {
@@ -4374,6 +4408,8 @@ async fn se12_the_consent_decision_answers_with_a_hand_back_page_never_a_redirec
 #[tokio::test]
 async fn fr_auth_057_the_result_page_names_the_device() {
     let app = App::bare();
+    let results = &app.services.authentication().login_result_device;
+    results.push_ok(common::device());
     let response = app
         .send(Req::get(
             "/oauth/result?outcome=authorized&device_id=Ab3dEf6hIj9kLm2nOp5qRs8t",
@@ -4385,14 +4421,31 @@ async fn fr_auth_057_the_result_page_names_the_device() {
             .text()
             .contains("<code>Ab3dEf6hIj9kLm2nOp5qRs8t</code>")
     );
+    assert_eq!(
+        results.calls(),
+        [(Some("Ab3dEf6hIj9kLm2nOp5qRs8t".to_owned()),)]
+    );
+    // The outcome is the page's own; the device is the business layer's to judge.
+    let refusal = || {
+        BusinessError::new(
+            ErrorKind::Validation,
+            Code::AuthRequestInvalid,
+            "The device_id is not one.",
+        )
+    };
     for query in [
         "outcome=done&device_id=Ab3dEf6hIj9kLm2nOp5qRs8t",
         "outcome=refused&device_id=GUI",
+        "outcome=refused",
     ] {
+        let app = App::bare();
+        app.services
+            .authentication()
+            .login_result_device
+            .push_err(refusal());
         let response = app.send(Req::get(&format!("/oauth/result?{query}"))).await;
         assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query}");
     }
-    assert_no_operation(&app.services, "result page");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4548,10 +4601,6 @@ async fn w21_the_website_passes_assignee_values_as_given() {
             want,
             "{path}"
         );
-        assert!(
-            app.services.access().resolve_user_email.calls().is_empty(),
-            "{path}: the WEBSITE resolves no e-mail"
-        );
     }
     // The business layer's refusal of a WEBSITE e-mail is shown as a field error, not
     // redirected.
@@ -4574,7 +4623,7 @@ async fn w21_the_website_passes_assignee_values_as_given() {
 }
 
 /// The `assignee` member the business layer receives for a WEBSITE Work Item `PATCH` `body`.
-async fn assignee_patched(body: &str) -> (StatusCode, Option<Option<u32>>, String) {
+async fn assignee_patched(body: &str) -> (StatusCode, Option<Option<UserInput>>, String) {
     let app = App::scripted();
     let response = app
         .send(
@@ -4586,94 +4635,98 @@ async fn assignee_patched(body: &str) -> (StatusCode, Option<Option<u32>>, Strin
     let calls = app.services.work_items().update_work_item.calls();
     (
         response.status,
-        calls.first().and_then(|c| c.3.assignee),
+        calls.first().and_then(|c| c.3.assignee.clone()),
         response.text().to_owned(),
     )
 }
 
-/// FR-WI-028, FR-WI-034 (web-api.md WEBSITE routes, Assignee controls): the assignee form's
-/// empty value sends `null` (unassigns), a number assigns, a form without `assignee` (the edit
-/// form) leaves it unchanged, and a non-number is a `MALFORMED` field error on `assignee`
-/// without the operation. The create form's empty value is no assignee (FR-WI-038).
+/// FR-WI-028, FR-WI-034, FR-WI-038 (web-api.md WEBSITE routes, Assignee controls): the `assignee` of
+/// a form is always an id, which reaches the business layer as given: empty for no assignee, and an
+/// e-mail address too, which the WEBSITE does not take (FR-IDN-026). A form without it leaves the
+/// assignee unchanged.
 #[tokio::test]
 async fn fr_wi_028_038_the_website_assignee_form_values() {
-    let (status, sent, _) = assignee_patched("assignee=").await;
-    assert_eq!(
-        (status, sent),
-        (StatusCode::OK, Some(None)),
-        "empty unassigns"
-    );
-    let (status, sent, _) = assignee_patched("assignee=7").await;
-    assert_eq!(
-        (status, sent),
-        (StatusCode::OK, Some(Some(7))),
-        "a number assigns"
-    );
     let (status, sent, _) = assignee_patched("title=T").await;
     assert_eq!((status, sent), (StatusCode::OK, None), "absent: unchanged");
-    for bad in ["ana", "ana%40example.com", "-1", "4294967296"] {
-        let app = App::scripted();
-        let response = app
-            .send(
-                Req::new(Method::PATCH, "/projects/demo/workitems/10")
-                    .web_write()
-                    .form(format!("assignee={bad}")),
-            )
-            .await;
-        assert_html(&response, StatusCode::BAD_REQUEST, bad);
+    for (form, given) in [
+        ("", ""),
+        ("7", "7"),
+        ("ana%40example.com", "ana@example.com"),
+        ("-1", "-1"),
+        ("4294967296", "4294967296"),
+    ] {
+        let want = UserInput::Id(given.to_owned());
+        let (status, sent, _) = assignee_patched(&format!("assignee={form}")).await;
         assert_eq!(
-            field_entries(response.text()),
-            [(
-                "assignee".to_owned(),
-                "MALFORMED".to_owned(),
-                "FR-WI-028".to_owned()
-            )],
-            "{bad}"
+            (status, sent),
+            (StatusCode::OK, Some(Some(want.clone()))),
+            "{form}"
         );
-        assert!(
-            response.text().contains("Choose a value from the list."),
-            "{bad}"
-        );
-        assert_no_operation(&app.services, bad);
-    }
-
-    // The create form: empty is no assignee, a number the assignee, else MALFORMED (FR-WI-038).
-    for (value, want) in [("", None), ("7", Some(7))] {
         let app = App::scripted();
         let response = app
             .send(
                 Req::new(Method::POST, "/projects/demo/workitems")
                     .web_write()
-                    .form(format!("kind=task&title=T&desc=D&assignee={value}")),
+                    .form(format!("kind=task&title=T&desc=D&assignee={form}")),
             )
             .await;
-        assert!(response.status.is_success(), "{value}: {}", response.text());
+        assert!(response.status.is_success(), "{form}: {}", response.text());
         assert_eq!(
             app.services.work_items().create_work_item.calls()[0]
                 .2
                 .assignee,
-            want,
-            "{value:?}"
+            Some(want),
+            "{form}"
         );
     }
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::new(Method::POST, "/projects/demo/workitems")
-                .web_write()
-                .form("kind=task&title=T&desc=D&assignee=ana"),
-        )
-        .await;
-    assert_html(&response, StatusCode::BAD_REQUEST, "create assignee=ana");
-    assert_eq!(
-        field_entries(response.text()),
-        [(
-            "assignee".to_owned(),
-            "MALFORMED".to_owned(),
-            "FR-WI-038".to_owned()
-        )]
-    );
-    assert_no_operation(&app.services, "create assignee=ana");
+
+    // The refusal of the business layer is shown beside the field, on both forms.
+    for (method, address, form, requirement) in [
+        (
+            Method::PATCH,
+            "/projects/demo/workitems/10",
+            "assignee=ana",
+            "FR-WI-028",
+        ),
+        (
+            Method::POST,
+            "/projects/demo/workitems",
+            "kind=task&title=T&desc=D&assignee=ana",
+            "FR-WI-038",
+        ),
+    ] {
+        let app = App::scripted();
+        let refusal = || {
+            BusinessError::validation(
+                "One or more fields are invalid.",
+                vec![FieldError::new(
+                    "assignee",
+                    FieldCode::Malformed,
+                    requirement,
+                )],
+            )
+        };
+        let work_items = app.services.work_items();
+        work_items.update_work_item.push_err(refusal());
+        work_items.create_work_item.push_err(refusal());
+        let response = app
+            .send(Req::new(method, address).web_write().form(form))
+            .await;
+        assert_html(&response, StatusCode::BAD_REQUEST, address);
+        assert_eq!(
+            field_entries(response.text()),
+            [(
+                "assignee".to_owned(),
+                "MALFORMED".to_owned(),
+                requirement.to_owned()
+            )],
+            "{address}"
+        );
+        assert!(
+            response.text().contains("Choose a value from the list."),
+            "{address}"
+        );
+    }
 }
 
 /// FR-WI-030 (architecture.md Field-bound refusals): `WI_ASSIGNEE_INELIGIBLE` of the assignee
@@ -5497,7 +5550,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "parent=2",
             Some("parent"),
             WorkItemPatch {
-                parent: Some(Some(2)),
+                parent: Some(Some("2".to_owned())),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5505,7 +5558,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "assignee=3",
             None,
             WorkItemPatch {
-                assignee: Some(Some(3)),
+                assignee: Some(Some(UserInput::from(3))),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5513,7 +5566,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "sprint=",
             None,
             WorkItemPatch {
-                sprint: Some(None),
+                sprint: Some(Some(String::new())),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5521,7 +5574,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "release=2",
             None,
             WorkItemPatch {
-                release: Some(Some(2)),
+                release: Some(Some("2".to_owned())),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5685,20 +5738,9 @@ async fn fr_kbn_042_create_from_a_column() {
         assert_eq!(response.header("hx-redirect"), Some(location), "{current}");
         assert_eq!(
             app.services.work_items().create_work_item.calls()[0].2.tags,
-            [1, 3]
+            ["1", "3"]
         );
     }
-    // A tag that is not a number: a field error, no operation.
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::new(Method::POST, "/projects/demo/workitems")
-                .web_write()
-                .form("kind=task&title=T&desc=D&tag=x&context=board"),
-        )
-        .await;
-    assert_html(&response, StatusCode::BAD_REQUEST, "tag x");
-    assert_no_operation(&app.services, "tag x");
 }
 
 /// FR-KBN-036, FR-KBN-037 (W22; web-api.md WEBSITE routes): the WIP limit form passes the
@@ -5752,8 +5794,8 @@ async fn fr_kbn_036_043_the_column_controls() {
         );
     }
     for (form, wiid, place) in [
-        ("wiid=10&place=start", Some(10), Some("start")),
-        ("wiid=11&place=end", Some(11), Some("end")),
+        ("wiid=10&place=start", Some("10"), Some("start")),
+        ("wiid=11&place=end", Some("11"), Some("end")),
     ] {
         let app = App::scripted();
         let response = app
@@ -5765,8 +5807,12 @@ async fn fr_kbn_036_043_the_column_controls() {
             .await;
         assert_eq!(response.status, StatusCode::NO_CONTENT, "{form}");
         let call = &app.services.boards().reorder_column.calls()[0].4;
-        assert_eq!((call.wiid, call.place.as_deref()), (wiid, place), "{form}");
-        assert_eq!(call.wiids, Vec::<u32>::new());
+        assert_eq!(
+            (call.wiid.as_deref(), call.place.as_deref()),
+            (wiid, place),
+            "{form}"
+        );
+        assert!(call.wiids.is_empty(), "{form}");
     }
 }
 
@@ -5776,8 +5822,8 @@ async fn fr_kbn_036_043_the_column_controls() {
 async fn a_reorder_is_passed_on_as_given_by_both_paths() {
     use planner_business_contracts::dto::ColumnOrderInput;
     let order = |wiids: &[u32], wiid: Option<u32>, place: Option<&str>| ColumnOrderInput {
-        wiids: wiids.to_vec(),
-        wiid,
+        wiids: wiids.iter().map(ToString::to_string).collect(),
+        wiid: wiid.map(|id| id.to_string()),
         place: place.map(str::to_owned),
     };
     for (form, body, want) in [
@@ -5892,7 +5938,7 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
     let base = |name: &str, tags: &[u16]| {
         Some(BoardBase {
             name: name.to_owned(),
-            tags: tags.to_vec(),
+            tags: tags.iter().map(ToString::to_string).collect(),
         })
     };
     let save = |form: &str| {
@@ -5904,18 +5950,19 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
             )
             .form(form)
     };
+    let tags = |tags: &[&str]| Some(tags.iter().map(|tag| (*tag).to_owned()).collect::<Vec<_>>());
     for (form, tags, want) in [
         (
             "name=B&columns=1&tag=2&tag=1&context=board&base=1&base_name=A&base_tag=1&base_tag=2",
-            Some(vec![2, 1]),
+            tags(&["2", "1"]),
             base("A", &[1, 2]),
         ),
         (
             "name=B&columns=1&context=board&base=1&base_name=A",
-            Some(vec![]),
+            tags(&[]),
             base("A", &[]),
         ),
-        ("name=B&tag=1&context=board", Some(vec![1]), None),
+        ("name=B&tag=1&context=board", tags(&["1"]), None),
         ("name=B&context=board", None, None),
         (
             "name=B&context=board&base=1&base_name=A",
@@ -5973,9 +6020,9 @@ async fn fr_kbn_070_each_column_write_names_its_own_column() {
         Some("/projects/demo/boards/1?sprint=3")
     );
     let calls = app.services.boards().add_column.calls();
-    assert_eq!((calls[0].2, calls[0].3.tag), (1, Some(3)));
-    // An empty choice reaches the business layer as absent: its `REQUIRED` on `tags`.
-    for form in ["", "tag="] {
+    assert_eq!((calls[0].2, calls[0].3.tag.as_deref()), (1, Some("3")));
+    // An empty choice reaches the business layer as given: its `REQUIRED` on `tags`.
+    for (form, tag) in [("", None), ("tag=", Some(""))] {
         let app = App::scripted();
         app.services
             .boards()
@@ -5992,7 +6039,10 @@ async fn fr_kbn_070_each_column_write_names_its_own_column() {
             )
             .await;
         assert_html(&response, StatusCode::BAD_REQUEST, form);
-        assert_eq!(app.services.boards().add_column.calls()[0].3.tag, None);
+        assert_eq!(
+            app.services.boards().add_column.calls()[0].3.tag.as_deref(),
+            tag
+        );
         assert_eq!(
             field_entries(response.text()),
             [(
@@ -6036,8 +6086,8 @@ async fn fr_kbn_070_each_column_write_names_its_own_column() {
         let (_, _, board, column, input) = &calls[0];
         assert_eq!((*board, *column), (1, 2));
         assert_eq!(
-            (input.anchor, input.place.as_deref()),
-            (Some(3), Some("before"))
+            (input.anchor.as_deref(), input.place.as_deref()),
+            (Some("3"), Some("before"))
         );
     }
 }
@@ -6713,17 +6763,18 @@ async fn fr_view_095_the_changes_of_a_bulk_edit() {
         inputs,
         [
             BulkEditInput {
-                wiids: vec![20, 10],
+                wiids: vec!["20".to_owned(), "10".to_owned()],
                 state: Some("closed".to_owned()),
-                assignee: Some(Some(3)),
-                add_tags: vec![2, 1],
-                remove_tags: vec![3],
-                sprint: Some(Some(2)),
-                release: Some(Some(1)),
-                parent: Some(Some(7)),
+                assignee: Some(Some("3".to_owned())),
+                add_tags: vec!["2".to_owned(), "1".to_owned()],
+                remove_tags: vec!["3".to_owned()],
+                sprint: Some(Some("2".to_owned())),
+                release: Some(Some("1".to_owned())),
+                parent: Some(Some("7".to_owned())),
             },
             BulkEditInput {
-                wiids: vec![10],
+                wiids: vec!["10".to_owned()],
+                state: Some(String::new()),
                 assignee: Some(None),
                 sprint: Some(None),
                 release: Some(None),
@@ -6731,24 +6782,29 @@ async fn fr_view_095_the_changes_of_a_bulk_edit() {
                 ..BulkEditInput::default()
             },
             BulkEditInput {
-                wiids: vec![10],
+                wiids: vec!["10".to_owned()],
                 state: Some("open".to_owned()),
+                assignee: Some(Some(String::new())),
+                sprint: Some(Some(String::new())),
+                release: Some(Some(String::new())),
                 ..BulkEditInput::default()
             },
         ]
     );
-    // A number that is none is refused on its field, with no operation.
+    // Another text is the business layer's to refuse.
     let app = App::scripted();
-    let response = bulk_post(&app, "wiid=10&sprint=x&parent=find").await;
-    assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    for field in ["sprint", "parent"] {
-        assert!(
-            response.text().contains(&format!("data-field=\"{field}\"")),
-            "{field}: {}",
-            response.text()
-        );
-    }
-    assert_no_operation(&app.services, "malformed numbers");
+    bulk_post(&app, "wiid=x&sprint=x&parent=find").await;
+    let input = app.services.work_items().bulk_update_work_items.calls()[0]
+        .2
+        .clone();
+    assert_eq!(
+        (input.wiids, input.sprint, input.parent),
+        (
+            vec!["x".to_owned()],
+            Some(Some("x".to_owned())),
+            Some(Some("find".to_owned()))
+        )
+    );
 }
 
 /// FR-VIEW-099, FR-VIEW-103: the outcome is 200 whether or not some Work Items were refused: the

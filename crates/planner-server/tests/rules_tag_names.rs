@@ -90,7 +90,7 @@ async fn apply(env: &Env, wi: u32, tag: u16) -> (Vec<String>, Vec<String>) {
     let outcome = env
         .services()
         .work_items()
-        .apply_tag(&env.member.caller, PROJECT, wi, tag)
+        .apply_tag(&env.member.caller, PROJECT, wi, &tag.to_string())
         .await
         .unwrap_or_else(|e| panic!("apply tag {tag} to {wi}: {e}"));
     (
@@ -156,7 +156,7 @@ async fn log_len(env: &Env) -> usize {
 async fn rename(env: &Env, tag: u16, patch: TagPatch) -> Result<Tag, BusinessError> {
     env.services()
         .tags()
-        .update_tag(&env.member.caller, PROJECT, tag, &patch)
+        .update_tag(&env.member.caller, PROJECT, &tag.to_string(), &patch)
         .await
 }
 
@@ -176,9 +176,9 @@ async fn bulk(env: &Env, input: &BulkEditInput) -> Result<BulkEditResult, Busine
 
 fn retag(wiids: &[u32], add: &[u16], remove: &[u16]) -> BulkEditInput {
     BulkEditInput {
-        wiids: wiids.to_vec(),
-        add_tags: add.to_vec(),
-        remove_tags: remove.to_vec(),
+        wiids: wiids.iter().map(ToString::to_string).collect(),
+        add_tags: add.iter().map(ToString::to_string).collect(),
+        remove_tags: remove.iter().map(ToString::to_string).collect(),
         ..BulkEditInput::default()
     }
 }
@@ -186,7 +186,11 @@ fn retag(wiids: &[u32], add: &[u16], remove: &[u16]) -> BulkEditInput {
 /// A bulk edit that every Work Item accepts.
 async fn bulk_ok(env: &Env, input: &BulkEditInput) {
     let result = bulk(env, input).await.expect("bulk edit");
-    let updated: Vec<u32> = result.updated.iter().map(|id| id.get()).collect();
+    let updated: Vec<String> = result
+        .updated
+        .iter()
+        .map(|id| id.get().to_string())
+        .collect();
     assert_eq!(updated, input.wiids, "{result:?}");
 }
 
@@ -198,7 +202,7 @@ async fn board(env: &Env, name: &str, tags: &[u16]) -> u16 {
             PROJECT,
             &NewBoardInput {
                 name: Some(name.to_owned()),
-                tags: tags.to_vec(),
+                tags: tags.iter().map(ToString::to_string).collect(),
             },
         )
         .await
@@ -261,9 +265,9 @@ async fn move_card(
             PROJECT,
             board,
             &CardMoveInput {
-                wiid: Some(wi),
-                from: id(from),
-                to: id(to),
+                wiid: Some(wi.to_string()),
+                from: id(from).map(|id| id.to_string()),
+                to: id(to).map(|id| id.to_string()),
                 ..CardMoveInput::default()
             },
         )
@@ -329,7 +333,7 @@ async fn fr_tag_016_an_application_replaces_the_tag_of_the_same_name() {
         let error = assert_code(
             env.services()
                 .work_items()
-                .apply_tag(&env.member.caller, PROJECT, wi, critical)
+                .apply_tag(&env.member.caller, PROJECT, wi, &critical.to_string())
                 .await,
             Code::TagAlreadyApplied,
         );
@@ -436,7 +440,7 @@ async fn fr_tag_017_a_creation_with_two_tags_of_one_name_is_refused() {
     let since = log_len(&env).await;
     let create = async |tags: &[u16]| {
         let input = NewWorkItemInput {
-            tags: tags.iter().map(|t| u32::from(*t)).collect(),
+            tags: tags.iter().map(ToString::to_string).collect(),
             ..new_wi("task", None)
         };
         env.create(&env.member.caller, &input).await
@@ -717,13 +721,13 @@ async fn fr_tag_020_tags_stored_before_the_rule_stay_until_one_is_applied() {
     assert_eq!((after.len(), replaced), (3, Vec::new()));
     let items = env.services().work_items();
     items
-        .remove_tag(&env.member.caller, PROJECT, wi, frontend)
+        .remove_tag(&env.member.caller, PROJECT, wi, &frontend.to_string())
         .await
         .expect("remove");
     bulk_ok(
         &env,
         &BulkEditInput {
-            assignee: Some(Some(env.member.id)),
+            assignee: Some(Some(env.member.id.to_string())),
             ..retag(&[wi], &[frontend], &[])
         },
     )
@@ -731,7 +735,9 @@ async fn fr_tag_020_tags_stored_before_the_rule_stay_until_one_is_applied() {
     bulk_ok(&env, &retag(&[wi], &[], &[frontend])).await;
     assert_eq!(tags_of(&env, wi).await, two);
     assert_code(
-        items.apply_tag(&env.member.caller, PROJECT, wi, high).await,
+        items
+            .apply_tag(&env.member.caller, PROJECT, wi, &high.to_string())
+            .await,
         Code::TagAlreadyApplied,
     );
     assert_eq!(tags_of(&env, wi).await, two);
@@ -763,7 +769,7 @@ async fn fr_tag_020_tags_stored_before_the_rule_stay_until_one_is_applied() {
         [(wi, vec![retagged(&[critical, high], &[low])])]
     );
     items
-        .remove_tag(&env.member.caller, PROJECT, removed, critical)
+        .remove_tag(&env.member.caller, PROJECT, removed, &critical.to_string())
         .await
         .expect("remove the excess");
     assert_eq!(tags_of(&env, removed).await, ["prioridade::2-alta"]);

@@ -13,10 +13,12 @@
 //! an accepted one never makes another be refused, and the reason left is the one that stands.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::str::FromStr;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkEditFailure, BulkEditInput, BulkEditItem, BulkEditRefusal, BulkEditResult, WorkItemState,
+    BulkEditFailure, BulkEditInput, BulkEditItem, BulkEditRefusal, BulkEditResult, MAX_BULK_ITEMS,
+    WorkItemState,
 };
 use planner_business_contracts::error::{
     BusinessError, ErrorExtension, ErrorKind, FieldCode, FieldError,
@@ -29,7 +31,7 @@ use planner_domain::values::{ProjectName, Title};
 
 use crate::internal::calls;
 use crate::internal::clock::IClock;
-use crate::internal::input::{Fields, project_path, work_item_path};
+use crate::internal::input::{Fields, project_path, trimmed, work_item_path};
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::reference_not_found;
@@ -42,15 +44,14 @@ use crate::internal::work_item_edit::{
     write_changes,
 };
 
-/// The most Work Items of one bulk edit (FR-VIEW-098).
-const MAX_ITEMS: u32 = 100;
-
 /// The requirement of the refusals of the whole operation.
 const WHOLE: &str = "FR-VIEW-102";
 
 /// The changes of a bulk edit, the same for each Work Item.
 #[derive(Debug)]
 struct Changes {
+    /// The Work Items, in request order, each once.
+    wiids: Vec<u32>,
     state: Option<WorkItemState>,
     /// The parent, the Sprint, the Release and the assignee.
     edit: Edit,
@@ -60,25 +61,26 @@ struct Changes {
 
 impl Changes {
     /// Parses `input`: how many Work Items it names, each once, a known state and at least one
-    /// change (FR-VIEW-098, FR-VIEW-102).
+    /// change (FR-VIEW-098, FR-VIEW-102). An empty value is no change (FR-PLT-006).
     fn parse(input: &BulkEditInput) -> Result<Self, BusinessError> {
-        if input.wiids.len() > MAX_ITEMS as usize {
+        if input.wiids.len() > MAX_BULK_ITEMS as usize {
             return Err(BusinessError::validation(
-                format!("A bulk edit names at most {MAX_ITEMS} Work Items."),
+                format!("A bulk edit names at most {MAX_BULK_ITEMS} Work Items."),
                 vec![
                     FieldError::new("wiids", FieldCode::LimitExceeded, "FR-VIEW-098")
-                        .with_limit(MAX_ITEMS),
+                        .with_limit(MAX_BULK_ITEMS),
                 ],
             ));
         }
         let mut fields = Fields::new();
         let mut seen = BTreeSet::new();
+        let wiids: Vec<u32> = fields.numbers("wiids", &input.wiids, WHOLE);
         if input.wiids.is_empty() {
             fields.refuse("wiids", FieldCode::Required, WHOLE);
-        } else if !input.wiids.iter().all(|id| seen.insert(*id)) {
+        } else if !wiids.iter().all(|id| seen.insert(*id)) {
             fields.refuse("wiids", FieldCode::Repeated, WHOLE);
         }
-        let state = match input.state.as_deref() {
+        let state = match trimmed(input.state.as_deref()) {
             None => None,
             Some("open") => Some(WorkItemState::Open),
             Some("closed") => Some(WorkItemState::Closed),
@@ -87,33 +89,51 @@ impl Changes {
                 None
             }
         };
-        let tag_ids = |ids: &[u16]| ids.iter().copied().map(TagId::new).collect();
-        let (add, remove): (BTreeSet<_>, BTreeSet<_>) =
-            (tag_ids(&input.add_tags), tag_ids(&input.remove_tags));
-        if input.state.is_none()
-            && input.assignee.is_none()
-            && input.sprint.is_none()
-            && input.release.is_none()
-            && input.parent.is_none()
-            && add.is_empty()
-            && remove.is_empty()
+        let mut tag_ids = |field, given: &[String]| -> BTreeSet<TagId> {
+            let ids: Vec<u16> = fields.numbers(field, given, "FR-TAG-005");
+            ids.into_iter().map(TagId::new).collect()
+        };
+        let add = tag_ids("add_tags", &input.add_tags);
+        let remove = tag_ids("remove_tags", &input.remove_tags);
+        let assignee = change(
+            &mut fields,
+            "assignee",
+            input.assignee.as_ref(),
+            "FR-WI-028",
+        );
+        let sprint = change(&mut fields, "sprint", input.sprint.as_ref(), "FR-SPR-010");
+        let release = change(&mut fields, "release", input.release.as_ref(), "FR-REL-006");
+        let parent = change(&mut fields, "parent", input.parent.as_ref(), "FR-WI-015");
+        let is_change = |value: &Option<Option<String>>| matches!(value, Some(text) if text.as_ref().is_none_or(|t| !t.trim().is_empty()));
+        if trimmed(input.state.as_deref()).is_none()
+            && ![
+                &input.assignee,
+                &input.sprint,
+                &input.release,
+                &input.parent,
+            ]
+            .into_iter()
+            .any(is_change)
+            && input.add_tags.is_empty()
+            && input.remove_tags.is_empty()
         {
             fields.refuse("changes", FieldCode::Required, WHOLE);
         }
         fields.finish()?;
-        let parent = match input.parent {
+        let parent = match parent {
             None => None,
             Some(None) => Some(None),
             // An id beyond the range of `work_items` names no Work Item.
             Some(Some(id)) => Some(Some(WorkItemId::new(id).map_err(|_| missing("parent"))?)),
         };
         Ok(Self {
+            wiids,
             state,
             edit: Edit {
                 parent,
-                sprint: input.sprint.map(|s| s.map(SprintId::new)),
-                release: input.release.map(|r| r.map(ReleaseId::new)),
-                assignee: input.assignee,
+                sprint: sprint.map(|s: Option<u16>| s.map(SprintId::new)),
+                release: release.map(|r: Option<u16>| r.map(ReleaseId::new)),
+                assignee,
                 ..Edit::default()
             },
             add,
@@ -124,6 +144,24 @@ impl Changes {
     /// Whether it names a tag.
     fn names_tags(&self) -> bool {
         !self.add.is_empty() || !self.remove.is_empty()
+    }
+}
+
+/// The change of the number `field` of a bulk edit: an empty value is no change, unlike in a
+/// `PATCH`; `Some(None)` clears it.
+#[allow(
+    clippy::option_option,
+    reason = "as a PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+fn change<T: FromStr>(
+    fields: &mut Fields,
+    field: &'static str,
+    value: Option<&Option<String>>,
+    requirement: &'static str,
+) -> Option<Option<T>> {
+    match value? {
+        None => Some(None),
+        Some(text) => fields.number(field, Some(text), requirement).map(Some),
     }
 }
 
@@ -182,7 +220,7 @@ where
                 (central, clock, repositories),
                 caller,
                 name,
-                (changes, &input.wiids),
+                (changes, &changes.wiids),
             )
             .await;
             (tx, result)
@@ -196,7 +234,7 @@ where
     let mut accepted: BTreeMap<u32, WorkItemId> = BTreeMap::new();
     let mut refused: BTreeMap<u32, BusinessError> = BTreeMap::new();
     let mut failed = None;
-    let mut todo = input.wiids.clone();
+    let mut todo = changes.wiids.clone();
     'passes: while !todo.is_empty() {
         let mut news = BTreeSet::new();
         for wiid in todo {
@@ -239,7 +277,7 @@ where
                 }
             }
         }
-        todo = input
+        todo = changes
             .wiids
             .iter()
             .copied()
@@ -253,7 +291,7 @@ where
 
     let mut result = BulkEditResult::default();
     let mut not_reached = Vec::new();
-    for &wiid in &input.wiids {
+    for &wiid in &changes.wiids {
         if let Some(id) = accepted.get(&wiid) {
             result.updated.push(*id);
         } else if let Some(error) = refused.remove(&wiid) {

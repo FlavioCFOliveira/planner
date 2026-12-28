@@ -69,10 +69,10 @@ async fn queued_results_are_returned_in_order_then_the_default() {
     assert_eq!(tags.delete_tag.queued(), 2);
 
     let who = caller(1);
-    assert_eq!(tags.delete_tag(&who, "acme", 1).await, Ok(()));
-    assert_eq!(tags.delete_tag(&who, "acme", 2).await, Err(not_found()));
-    assert_eq!(tags.delete_tag(&who, "acme", 3).await, Ok(()));
-    assert_eq!(tags.delete_tag(&who, "acme", 4).await, Ok(()));
+    assert_eq!(tags.delete_tag(&who, "acme", "1").await, Ok(()));
+    assert_eq!(tags.delete_tag(&who, "acme", "2").await, Err(not_found()));
+    assert_eq!(tags.delete_tag(&who, "acme", "3").await, Ok(()));
+    assert_eq!(tags.delete_tag(&who, "acme", "4").await, Ok(()));
     assert_eq!(tags.delete_tag.queued(), 0);
 }
 

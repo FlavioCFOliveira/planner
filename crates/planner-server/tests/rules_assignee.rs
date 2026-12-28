@@ -29,7 +29,7 @@ mod support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BoardReadInput, CardPageInput, FilterInput, MemberPatch, NewBoardInput, NewReleaseInput,
-    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, ReleaseInput, UserRef,
+    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, ReleaseInput, UserInput, UserRef,
     WorkItemDetail, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
@@ -128,7 +128,7 @@ async fn assign(
             PROJECT,
             wi,
             &WorkItemPatch {
-                assignee: Some(user),
+                assignee: Some(user.map(UserInput::from)),
                 ..WorkItemPatch::default()
             },
         )
@@ -280,7 +280,7 @@ fn pair(key: &str, value: &str) -> FilterInput {
 /// A Work Item of `kind` created by the member with `assignee`; its id.
 async fn wi_assigned(env: &Env, kind: &str, assignee: Option<u32>) -> u32 {
     let input = NewWorkItemInput {
-        assignee,
+        assignee: assignee.map(UserInput::from),
         ..new_wi(kind, None)
     };
     env.create(&env.member.caller, &input)
@@ -473,8 +473,8 @@ async fn fr_wi_027_028_034_036_037_assign_reassign_unassign_and_audit() {
         wi,
         &WorkItemPatch {
             title: Some("Renamed".to_owned()),
-            release: Some(Some(r)),
-            assignee: Some(Some(owner)),
+            release: Some(Some(r.to_string())),
+            assignee: Some(Some(UserInput::from(owner))),
             ..WorkItemPatch::default()
         },
     )
@@ -572,7 +572,7 @@ async fn fr_wi_029_030_031_032_fr_acc_026_fr_idn_033_refusals_and_precedence() {
     assert!(log_after(&env, since).await.is_empty(), "no entry");
 
     // The same over HTTP: 403 for the viewer, 409 with user_id, 404 with user_id; a number
-    // beyond 32 bits does not parse (400).
+    // beyond 32 bits is no user id (400, FR-PLT-036).
     let viewer = env.token(env.viewer.id).await;
     let member = env.token(env.member.id).await;
     let path = api(&format!("workitems/{free}"));
@@ -632,7 +632,7 @@ async fn fr_wi_029_030_031_032_fr_acc_026_fr_idn_033_refusals_and_precedence() {
     .await;
     assert_eq!(
         (status, body["code"].as_str()),
-        (400, Some("INVALID_REQUEST")),
+        (400, Some("VALIDATION_FAILED")),
         "{body}"
     );
     assert_eq!(env.get(free).await.assignee, None, "unchanged");
@@ -653,8 +653,8 @@ async fn fr_wi_035_closed_frozen_and_every_kind_can_be_assigned() {
     let s = sprint(&env, "S2").await;
     let r = release(&env, "R4").await;
     let mut input = new_wi("task", None);
-    input.sprint = Some(s);
-    input.release = Some(r);
+    input.sprint = Some(s.to_string());
+    input.release = Some(r.to_string());
     let task = env.create(&env.member.caller, &input).await.expect("task");
     env.close(task).await.expect("close");
     let sprints = env.services().sprints();
@@ -733,7 +733,7 @@ async fn fr_wi_033_034_037_assignee_kept_after_role_loss_and_deactivation() {
         .update_member(
             &env.owner.caller,
             PROJECT,
-            demoted,
+            &UserInput::from(demoted),
             &MemberPatch {
                 role: Some("viewer".to_owned()),
             },
@@ -741,7 +741,7 @@ async fn fr_wi_033_034_037_assignee_kept_after_role_loss_and_deactivation() {
         .await
         .expect("demote");
     access
-        .remove_member(&env.owner.caller, PROJECT, removed)
+        .remove_member(&env.owner.caller, PROJECT, &UserInput::from(removed))
         .await
         .expect("remove");
     env.services()
@@ -845,7 +845,7 @@ async fn fr_wi_038_creation_with_an_assignee() {
             &env.member.caller,
             PROJECT,
             &NewWorkItemInput {
-                assignee: Some(env.member.id),
+                assignee: Some(UserInput::from(env.member.id)),
                 ..new_wi("task", None)
             },
         )
@@ -868,7 +868,7 @@ async fn fr_wi_038_creation_with_an_assignee() {
     let ids = all_ids(&env).await;
     let since = log(&env).await.len();
     let with = |user: u32| NewWorkItemInput {
-        assignee: Some(user),
+        assignee: Some(UserInput::from(user)),
         ..new_wi("task", None)
     };
     assert_ineligible(
@@ -1139,8 +1139,8 @@ async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
     // w1 member, open, Sprint S1; w2 member, closed; w3 owner, doing; w4 none; w5 former;
     // w6 member, doing (a Defect).
     let mut input = new_wi("task", None);
-    input.sprint = Some(s);
-    input.assignee = Some(member);
+    input.sprint = Some(s.to_string());
+    input.assignee = Some(UserInput::from(member));
     let w1 = env.create(&env.member.caller, &input).await.expect("w1");
     let w2 = wi_assigned(&env, "task", Some(member)).await;
     env.close(w2).await.expect("close w2");
@@ -1151,13 +1151,13 @@ async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
     let work_items = env.services().work_items();
     for wi in [w3, w6] {
         work_items
-            .apply_tag(&env.member.caller, PROJECT, wi, doing)
+            .apply_tag(&env.member.caller, PROJECT, wi, &doing.to_string())
             .await
             .expect("apply");
     }
     env.services()
         .access()
-        .remove_member(&env.owner.caller, PROJECT, former)
+        .remove_member(&env.owner.caller, PROJECT, &UserInput::from(former))
         .await
         .expect("remove the former member");
     let board = env
@@ -1168,7 +1168,7 @@ async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
             PROJECT,
             &NewBoardInput {
                 name: Some("Flow".to_owned()),
-                tags: vec![doing],
+                tags: vec![doing.to_string()],
             },
         )
         .await

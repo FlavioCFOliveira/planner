@@ -19,7 +19,7 @@ use crate::internal::input::invalid_field;
 use crate::internal::refusal::internal;
 
 /// The largest accepted file, 2 MiB (architecture.md, User photo storage; FR-IDN-006).
-pub const MAX_FILE_BYTES: usize = 2_097_152;
+pub const MAX_FILE_BYTES: usize = planner_business_contracts::dto::MAX_PHOTO_BYTES;
 
 /// The largest accepted width and height, in pixels (architecture.md, User photo storage).
 const MAX_DIMENSION: u32 = 8_192;

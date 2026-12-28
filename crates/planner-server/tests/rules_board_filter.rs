@@ -28,7 +28,8 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BoardPatch, BoardReadInput, BoardView, CardMoveInput, CardPageInput, ColumnOrderInput,
     ColumnPatch, FilterInput, FilterMode, FilterView, NewBoardInput, NewReleaseInput,
-    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, WorkItemListInput, WorkItemPatch,
+    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, UserInput, WorkItemListInput,
+    WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::boards::IBoardService;
@@ -82,7 +83,7 @@ async fn tag(env: &Env, name: &str) -> u16 {
 async fn apply(env: &Env, wi: u32, tag: u16) {
     env.services()
         .work_items()
-        .apply_tag(&env.member.caller, PROJECT, wi, tag)
+        .apply_tag(&env.member.caller, PROJECT, wi, &tag.to_string())
         .await
         .unwrap_or_else(|e| panic!("apply {tag} to {wi}: {e}"));
 }
@@ -95,7 +96,7 @@ async fn board(env: &Env, name: &str, tags: &[u16]) -> u16 {
             PROJECT,
             &NewBoardInput {
                 name: Some(name.to_owned()),
-                tags: tags.to_vec(),
+                tags: tags.iter().map(ToString::to_string).collect(),
             },
         )
         .await
@@ -465,7 +466,7 @@ async fn fr_view_036_046_fr_kbn_063_filter_refusals_aliases_and_remembered_mode(
         &env,
         assigned,
         WorkItemPatch {
-            assignee: Some(Some(env.member.id)),
+            assignee: Some(Some(UserInput::from(env.member.id))),
             ..WorkItemPatch::default()
         },
     )
@@ -557,9 +558,9 @@ async fn fr_view_037_041_fr_kbn_034_br_kbn_006_filtered_board_and_list() {
         &env,
         w1,
         WorkItemPatch {
-            sprint: Some(Some(s1)),
-            release: Some(Some(r1)),
-            assignee: Some(Some(env.member.id)),
+            sprint: Some(Some(s1.to_string())),
+            release: Some(Some(r1.to_string())),
+            assignee: Some(Some(UserInput::from(env.member.id))),
             ..WorkItemPatch::default()
         },
     )
@@ -687,9 +688,9 @@ async fn fr_view_037_041_fr_kbn_034_br_kbn_006_filtered_board_and_list() {
             PROJECT,
             b,
             &CardMoveInput {
-                wiid: Some(w1),
-                from: Some(doing_col),
-                to: Some(closed_col),
+                wiid: Some(w1.to_string()),
+                from: Some(doing_col.to_string()),
+                to: Some(closed_col.to_string()),
                 ..CardMoveInput::default()
             },
         )
@@ -835,9 +836,9 @@ async fn fr_kbn_035_039_br_kbn_005_wip_limits() {
             PROJECT,
             b,
             &CardMoveInput {
-                wiid: Some(third),
-                from: Some(open_col),
-                to: Some(doing_col),
+                wiid: Some(third.to_string()),
+                from: Some(open_col.to_string()),
+                to: Some(doing_col.to_string()),
                 ..CardMoveInput::default()
             },
         )
@@ -888,7 +889,7 @@ async fn fr_kbn_035_039_br_kbn_005_wip_limits() {
             b,
             &BoardPatch {
                 name: None,
-                tags: Some(vec![frontend, doing]),
+                tags: Some(vec![frontend.to_string(), doing.to_string()]),
                 base: None,
             },
         )
@@ -920,7 +921,7 @@ async fn fr_kbn_035_039_br_kbn_005_wip_limits() {
     // Deleting the tag removes the column and its limit; re-adding it gives no limit.
     env.services()
         .tags()
-        .delete_tag(&env.member.caller, PROJECT, doing)
+        .delete_tag(&env.member.caller, PROJECT, &doing.to_string())
         .await
         .expect("delete tag");
     let view = read(&env, b, &FilterInput::default()).await.expect("read");
@@ -946,7 +947,11 @@ async fn fr_wi_039_fr_kbn_042_creation_with_tags() {
     let b3 = board(&env, "B3", &[other]).await;
     let before = env.audit().await.len();
     let input = NewWorkItemInput {
-        tags: vec![u32::from(doing), u32::from(frontend), u32::from(doing)],
+        tags: vec![
+            u32::from(doing).to_string(),
+            u32::from(frontend).to_string(),
+            u32::from(doing).to_string(),
+        ],
         ..new_wi("task", None)
     };
     let id = env
@@ -987,7 +992,11 @@ async fn fr_wi_039_fr_kbn_042_creation_with_tags() {
         env.create(
             &env.member.caller,
             &NewWorkItemInput {
-                tags: vec![u32::from(doing), 900, 901],
+                tags: vec![
+                    u32::from(doing).to_string(),
+                    "900".to_owned(),
+                    "901".to_owned(),
+                ],
                 ..new_wi("task", None)
             },
         )
@@ -997,7 +1006,10 @@ async fn fr_wi_039_fr_kbn_042_creation_with_tags() {
     assert_eq!(error.requirement(), Some("FR-WI-039"));
     assert_eq!(
         error.extension(),
-        Some(&ErrorExtension::MissingTags(vec![900, 901]))
+        Some(&ErrorExtension::MissingTags(vec![
+            "900".to_owned(),
+            "901".to_owned()
+        ]))
     );
     assert_eq!(
         listed(&env, &env.member.caller, &FilterInput::default())
@@ -1045,7 +1057,7 @@ async fn fr_kbn_043_reorder_to_an_end() {
                     col,
                     &ColumnOrderInput {
                         wiids: Vec::new(),
-                        wiid,
+                        wiid: wiid.map(|id| id.to_string()),
                         place,
                     },
                 )
@@ -1123,8 +1135,8 @@ async fn fr_kbn_040_card_contents() {
         &env,
         story,
         WorkItemPatch {
-            sprint: Some(Some(s)),
-            release: Some(Some(r)),
+            sprint: Some(Some(s.to_string())),
+            release: Some(Some(r.to_string())),
             planend: Some(Some(rules_support::days_from_today(-1))),
             ..WorkItemPatch::default()
         },
@@ -1219,8 +1231,8 @@ async fn fr_view_049_list_rows_and_state_counts() {
         &env,
         full,
         WorkItemPatch {
-            sprint: Some(Some(s)),
-            assignee: Some(Some(env.member.id)),
+            sprint: Some(Some(s.to_string())),
+            assignee: Some(Some(UserInput::from(env.member.id))),
             planend: Some(Some(rules_support::days_from_today(-1))),
             ..WorkItemPatch::default()
         },

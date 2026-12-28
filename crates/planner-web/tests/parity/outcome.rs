@@ -297,8 +297,7 @@ macro_rules! business {
 
 business! {
     projects: list_projects project_switcher project_context get_settings update_settings;
-    access: list_members add_member update_member remove_member resolve_user_email
-        search_project_users;
+    access: list_members add_member update_member remove_member search_project_users;
     identity: user_card user_photo;
     work_items: list_work_items list_work_item_rows get_work_item work_item_page
         work_item_activity create_work_item update_work_item delete_work_item close_work_item

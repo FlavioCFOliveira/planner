@@ -130,6 +130,28 @@ impl ApiRequest {
         }
     }
 
+    /// Refuses a value of the command that leaves the request without its address (cli.md, Local
+    /// validation): an empty path segment, or `.` and `..`, which a URL drops with the segment
+    /// before it, so that the request would go to another resource.
+    ///
+    /// Errors: such a segment (exit 2, `USAGE`).
+    pub fn check_address(&self) -> Result<(), CliError> {
+        let unusable = |segment: &&Segment| {
+            let (Segment::Plain(text) | Segment::Strict(text)) = segment;
+            matches!(text.as_str(), "" | "." | "..")
+        };
+        match self.segments.iter().find(unusable) {
+            None => Ok(()),
+            Some(Segment::Plain(text) | Segment::Strict(text)) => Err(CliError::new(
+                ErrorCode::Usage,
+                format!(
+                    "'{text}' designates no project, entity or user: an empty value, . and .. are \
+                     no part of an address; nothing was sent"
+                ),
+            )),
+        }
+    }
+
     /// Sets the JSON body.
     #[must_use]
     pub fn json(mut self, body: serde_json::Value) -> Self {
@@ -925,6 +947,23 @@ mod tests {
         ApiClient {
             http: Client::new(),
             base: check_server_url(base).expect("valid"),
+        }
+    }
+
+    /// cli.md, Local validation: a value that would move the request to another resource is
+    /// refused; any other is encoded.
+    #[test]
+    fn a_segment_that_is_no_address_is_refused() {
+        for segment in ["", ".", ".."] {
+            let request = ApiRequest::get(&["projects", "p1", "workitems", segment]);
+            let error = request.check_address().expect_err(segment);
+            assert_eq!(error.exit(), crate::exit::Exit::Usage, "{segment:?}");
+            let request = ApiRequest::delete(&["projects"]).strict_segment(segment);
+            assert!(request.check_address().is_err(), "{segment:?}");
+        }
+        for segment in ["5", "...", "a/b", " ", "%2e"] {
+            let request = ApiRequest::get(&["projects", "p1", "workitems", segment]);
+            assert!(request.check_address().is_ok(), "{segment:?}");
         }
     }
 

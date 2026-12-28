@@ -14,6 +14,7 @@ pub mod clock;
 pub mod closing;
 pub mod constraints;
 pub mod consumed_prelogins;
+pub mod designators;
 pub mod filter;
 pub mod identity_provider;
 pub mod input;

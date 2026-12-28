@@ -797,14 +797,15 @@ where
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
 )]
-pub fn active_emails<B, R>(
-    repository: &R,
-) -> impl Future<Output = Result<Vec<(UserId, String)>, OpError>> + Send + '_
+pub fn active_emails<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+) -> impl Future<Output = Result<Vec<(UserId, String)>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: IUserRepository<B> + Sync,
 {
-    async move { repository.list_active_emails(None).await.on(users::TABLE) }
+    async move { repository.list_active_emails(tx).await.on(users::TABLE) }
 }
 
 /// `IUserRepository::search_by_display_name`, plain read (FR-ACC-007, FR-ACC-018).

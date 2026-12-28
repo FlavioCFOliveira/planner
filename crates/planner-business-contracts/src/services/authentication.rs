@@ -9,6 +9,8 @@
 //! value, `X-Device-Id`, CSRF field or header) and hands them over unchanged; every check on
 //! them is here (layered-architecture.md, Layer boundaries; LA23).
 
+use planner_domain::values::CliDeviceId;
+
 use crate::caller::Caller;
 use crate::dto::{
     AuthorizeInput, AuthorizeOutcome, CallerContext, CodeExchangeInput, ConsentOutcome,
@@ -57,6 +59,13 @@ pub trait IAuthenticationService: Send + Sync {
         bearer: Option<&str>,
         device_id: Option<&str>,
     ) -> impl Future<Output = Result<Caller, BusinessError>> + Send;
+
+    /// The device whose login `/oauth/result` announces, from its `device_id` parameter
+    /// (FR-AUTH-013, FR-AUTH-057): `AUTH_REQUEST_INVALID` when it is missing or no `DEVICE-ID`.
+    fn login_result_device(
+        &self,
+        device_id: Option<&str>,
+    ) -> impl Future<Output = Result<CliDeviceId, BusinessError>> + Send;
 
     /// Ends the caller's session: deletes its row (security.md, Website sessions, Logout).
     /// Session only. `POST /auth/logout`.

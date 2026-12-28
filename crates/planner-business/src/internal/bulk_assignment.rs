@@ -30,7 +30,7 @@ use crate::internal::assignment::{self, End, Plan};
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
-use crate::internal::input::invalid_field;
+use crate::internal::input::{Fields, invalid_field};
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::{releases, sprints, work_items};
 use crate::internal::refusal::{entity_refusal, not_found};
@@ -112,13 +112,19 @@ impl Target {
     }
 }
 
-/// The named `wiids` of `input`: `REQUIRED` when absent or empty (FR-SPR-027, FR-REL-024).
+/// The named `wiids` of `input`: `REQUIRED` when absent or empty (FR-SPR-027, FR-REL-024),
+/// `MALFORMED` when one is no number (FR-PLT-036).
 pub(crate) fn named(
     input: &BulkAssignmentInput,
     target: Target,
 ) -> Result<Vec<u32>, BusinessError> {
     match input.wiids.as_deref() {
-        Some(wiids) if !wiids.is_empty() => Ok(wiids.to_vec()),
+        Some(wiids) if !wiids.is_empty() => {
+            let mut fields = Fields::new();
+            let wiids = fields.numbers("wiids", wiids, target.requirement());
+            fields.finish()?;
+            Ok(wiids)
+        }
         _ => Err(invalid_field(
             "wiids",
             FieldCode::Required,

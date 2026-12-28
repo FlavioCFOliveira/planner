@@ -38,8 +38,9 @@ const LOCK_NAME: &str = "config.lock";
 /// The prefix of a setup token (security.md, Credentials).
 const SETUP_TOKEN_PREFIX: &str = "plnr_st_";
 
-/// How long a login waits, and a pending login stays completable: 10 minutes (FR-AUTH-066).
-pub const LOGIN_LIFETIME_SECS: i64 = 600;
+/// How long a login waits, and a pending login stays completable: as long as the server keeps its
+/// code (FR-AUTH-066).
+pub const LOGIN_LIFETIME_SECS: i64 = planner_api_types::limits::LOGIN_MINUTES as i64 * 60;
 
 /// Whether a login started at `created` (Unix seconds; `None` when unreadable) can still
 /// complete at `now` (Unix seconds, wall clock): younger than [`LOGIN_LIFETIME_SECS`]. The one

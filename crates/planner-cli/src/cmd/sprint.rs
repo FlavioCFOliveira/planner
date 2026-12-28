@@ -7,7 +7,7 @@ use planner_api_types::dto::{SprintCreateRequest, SprintPatchRequest};
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, PageArgs, ProjectArg};
-use crate::cmd::designators;
+use crate::cmd::designators::{Id16, Id32};
 use crate::exit::Exit;
 use crate::output::CliError;
 use crate::schema::{Meta, Sends};
@@ -80,8 +80,7 @@ pub struct IdArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Sprint id.
-    #[arg(value_parser = designators::sprint_id)]
-    id: u16,
+    id: Id16,
 }
 
 /// `sprint assign` and `sprint unassign`.
@@ -90,18 +89,12 @@ pub struct BulkArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Sprint id.
-    #[arg(value_parser = designators::sprint_id)]
-    id: u16,
+    id: Id16,
     /// Work Item id; repeat --wi for each Work Item (at least one): --wi 39 --wi 31. Sent in the
     /// order given as the API field `wiids`, the name a refusal gives it (errors[].field); an
     /// id given twice fails as `REPEATED`.
-    #[arg(
-        long = "wi",
-        value_name = "ID",
-        required = true,
-        value_parser = designators::repeated_work_item_id
-    )]
-    wis: Vec<u32>,
+    #[arg(long = "wi", value_name = "ID", required = true)]
+    wis: Vec<Id32>,
 }
 
 /// `sprint create`.
@@ -129,8 +122,7 @@ pub struct UpdateArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Sprint id.
-    #[arg(value_parser = designators::sprint_id)]
-    id: u16,
+    id: Id16,
     /// New name.
     #[arg(long, value_name = "TEXT")]
     name: Option<String>,
@@ -203,15 +195,15 @@ pub const META: &[Meta] = &[
         verb: "assign",
         output: "BulkAssignment",
         sends: Sends::WriteBody,
-        codes: &["SPR_BULK_REFUSED"],
-        field_codes: &[],
+        codes: &["SPR_BULK_REFUSED", "VALIDATION_FAILED"],
+        field_codes: &["MALFORMED"],
     },
     Meta {
         verb: "unassign",
         output: "BulkAssignment",
         sends: Sends::WriteBody,
-        codes: &["SPR_BULK_REFUSED"],
-        field_codes: &[],
+        codes: &["SPR_BULK_REFUSED", "VALIDATION_FAILED"],
+        field_codes: &["MALFORMED"],
     },
 ];
 
@@ -228,7 +220,7 @@ pub(super) fn request(command: SprintCommand) -> Result<ApiRequest, CliError> {
             &a.project.project,
             "sprints",
         ])),
-        SprintCommand::Show(a) => ApiRequest::get(&sprint(&a.project, a.id, None)),
+        SprintCommand::Show(a) => ApiRequest::get(&sprint(&a.project, &a.id, None)),
         SprintCommand::Create(a) => {
             let body = SprintCreateRequest {
                 name: Some(a.name),
@@ -245,27 +237,29 @@ pub(super) fn request(command: SprintCommand) -> Result<ApiRequest, CliError> {
                 startdt: a.startdt,
                 enddt: a.enddt,
             };
-            ApiRequest::patch(&sprint(&a.project, a.id, None)).json(args::body(&body)?)
+            ApiRequest::patch(&sprint(&a.project, &a.id, None)).json(args::body(&body)?)
         }
-        SprintCommand::Delete(a) => ApiRequest::delete(&sprint(&a.project, a.id, None)),
-        SprintCommand::Activate(a) => ApiRequest::post(&sprint(&a.project, a.id, Some("activate"))),
-        SprintCommand::Close(a) => ApiRequest::post(&sprint(&a.project, a.id, Some("close"))),
+        SprintCommand::Delete(a) => ApiRequest::delete(&sprint(&a.project, &a.id, None)),
+        SprintCommand::Activate(a) => {
+            ApiRequest::post(&sprint(&a.project, &a.id, Some("activate")))
+        }
+        SprintCommand::Close(a) => ApiRequest::post(&sprint(&a.project, &a.id, Some("close"))),
         SprintCommand::Assign(a) => {
-            args::bulk_request(&a.project, "sprints", a.id, "assign", &a.wis)?
+            args::bulk_request(&a.project, "sprints", &a.id, "assign", a.wis)?
         }
         SprintCommand::Unassign(a) => {
-            args::bulk_request(&a.project, "sprints", a.id, "unassign", &a.wis)?
+            args::bulk_request(&a.project, "sprints", &a.id, "unassign", a.wis)?
         }
     })
 }
 
 /// `projects/{p}/sprints/{id}[/{action}]`.
-fn sprint(project: &ProjectArg, id: u16, action: Option<&str>) -> Vec<String> {
+fn sprint(project: &ProjectArg, Id16(id): &Id16, action: Option<&str>) -> Vec<String> {
     let mut path = vec![
         "projects".to_owned(),
         project.project.clone(),
         "sprints".to_owned(),
-        id.to_string(),
+        id.clone(),
     ];
     path.extend(action.map(str::to_owned));
     path

@@ -159,7 +159,7 @@ pub trait IWorkItemService: Send + Sync {
         id: u32,
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
 
-    /// Applies a tag to a Work Item (FR-TAG-005, FR-TAG-006, FR-TAG-011, FR-KBN-021), in the
+    /// Applies a tag, given by its id or its written form (FR-TAG-021), to a Work Item (FR-TAG-005, FR-TAG-006, FR-TAG-011, FR-KBN-021), in the
     /// place of the tags of the same name that it has (FR-TAG-016), which the outcome gives.
     /// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`.
     fn apply_tag(
@@ -167,7 +167,7 @@ pub trait IWorkItemService: Send + Sync {
         caller: &Caller,
         project: &str,
         id: u32,
-        tag_id: u16,
+        tag: &str,
     ) -> impl Future<Output = Result<TagApplication, BusinessError>> + Send;
 
     /// Removes a tag from a Work Item (FR-TAG-005, FR-TAG-011, FR-KBN-021).
@@ -177,7 +177,7 @@ pub trait IWorkItemService: Send + Sync {
         caller: &Caller,
         project: &str,
         id: u32,
-        tag_id: u16,
+        tag: &str,
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
 
     /// Adds the link by which the Issue `id` blocks `blocked_id` (FR-WI-009, FR-WI-017,

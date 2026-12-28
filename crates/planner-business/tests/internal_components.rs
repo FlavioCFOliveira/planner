@@ -960,7 +960,9 @@ fn fr_auth_017_require_session_refuses_a_token_caller_with_forbidden() {
 async fn br_cls_001_close_refused_with_open_children() {
     let p = Proj::new().await;
     let story = p.wi("userstory", "Story").await;
-    let _task = p.wi_with("task", "Task", |i| i.parent = Some(story)).await;
+    let _task = p
+        .wi_with("task", "Task", |i| i.parent = Some(story.to_string()))
+        .await;
     let wi = p.w.work_items_unit();
     assert_rule(
         wi.close_work_item(&p.member_c(), p.name, story).await,
@@ -992,7 +994,9 @@ async fn br_cls_002_close_refused_when_blocked_by_an_open_issue() {
 async fn fr_cls_002_reopen_and_create_refused_under_a_closed_parent() {
     let p = Proj::new().await;
     let story = p.wi("userstory", "Story").await;
-    let task = p.wi_with("task", "Task", |i| i.parent = Some(story)).await;
+    let task = p
+        .wi_with("task", "Task", |i| i.parent = Some(story.to_string()))
+        .await;
     p.close(task).await;
     p.close(story).await;
     let wi = p.w.work_items_unit();
@@ -1005,7 +1009,7 @@ async fn fr_cls_002_reopen_and_create_refused_under_a_closed_parent() {
         kind: Some("task".into()),
         title: Some("Late".into()),
         desc: Some("d".into()),
-        parent: Some(story),
+        parent: Some(story.to_string()),
         ..Default::default()
     };
     assert_rule(
@@ -1054,7 +1058,7 @@ async fn fr_cls_005_open_item_cannot_get_a_closed_parent() {
     p.close(story).await;
     let task = p.wi("task", "Task").await;
     let patch = WorkItemPatch {
-        parent: Some(Some(story)),
+        parent: Some(Some(story.to_string())),
         ..Default::default()
     };
     assert_rule(
@@ -1071,8 +1075,12 @@ async fn fr_cls_006_reopen_refused_in_closed_sprint_or_released_release() {
     let p = Proj::new().await;
     let sprint = p.sprint("S1", "2026-06-01", "2026-06-14").await;
     let release = p.release("R1", None).await;
-    let in_sprint = p.wi_with("task", "A", |i| i.sprint = Some(sprint)).await;
-    let in_release = p.wi_with("task", "B", |i| i.release = Some(release)).await;
+    let in_sprint = p
+        .wi_with("task", "A", |i| i.sprint = Some(sprint.to_string()))
+        .await;
+    let in_release = p
+        .wi_with("task", "B", |i| i.release = Some(release.to_string()))
+        .await;
     p.close(in_sprint).await;
     p.close(in_release).await;
     let sprints = p.w.sprints_unit();

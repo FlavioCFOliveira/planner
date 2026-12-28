@@ -886,10 +886,44 @@ impl Tag {
     /// The written form of the tag: `name`, or `name::value` (BR-TAG-002).
     #[must_use]
     pub fn written(&self) -> String {
-        match &self.value {
-            Some(value) => format!("{}::{}", self.name.as_str(), value.as_str()),
-            None => self.name.as_str().to_owned(),
+        self.written_form().to_string()
+    }
+
+    /// The written form of the tag (see [`Tag::written`]), written without a `String`.
+    #[must_use]
+    pub const fn written_form(&self) -> WrittenForm<'_> {
+        WrittenForm(self)
+    }
+
+    /// The order of the written forms of two tags, in bytes (FR-VIEW-048), that of
+    /// [`Tag::written`] without building them.
+    #[must_use]
+    pub fn cmp_written(&self, other: &Self) -> std::cmp::Ordering {
+        fn bytes(tag: &Tag) -> impl Iterator<Item = u8> + '_ {
+            let value = tag.value.as_ref().map(TagValue::as_str);
+            let separator = value.map_or("", |_| "::");
+            tag.name
+                .as_str()
+                .bytes()
+                .chain(separator.bytes())
+                .chain(value.unwrap_or_default().bytes())
         }
+        bytes(self).cmp(bytes(other))
+    }
+}
+
+/// The written form of a tag (BR-TAG-002), as a [`fmt::Display`]: `name` or `name::value`.
+#[derive(Debug, Clone, Copy)]
+pub struct WrittenForm<'a>(&'a Tag);
+
+impl fmt::Display for WrittenForm<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.name.as_str())?;
+        if let Some(value) = &self.0.value {
+            f.write_str("::")?;
+            f.write_str(value.as_str())?;
+        }
+        Ok(())
     }
 }
 

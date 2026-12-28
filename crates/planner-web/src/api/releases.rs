@@ -160,7 +160,9 @@ async fn assign<S: IServices>(
     ApiPath((project, id)): ApiPath<(String, u16)>,
     ApiJson(body): ApiJson<BulkAssignmentRequest>,
 ) -> ApiResult<Json<BulkAssignmentResponse>> {
-    let input = BulkAssignmentInput { wiids: body.wiids };
+    let input = BulkAssignmentInput {
+        wiids: body.wiids.map(convert::numbers),
+    };
     let result = api
         .services
         .releases()
@@ -177,7 +179,9 @@ async fn unassign<S: IServices>(
     ApiPath((project, id)): ApiPath<(String, u16)>,
     ApiJson(body): ApiJson<BulkAssignmentRequest>,
 ) -> ApiResult<Json<BulkAssignmentResponse>> {
-    let input = BulkAssignmentInput { wiids: body.wiids };
+    let input = BulkAssignmentInput {
+        wiids: body.wiids.map(convert::numbers),
+    };
     let result = api
         .services
         .releases()

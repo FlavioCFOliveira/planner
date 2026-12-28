@@ -160,7 +160,7 @@ impl UtcDateTimeMs {
 
     /// Parses the input form of web-api.md Representation (Date-time, FR-PLT-009):
     /// `YYYY-MM-DDTHH:MM:SS`, optionally followed by `.` and 1 to 3 digits (`.25` is 250 ms),
-    /// then `Z`.
+    /// then `Z`; without its seconds, they are zero.
     ///
     /// # Errors
     ///
@@ -184,6 +184,9 @@ impl UtcDateTimeMs {
     ///
     /// As [`UtcDateTimeMs::parse`].
     pub fn parse_local(text: &str) -> Result<Self, MsParseError> {
+        // `YYYY-MM-DDTHH:MM`: a `datetime-local` control leaves out seconds that are zero.
+        let with_seconds = (text.len() == 16).then(|| format!("{text}:00"));
+        let text = with_seconds.as_deref().unwrap_or(text);
         let Some((at, millis)) = parse_date_time(text) else {
             return Err(too_precise(text));
         };

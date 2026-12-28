@@ -33,7 +33,7 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::extract::{
-    FormNumbers, PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
+    PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
 };
 use super::identity::profile_patch;
 use super::render::{fragment, page, refresh};
@@ -106,12 +106,11 @@ async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> W
 
 /// `POST /admin/projects` (`name`, repeated `owner`): `HX-Refresh`.
 async fn create_project<S: IServices>(Write { web, form }: Write<S>) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    web.accept(&form, &["name"], &[OWNER_FIELD])?;
     let input = NewProjectInput {
         name: form.text("name"),
-        owners: numbers.numbers("owners", "FR-ACC-015", form.all(OWNER_FIELD)),
+        owners: form.texts(OWNER_FIELD),
     };
-    web.form_numbers(numbers)?;
     web.run(web.services.projects().create_project(&web.caller, &input))
         .await?;
     Ok(refresh())
@@ -147,6 +146,7 @@ async fn delete_project<S: IServices>(
 
 /// `GET /admin/user-search` (`q`): the results, as checkboxes of the project create form.
 async fn user_search<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
+    web.accept(&query, &["q"], &[])?;
     let result = web
         .run(
             web.services
@@ -215,11 +215,12 @@ async fn update_user<S: IServices>(
     WebPath(id): WebPath<u32>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    let patch = profile_patch(&web, &form)?;
     let profile = web
         .run(
             web.services
                 .identity()
-                .update_user_profile(&web.caller, id, &profile_patch(&form)),
+                .update_user_profile(&web.caller, id, &patch),
         )
         .await?;
     Ok(fragment(

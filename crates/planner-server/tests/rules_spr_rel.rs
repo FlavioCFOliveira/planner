@@ -27,7 +27,7 @@ mod support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BulkAssignmentInput, BulkEditInput, NewReleaseInput, NewSprintInput, NewWorkItemInput,
-    ReleaseInput, ReleasePatch, ReleaseView, SprintPatch, SprintView, WorkItemPatch,
+    ReleaseInput, ReleasePatch, ReleaseView, SprintPatch, SprintView, UserInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::identity::IIdentityService;
@@ -166,14 +166,14 @@ async fn releaseddt(env: &Env, id: u16) -> Option<String> {
 
 fn sprint_of(sprint: Option<u16>) -> WorkItemPatch {
     WorkItemPatch {
-        sprint: Some(sprint),
+        sprint: Some(sprint.map(|id| id.to_string())),
         ..WorkItemPatch::default()
     }
 }
 
 fn release_of(release: Option<u16>) -> WorkItemPatch {
     WorkItemPatch {
-        release: Some(release),
+        release: Some(release.map(|id| id.to_string())),
         ..WorkItemPatch::default()
     }
 }
@@ -399,21 +399,21 @@ async fn fr_spr_011_fr_rel_007_the_kind_is_refused_before_the_freeze_in_every_op
             (None, Some(r1))
         };
         let created = NewWorkItemInput {
-            sprint,
-            release,
+            sprint: sprint.map(|id| id.to_string()),
+            release: release.map(|id| id.to_string()),
             ..rules_support::new_wi(kind, None)
         };
         assert_code(env.create(caller, &created).await, code);
         let patch = WorkItemPatch {
-            sprint: sprint.map(Some),
-            release: release.map(Some),
+            sprint: sprint.map(Some).map(|id| id.map(|id| id.to_string())),
+            release: release.map(Some).map(|id| id.map(|id| id.to_string())),
             ..WorkItemPatch::default()
         };
         assert_code(env.patch(id, &patch).await, code);
         let bulk = BulkEditInput {
-            wiids: vec![id],
-            sprint: sprint.map(Some),
-            release: release.map(Some),
+            wiids: vec![id.to_string()],
+            sprint: sprint.map(Some).map(|id| id.map(|id| id.to_string())),
+            release: release.map(Some).map(|id| id.map(|id| id.to_string())),
             ..BulkEditInput::default()
         };
         let edited = env
@@ -425,7 +425,7 @@ async fn fr_spr_011_fr_rel_007_the_kind_is_refused_before_the_freeze_in_every_op
         assert_eq!(edited.refused.len(), 1, "{kind}");
         assert_eq!(edited.refused[0].error.code(), code);
         let wiids = BulkAssignmentInput {
-            wiids: Some(vec![id]),
+            wiids: Some(vec![id.to_string()]),
         };
         let assigned = if to_sprint {
             let sprints = env.services().sprints();
@@ -451,7 +451,7 @@ async fn fr_spr_011_fr_rel_007_the_kind_is_refused_before_the_freeze_in_every_op
         (s1, Code::SprKindNotAllowed),
     ] {
         let input = NewWorkItemInput {
-            sprint: Some(sprint),
+            sprint: Some(sprint.to_string()),
             ..rules_support::new_wi("feature", Some(parent))
         };
         assert_code(env.create(caller, &input).await, code);
@@ -477,7 +477,7 @@ async fn fr_spr_011_012_019_020_022_assignments_and_frozen_sprints() {
         );
         assert_eq!(error.requirement(), Some("FR-SPR-011"));
         let mut input = rules_support::new_wi(kind, None);
-        input.sprint = Some(s1);
+        input.sprint = Some(s1.to_string());
         assert_code(
             env.create(&env.member.caller, &input).await,
             Code::SprKindNotAllowed,
@@ -528,7 +528,7 @@ async fn fr_spr_011_012_019_020_022_assignments_and_frozen_sprints() {
     // An assignment to the closed Sprint leaves none: `closed_sprint` null.
     assert_eq!(error.extension(), Some(&ErrorExtension::ClosedSprint(None)));
     let mut input = rules_support::new_wi("task", None);
-    input.sprint = Some(s1);
+    input.sprint = Some(s1.to_string());
     assert_code(
         env.create(&env.member.caller, &input).await,
         Code::SprAssignmentFrozen,
@@ -893,7 +893,7 @@ async fn fr_rel_007_015_016_020_assignments_frozen_and_deletion() {
     );
     assert_eq!(error.requirement(), Some("FR-REL-007"));
     let mut input = rules_support::new_wi("issue", None);
-    input.release = Some(r1);
+    input.release = Some(r1.to_string());
     assert_code(env.create(caller, &input).await, Code::RelKindNotAllowed);
     for kind in [
         "epic",
@@ -938,7 +938,7 @@ async fn fr_rel_007_015_016_020_assignments_frozen_and_deletion() {
         Some(&ErrorExtension::ReleasedRelease(None))
     );
     let mut input = rules_support::new_wi("task", None);
-    input.release = Some(r1);
+    input.release = Some(r1.to_string());
     assert_code(env.create(caller, &input).await, Code::RelAssignmentFrozen);
     for target in [None, Some(r2)] {
         let error = assert_code(
@@ -1260,8 +1260,8 @@ async fn fr_spr_030_036_fr_rel_027_029_the_item_pages_show_every_work_item() {
     env.add_member(gone, "member").await;
     let create = async |kind: &str, change: &dyn Fn(&mut NewWorkItemInput)| {
         let mut input = NewWorkItemInput {
-            sprint: Some(sprint),
-            release: Some(release),
+            sprint: Some(sprint.to_string()),
+            release: Some(release.to_string()),
             ..new_wi(kind, None)
         };
         change(&mut input);
@@ -1273,8 +1273,11 @@ async fn fr_spr_030_036_fr_rel_027_029_the_item_pages_show_every_work_item() {
         i.starteddt = Some("2026-01-01T09:00:00Z".to_owned());
     })
     .await;
-    let ongoing = create("defect", &|i| i.assignee = Some(gone)).await;
-    let done = create("spike", &|i| i.assignee = Some(env.member.id)).await;
+    let ongoing = create("defect", &|i| i.assignee = Some(UserInput::from(gone))).await;
+    let done = create("spike", &|i| {
+        i.assignee = Some(UserInput::from(env.member.id));
+    })
+    .await;
     env.wi("task", None).await;
     env.close(done).await.expect("close");
     env.services()
@@ -1329,7 +1332,7 @@ async fn fr_spr_030_036_fr_rel_027_029_the_item_pages_show_every_work_item() {
         of_release.push(
             create("task", &|i| {
                 i.sprint = None;
-                i.assignee = Some(env.member.id);
+                i.assignee = Some(UserInput::from(env.member.id));
             })
             .await,
         );

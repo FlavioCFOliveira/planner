@@ -22,7 +22,7 @@ use planner_data::error::DataError;
 use planner_data::page::LockMode;
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    EntityError, NewAuthCode, NewRefreshCredential, NewToken, Session, Token,
+    EntityError, LOGIN_CODE_LIFETIME, NewAuthCode, NewRefreshCredential, NewToken, Session, Token,
 };
 use planner_domain::enums::{AuditAction, TokenKind};
 use planner_domain::ids::TokenId;
@@ -326,10 +326,7 @@ impl<B, D, C, R> AuthenticationService<B, D, C, R> {
             _ => return Err(invalid("The state is missing, repeated or malformed.")),
         };
         let deviceid = match single(params, "device_id") {
-            // FR-AUTH-023: exactly `[A-Za-z0-9]{24}`, so `GUI` is refused.
-            Ok(Some(value)) => CliDeviceId::new(value)
-                .ok()
-                .filter(|d| d.as_str() == value)
+            Ok(Some(value)) => device_id(value)
                 .ok_or_else(|| invalid("The device_id is not 24 letters and digits."))?,
             _ => return Err(invalid("The device_id is missing or repeated.")),
         };
@@ -387,11 +384,19 @@ fn credential_member(
     fields.check(field, Credential::of_kind(value, kind), "SE4")
 }
 
+/// The `DEVICE-ID` written exactly `value`: 24 letters and digits, so `GUI` is none (FR-AUTH-013,
+/// FR-AUTH-023).
+fn device_id(value: &str) -> Option<CliDeviceId> {
+    CliDeviceId::new(value)
+        .ok()
+        .filter(|device| device.as_str() == value)
+}
+
 /// The `X-Device-Id` of a token request (FR-AUTH-014): `VALIDATION_FAILED` on `device_id`
 /// when missing or not 24 letters and digits.
 fn device_member(fields: &mut Fields, value: Option<&str>) -> Option<CliDeviceId> {
     let value = fields.required("device_id", value, "FR-AUTH-014")?;
-    let device = CliDeviceId::new(value).ok().filter(|d| d.as_str() == value);
+    let device = device_id(value);
     if device.is_none() {
         fields.refuse("device_id", FieldCode::Malformed, "FR-AUTH-013");
     }
@@ -751,7 +756,10 @@ where
             return Err(grant_refusal(
                 Code::AuthCodeExpired,
                 "FR-AUTH-052",
-                "The login code was displayed 10 minutes ago or more.",
+                &format!(
+                    "The login code was displayed {} minutes ago or more.",
+                    LOGIN_CODE_LIFETIME.whole_minutes()
+                ),
             )
             .into());
         }
@@ -978,6 +986,15 @@ where
             token.kind(),
             token.deviceid().clone(),
         ))
+    }
+
+    fn login_result_device(
+        &self,
+        device: Option<&str>,
+    ) -> impl Future<Output = Result<CliDeviceId, BusinessError>> + Send {
+        std::future::ready(device.and_then(device_id).ok_or_else(|| {
+            request_invalid("The device_id is missing or not 24 letters and digits.")
+        }))
     }
 
     async fn logout(&self, caller: &Caller) -> Result<(), BusinessError> {

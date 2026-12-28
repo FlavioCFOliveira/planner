@@ -48,7 +48,7 @@ pub const PASTED_CODE_PATH: &str = "/oauth/code";
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
     Router::new()
         .route("/oauth/authorize", get(authorize::<S>).post(consent::<S>))
-        .route("/oauth/result", get(result))
+        .route("/oauth/result", get(result::<S>))
 }
 
 /// `Cache-Control: no-store` on `response`.
@@ -164,26 +164,36 @@ async fn consent<S: IServices>(_bucket: LoginBucket, Write { web, form }: Write<
     }
 }
 
-/// Whether `value` is a `DEVICE-ID`: 24 ASCII letters and digits (FR-AUTH-013).
-fn is_device_id(value: &str) -> bool {
-    value.len() == 24 && value.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
 /// `GET /oauth/result?outcome=<o>&device_id=<id>`: a fixed text naming the `DEVICE-ID`; no
-/// session, no change. A parameter that does not parse gives 400 `INVALID_REQUEST` (P6).
-async fn result(WebQuery(query): WebQuery, parts: Parts) -> Response {
-    let outcome = query.get("outcome").and_then(LoginOutcome::parse);
-    let device_id = query.get("device_id").filter(|d| is_device_id(d));
-    match (outcome, device_id) {
-        (Some(outcome), Some(device_id)) => {
-            render::page(StatusCode::OK, &LoginResultPage::new(outcome, device_id))
-        }
-        _ => WebError::presentation_for(
+/// session, no change. Another `outcome` gives 400 `INVALID_REQUEST` (P6); the business layer judges
+/// the `DEVICE-ID`.
+async fn result<S: IServices>(
+    State(state): State<WebState<S>>,
+    WebQuery(query): WebQuery,
+    parts: Parts,
+) -> Response {
+    let Some(outcome) = query.get("outcome").and_then(LoginOutcome::parse) else {
+        return WebError::presentation_for(
             PresentationRefusal::new(PresentationCode::InvalidRequest)
-                .with_detail("The outcome or the device_id does not parse."),
+                .with_detail("The outcome does not parse."),
             &parts,
         )
-        .into_response(),
+        .into_response();
+    };
+    match state
+        .services
+        .authentication()
+        .login_result_device(query.get("device_id"))
+        .await
+    {
+        Ok(device) => render::page(
+            StatusCode::OK,
+            &LoginResultPage::new(outcome, device.as_str()),
+        ),
+        Err(error) => {
+            let request_id = request_id_in(&parts.extensions);
+            WebError::business(error, request_id, is_htmx(&parts.headers)).into_response()
+        }
     }
 }
 
@@ -203,12 +213,5 @@ mod tests {
             query_value("/oauth/authorize?a=1&b=http://x"),
             "%2Foauth%2Fauthorize%3Fa%3D1%26b%3Dhttp%3A%2F%2Fx"
         );
-    }
-
-    #[test]
-    fn device_ids_are_24_letters_and_digits() {
-        assert!(is_device_id("AbCdEfGhIjKlMnOpQrStUv01"));
-        assert!(!is_device_id("GUI"));
-        assert!(!is_device_id("AbCdEfGhIjKlMnOpQrStUv0-"));
     }
 }

@@ -126,7 +126,7 @@ fn refused(result: &BulkEditResult) -> Vec<(u32, Code)> {
 /// A bulk edit of `wiids` that closes them (`closed`) or reopens them (`open`).
 fn to_state(wiids: &[u32], state: &str) -> BulkEditInput {
     BulkEditInput {
-        wiids: wiids.to_vec(),
+        wiids: wiids.iter().map(ToString::to_string).collect(),
         state: Some(state.to_owned()),
         ..BulkEditInput::default()
     }
@@ -135,8 +135,8 @@ fn to_state(wiids: &[u32], state: &str) -> BulkEditInput {
 /// A bulk edit of `wiids` that only sets the assignee.
 fn assign(wiids: &[u32], user: u32) -> BulkEditInput {
     BulkEditInput {
-        wiids: wiids.to_vec(),
-        assignee: Some(Some(user)),
+        wiids: wiids.iter().map(ToString::to_string).collect(),
+        assignee: Some(Some(user.to_string())),
         ..BulkEditInput::default()
     }
 }
@@ -175,7 +175,7 @@ async fn tag(env: &Env, name: &str) -> u16 {
 async fn apply(env: &Env, id: u32, tag: u16) {
     env.services()
         .work_items()
-        .apply_tag(&env.member.caller, PROJECT, id, tag)
+        .apply_tag(&env.member.caller, PROJECT, id, &tag.to_string())
         .await
         .expect("apply tag");
 }
@@ -278,7 +278,7 @@ async fn board(env: &Env, name: &str, tags: &[u16]) -> u16 {
             PROJECT,
             &NewBoardInput {
                 name: Some(name.to_owned()),
-                tags: tags.to_vec(),
+                tags: tags.iter().map(ToString::to_string).collect(),
             },
         )
         .await
@@ -308,14 +308,14 @@ async fn fr_view_099_101_every_field_in_one_entry_per_work_item() {
     ];
     let ana = env.member.id;
     let all = BulkEditInput {
-        wiids: vec![b, a],
+        wiids: vec![b.to_string(), a.to_string()],
         state: None,
-        assignee: Some(Some(ana)),
-        add_tags: vec![blue],
-        remove_tags: vec![red],
-        sprint: Some(Some(s1)),
-        release: Some(Some(r1)),
-        parent: Some(Some(story)),
+        assignee: Some(Some(ana.to_string())),
+        add_tags: vec![blue.to_string()],
+        remove_tags: vec![red.to_string()],
+        sprint: Some(Some(s1.to_string())),
+        release: Some(Some(r1.to_string())),
+        parent: Some(Some(story.to_string())),
     };
     let since = log_len(&env).await;
     let result = edit(&env, &all).await;
@@ -364,9 +364,9 @@ async fn fr_view_099_101_every_field_in_one_entry_per_work_item() {
     assert_eq!(modified(&env, since).await, []);
 
     let none = BulkEditInput {
-        wiids: vec![a, b],
+        wiids: vec![a.to_string(), b.to_string()],
         assignee: Some(None),
-        remove_tags: vec![blue],
+        remove_tags: vec![blue.to_string()],
         sprint: Some(None),
         release: Some(None),
         parent: Some(None),
@@ -399,7 +399,7 @@ async fn fr_view_099_a_refused_work_item_does_not_prevent_the_others() {
     ];
     let since = log_len(&env).await;
     let input = BulkEditInput {
-        assignee: Some(Some(env.member.id)),
+        assignee: Some(Some(env.member.id.to_string())),
         ..to_state(&[t24, t20], "closed")
     };
     let result = edit(&env, &input).await;
@@ -526,7 +526,7 @@ async fn fr_view_101_the_state_changes_before_the_other_fields() {
         env.close(id).await.expect("close");
     }
     let input = BulkEditInput {
-        parent: Some(Some(new)),
+        parent: Some(Some(new.to_string())),
         ..to_state(&[task], "open")
     };
     let result = edit(&env, &input).await;
@@ -542,8 +542,8 @@ async fn fr_view_101_the_state_changes_before_the_other_fields() {
     let refusal = edit(
         &env,
         &BulkEditInput {
-            wiids: vec![task],
-            parent: Some(Some(new)),
+            wiids: vec![task.to_string()],
+            parent: Some(Some(new.to_string())),
             ..BulkEditInput::default()
         },
     )
@@ -552,7 +552,7 @@ async fn fr_view_101_the_state_changes_before_the_other_fields() {
     let result = edit(
         &env,
         &BulkEditInput {
-            parent: Some(Some(new)),
+            parent: Some(Some(new.to_string())),
             ..to_state(&[task], "closed")
         },
     )
@@ -573,9 +573,9 @@ async fn fr_view_101_a_tag_in_both_lists_ends_removed() {
     let result = edit(
         &env,
         &BulkEditInput {
-            wiids: vec![t20, t27],
-            add_tags: vec![frontend],
-            remove_tags: vec![frontend],
+            wiids: vec![t20.to_string(), t27.to_string()],
+            add_tags: vec![frontend.to_string()],
+            remove_tags: vec![frontend.to_string()],
             ..BulkEditInput::default()
         },
     )
@@ -598,8 +598,8 @@ async fn fr_view_102_a_frozen_sprint_or_release_refuses_each_work_item() {
     env.patch(
         inside,
         &WorkItemPatch {
-            sprint: Some(Some(s1)),
-            release: Some(Some(r1)),
+            sprint: Some(Some(s1.to_string())),
+            release: Some(Some(r1.to_string())),
             ..WorkItemPatch::default()
         },
     )
@@ -611,16 +611,16 @@ async fn fr_view_102_a_frozen_sprint_or_release_refuses_each_work_item() {
     let outside = env.wi("task", None).await;
     let wiids = vec![inside, outside];
     let to_sprint = |sprint| BulkEditInput {
-        wiids: wiids.clone(),
+        wiids: wiids.clone().iter().map(ToString::to_string).collect(),
         sprint: Some(sprint),
         ..BulkEditInput::default()
     };
     let to_release = |release| BulkEditInput {
-        wiids: wiids.clone(),
+        wiids: wiids.clone().iter().map(ToString::to_string).collect(),
         release: Some(release),
         ..BulkEditInput::default()
     };
-    let result = edit(&env, &to_sprint(Some(s1))).await;
+    let result = edit(&env, &to_sprint(Some(s1.to_string()))).await;
     assert_eq!(updated(&result), [inside]);
     assert_eq!(refused(&result), [(outside, Code::SprAssignmentFrozen)]);
     let result = edit(&env, &to_sprint(None)).await;
@@ -630,7 +630,7 @@ async fn fr_view_102_a_frozen_sprint_or_release_refuses_each_work_item() {
         result.refused[0].error.extension(),
         Some(&ErrorExtension::ClosedSprint(Some(s1.into())))
     );
-    let result = edit(&env, &to_release(Some(r1))).await;
+    let result = edit(&env, &to_release(Some(r1.to_string()))).await;
     assert_eq!(updated(&result), [inside]);
     assert_eq!(refused(&result), [(outside, Code::RelAssignmentFrozen)]);
     let result = edit(&env, &to_release(None)).await;
@@ -641,7 +641,7 @@ async fn fr_view_102_a_frozen_sprint_or_release_refuses_each_work_item() {
     let result = edit(
         &env,
         &BulkEditInput {
-            assignee: Some(Some(env.member.id)),
+            assignee: Some(Some(env.member.id.to_string())),
             ..to_sprint(None)
         },
     )
@@ -669,22 +669,22 @@ async fn fr_view_101_the_kinds_are_checked_on_each_work_item() {
     let story = env.wi("userstory", None).await;
     let wiids = vec![epic, task, issue];
     let with = |sprint, release, parent| BulkEditInput {
-        wiids: wiids.clone(),
+        wiids: wiids.clone().iter().map(ToString::to_string).collect(),
         sprint,
         release,
         parent,
         ..BulkEditInput::default()
     };
     assert_eq!(
-        refused(&edit(&env, &with(Some(Some(s1)), None, None)).await),
+        refused(&edit(&env, &with(Some(Some(s1.to_string())), None, None)).await),
         [(epic, Code::SprKindNotAllowed)]
     );
     assert_eq!(
-        refused(&edit(&env, &with(None, Some(Some(r1)), None)).await),
+        refused(&edit(&env, &with(None, Some(Some(r1.to_string())), None)).await),
         [(issue, Code::RelKindNotAllowed)]
     );
     assert_eq!(
-        refused(&edit(&env, &with(None, None, Some(Some(story)))).await),
+        refused(&edit(&env, &with(None, None, Some(Some(story.to_string())))).await),
         [
             (epic, Code::WiParentNotAllowed),
             (issue, Code::WiParentNotAllowed)
@@ -749,7 +749,7 @@ async fn fr_view_102_refusals_of_the_whole_operation() {
     );
     assert_field(
         whole(BulkEditInput {
-            wiids: vec![task],
+            wiids: vec![task.to_string()],
             ..BulkEditInput::default()
         })
         .await,
@@ -770,42 +770,42 @@ async fn fr_view_102_refusals_of_the_whole_operation() {
     let since_tag = log_len(&env).await;
     assert_eq!(since_tag, since + 1);
     let base = BulkEditInput {
-        add_tags: vec![known],
+        add_tags: vec![known.to_string()],
         ..good
     };
     for (field, input) in [
         (
             "add_tags",
             BulkEditInput {
-                add_tags: vec![known, 999],
+                add_tags: vec![known.to_string(), "999".to_owned()],
                 ..base.clone()
             },
         ),
         (
             "remove_tags",
             BulkEditInput {
-                remove_tags: vec![999],
+                remove_tags: vec!["999".to_owned()],
                 ..base.clone()
             },
         ),
         (
             "sprint",
             BulkEditInput {
-                sprint: Some(Some(999)),
+                sprint: Some(Some("999".to_owned())),
                 ..base.clone()
             },
         ),
         (
             "release",
             BulkEditInput {
-                release: Some(Some(999)),
+                release: Some(Some("999".to_owned())),
                 ..base.clone()
             },
         ),
         (
             "parent",
             BulkEditInput {
-                parent: Some(Some(999)),
+                parent: Some(Some("999".to_owned())),
                 ..base.clone()
             },
         ),
@@ -813,7 +813,7 @@ async fn fr_view_102_refusals_of_the_whole_operation() {
             // Beyond the range of the ids of Work Items.
             "parent",
             BulkEditInput {
-                parent: Some(Some(u32::MAX)),
+                parent: Some(Some(u32::MAX.to_string())),
                 ..base.clone()
             },
         ),
@@ -932,13 +932,13 @@ async fn fr_view_099_two_bulk_edits_at_once() {
         wiids.push(env.wi("task", None).await);
     }
     let one = BulkEditInput {
-        add_tags: vec![red],
+        add_tags: vec![red.to_string()],
         ..to_state(&wiids, "closed")
     };
     wiids.reverse();
     let two = BulkEditInput {
-        wiids: wiids.clone(),
-        add_tags: vec![blue],
+        wiids: wiids.clone().iter().map(ToString::to_string).collect(),
+        add_tags: vec![blue.to_string()],
         ..BulkEditInput::default()
     };
     let (a, b) = tokio::join!(edit(&env, &one), edit(&env, &two));

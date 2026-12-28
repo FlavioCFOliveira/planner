@@ -96,21 +96,21 @@ async fn release(env: &Env, name: &str) -> u16 {
 
 fn set_sprint(sprint: Option<u16>) -> WorkItemPatch {
     WorkItemPatch {
-        sprint: Some(sprint),
+        sprint: Some(sprint.map(|id| id.to_string())),
         ..WorkItemPatch::default()
     }
 }
 
 fn set_release(release: Option<u16>) -> WorkItemPatch {
     WorkItemPatch {
-        release: Some(release),
+        release: Some(release.map(|id| id.to_string())),
         ..WorkItemPatch::default()
     }
 }
 
 fn set_parent(parent: Option<u32>) -> WorkItemPatch {
     WorkItemPatch {
-        parent: Some(parent),
+        parent: Some(parent.map(|id| id.to_string())),
         ..WorkItemPatch::default()
     }
 }
@@ -652,7 +652,7 @@ async fn fr_wi_021_br_wi_017_fr_aud_014_deletion_effects_and_audit() {
         .get();
     services
         .work_items()
-        .apply_tag(caller, PROJECT, story, tag)
+        .apply_tag(caller, PROJECT, story, &tag.to_string())
         .await
         .expect("apply tag");
     let issue = env.wi("issue", None).await;
@@ -708,7 +708,7 @@ async fn fr_wi_021_br_wi_017_fr_aud_014_deletion_effects_and_audit() {
     // The tag survives; only its assignment went with the Work Item.
     services
         .tags()
-        .get_tag(caller, PROJECT, tag)
+        .get_tag(caller, PROJECT, &tag.to_string())
         .await
         .expect("the tag itself remains");
 
@@ -777,7 +777,7 @@ async fn fr_tag_005_006_apply_and_remove_tags() {
     for tag in &tags {
         services
             .work_items()
-            .apply_tag(caller, PROJECT, task, *tag)
+            .apply_tag(caller, PROJECT, task, &(*tag).to_string())
             .await
             .expect("apply");
     }
@@ -792,13 +792,13 @@ async fn fr_tag_005_006_apply_and_remove_tags() {
     assert_code(
         services
             .work_items()
-            .apply_tag(caller, PROJECT, task, tags[0])
+            .apply_tag(caller, PROJECT, task, &tags[0].to_string())
             .await,
         Code::TagAlreadyApplied,
     );
     let detail = services
         .work_items()
-        .remove_tag(caller, PROJECT, task, tags[0])
+        .remove_tag(caller, PROJECT, task, &tags[0].to_string())
         .await
         .expect("remove");
     assert_eq!(detail.tags.len(), 1);
@@ -871,8 +871,8 @@ async fn fr_wi_011_012_014_br_wi_018_dates_and_independent_assignments() {
     env.patch(
         story,
         &WorkItemPatch {
-            sprint: Some(Some(s1)),
-            release: Some(Some(r1)),
+            sprint: Some(Some(s1.to_string())),
+            release: Some(Some(r1.to_string())),
             ..WorkItemPatch::default()
         },
     )
@@ -882,8 +882,8 @@ async fn fr_wi_011_012_014_br_wi_018_dates_and_independent_assignments() {
         .patch(
             child,
             &WorkItemPatch {
-                sprint: Some(Some(s2)),
-                release: Some(Some(r2)),
+                sprint: Some(Some(s2.to_string())),
+                release: Some(Some(r2.to_string())),
                 ..WorkItemPatch::default()
             },
         )

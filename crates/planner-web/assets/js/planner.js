@@ -108,15 +108,6 @@
   t = x.firstElementChild || x.textContent.trim() ? x : s && (s.matches(".is-invalid") ? s : s.querySelector(".is-invalid"));
   go(t || x);
  }
- // The value of a datetime-local control leaves out seconds that are zero, and the server asks for
- // them (FR-WI-012)
- d.addEventListener("htmx:config:request", function (e) {
-  var c = e.detail && e.detail.ctx, f = c && formOf(c.sourceElement);
-  if (!f || c.request.method === "GET") return;
-  [].forEach.call(f.elements, function (i) {
-   if (i.type === "datetime-local" && i.name && /T\d\d:\d\d$/.test(i.value)) c.request.body.set(i.name, i.value + ":00");
-  });
- });
  // A refusal of a form dialog goes to the error area of the dialog, which stays open with what
  // was entered in it (FR-KBN-067), and one of the drawer to that of the drawer (FR-KBN-076)
  d.addEventListener("htmx:before:swap", function (e) {

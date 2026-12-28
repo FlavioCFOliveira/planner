@@ -120,11 +120,7 @@ expression: "html::normalise(&out)"
 <div class="row g-2 align-items-end">
 <div class="col-sm-auto">
 <label class="form-label" for="member-add-role">Role</label>
-<select class="form-select" id="member-add-role" name="role">
-<option value="owner">owner</option>
-<option value="member">member</option>
-<option value="viewer">viewer</option>
-</select>
+<select class="form-select" id="member-add-role" name="role"><option value="owner">owner</option><option value="member">member</option><option value="viewer">viewer</option></select>
 </div>
 <div class="col-sm-auto">
 <div class="btn-list">
@@ -144,11 +140,7 @@ expression: "html::normalise(&out)"
 <td class="text-secondary">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;@example.com</td><td><form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/1" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="input-group input-group-sm flex-nowrap">
-<select class="form-select form-select-sm w-auto" name="role" aria-label="Role">
-<option value="owner" selected>owner</option>
-<option value="member">member</option>
-<option value="viewer">viewer</option>
-</select>
+<select class="form-select form-select-sm w-auto" name="role" aria-label="Role"><option value="owner" selected>owner</option><option value="member">member</option><option value="viewer">viewer</option></select>
 <button type="submit" class="btn btn-primary">Save</button>
 <button type="reset" class="btn" data-cancel="clear">Cancel</button>
 </div>
@@ -178,11 +170,7 @@ expression: "html::normalise(&out)"
 <td class="text-secondary"></td><td><form novalidate hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/members/9" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <div class="input-group input-group-sm flex-nowrap">
-<select class="form-select form-select-sm w-auto" name="role" aria-label="Role">
-<option value="owner">owner</option>
-<option value="member">member</option>
-<option value="viewer" selected>viewer</option>
-</select>
+<select class="form-select form-select-sm w-auto" name="role" aria-label="Role"><option value="owner">owner</option><option value="member">member</option><option value="viewer" selected>viewer</option></select>
 <button type="submit" class="btn btn-primary">Save</button>
 <button type="reset" class="btn" data-cancel="clear">Cancel</button>
 </div>

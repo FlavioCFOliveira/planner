@@ -39,7 +39,7 @@ use crate::internal::assignment::{release_released, sprint_closed};
 use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::filter;
-use crate::internal::input::invalid_field;
+use crate::internal::input::{Fields, invalid_field};
 use crate::internal::outputs::user_ref;
 use crate::internal::permission::Need;
 use crate::internal::plumbing::central::{project_roles, users};
@@ -80,14 +80,19 @@ where
         project: &str,
         filter: &GanttFilterInput,
     ) -> Result<GanttView, BusinessError> {
+        let mut fields = Fields::new();
+        let sprint = fields.number("sprint", filter.sprint.as_deref(), "FR-VIEW-006");
+        let release = fields.number("release", filter.release.as_deref(), "FR-VIEW-006");
+        fields.finish()?;
+        let (sprint, release) = (sprint.map(SprintId::new), release.map(ReleaseId::new));
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
         let repositories = &*self.deps.project;
         // The filters select Work Items only; every Sprint and Release is drawn whatever the
         // filters (FR-VIEW-006, FR-VIEW-017).
         let filter = WorkItemFilter {
-            sprint: filter.sprint.map(SprintId::new),
-            release: filter.release.map(ReleaseId::new),
+            sprint,
+            release,
             ..WorkItemFilter::default()
         };
         let items =
@@ -110,12 +115,11 @@ where
         )
         .await
         .map_err(from_op)?;
-        Ok(gantt_view(
-            items,
-            sprints,
-            releases,
-            self.deps.clock.today(),
-        ))
+        Ok(GanttView {
+            sprint,
+            release,
+            ..gantt_view(items, sprints, releases, self.deps.clock.today())
+        })
     }
 
     async fn filter_options(
@@ -274,7 +278,7 @@ where
         mode: FilterMode,
     ) -> Result<AppliedFilter, BusinessError> {
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let parsed = filter::parse(input, view, mode)?;
+        let parsed = filter::parse(input, view, mode, caller)?;
         filter::resolve::<B, R, P>(
             None,
             (&*self.deps.central, &*self.deps.project),
@@ -349,10 +353,10 @@ where
         values.extend(matching.by_ref().take(SUGGESTIONS));
         let more = matching.next().is_some();
         Ok(FilterSuggestions {
-            fields: Vec::new(),
-            ops: Vec::new(),
             values,
+            single: field.takes_one(op),
             more,
+            ..FilterSuggestions::default()
         })
     }
 
@@ -796,6 +800,8 @@ pub fn gantt_view(
     // Nothing drawn: no row, no Sprint and no Release (FR-VIEW-018).
     let Extent(Some((first, last))) = extent else {
         return GanttView {
+            sprint: None,
+            release: None,
             axis: None,
             rows: Vec::new(),
             sprints: Vec::new(),
@@ -856,6 +862,8 @@ pub fn gantt_view(
     }
 
     GanttView {
+        sprint: None,
+        release: None,
         axis: Some(axis(first, last)),
         rows,
         sprints: bands,

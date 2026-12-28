@@ -19,6 +19,8 @@ use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
+use planner_domain::ids::{ReleaseId, SprintId};
+
 use super::extract::{Web, WebPath, WebQuery, WebResult, WebState};
 use super::render::{fragment, page};
 use crate::templates::audit::ProjectAuditPage;
@@ -39,13 +41,10 @@ async fn gantt<S: IServices>(
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let filters = GanttFilters {
-        sprint: web.number("sprint", query.get("sprint"))?,
-        release: web.number("release", query.get("release"))?,
-    };
+    web.accept(&query, &["sprint", "release"], &[])?;
     let filter = GanttFilterInput {
-        sprint: filters.sprint,
-        release: filters.release,
+        sprint: query.text("sprint"),
+        release: query.text("release"),
     };
     let view = web
         .run(web.services.views().gantt(&web.caller, &p, &filter))
@@ -62,7 +61,10 @@ async fn gantt<S: IServices>(
             project: &project,
             view: &view,
             options: &options,
-            filters,
+            filters: GanttFilters {
+                sprint: view.sprint.map(SprintId::get),
+                release: view.release.map(ReleaseId::get),
+            },
         },
     ))
 }
@@ -107,6 +109,7 @@ async fn filter_values<S: IServices>(
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
+    web.accept(&query, &["view", "field", "op", "q"], &[])?;
     let view = match query.get("view") {
         Some("list") => FilterView::List,
         Some("board") => FilterView::Board,

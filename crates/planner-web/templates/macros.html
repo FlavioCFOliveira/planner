@@ -123,7 +123,7 @@
 
 {#- The written form of a tag, `name` or `name::value`, as plain text (BR-TAG-002). -#}
 {%- macro tag_name(t) -%}
-{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}
+{{ t.written_form() }}
 {%- endmacro -%}
 
 {#- What a search of Work Items shows of one it found: kind, title, `#id`, and the state when it is
