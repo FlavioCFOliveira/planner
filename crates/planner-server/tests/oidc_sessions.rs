@@ -4,7 +4,7 @@
 //! CSRF).
 //!
 //! The real server runs in process (`support`) with its OIDC configuration pointed at the `IdP`
-//! test containers of `planner-testkit` (the development seed `dev/idp/seed.sql`), with
+//! test containers of `planner-testkit` (the test seed `dev/idp/seed.sql`), with
 //! discovery (the seed's client, ES256 ID tokens) or with explicit endpoints (the test client
 //! `EXPLICIT_CLIENT_ID`, ES256 ID tokens, or `EXPLICIT_RS256_CLIENT_ID`, RS256), and `PLANNER_PUBLIC_URL` = `https://localhost:8443`,
 //! the origin of the clients' redirect URI. A browser is played by HTTP clients that follow no

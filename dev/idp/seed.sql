@@ -1,11 +1,10 @@
--- Development seed of the resoc identity provider: the planner OIDC client and the dev
--- accounts. Development and test values only: every secret and password below is published
--- here, so this file must never be applied to a deployment.
+-- Test seed of the resoc identity provider: the planner OIDC client and the test accounts. Test
+-- values only: every secret and password below is published here, so this file must never be
+-- applied to a deployment, nor to the identity provider that a development environment uses.
 --
--- Applied to the database `idp` (schema: dev/idp/schema.sql) by dev/compose.yaml (service
--- idp-seed, at every `up`) and by the OIDC test fixture of planner-testkit. Re-runnable: rows
--- are upserted, and the client's URI lists are replaced; consents, sessions and grants of the
--- accounts are kept.
+-- Used only by the automatic tests: applied to the database `idp` (schema: dev/idp/schema.sql)
+-- by the OIDC test fixture of planner-testkit. Re-runnable: rows are upserted, and the client's
+-- URI lists are replaced; consents, sessions and grants of the accounts are kept.
 --
 -- Client "planner (dev)" (PLANNER_OIDC_CLIENT_ID / PLANNER_OIDC_CLIENT_SECRET):
 --   client_id      f9d1c3c1-2755-4fa5-b372-6e6eb6407c00

@@ -16,24 +16,55 @@ What planner does is defined in the [functional specification](docs/functional-s
 
 ## Local environment
 
-[`dev/compose.yaml`](dev/compose.yaml) runs MariaDB 11.8 (with [`deploy/mariadb/planner.cnf`](deploy/mariadb/planner.cnf)) and the resoc identity provider 0.2.0: its FRONTEND (the OIDC provider) and BACKOFFICE (administration) with their own MariaDB 12.3, behind a Caddy that terminates HTTPS. The IdP's files are in [`dev/idp/`](dev/idp): the schema of its release ([`schema.sql`](dev/idp/schema.sql)), the planner client and the dev accounts ([`seed.sql`](dev/idp/seed.sql)), the preparation script ([`init.sh`](dev/idp/init.sh)) and the proxy configuration ([`Caddyfile`](dev/idp/Caddyfile)). The images `registry.flavio.dev/resoc-idp-frontend` and `registry.flavio.dev/resoc-idp-backoffice` come from a private registry: `docker login registry.flavio.dev` first.
+[`dev/compose.yaml`](dev/compose.yaml) runs MariaDB 11.8 (with [`deploy/mariadb/planner.cnf`](deploy/mariadb/planner.cnf)). The identity provider is the quality environment's, shared: nothing of it runs on your machine ([operations.md](docs/technical-spec/operations.md#decisions) O10).
 
 ```sh
-docker compose -f dev/compose.yaml up -d --wait   # start every service and wait until healthy
-docker compose -f dev/compose.yaml ps -a          # status (idp-init and idp-seed exit 0 once done)
-docker compose -f dev/compose.yaml down           # stop (add -v to drop the database volumes)
+docker compose -f dev/compose.yaml up -d --wait   # start MariaDB and wait until healthy
+docker compose -f dev/compose.yaml ps             # status
+docker compose -f dev/compose.yaml down           # stop (add -v to drop the database volume)
 ```
 
 | Service | Address | Credentials |
 |---------|---------|-------------|
 | MariaDB | `127.0.0.1:3307`, published on the loopback address only (set `PLANNER_DEV_DB_PORT` to publish another host port) | `root` / `dev-root`; database `planner` created by the accounts script below |
-| IdP FRONTEND (`idp-frontend`, through `idp-proxy`) | `https://localhost:8180`, the OIDC issuer; published on the loopback address only | accounts `admin1`, `ana`, `bruno`, `long-name`, signing in with `<user>@planner.test` and password `<user>-dev-password`; `admin1` is `PLANNER_FIRST_ADMIN_SUB`. Fixed `sub` values and the planner client: [`dev/idp/seed.sql`](dev/idp/seed.sql) |
-| IdP BACKOFFICE (`idp-backoffice`, through `idp-proxy`) | `https://localhost:8181/login`; published on the loopback address only | none seeded: an administrator needs two-step sign-in, created as in the IdP's README, "Bootstrapping the first administrator" |
-| IdP MariaDB (`idp-mariadb`) | not published | `root` / `dev-root`; database `idp`, account `idp` / `idp` |
+| Identity provider | the quality environment's, for example `https://idp.example.test` | from its administrator, below |
 
-`idp-init` runs at every `up` and creates only what is missing: the IdP's signing and TOTP keys (volume `idp-keys`), a dev certificate authority and the proxy's certificate in `dev/data/idp-tls/` (git-ignored). The browser does not know that authority: accept the certificate warning once, or import `dev/data/idp-tls/ca.crt` into the browser. The planner server trusts it through `SSL_CERT_FILE=dev/data/idp-tls/ca-bundle.crt` in `dev/planner.env` (the Mozilla roots followed by the dev authority); on Linux the server's HTTPS client reads its roots from that file only, so the setting needs no code and changes nothing outside development. `idp-seed` applies [`dev/idp/seed.sql`](dev/idp/seed.sql) at every `up`: it restores the client and the accounts (names, passwords, verified addresses) and keeps everything else. The IdP sends no email: messages go to the volume `idp-mail`, read with `docker compose -f dev/compose.yaml run --rm --entrypoint sh idp-init -c 'cat /mail/*'`.
+Identity provider: ask the administrator of the quality environment's identity provider for the items below, and keep them in `dev/data/quality-idp/` (git-ignored), the secrets with mode 600.
 
-Server configuration: copy [`dev/planner.env.example`](dev/planner.env.example) to `dev/planner.env` (git-ignored). The variables are documented in [operations.md](docs/technical-spec/operations.md#configuration).
+- The issuer address, and a confidential client for local development: scopes `openid profile email`, PKCE, redirect URI `https://localhost:8443/auth/callback`, post-logout redirect URI `https://localhost:8443/`. Its id and secret go to `PLANNER_OIDC_CLIENT_ID` and `PLANNER_OIDC_CLIENT_SECRET`.
+- The accounts to sign in with, and the `sub` of each. planner identifies a user by the `sub`, so an existing development database keeps its users only if the accounts have the same `sub` values. The administrator's goes to `PLANNER_FIRST_ADMIN_SUB`.
+- The certificate of its certificate authority, `ca.crt`, when that authority is private.
+
+The planner server and your browser must trust that authority:
+
+```sh
+# macOS: the server reads the keychain and ignores SSL_CERT_FILE. The system asks for approval.
+security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db dev/data/quality-idp/ca.crt
+
+# Linux: the file that SSL_CERT_FILE names in dev/planner.env, the system's roots and the authority
+# (the path of the roots is that of Debian; for the browser, import ca.crt into it)
+cat /etc/ssl/certs/ca-certificates.crt dev/data/quality-idp/ca.crt > dev/data/quality-idp/ca-bundle.crt
+```
+
+HTTPS on `https://localhost:8443`: the redirect URI and `PLANNER_PUBLIC_URL` need a local proxy that terminates TLS in front of the server (`127.0.0.1:8080`). With [Caddy](https://caddyserver.com/docs/install), which issues the certificate itself, write `dev/data/Caddyfile` (git-ignored):
+
+```caddyfile
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+}
+https://localhost:8443 {
+	bind 127.0.0.1
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+Then run `caddy run --config dev/data/Caddyfile`, and accept the browser's certificate warning once.
+
+The automatic tests do not use that identity provider: the OIDC tests start their own in containers, from [`dev/idp/`](dev/idp) (the schema of its release, [`schema.sql`](dev/idp/schema.sql), and the test client and accounts, [`seed.sql`](dev/idp/seed.sql)). Its image `registry.flavio.dev/resoc-idp-frontend` comes from a private registry: `docker login registry.flavio.dev` first. The values of `seed.sql` are published: never apply them to another identity provider.
+
+Server configuration: copy [`dev/planner.env.example`](dev/planner.env.example) to `dev/planner.env` (git-ignored, mode 600) and fill in the values in `<>`. The variables are documented in [operations.md](docs/technical-spec/operations.md#configuration).
 
 Photo directory: the example sets `PLANNER_PHOTO_DIR=dev/data/photos` (git-ignored), and the server does not create it: without it the first start fails at the photo sweep with `No such file or directory`. Create it once, from the repository root:
 
