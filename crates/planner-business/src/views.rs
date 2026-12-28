@@ -40,7 +40,7 @@ use crate::internal::assignment::{release_released, sprint_closed};
 use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::filter::{self, LabelSearch};
-use crate::internal::input::{Fields, invalid_field, work_item_path};
+use crate::internal::input::{Fields, invalid_field, trimmed, work_item_path};
 use crate::internal::outputs::{progress, user_ref};
 use crate::internal::permission::Need;
 use crate::internal::plumbing::central::{project_roles, users};
@@ -330,12 +330,7 @@ where
             .map(FilterValue::Special)
             .collect();
         let entities = self
-            .filter_entities(
-                grant.project.name(),
-                grant.project.id,
-                field,
-                filter::search_text(q),
-            )
+            .filter_entities(grant.project.name(), grant.project.id, field, trimmed(q))
             .await?;
         // The `parent` candidates already match the text, by id or by title.
         let search = if field == FilterField::Parent {

@@ -38,7 +38,7 @@ use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
 use crate::internal::designators;
-use crate::internal::filter;
+use crate::internal::filter::{self, LabelSearch};
 use crate::internal::input::{
     DEFAULT_LIMIT, Fields, invalid_field, page_request, project_path, trimmed,
 };
@@ -298,7 +298,7 @@ fn tag_options(tags: Vec<Tag>, columns: &[BoardColumnSummary]) -> BoardTagOption
 
 /// The board switcher of `boards`, every board of the project (FR-KBN-053, FR-KBN-054,
 /// FR-KBN-058): ordered by `name` after `str::to_lowercase`, ties by id; the first 200 of those
-/// whose lowered name contains the lowered `q`, when given, `more` when others match; the
+/// that [`LabelSearch`] finds for `q`, when given, `more` when others match; the
 /// `recent` ids that still name a board, in the given order, at most 4, only without a search and
 /// when the project has more than 10 boards. A `q` empty after trimming is no search (FR-PLT-006).
 fn switcher(boards: Vec<BoardRef>, recent: &[u16], q: Option<&str>) -> BoardSwitcher {
@@ -308,12 +308,9 @@ fn switcher(boards: Vec<BoardRef>, recent: &[u16], q: Option<&str>) -> BoardSwit
         .map(|b| (b.name.as_str().to_lowercase(), b))
         .collect();
     ordered.sort_by(|(a, x), (b, y)| a.cmp(b).then(x.id.cmp(&y.id)));
-    let needle = q
-        .map(str::trim)
-        .filter(|q| !q.is_empty())
-        .map(str::to_lowercase);
+    let search = LabelSearch::new(q);
     let mut recent_refs = Vec::new();
-    if needle.is_none() && total > RECENT_THRESHOLD {
+    if trimmed(q).is_none() && total > RECENT_THRESHOLD {
         for id in recent {
             if recent_refs.len() == RECENT_BOARDS {
                 break;
@@ -328,8 +325,8 @@ fn switcher(boards: Vec<BoardRef>, recent: &[u16], q: Option<&str>) -> BoardSwit
     }
     let mut matching = ordered
         .into_iter()
-        .filter(|(lower, _)| needle.as_deref().is_none_or(|n| lower.contains(n)))
-        .map(|(_, b)| b);
+        .map(|(_, b)| b)
+        .filter(|b| search.finds(b.name.as_str()));
     let listed: Vec<BoardRef> = matching.by_ref().take(SWITCHER_BOARDS).collect();
     let more = matching.next().is_some();
     BoardSwitcher {
