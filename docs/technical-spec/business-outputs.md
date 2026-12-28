@@ -29,7 +29,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
-| `ResultPage` | `items`, `total` | One page of a list and the number of elements of the whole list under its filter ([web-api.md](web-api.md#pagination) W3). Distinct from `planner_data::Page`, which the presentation layer cannot name. Every list output, present or future, is a `ResultPage` (U, 2026-12-27), except the board read, the Gantt view model, the planning items of a Sprint or a Release, the Work Item tree, the user searches, the filter options, the tag options and the switchers. | FR-PLT-025; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `items`, `total` | One page of a list and the number of elements of the whole list under its filter ([web-api.md](web-api.md#pagination) W3). Distinct from `planner_data::Page`, which the application layer cannot name. Every list output, present or future, is a `ResultPage` (U, 2026-12-27), except the board read, the Gantt view model, the planning items of a Sprint or a Release, the Work Item tree, the user searches, the filter options, the tag options and the switchers. | FR-PLT-025; [layered-architecture.md](layered-architecture.md#dependency-rules) |
 | | `limit`, `offset` | The values applied, defaults included. | [web-api.md](web-api.md#pagination) W3 |
 | `PageInput` | `limit`, `offset`, `order` | The page parameters as text, `None` when absent; parsed and refused by the business layer (`internal/input.rs`, one function `page_request` for every list). | FR-PLT-024; LA10 |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
@@ -198,7 +198,7 @@ pub struct BulkAssignmentResult { pub changed: Vec<WorkItemId>, pub unchanged: V
 pub struct BulkFailure          { pub wiid: u32, pub code: Code, pub requirement: &'static str }
 ```
 
-`ISprintService::assign`, `unassign` and `IReleaseService::assign`, `unassign` (input: the target id and `wiids: Vec<u32>`) return `BulkAssignmentResult`, both lists in request order (FR-SPR-025…028, FR-REL-022…025). A refusal is a `BusinessError` with code `SPR_BULK_REFUSED` or `REL_BULK_REFUSED` carrying `failures: Vec<BulkFailure>` in the order of [web-api.md](web-api.md#bulk-assignment); `wiid` is the raw input, since a `NOT_FOUND` or `REPEATED` item may not be a valid `WorkItemId`. The presentation maps `failures` to the problem member of the same name. (P, rmp #206)
+`ISprintService::assign`, `unassign` and `IReleaseService::assign`, `unassign` (input: the target id and `wiids: Vec<u32>`) return `BulkAssignmentResult`, both lists in request order (FR-SPR-025…028, FR-REL-022…025). A refusal is a `BusinessError` with code `SPR_BULK_REFUSED` or `REL_BULK_REFUSED` carrying `failures: Vec<BulkFailure>` in the order of [web-api.md](web-api.md#bulk-assignment); `wiid` is the raw input, since a `NOT_FOUND` or `REPEATED` item may not be a valid `WorkItemId`. The application layer maps `failures` to the problem member of the same name. (P, rmp #206)
 
 ```rust
 pub struct FilterOptions { pub sprints: Vec<SprintOption>, pub releases: Vec<ReleaseOption>,
@@ -289,11 +289,11 @@ pub struct FilterSuggestions { pub fields: Vec<FilterField>, pub ops: Vec<Filter
 
 | Step | Rule |
 |------|------|
-| Parse | `FilterInput` → tokens, by the key and value rules and refusal steps 1–5 of [web-api.md](web-api.md#work-item-filter); de-duplication first. The deprecated aliases are read here (FR-VIEW-046), so the presentation layer passes `no_assignee` as any other pair. An `/api/v1` `email` is resolved before the call (`IAccessService::resolve_user_email`, purpose `Filter`) and passed as the user `id`. |
+| Parse | `FilterInput` → tokens, by the key and value rules and refusal steps 1–5 of [web-api.md](web-api.md#work-item-filter); de-duplication first. The deprecated aliases are read here (FR-VIEW-046), so the application layer passes `no_assignee` as any other pair. An `/api/v1` `email` is passed as given, as any other value, and resolved here at refusal step 7, after the limits. |
 | Resolve | Refusal step 6 with plain reads after the read permission check; `Me` → the caller's user (`UserRef`, the WEBSITE session user or the token's user); `Current` → the Sprint read through `uq_sprints_one_active` (`ISprintRepository`, "get the active Sprint"), kept as `Special(Current)` in the output; a tag written form → its `Tag`; a user `id` → its `UserRef`, whatever the user's role or state (FR-VIEW-040). |
 | Mode | `Request`: the first failing step refuses ([web-api.md](web-api.md#work-item-filter), Refusals). `Remembered`: a token failing any step is dropped, the others kept; a second free text drops both; never refuses (FR-KBN-063). |
-| Output | `AppliedFilter`, in canonical order and with values de-duplicated, which the presentation layer serialises ([web-api.md](web-api.md#work-item-filter), Canonical form) and renders as the filter bar's token pills, a user by its name to display (FR-IDN-021), a tag by the `tag` macro (FR-VIEW-047). |
-| Query | `AppliedFilter` → `WorkItemQuery` ([layered-architecture.md](layered-architecture.md#work-item-query)): `Is` of a single-valued field → `…Is`; `IsNot` → `…Not`/`…NotIn`; `IsOneOf` → `…In`/`…AnyOf`; `tag` `Is` → one `TagHas` per value; `kind` `Is` → `KindIn` (FR-VIEW-037); `Current` with no active Sprint → `Never` for `Is`, no condition for `IsNot` (FR-VIEW-039); `search` `#<digits>` → `Search::Id`, or `Never` when the digits exceed `u32`; other text → the escaped pattern of [web-api.md](web-api.md#user-search). |
+| Output | `AppliedFilter`, in canonical order and with values de-duplicated, which the application layer serialises ([web-api.md](web-api.md#work-item-filter), Canonical form) and renders as the filter bar's token pills, a user by its name to display (FR-IDN-021), a tag by the `tag` macro (FR-VIEW-047). |
+| Query | `AppliedFilter` → `WorkItemQuery` ([layered-architecture.md](layered-architecture.md#work-item-query)): `Is` of a single-valued field → `…Is`; `IsNot` → `…Not`/`…NotIn`; `IsOneOf` → `…In`/`…AnyOf`; `tag` `Is` → one `TagHas` per value; `kind` `Is` → `KindIn` (FR-VIEW-037); `Current` with no active Sprint → `Never` for `Is`, no condition for `IsNot` (FR-VIEW-039); `search` `#<digits>` → `Search::Id`, or `Never` when the digits exceed `u32`; other text → `Search::Title`, the text trimmed; the data layer escapes it and builds the `LIKE` pattern. |
 
 Operations, level **R**:
 
@@ -323,7 +323,7 @@ pub struct GanttRelease { pub id: ReleaseId, pub name: Name200,
 ```
 
 - Every position (`u32`) is a whole number of UTC calendar days from `axis.start` (offset 0). A date-time contributes its UTC date. The current UTC date comes from the business clock ([layered-architecture.md](layered-architecture.md#internal-components)). (FR-PLT-005, FR-VIEW-010)
-- The presentation layer multiplies offsets by a pixels-per-day scale, draws one grid line per day from 0 to `days` − 1, writes `month_labels` with the `YYYY-MM-DD` format (LA31) and the row label `#<id> <title>` from `wiid` and `title`; nothing else: no date arithmetic, no clock, no filtering, no rule.
+- The application layer multiplies offsets by a pixels-per-day scale, draws one grid line per day from 0 to `days` − 1, writes `month_labels` with the `YYYY-MM-DD` format (LA31) and the row label `#<id> <title>` from `wiid` and `title`; nothing else: no date arithmetic, no clock, no filtering, no rule.
 - A span's `from` is the earlier and `to` the later of its two dates; `inverted` is true when the UTC date of the field that starts the bar is after the UTC date of the field that ends it; on the same date the bar is a normal one-day bar (FR-VIEW-014, FR-WI-014; U, 2026-12-01).
 
 | Field | Set when | Value | Source |
@@ -360,7 +360,7 @@ pub struct PlanningItem  { pub id: WorkItemId, pub kind: WorkItemKind, pub title
 | `ongoing` | The open Work Items with an assignee, whatever the assignee's current role or state. | FR-SPR-030, FR-WI-033 |
 | `completed` | The closed Work Items, with or without an assignee. | FR-SPR-030 |
 | Order | Ascending `id` in each group; each Work Item in exactly one. | FR-SPR-030, FR-SPR-032 |
-| Counts | The groups are whole, so their lengths are the counts and the terms of the progress; the presentation layer computes the percentage, ⌊100 × closed / total⌋, and shows none when the total is 0. | FR-SPR-031, FR-SPR-033, FR-SPR-034 |
+| Counts | The groups are whole, so their lengths are the counts and the terms of the progress; the business layer computes the percentage, ⌊100 × closed / total⌋, none when the total is 0, with one function for this page and the [Work Item tree](#work-item-tree) (LA28). | FR-SPR-031, FR-SPR-033, FR-SPR-034 |
 
 Build: the rows of `IWorkItemRepository::list_assigned` ([layered-architecture.md](layered-architecture.md#assigned-work-items)), one statement, so the groups and the counts are of one moment; then the `UserRef` of each distinct assignee. With no row, the Sprint or Release is looked up, and an unknown one is refused with `NOT_FOUND`; a row proves that it exists (foreign keys).
 
@@ -382,7 +382,7 @@ pub struct TaskProgress     { pub closed: u32, pub total: u32 }   // 0 ≤ close
 | Subtree | Below a node, a node for each open child by ascending `id`, recursively. Closed Work Items and Issues are never nodes. | FR-VIEW-021, FR-VIEW-023, BR-VIEW-001 |
 | `depth` | 0 for each root node and for each top node of `no_parent`; a child's `depth` is its parent's + 1. A node has a child node exactly when the next node of the same list has `depth` + 1. | FR-VIEW-023 |
 | `title` | The Work Item's `title`; the node links to the Work Item from `id`. | FR-VIEW-024 |
-| `progress` | `Some` when the Work Item has at least one descendant Task at any depth, open or closed: `total` = their number, `closed` = those closed. `None` otherwise, so always for a Task. The group itself carries none. | FR-VIEW-025, BR-VIEW-002 |
+| `progress` | `Some` when the Work Item has at least one descendant Task at any depth, open or closed: `total` = their number, `closed` = those closed; the business layer also gives the percentage, by the function of the [planning items](#planning-items). `None` otherwise, so always for a Task. The group itself carries none. | FR-VIEW-025, BR-VIEW-002 |
 | Empty tree | `roots` and `no_parent` both empty: the page shows "No open Work Items" in place of the tree. | FR-VIEW-027 |
 
 Build, in the Views unit, from the rows of `IWorkItemRepository::list_outline` ([layered-architecture.md](layered-architecture.md#work-item-outline)): every non-Issue Work Item, open and closed, in ascending `id`, read once with a plain read after the read permission check.

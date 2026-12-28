@@ -9,7 +9,7 @@ related: [layered-architecture.md, database-schema.md, data-integrity-and-concur
 
 ## Overview
 
-These are the server's domain types, at modelling level, in Rust (NFR-ARCH-002). The model's only crate is `time` 0.3.55, behind `UtcDate` and `UtcDateTime` ([architecture.md](architecture.md#decisions) A8). The types live in the `planner-domain` crate, which belongs to the business layer. The data and presentation layers use the types; only the business layer constructs them from input and validates functional rules. The data layer separately validates what it writes against the storage schema ([layered-architecture.md](layered-architecture.md) LA8, LA10, LA19, LA21). Column definitions are in [database-schema.md](database-schema.md). Locks and multi-row rules are in [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md).
+These are the server's domain types, at modelling level, in Rust (NFR-ARCH-002). The model's only crate is `time` 0.3.55, behind `UtcDate` and `UtcDateTime` ([architecture.md](architecture.md#decisions) A8). The types live in the `planner-domain` crate, which belongs to the business layer. They are the shared vocabulary of the server: the data and application layers read and pass them; only the business layer builds them from input or applies their rules. The data layer separately validates what it writes against the storage schema ([layered-architecture.md](layered-architecture.md) LA8, LA10, LA19, LA21). Column definitions are in [database-schema.md](database-schema.md). Locks and multi-row rules are in [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md).
 
 Invariant placement key, used in every table below:
 

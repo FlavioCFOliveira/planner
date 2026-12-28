@@ -18,7 +18,7 @@ The scope covers architecture and stack, the layered architecture, the domain mo
 | File | Purpose |
 |------|---------|
 | [architecture.md](architecture.md) | Topology (single instance), technology stack, components, WEBSITE presentation (Tabler, dark mode, tag pills, Overview Work Item tree, project switcher, pagination block, board page with its drawer, drafts and refresh, Work Item list page, Work Item page, error display), database access and pool, code generation, startup sequence, photo storage. |
-| [layered-architecture.md](layered-architecture.md) | Data, business and presentation layers: responsibilities, crates, repository and service interfaces, data-layer validation, transactions, errors, HTTP protocol mechanisms, dependency-injection container, dependency rules and their enforcement. |
+| [layered-architecture.md](layered-architecture.md) | The four layers (data, business, application, clients) and the barriers between them: responsibilities, crates, repository and service interfaces, data-layer validation, transactions, errors, HTTP protocol mechanisms, dependency-injection container, dependency rules and their enforcement. |
 | [domain-model.md](domain-model.md) | Rust domain types: identifiers, enums, value objects, entities, invariant placement; entity-relationship diagrams. |
 | [business-outputs.md](business-outputs.md) | Output types of the business contracts that the WEBSITE renders: pages, user references, project, Work Item, board, Gantt, planning items, Work Item tree, audit, token and administration outputs; rights and state flags. |
 | [database-schema.md](database-schema.md) | MariaDB conventions, server settings, DDL of the central and project databases, privileges, schema versioning, source register. |
