@@ -634,7 +634,7 @@ D32. `PROJECT_SCHEMA_VERSION` becomes 3 (D23); provisioning replays it after mig
 | Step kind | One atomic `ALTER TABLE` [S62]. No GRANT step: the runtime account's table-level grant on `work_items` is relied on to cover the new column, as for `changes` (TOQ-054); the migration test proves it. |
 | Idempotency | Both clauses carry `IF NOT EXISTS` [S24]: a re-run after a crash before the `schema_version` update is a no-op (D20). |
 | Existing data | Every existing Work Item gets `assignee_id` NULL: no assignee. |
-| `app_version` | `0.1.1` (U, 2026-12-09). Release `v0.1.0` shipped `PROJECT_SCHEMA_VERSION` 2 ([Catalogue](#catalogue)). |
+| `app_version` | `0.2.0`, the release that ships it (U, 2026-12-28). Release `v0.1.0` shipped `PROJECT_SCHEMA_VERSION` 2 ([Catalogue](#catalogue)). |
 | Cost | One secondary index built over at most 10,000 rows per project (NFR-PERF-005), for each of up to 500 projects (NFR-PERF-001), at the startup that applies it (D16). Not measured. |
 | Proof | That the step loads on MariaDB 11.8 is proved by the migration tests ([testing.md](testing.md#integration-tests)), not by a source. |
 
@@ -659,7 +659,7 @@ D33. `PROJECT_SCHEMA_VERSION` becomes 4 (D23); provisioning replays it after mig
 | Step kinds | Two atomic `ALTER TABLE` [S62]. No GRANT step: the runtime account's table-level grant on `board_columns` is relied on to cover the new column, as for `changes` and `assignee_id` (TOQ-056); the migration test proves it. |
 | Idempotency | Step 1 carries `IF NOT EXISTS` [S24]; step 2 is skipped by its guard (D20). |
 | Existing data | Every column gets `wip_limit` NULL: no limit (FR-KBN-036). |
-| `app_version` | The release that ships it. `0.1.1` while no tag `v0.1.1` exists, since migration 3 carries `0.1.1` and is unreleased (only `v0.1.0` is tagged); to be confirmed by the user at release. |
+| `app_version` | `0.2.0`, the release that ships it (U, 2026-12-28). |
 | Cost | `board_columns` holds at most 52 rows per board (FR-KBN-024); the rebuild is negligible. |
 | Proof | Migration test ([testing.md](testing.md#integration-tests)), not a source (TOQ-056). |
 
