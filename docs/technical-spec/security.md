@@ -194,7 +194,7 @@ SE9. Requirements: FR-AUTH-030…036, FR-AUTH-045, FR-AUTH-048, FR-AUTH-052, FR-
 | Answer, loopback | 200, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`: the hand-back page, with `<meta http-equiv="refresh" content="0; url=…">` and a link to `redirect_uri?code=<code>&state=<state>` (SE12). |
 | Answer, pasted code | 200, `Cache-Control: no-store`: the code page, which shows `<code>#<state>` and a copy button (`planner.js`, `data-copy` attribute) (FR-AUTH-056). |
 | Deny | No row is written (FR-AUTH-035). Loopback: the hand-back page to `redirect_uri?error=access_denied&state=<state>` [S135 §4.1.2.1]. Pasted code: a page stating the refusal, with no code. |
-| Success page | `GET /oauth/result?outcome=<o>&device_id=<id>`, `o` ∈ `authorized`, `refused`, `failed`: a fixed text per outcome naming the `DEVICE-ID` (FR-AUTH-057). No session needed; it changes nothing. An `outcome` or `device_id` that does not parse gives 400 `INVALID_REQUEST`. The CLI listener redirects the browser there ([cli.md](cli.md#login)). |
+| Success page | `GET /oauth/result?outcome=<o>&device_id=<id>`, `o` ∈ `authorized`, `refused`, `failed`: a fixed text per outcome naming the `DEVICE-ID` (FR-AUTH-057). No session needed; it changes nothing. An `outcome` that does not parse gives 400 `INVALID_REQUEST`; a `device_id` that is missing or is no `DEVICE-ID`, 400 `AUTH_REQUEST_INVALID`, from the business layer (`login_result_device`; P, rmp #295). The CLI listener redirects the browser there ([cli.md](cli.md#login)). |
 
 ### Code exchange
 

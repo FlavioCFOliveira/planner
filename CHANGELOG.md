@@ -15,8 +15,18 @@ reported by `planner --version` and `planner-server --version`.
   state, assignee, tags to add and to remove, Sprint, Release and parent. Each Work Item follows
   its own rules: one that is refused does not prevent the others, stays selected and is listed with
   the reason. A parent and its children, or a blocked Work Item and the Issue that blocks it, close
-  together. At most 100 Work Items at a time. The WEB API and the CLI do not change (FR-VIEW-090 to
-  FR-VIEW-103).
+  together. At most 100 Work Items at a time (FR-VIEW-090 to FR-VIEW-103).
+- WEB API and CLI: the same bulk edit, with the same rules, `POST /api/v1/projects/{p}/workitems/bulk`
+  and `planner wi bulk-edit`. The result says whether all, some or none of the Work Items were
+  accepted, and gives those changed, those unchanged, the tags replaced and each one refused with its
+  reason (FR-VIEW-104, FR-VIEW-105, FR-CLI-024 to FR-CLI-026).
+- WEB API and CLI: adding, removing and moving a single column of a board, which keeps the changes
+  made meanwhile to the other columns: `POST …/boards/{id}/columns`,
+  `DELETE …/columns/{column_id}` and `PUT …/columns/{column_id}/place`; `planner board add-column`,
+  `remove-column` and `move-column` (FR-KBN-084).
+- WEB API: a tag can be given by its written form, `name` or `name::value`, wherever its id can
+  (FR-TAG-021).
+- WEB API and CLI: `starteddt` also takes a whole minute, `YYYY-MM-DDTHH:MM` (FR-WI-012).
 - WEBSITE: the pages of a Sprint and of a Release show every Work Item assigned to it, grouped as
   Unstarted, Ongoing and Completed with their counts, its progress, and links to its open and
   closed Work Items in the Work Item list (FR-SPR-030 to FR-SPR-037, FR-REL-027 to FR-REL-030).
@@ -30,6 +40,38 @@ reported by `planner --version` and `planner-server --version`.
 
 ### Changed
 
+#### Breaking changes of the WEB API and the CLI
+
+See also [Removed](#removed).
+
+- **Breaking (WEB API and CLI):** assigning several Work Items to a Sprint or a Release, or taking
+  them out, does what it can instead of all or nothing. The WEB API answers 200 with `outcome`
+  (`all`, `some`, `none`), `changed`, `unchanged`, `replaced_tags` and `refused`, also when Work
+  Items were refused: read `outcome`. The codes `SPR_BULK_REFUSED` and `REL_BULK_REFUSED` and the
+  member `failures` are gone. At most 100 Work Items; one named twice refuses the whole request
+  (400). Taking out a Work Item that has no Sprint or Release is accepted (FR-SPR-025 to FR-SPR-029,
+  FR-REL-022 to FR-REL-026).
+- **Breaking (CLI):** `planner sprint` and `planner release` `assign` and `unassign` end with the new
+  exit code 9 when a Work Item is refused, with `WORK_ITEMS_REFUSED` and the whole result on stderr;
+  the others stay changed. It was exit code 6, with nothing changed (FR-CLI-025).
+- **Breaking (WEB API and CLI):** a change of the name of a board, or a replacement of its tag
+  columns, states the configuration that it started from: `base` in
+  `PATCH /projects/{p}/boards/{id}`, `--base` in `planner board update`. Without it the request is
+  refused (`VALIDATION_FAILED`, `base`, `REQUIRED`); when the board changed meanwhile, too
+  (`KBN_BOARD_CHANGED`, 409, exit code 6). Every board returned gives its `base` (FR-KBN-068,
+  FR-KBN-083).
+- **Breaking (WEB API):** a tag that the project does not have is 404 `NOT_FOUND` everywhere, with
+  the new member `missing_tags`, the tags as given, as an array of texts and not of numbers. On a
+  board it was 422 `REFERENCE_NOT_FOUND`, and for an id above 65,535 it was 400 `INVALID_REQUEST`
+  (FR-TAG-021, FR-WI-039).
+- **Breaking (WEB API):** a value that is not the number its field takes is refused with
+  `VALIDATION_FAILED`, which names the field, instead of `INVALID_REQUEST`; the text of a number, such
+  as `"12"`, is accepted. `wip_limit` too, where an empty text clears the limit, and `sprint` and
+  `release` of the Gantt chart (FR-PLT-036, FR-KBN-036, FR-VIEW-006).
+- **Breaking (CLI):** the CLI sends every value as given and the server judges it: a kind, a state, a
+  role, an id or a limit that is not valid ends with `VALIDATION_FAILED` instead of `USAGE`, still with
+  exit code 2. A caller who lacks the permission is told so first, also when the tag given does not
+  exist (FR-PLT-034, FR-CLI-015).
 - **Breaking (WEBSITE, WEB API and CLI):** a Work Item has at most one tag of each name, whatever
   the value, a simple tag included. Applying `prioridade::2-alta`, adding it in a bulk edit or
   moving a card to its column removes `prioridade` or `prioridade::1-critica` in the same
@@ -49,17 +91,17 @@ reported by `planner --version` and `planner-server --version`.
 - **Breaking (WEB API):** a column order that gives `wiids` together with `wiid` or `place` is
   refused with `VALIDATION_FAILED` on `wiids` instead of `INVALID_REQUEST`, as on the WEBSITE
   (FR-KBN-043).
-- WEB API: `wip_limit` also takes the text of a number, and an empty text clears the limit, as on
-  the WEBSITE. A text that is not a whole number is refused with `VALIDATION_FAILED` instead of
-  `INVALID_REQUEST` (FR-KBN-036).
+- **Breaking (CLI):** every command that returns a paged list takes `--limit` and `--offset`, and
+  outputs `items`, `total`, `limit` and `offset` (FR-CLI-022).
+
+#### Other changes
+
 - WEBSITE, WEB API and CLI: an Epic or a Feature sent to a closed Sprint, or an Issue sent to a
   released Release, is refused for its kind (`SPR_KIND_NOT_ALLOWED`, `REL_KIND_NOT_ALLOWED`) in
   every operation. The creation, the edit and the bulk edit named the closed Sprint or the released
   Release instead (FR-SPR-011, FR-REL-007).
 - WEB API: the `detail` of `ID_SPACE_EXHAUSTED` names what cannot be created, such as "a new Work
   Item", instead of a database table.
-- **Breaking (CLI):** every command that returns a paged list takes `--limit` and `--offset`, and
-  outputs `items`, `total`, `limit` and `offset` (FR-CLI-022).
 - WEBSITE: on a Kanban board, the column titles are larger and bolder and start with a capital
   letter, and the Work Item titles on the cards are bold. The title of a tag column is plain text,
   no longer a coloured label: the tag's `value` when it has one, else its `name` (FR-KBN-065). A
@@ -133,6 +175,8 @@ reported by `planner --version` and `planner-server --version`.
 - Dependencies updated to their newest versions, except `tokio` (1.54.2; 1.55.0 has an open
   regression), `testcontainers` (0.28.0, tests only; a licence of 0.29 is not allowed) and `rsa`
   (0.9.10, required by `openidconnect` 4.1.0).
+- WEBSITE: a refusal names what caused it, as the WEB API does: the open children, the blocking
+  Issues, the closed Sprint, the role needed and the others, by their id (FR-PLT-010, FR-PLT-034).
 
 ### Removed
 
