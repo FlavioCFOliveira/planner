@@ -1,7 +1,7 @@
 ---
 title: Overview
 status: draft
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-28
 related: [glossary.md, multi-project.md, cli.md, sprints.md, releases.md, actors-and-roles.md, tags.md, closing-rules.md, kanban-boards.md, work-items.md, project-views.md, users-and-identity.md, cli-authentication.md, comments.md, audit-log.md, open-questions.md]
 ---
 
@@ -46,15 +46,16 @@ Future scope, not required now: the CLI on Windows ([FR-CLI-007](cli.md#function
 Directed by the user on 2026-12-27 (OQ-234). FR-PLT-036 is a coordinator default (OQ-237).
 
 - FR-PLT-034: WHERE an operation, a read included, is offered through more than one of the WEBSITE, the WEB API and the CLI, it SHALL have in each of them the same rules, the same meaning of its input, the same result and the same refusal, which states the same rule and names the same data (FR-PLT-010). WHERE a request breaks several rules, the refusal SHALL NOT depend on the interface. No interface SHALL drop, default, correct or refuse a value on its own account. Only the presentation MAY differ: the format, the wording and the layout, including a value that a form shows already chosen and sends (FR-CMT-015), a confirm step (FR-PLT-018), and the command that a CLI failure names (FR-CLI-015, FR-CLI-019). The usage failure of a CLI invocation that names an unknown command or option, or lacks a required argument, concerns the form of the invocation and not a value (NFR-USE-003). The `deviceid` of an audit log entry still tells the origin of the request (FR-AUD-005).
-- FR-PLT-035: The following differences, which other requirements state, SHALL be the only exceptions to FR-PLT-034. Each is valid as its requirement states it until the user decides whether it stays ([open-questions.md](open-questions.md), OQ-239):
-  - a platform administrator who acts through a token has only the permissions of the roles held in projects: FR-AUTH-046;
+- FR-PLT-035: The following differences, which other requirements state, SHALL be the only exceptions to FR-PLT-034. Decided by the user on 2026-12-28 (OQ-239.4, OQ-239.5):
+  - a platform administrator who acts through a token has only the permissions of the roles held in projects, for security: FR-AUTH-046;
   - a page beyond the last one: FR-PLT-025, FR-PLT-032;
-  - a user designated by `email`: FR-CLI-018 to FR-CLI-020, FR-IDN-026, FR-VIEW-040;
-  - the refusal of a board form that is out of date, and the change of a single column: FR-KBN-068, FR-KBN-070, FR-KBN-071;
-  - the change of several Work Items in one operation, by bulk edit or by bulk assignment: FR-VIEW-064, FR-VIEW-090 to FR-VIEW-103, FR-SPR-029, FR-REL-026, FR-CLI-006, and, for a change that sets what is already so, FR-TAG-006, FR-CLS-007 and FR-CLS-008;
+  - a user designated by `email` in the WEB API and the CLI: FR-CLI-018 to FR-CLI-020, FR-IDN-026, FR-VIEW-040;
   - the forms of a filter value that not every interface accepts: a tag `id` in the CLI (FR-VIEW-040) and the deprecated aliases (FR-VIEW-046);
   - the tokens dropped from a remembered filter: FR-KBN-063;
-  - the operations and views offered on one interface only: FR-CLI-006, FR-AUTH-047, FR-IDN-007, FR-AUD-012, FR-VIEW-019, FR-VIEW-089, FR-SPR-037, FR-REL-030, FR-KBN-059, FR-PRJ-023.
+  - the operations and views that only the WEBSITE offers: FR-CLI-006, FR-AUTH-047, FR-IDN-007, FR-AUD-012, FR-VIEW-019, FR-VIEW-089, FR-SPR-037, FR-REL-030, FR-KBN-059, FR-PRJ-023;
+  - what the WEBSITE does not offer: a limit and an offset chosen by the client (FR-PLT-024, FR-PLT-027), and, in the CLI only, the revocation of the token in use by logout (FR-AUTH-042).
+
+  Bulk assignment and bulk unassignment, offered through the WEB API and the CLI, are not a difference of rules: they are a shorter form of the bulk edit (FR-SPR-029, FR-REL-026).
 - FR-PLT-036: IF a request gives, for a field that takes a number, such as an `id`, a value that is not a number, THEN the system SHALL refuse the request as it refuses any other invalid value of that field, and the refusal SHALL name the field and state the rule broken (FR-PLT-010). Coordinator default (OQ-237).
 
 ### WEBSITE forms
