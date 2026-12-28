@@ -9,15 +9,15 @@
 //! variants, and **every** case it covers must differ, in the way it states.
 
 use crate::cases::{
-    ABOVE_16_BITS, ABSENT, BEYOND_64_BITS, BEYOND_THE_LAST, CHOSEN, CLEARED, Case, EMAIL, EMPTY,
-    EMPTY_TEXT, EXPONENT, FRACTION, LEFT_OUT, NEGATIVE, NOT_A_NUMBER, NOTHING_SENT, PADDED, SIGNED,
-    SPACES, TOO_BIG, TWICE, VALID, ZERO,
+    BEYOND_64_BITS, BEYOND_THE_LAST, CHOSEN, CLEARED, Case, EMAIL, EMPTY, EMPTY_TEXT, EXPONENT,
+    FRACTION, NOT_A_NUMBER, PADDED, SPACES, ZERO,
 };
 
 /// What of an outcome is compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aspect {
-    /// What is asked of the business layer before the operation.
+    /// What is asked of the business layer before the operation: nothing, whatever the operation. A
+    /// read before it could refuse first, in another way (LA35), so no difference is accepted here.
     Before,
     /// The input of the operation, or the refusal when it is never asked.
     Operation,
@@ -334,81 +334,6 @@ pub const ALLOWED: &[Difference] = &[
         variants: &[EXPONENT, BEYOND_64_BITS],
         website: "asks business (",
         web_api: "asks business (",
-    },
-    Difference {
-        id: "FR-VIEW-103",
-        why: "the WEBSITE reads what it needs to draw the outcome before the changes are made, so \
-              that nothing can hide it",
-        aspect: Aspect::Before,
-        operations: &["Edit several Work Items"],
-        fields: &[],
-        variants: &[
-            VALID,
-            CLEARED,
-            NOTHING_SENT,
-            ABSENT,
-            EMPTY,
-            TWICE,
-            NOT_A_NUMBER,
-            FRACTION,
-            NEGATIVE,
-            TOO_BIG,
-            "another value",
-            EMPTY_TEXT,
-            EMAIL,
-            "by written form",
-            "another name",
-            "the caller has no permission",
-        ],
-        website: "projects.project_context(",
-        web_api: "nothing",
-    },
-    Difference {
-        id: "web-api.md, List pages (Drawer)",
-        why: "the section takes the id of the Work Item from business (LA10); the refusal of a Work \
-              Item that does not exist is the same",
-        aspect: Aspect::Before,
-        operations: &["List comments"],
-        fields: &["(refusal)", "path {p}", "order"],
-        variants: &[
-            "the caller has no permission",
-            "another name",
-            "asc",
-            "desc",
-            "in capitals",
-            "another value",
-            EMPTY,
-            SPACES,
-        ],
-        website: "work_items.get_work_item(",
-        web_api: "nothing",
-    },
-    Difference {
-        id: "web-api.md, List pages (Drawer)",
-        why: "as above, for the pages that the WEBSITE can read",
-        aspect: Aspect::Before,
-        operations: &["List comments"],
-        fields: &["page", "limit"],
-        variants: &[ABSENT, EMPTY, "the second", BEYOND_THE_LAST, LEFT_OUT],
-        website: "work_items.get_work_item(",
-        web_api: "nothing",
-    },
-    Difference {
-        id: "web-api.md, List pages (Writes: comments)",
-        why: "the answer is the list of comments of the Work Item, which only the comment names",
-        aspect: Aspect::Before,
-        operations: &["Delete a comment"],
-        fields: &[],
-        variants: &[
-            VALID,
-            "another name",
-            SIGNED,
-            ZERO,
-            ABOVE_16_BITS,
-            "the caller has no permission",
-        ],
-        website: "comments.get_comment(",
-        web_api: "nothing",
     },
 ];
 

@@ -37,9 +37,10 @@
 //! routes, Write responses); `HX-Current-URL` tells the board or the list. The item page reads
 //! itself again instead (FR-VIEW-075).
 //!
-//! The comments section and the comment form need the Work Item id as a business output: the
-//! `GET` routes read the Work Item (`get_work_item`), a comment write takes the id of the
-//! comment, instead of building one from the path (LA10).
+//! The comments section needs the Work Item id as a business output, not one built from the path
+//! (LA10): the list of comments and each write of a comment give it. A handler of an operation that
+//! the WEB API offers too asks for the operation first, so that both give the same refusal (LA35);
+//! what its page needs besides comes in the output, or is read after.
 
 use axum::Router;
 use axum::extract::State;
@@ -160,7 +161,7 @@ async fn list<S: IServices>(
     let request = ListRequest::new(page_number, params.order);
     let input = WorkItemListInput {
         filter,
-        page: request.input,
+        page: request.input.clone(),
     };
     let view = web
         .run(
@@ -173,7 +174,7 @@ async fn list<S: IServices>(
     let address = ListAddress {
         path: path.as_str(),
         query: filter::canonical(&view.filter),
-        order: request.at.order,
+        order: view.page.order,
     };
     let shown = pagination::beyond(page_number, view.page.total).unwrap_or(page_number);
     let canonical = pagination::href(&address, shown).to_string();
@@ -189,7 +190,7 @@ async fn list<S: IServices>(
             caller: &web.ctx,
             project: &project,
             rows: &view,
-            at: request.at,
+            at: request.at(&view.page),
         },
     ))
 }
@@ -324,7 +325,7 @@ async fn bulk_edit<S: IServices>(
     )?;
     let input = BulkEditInput {
         wiids: form.texts("wiid"),
-        state: form.text("state"),
+        state: form.patch_text("state"),
         assignee: bulk_change(&form, "assignee").map(|user| user.map(UserInput::Id)),
         add_tags: form.texts("add_tags"),
         remove_tags: form.texts("remove_tags"),
@@ -332,8 +333,6 @@ async fn bulk_edit<S: IServices>(
         release: bulk_change(&form, "release"),
         parent: bulk_change(&form, "parent"),
     };
-    // Read first: nothing can hide the outcome of the changes once they are made.
-    let project = web.project(&p).await?;
     let result = web
         .run(
             web.services
@@ -344,7 +343,8 @@ async fn bulk_edit<S: IServices>(
     Ok(fragment(
         StatusCode::OK,
         &WorkItemBulkResult {
-            project: &project,
+            // Its text only, with no read: nothing can hide the outcome of the changes made.
+            project: &web.project_name(&p)?,
             result: &result,
             request_id: web.request_id.as_str(),
         },
@@ -561,9 +561,9 @@ async fn update<S: IServices>(
     let place = Place::of(&form, &Fields::default());
     let section = saved_section(&web, &form)?;
     let patch = WorkItemPatch {
-        kind: form.text("kind"),
-        title: form.text("title"),
-        desc: form.text("desc"),
+        kind: form.patch_text("kind"),
+        title: form.patch_text("title"),
+        desc: form.patch_text("desc"),
         parent: form.patch_text("parent"),
         planstart: form.patch_text("planstart"),
         planend: form.patch_text("planend"),
@@ -835,7 +835,10 @@ impl Place {
             project: &project,
             row: &row,
             filter: &applied,
-            order: params.order.as_deref().and_then(ListOrder::from_param),
+            order: web
+                .services
+                .work_items()
+                .list_order(params.order.as_deref()),
             oob: true,
             place: RowPlace::LIST,
         };
@@ -1143,7 +1146,7 @@ async fn add_blocking<S: IServices>(
     Write { web, form }: Write<S>,
 ) -> WebResult {
     web.accept(&query, &[SHOWN, PLACE], &[])?;
-    // `wiid` is the Work Item chosen in the form, which the address names.
+    // `wiid` is the Work Item chosen in the form, whose radio buttons send it; the address names it.
     web.accept(&form, &[SHOWN, "wiid"], &[])?;
     let shown = shown(
         &web,
@@ -1254,12 +1257,12 @@ impl PageSeek {
     }
 }
 
-/// The comments section of the drawer for the Work Item `wiid`, at the page `wanted` of the order
-/// `order`, as given.
+/// The comments section of the drawer for the Work Item `id`, at the page `wanted` of the order
+/// `order`, as given. The first thing asked is the list, whose refusals are those of the WEB API.
 async fn comments_section<S: IServices>(
     web: &Web<S>,
     p: &str,
-    wiid: WorkItemId,
+    id: u32,
     wanted: Wanted,
     order: Option<&str>,
 ) -> WebResult {
@@ -1278,11 +1281,11 @@ async fn comments_section<S: IServices>(
             .run(web.services.comments().list_comments(
                 &web.caller,
                 p,
-                wiid.get(),
+                id,
                 &page_input(seek.number, order.map(str::to_owned)),
             ))
             .await?;
-        if seek.found(list.total) {
+        if seek.found(list.page.total) {
             break list;
         }
     };
@@ -1291,10 +1294,9 @@ async fn comments_section<S: IServices>(
         StatusCode::OK,
         &Comments {
             project: &project,
-            wiid,
-            page: &list,
+            wiid: list.wiid,
+            page: &list.page,
             number: seek.number,
-            order: order.and_then(ListOrder::from_param),
         },
     ))
 }
@@ -1400,12 +1402,8 @@ async fn comments<S: IServices>(
     WebQuery(query): WebQuery,
 ) -> WebResult {
     let request = web.list(&query)?;
-    let detail = web
-        .run(web.services.work_items().get_work_item(&web.caller, &p, id))
-        .await?;
-    let wanted = Wanted::Page(request.at.page);
-    let order = request.input.order.as_deref();
-    comments_section(&web, &p, detail.item.id, wanted, order).await
+    let wanted = Wanted::Page(request.page);
+    comments_section(&web, &p, id, wanted, request.input.order.as_deref()).await
 }
 
 /// `POST /projects/{p}/workitems/{id}/comments` (`kind`, `text`): the comments section of the
@@ -1430,7 +1428,7 @@ async fn create_comment<S: IServices>(
         .await?;
     let wiid = view.comment.wiid();
     match Place::of(&form, &Fields::default()) {
-        Place::Drawer => comments_section(&web, &p, wiid, Wanted::New, None).await,
+        Place::Drawer => comments_section(&web, &p, wiid.get(), Wanted::New, None).await,
         Place::Page => {
             let shown = ItemShown::of(&state.site.public_origin, &headers, &p, wiid);
             activity_section(&web, &p, wiid, shown, Wanted::New).await
@@ -1565,7 +1563,7 @@ async fn update_comment<S: IServices>(
     web.accept(&form, &["text"], &[])?;
     let place = CommentPlace::of(&web, &query)?;
     let patch = CommentPatch {
-        text: form.text("text"),
+        text: form.patch_text("text"),
     };
     let view = web
         .run(
@@ -1587,17 +1585,12 @@ async fn delete_comment<S: IServices>(
     Act(web): Act<S>,
 ) -> WebResult {
     let place = CommentPlace::of(&web, &query)?;
-    // The Work Item of the comment, which only the comment names.
     let wiid = web
-        .run(web.services.comments().get_comment(&web.caller, &p, id))
-        .await?
-        .comment
-        .wiid();
-    web.run(web.services.comments().delete_comment(&web.caller, &p, id))
+        .run(web.services.comments().delete_comment(&web.caller, &p, id))
         .await?;
     match place {
         CommentPlace::Drawer(page) => {
-            comments_section(&web, &p, wiid, Wanted::Page(page), None).await
+            comments_section(&web, &p, wiid.get(), Wanted::Page(page), None).await
         }
         CommentPlace::Page => {
             let shown = ItemShown::of(&state.site.public_origin, &headers, &p, wiid);

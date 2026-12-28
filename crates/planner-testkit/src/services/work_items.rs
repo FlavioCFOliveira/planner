@@ -3,10 +3,10 @@
 use super::fake_service;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    ActivityInput, BulkEditFields, BulkEditInput, BulkEditResult, LinkRole, NewWorkItemInput,
-    TagApplication, WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemListInput,
-    WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
-    WorkItemRowsView, WorkItemView,
+    ActivityInput, BulkEditFields, BulkEditInput, BulkEditResult, LinkRole, ListOrder,
+    NewWorkItemInput, TagApplication, WorkItemActivityView, WorkItemCandidates, WorkItemDetail,
+    WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch,
+    WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -123,5 +123,14 @@ fake_service! {
             id: u32 => u32,
             blocked_id: u32 => u32,
         ) -> ();
+        itself {
+            fn list_order(&self, order: Option<&str>) -> Option<ListOrder> {
+                match order?.trim() {
+                    "asc" => Some(ListOrder::Asc),
+                    "desc" => Some(ListOrder::Desc),
+                    _ => None,
+                }
+            }
+        }
     }
 }

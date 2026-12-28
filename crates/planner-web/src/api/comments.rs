@@ -46,7 +46,7 @@ async fn list_comments<S: IServices>(
         .list_comments(&api.caller, &project, work_item_id, &page)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(comments, convert::comment)))
+    Ok(Json(convert::page(comments.page, convert::comment)))
 }
 
 /// `POST /projects/{p}/workitems/{id}/comments` (FR-CMT-004, FR-CMT-011).

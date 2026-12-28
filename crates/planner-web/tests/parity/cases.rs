@@ -464,6 +464,7 @@ fn page_pairs() -> Vec<Pair> {
     for (variant, order) in [
         ("asc", "order=asc"),
         ("desc", "order=desc"),
+        (PADDED, "order=%20desc%20"),
         ("in capitals", "order=DESC"),
         ("another value", "order=newest"),
         (EMPTY, "order="),
@@ -639,6 +640,17 @@ fn case(operation: &Operation, pair: &Pair, project: &str, ids: &[String]) -> Ca
         refusal: Refusal::Fields,
         answered: pair.answered,
     }
+}
+
+/// The JSON body `body` sent to `operation` of the WEB API; the form is empty.
+pub fn json_case(operation: &Operation, body: &str) -> Case {
+    let ids: Vec<String> = operation.ids.iter().map(ToString::to_string).collect();
+    case(
+        operation,
+        &pair("(body)", "by hand", "", body),
+        "demo",
+        &ids,
+    )
 }
 
 /// The cases of the path and of a refusal without fields, `first` being the input sent.

@@ -44,9 +44,9 @@ fn every_command_sends_the_request_of_the_shared_table() {
 }
 
 /// Values that no rule of planner accepts everywhere: of another kind, out of range, with spaces, in
-/// another case or form. A number with zeros before it is not here: JSON has no such number, and it
-/// is sent as the number it is.
-const ODD_VALUES: [&str; 8] = [
+/// another case or form, with zeros before a number, and with each character that means something in an
+/// address or that an address leaves out.
+const ODD_VALUES: [&str; 17] = [
     "abc",
     "1.5",
     "-1",
@@ -55,6 +55,15 @@ const ODD_VALUES: [&str; 8] = [
     " A b ",
     "DESC",
     "2026-12-07T10:11",
+    "007",
+    "a\tb",
+    "bug\n",
+    "..\n",
+    "100%",
+    "%2e%2e",
+    "a/../b",
+    "a?b=c&d",
+    "a#b",
 ];
 
 /// The arguments that the CLI uses itself: where it writes a file.
@@ -97,7 +106,8 @@ fn holds(json: &Value, value: &str) -> bool {
 
 /// FR-PLT-034; layered-architecture.md LA18, LA36: the CLI refuses, corrects and drops no value.
 /// Each option and each argument of the commands of the table is given every one of [`ODD_VALUES`],
-/// once, and the request carries it as it was given.
+/// once, and the request carries it as it was given. One in an address is one segment of it, so the
+/// request goes nowhere else.
 #[test]
 fn every_value_goes_to_the_server_as_given() {
     let rows: Vec<Value> = serde_json::from_str(include_str!(

@@ -37,7 +37,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header}
 use axum::response::{IntoResponse, Response};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    CallerContext, PageInput, PhotoInput, ProjectContext, ProjectSwitcher,
+    CallerContext, PageInput, PhotoInput, ProjectContext, ProjectSwitcher, ResultPage,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_business_contracts::services::authentication::IAuthenticationService;
@@ -60,7 +60,7 @@ use crate::templates::layout::{
 };
 use crate::templates::messages;
 use crate::templates::names;
-use crate::templates::pagination::{self, ListAddress, ListAt, ListOrder};
+use crate::templates::pagination::{self, ListAddress, ListAt};
 
 /// `HX-Request` (htmx request header, S86).
 pub static HX_REQUEST: HeaderName = HeaderName::from_static("hx-request");
@@ -701,8 +701,8 @@ pub fn page_input(page: u32, order: Option<String>) -> PageInput {
 /// What the address of a list page asks for (web-api.md List pages).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListRequest {
-    /// The page and the order, for the page links.
-    pub at: ListAt,
+    /// The number of the page (P6).
+    pub page: u32,
     /// The page as the business layer reads it, `order` as given (LA10).
     pub input: PageInput,
 }
@@ -712,24 +712,30 @@ impl ListRequest {
     #[must_use]
     pub fn new(page: u32, order: Option<String>) -> Self {
         Self {
-            at: ListAt {
-                page,
-                order: order.as_deref().and_then(ListOrder::from_param),
-            },
+            page,
             input: page_input(page, order),
         }
     }
 
-    /// The answer to a page beyond the last one of a list of `total` records: 303 to the same
-    /// address, `path` with `query` and the order, at the last page (FR-PLT-032). `None` when
-    /// the page exists.
+    /// The page and the order for the page links: the order is the one that the business layer read
+    /// for `list` (`ResultPage::order`).
     #[must_use]
-    pub fn beyond(&self, path: &str, query: &str, total: u32) -> Option<Response> {
-        let last = pagination::beyond(self.at.page, total)?;
+    pub const fn at<T>(&self, list: &ResultPage<T>) -> ListAt {
+        ListAt {
+            page: self.page,
+            order: list.order,
+        }
+    }
+
+    /// The answer to a page beyond the last one of `shown`: 303 to the same address, `path` with
+    /// `query` and the order, at the last page (FR-PLT-032). `None` when the page exists.
+    #[must_use]
+    pub fn beyond<T>(&self, path: &str, query: &str, shown: &ResultPage<T>) -> Option<Response> {
+        let last = pagination::beyond(self.page, shown.total)?;
         let address = ListAddress {
             path,
             query,
-            order: self.at.order,
+            order: shown.order,
         };
         Some(render::see_other_to(
             &pagination::href(&address, last).to_string(),

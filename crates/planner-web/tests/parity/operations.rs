@@ -33,8 +33,8 @@ pub struct Operation {
     pub left_empty: &'static [&'static str],
     /// A query string the WEBSITE needs to draw its answer.
     pub website_needs: &'static str,
-    /// The WEBSITE takes the id from an entity it reads first, always that of the fixture: other
-    /// ids are not tried.
+    /// The WEBSITE says in another parameter, too, which Work Item its page shows, always that of the
+    /// fixture: other ids are not tried.
     pub fixture_id: bool,
 }
 
@@ -426,16 +426,13 @@ pub fn operations() -> Vec<Operation> {
             )
         },
         // Comments.
-        Operation {
-            fixture_id: true,
-            ..operation(
-                "List comments",
-                ("GET", "/projects/{p}/workitems/{id}/comments"),
-                &[10],
-                "comments.list_comments",
-            )
-            .input(Input::Pages)
-        },
+        operation(
+            "List comments",
+            ("GET", "/projects/{p}/workitems/{id}/comments"),
+            &[10],
+            "comments.list_comments",
+        )
+        .input(Input::Pages),
         operation(
             "Create a comment",
             ("POST", "/projects/{p}/workitems/{id}/comments"),
@@ -1004,6 +1001,11 @@ fn base_requests() -> Vec<Extra> {
             "as the board was read",
             "name=Delivery&tag=3&base=1&base_name=Old&base_tag=2",
             r#"{"name":"Delivery","tags":[3],"base":{"name":"Old","tags":[2]}}"#,
+        ),
+        (
+            "without its marker in the form",
+            "name=Delivery&base_name=Old&base_tag=2",
+            r#"{"name":"Delivery","base":{"name":"Old","tags":[2]}}"#,
         ),
         (
             "a board without tag columns",

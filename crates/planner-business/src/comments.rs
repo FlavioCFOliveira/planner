@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    CommentPatch, CommentView, NewCommentInput, PageInput, ResultPage, UserRef,
+    CommentListView, CommentPatch, CommentView, NewCommentInput, PageInput, ResultPage, UserRef,
 };
 use planner_business_contracts::error::{BusinessError, FieldCode};
 use planner_business_contracts::services::comments::ICommentService;
@@ -16,7 +16,7 @@ use planner_data::repositories::CommentFilter;
 use planner_data::source::IDataSource;
 use planner_domain::entities::{Comment, NewComment};
 use planner_domain::enums::{AuditAction, CommentKind, ProjectAuditEntity};
-use planner_domain::ids::{CommentId, UserId};
+use planner_domain::ids::{CommentId, UserId, WorkItemId};
 use planner_domain::values::{LongText, ProjectName};
 
 use crate::internal::audit_writer::AuditWriter;
@@ -142,14 +142,13 @@ where
         project: &str,
         id: u32,
         change: &Change,
-    ) -> Result<Option<CommentView>, BusinessError> {
+    ) -> Result<(Comment, EffectivePermission), BusinessError> {
         let name = project_path(project)?;
         let id = CommentId::new(id);
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
-        let changed = self
-            .deps
+        self.deps
             .runner()
             .run(|mut tx| async move {
                 let result = change_in_tx::<B, C, R, P>(
@@ -163,19 +162,12 @@ where
                 .await;
                 (tx, result)
             })
-            .await?;
-        match changed {
-            None => Ok(None),
-            Some((comment, permission)) => {
-                let author = self.author(comment.author()).await?;
-                Ok(Some(comment_view(comment, author, caller, permission)))
-            }
-        }
+            .await
     }
 }
 
-/// The transaction of [`CommentService::change`]; the edited comment and the permission, or
-/// `None` after a deletion.
+/// The transaction of [`CommentService::change`]; the comment, as edited or as it was
+/// deleted, and the permission.
 async fn change_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
@@ -183,7 +175,7 @@ async fn change_in_tx<B, C, R, P>(
     name: &ProjectName,
     id: CommentId,
     change: &Change,
-) -> Result<Option<(Comment, EffectivePermission)>, OpError>
+) -> Result<(Comment, EffectivePermission), OpError>
 where
     B: IDataBackend,
     C: IClock,
@@ -211,8 +203,8 @@ where
     let instant = clock.now();
     let now = instant.to_whole_seconds();
     let mut audit = AuditWriter::for_caller(caller);
-    let kept = match change {
-        Change::Edit(None) => Some(comment),
+    match change {
+        Change::Edit(None) => {}
         Change::Edit(Some(text)) => {
             let before = comment.clone();
             comment.edit(text.clone(), now);
@@ -223,20 +215,18 @@ where
                 comment.id.get(),
                 changes::comment(&before, &comment),
             );
-            Some(comment)
         }
         Change::Delete => {
             comments::delete::<B, P::Comments>(repositories.comments(), &mut *tx, name, &id)
                 .await?;
             audit.project(AuditAction::Delete, ProjectAuditEntity::Comment, id.get());
-            None
         }
-    };
+    }
     audit
         .finish_at(instant)?
         .write_project::<B, P::AuditLog>(&mut *tx, repositories.audit_log(), name)
         .await?;
-    Ok(kept.map(|c| (c, grant.permission)))
+    Ok((comment, grant.permission))
 }
 
 impl<B, D, C, R, P> ICommentService for CommentService<B, D, C, R, P>
@@ -253,7 +243,7 @@ where
         project: &str,
         work_item_id: u32,
         page: &PageInput,
-    ) -> Result<ResultPage<CommentView>, BusinessError> {
+    ) -> Result<CommentListView, BusinessError> {
         let request = page_request(page)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
@@ -292,11 +282,15 @@ where
             };
             items.push(comment_view(comment, author, caller, grant.permission));
         }
-        Ok(ResultPage {
-            items,
-            total: page.total,
-            limit: request.limit,
-            offset: request.offset,
+        Ok(CommentListView {
+            wiid,
+            page: ResultPage {
+                items,
+                total: page.total,
+                limit: request.limit,
+                offset: request.offset,
+                order: request.given,
+            },
         })
     }
 
@@ -411,14 +405,15 @@ where
         patch: &CommentPatch,
     ) -> Result<CommentView, BusinessError> {
         let mut fields = Fields::new();
-        let text = patch
-            .text
-            .as_deref()
+        let text = fields
+            .not_cleared("text", patch.text.as_ref())
             .and_then(|t| fields.check("text", LongText::new(t), "FR-CMT-012"));
         fields.finish()?;
-        self.change(caller, project, id, &Change::Edit(text))
-            .await?
-            .ok_or_else(|| internal("a comment edit returned no comment"))
+        let (comment, permission) = self
+            .change(caller, project, id, &Change::Edit(text))
+            .await?;
+        let author = self.author(comment.author()).await?;
+        Ok(comment_view(comment, author, caller, permission))
     }
 
     async fn delete_comment(
@@ -426,9 +421,9 @@ where
         caller: &Caller,
         project: &str,
         id: u32,
-    ) -> Result<(), BusinessError> {
+    ) -> Result<WorkItemId, BusinessError> {
         self.change(caller, project, id, &Change::Delete)
             .await
-            .map(|_| ())
+            .map(|(comment, _)| comment.wiid())
     }
 }

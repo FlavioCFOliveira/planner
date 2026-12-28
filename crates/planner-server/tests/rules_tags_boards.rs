@@ -136,8 +136,8 @@ async fn columns(env: &Env, board: u16) -> Vec<BoardColumnKind> {
 }
 
 /// The configuration of `board` as it is, which a change states (FR-KBN-083).
-async fn base(env: &Env, board: u16) -> Option<BoardBase> {
-    Some(view(env, board, &FilterInput::default()).await.base())
+async fn base(env: &Env, board: u16) -> Option<Option<BoardBase>> {
+    Some(Some(view(env, board, &FilterInput::default()).await.base()))
 }
 
 /// The column id of `kind` on `board`.
@@ -219,6 +219,7 @@ async fn reorder(env: &Env, board: u16, column: u16, wiids: &[u32]) -> Result<()
             },
         )
         .await
+        .map(|moved| assert_eq!(moved, None, "no card goes to an end"))
 }
 
 async fn positions(env: &Env, column: u16) -> Vec<(u32, u32)> {
@@ -262,7 +263,7 @@ async fn edit_comment(
             PROJECT,
             id,
             &CommentPatch {
-                text: text.map(str::to_owned),
+                text: text.map(|text| Some(text.to_owned())),
             },
         )
         .await
@@ -416,7 +417,7 @@ async fn fr_tag_009_010_fr_kbn_017_rename_and_delete_a_column_tag() {
     let other = board(&env, "Other", &[doing]).await;
 
     let rename = TagPatch {
-        name: Some("in-progress".to_owned()),
+        name: Some(Some("in-progress".to_owned())),
         ..TagPatch::default()
     };
     env.services()
@@ -693,7 +694,7 @@ async fn fr_cmt_006_007_010_who_edits_and_deletes_comments() {
             PROJECT,
             &UserInput::from(other.id),
             &MemberPatch {
-                role: Some("viewer".to_owned()),
+                role: Some(Some("viewer".to_owned())),
             },
         )
         .await
@@ -822,7 +823,7 @@ async fn fr_kbn_001_to_006_016_022_board_columns_contents_and_configuration_righ
         );
         assert_eq!(error.requirement(), Some("FR-KBN-022"));
         let rename = BoardPatch {
-            name: Some(name.to_owned()),
+            name: Some(Some(name.to_owned())),
             base: base(&env, admins).await,
             ..BoardPatch::default()
         };
@@ -934,12 +935,12 @@ async fn fr_kbn_068_083_a_stale_configuration_is_refused() {
     let b = board(&env, "Delivery", &[doing]).await;
     let wi = env.wi("task", None).await;
     let save = |name: &str, base: &[u16], tags: &[u16]| BoardPatch {
-        name: Some(name.to_owned()),
+        name: Some(Some(name.to_owned())),
         tags: Some(tags.iter().map(ToString::to_string).collect()),
-        base: Some(BoardBase {
+        base: Some(Some(BoardBase {
             name: Some("Delivery".to_owned()),
             tags: Some(base.iter().map(ToString::to_string).collect()),
-        }),
+        })),
     };
     boards
         .add_column(

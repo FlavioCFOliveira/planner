@@ -63,7 +63,7 @@ macro_rules! every_template {
             };
             wi_bulk_fields, false => |w| t::work_items::WorkItemBulkFields { fields: &w.bulk_fields };
             wi_bulk_parents, true => |w| t::work_items::WorkItemBulkParents { found: &w.parents };
-            wi_bulk_result, true => |w| t::work_items::WorkItemBulkResult { project: &w.project, result: &w.bulk_result, request_id: $crate::common::REQUEST_ID };
+            wi_bulk_result, true => |w| t::work_items::WorkItemBulkResult { project: &w.project.name, result: &w.bulk_result, request_id: $crate::common::REQUEST_ID };
             wi_row_body, true => |w| t::work_items::WorkItemRowBody { project: &w.project, row: &w.wi_row, filter: &w.wi_filter, order: w.order, oob: true, place: t::work_items::RowPlace::LIST };
             wi_detail, true => |w| t::work_items::WorkItemDetailPage {
                 caller: &w.caller,
@@ -128,7 +128,7 @@ macro_rules! every_template {
                 csrf_token: $crate::common::CSRF,
             };
             wi_panel_tags, false => |w| t::work_items::WorkItemPanelTags { tags: &w.panel.detail.tags };
-            comments_drawer, true => |w| t::comments::Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments, number: $crate::common::number(&w.comments), order: None };
+            comments_drawer, true => |w| t::comments::Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments, number: $crate::common::number(&w.comments) };
             comment, true => |w| t::comments::CommentFragment { project: &w.project, view: &w.comment_view, at: $crate::common::activity(w).comments_at(), photo: w.variant == $crate::common::Variant::Typical };
             comment_drawer, true => |w| t::comments::CommentFragment { project: &w.project, view: &w.comment_view, at: t::comments::CommentsAt::Drawer { page: $crate::common::number(&w.comments) }, photo: false };
             comment_form, false => |w| t::comments::CommentForm { project: &w.project, wiid: w.detail.item.id, drawer: false, csrf_token: $crate::common::CSRF };
@@ -180,8 +180,6 @@ macro_rules! every_template {
                 csrf_token: $crate::common::CSRF,
             };
             filter_values, false => |w| t::filter_bar::FilterValues {
-                field: w.suggestion_field,
-                op: w.suggestion_op,
                 suggestions: &w.suggestions,
             };
             board_new, false => |w| t::boards::BoardNew { project: &w.project, tags: &w.new_board_tags, csrf_token: $crate::common::CSRF };

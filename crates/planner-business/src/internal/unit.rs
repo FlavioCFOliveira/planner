@@ -14,7 +14,7 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::ResultPage;
 use planner_business_contracts::error::BusinessError;
 use planner_data::backend::IDataBackend;
-use planner_data::page::{Page, PageRequest};
+use planner_data::page::Page;
 use planner_data::source::IDataSource;
 use planner_domain::ids::UserId;
 use planner_domain::values::ProjectName;
@@ -23,7 +23,7 @@ use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::designators::{NamedUser, user_of_email};
-use crate::internal::input::project_path;
+use crate::internal::input::{PageAsked, project_path};
 use crate::internal::permission::{LockModes, Need, PermissionGrant};
 use crate::internal::refusal::{from_check, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
@@ -196,7 +196,7 @@ where
 /// The output page of a data-layer page read with `request`, its items mapped by `map`.
 pub fn result_page<T, U>(
     page: Page<T>,
-    request: &PageRequest,
+    request: &PageAsked,
     map: impl FnMut(T) -> U,
 ) -> ResultPage<U> {
     ResultPage {
@@ -204,5 +204,6 @@ pub fn result_page<T, U>(
         total: page.total,
         limit: request.limit,
         offset: request.offset,
+        order: request.given,
     }
 }

@@ -173,7 +173,7 @@ pub(super) fn request(command: TagCommand) -> Result<ApiRequest, CliError> {
         }
         TagCommand::Update(a) => {
             let body = TagPatchRequest {
-                name: a.name,
+                name: a.name.map(Some),
                 value: args::patch(a.value, a.clear_value),
                 color: args::patch(a.color, a.clear_color),
                 desc: args::patch(a.desc, a.clear_desc),
@@ -209,7 +209,11 @@ mod tests {
         for (verb, given, segment) in [
             ("show", "12", "12"),
             ("show", "70000", "70000"),
-            ("delete", "prioridade::1-critica", "prioridade::1-critica"),
+            (
+                "delete",
+                "prioridade::1-critica",
+                "prioridade%3A%3A1-critica",
+            ),
             ("update", "a b/c", "a%20b%2Fc"),
         ] {
             let Ok(Command::Tag(command)) = parse(&["tag", verb, "--project", "p1", given]) else {

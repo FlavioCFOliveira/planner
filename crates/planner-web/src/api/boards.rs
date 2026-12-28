@@ -140,9 +140,11 @@ async fn update_board<S: IServices>(
     let patch = BoardPatch {
         name: body.name,
         tags: body.tags.map(convert::numbers),
-        base: body.base.map(|base| BoardBase {
-            name: base.name,
-            tags: base.tags.map(convert::numbers),
+        base: body.base.map(|base| {
+            base.map(|base| BoardBase {
+                name: base.name,
+                tags: base.tags.map(convert::numbers),
+            })
         }),
     };
     let board = api

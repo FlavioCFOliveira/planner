@@ -6,10 +6,10 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    ActivityInput, BulkEditFields, BulkEditInput, BulkEditResult, LinkRole, NewWorkItemInput,
-    TagApplication, WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemListInput,
-    WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
-    WorkItemRowsView, WorkItemView,
+    ActivityInput, BulkEditFields, BulkEditInput, BulkEditResult, LinkRole, ListOrder,
+    NewWorkItemInput, TagApplication, WorkItemActivityView, WorkItemCandidates, WorkItemDetail,
+    WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch,
+    WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use crate::error::BusinessError;
 
@@ -56,6 +56,11 @@ pub trait IWorkItemService: Send + Sync {
         project: &str,
         input: &WorkItemListInput,
     ) -> impl Future<Output = Result<WorkItemRowsView, BusinessError>> + Send;
+
+    /// The order that a list reads in `order`, the text of the parameter in the address of a list
+    /// already shown (web-api.md Pagination): what the links drawn again into that list carry. It
+    /// reads no data. `None` without a text, or for one that a list refuses.
+    fn list_order(&self, order: Option<&str>) -> Option<ListOrder>;
 
     /// One row of the WEBSITE's Work Item list, whatever filter the list has (FR-VIEW-049).
     /// Refusals as [`IWorkItemService::get_work_item`].

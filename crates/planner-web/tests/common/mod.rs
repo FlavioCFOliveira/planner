@@ -22,8 +22,8 @@ use planner_business_contracts::dto::{
     BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions, BoardView, BulkEditChange,
     BulkEditFailure, BulkEditFields, BulkEditItem, BulkEditOptions, BulkEditParents,
     BulkEditRefusal, BulkEditResult, CallerContext, CardColumnView, CardPlace, CardPlacesView,
-    ColumnName, CommentView, ConsentView, CreationOptions, EmptyList, FilterField, FilterOp,
-    FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel,
+    ColumnName, CommentListView, CommentView, ConsentView, CreationOptions, EmptyList, FilterField,
+    FilterOp, FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel,
     GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem,
     PlanningItems, PlanningTarget, ProfileView, Progress, ProjectContext, ProjectMember,
     ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView, ResultPage,
@@ -758,8 +758,6 @@ pub struct World {
     pub board_query: String,
     /// The suggestions of the filter bar, with the field and operator asked for.
     pub suggestions: FilterSuggestions,
-    pub suggestion_field: Option<FilterField>,
-    pub suggestion_op: Option<FilterOp>,
     pub detail: WorkItemDetail,
     /// `detail` as the board drawer shows it.
     pub panel: WorkItemPanelView,
@@ -1356,6 +1354,7 @@ fn work_item_rows(w: &World) -> WorkItemRowsView {
             total: w.work_items.total,
             limit: w.work_items.limit,
             offset: w.work_items.offset,
+            order: w.work_items.order,
         },
         filter: w.wi_filter.clone(),
         open,
@@ -1538,6 +1537,19 @@ pub fn paged<T>(items: Vec<T>, total: u32, page: u32) -> ResultPage<T> {
         total,
         limit: pagination::PAGE_SIZE,
         offset: pagination::page_offset(page),
+        order: None,
+    }
+}
+
+/// The list of comments `page`, of the Work Item of its first comment.
+#[must_use]
+pub fn comment_list(page: ResultPage<CommentView>) -> CommentListView {
+    CommentListView {
+        wiid: page
+            .items
+            .first()
+            .map_or_else(|| wid(1), |view| view.comment.wiid()),
+        page,
     }
 }
 
@@ -1658,8 +1670,6 @@ fn empty() -> World {
             fields: FilterField::ALL[..6].to_vec(),
             ..FilterSuggestions::default()
         },
-        suggestion_field: None,
-        suggestion_op: None,
         detail,
         page: bare_page(panel.clone()),
         activity: no_activity(),
@@ -2049,6 +2059,8 @@ fn typical() -> World {
             search: Some("sign in".to_owned()),
         },
         suggestions: FilterSuggestions {
+            field: Some(FilterField::Assignee),
+            op: Some(FilterOp::IsNot),
             values: vec![
                 FilterValue::Special(SpecialValue::Me),
                 FilterValue::User(user(2, Some("Ana Silva"))),
@@ -2056,8 +2068,6 @@ fn typical() -> World {
             ],
             ..FilterSuggestions::default()
         },
-        suggestion_field: Some(FilterField::Assignee),
-        suggestion_op: Some(FilterOp::IsNot),
         detail,
         page: bare_page(panel.clone()),
         activity: no_activity(),
@@ -2652,6 +2662,8 @@ fn maximal() -> World {
             search: Some(XSS.to_owned()),
         },
         suggestions: FilterSuggestions {
+            field: Some(FilterField::Tag),
+            op: Some(FilterOp::Is),
             values: std::iter::once(FilterValue::Special(SpecialValue::None))
                 .chain(std::iter::once(FilterValue::Special(SpecialValue::Any)))
                 .chain(tags[..20].iter().cloned().map(FilterValue::Tag))
@@ -2659,8 +2671,6 @@ fn maximal() -> World {
             more: true,
             ..FilterSuggestions::default()
         },
-        suggestion_field: Some(FilterField::Tag),
-        suggestion_op: Some(FilterOp::Is),
         detail,
         page: bare_page(panel.clone()),
         activity: no_activity(),

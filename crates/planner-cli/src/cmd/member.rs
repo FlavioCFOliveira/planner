@@ -218,15 +218,13 @@ pub(super) fn request(command: MemberCommand) -> Result<ApiRequest, CliError> {
         }
         MemberCommand::SetRole(a) => {
             let body = MemberPatchRequest {
-                role: Some(a.role.0),
+                role: Some(Some(a.role.0)),
             };
-            ApiRequest::patch(&["projects", &a.project.project, "members"])
-                .strict_segment(&a.user.0)
+            ApiRequest::patch(&["projects", &a.project.project, "members", &a.user.0])
                 .json(args::body(&body)?)
         }
         MemberCommand::Remove(a) => {
-            ApiRequest::delete(&["projects", &a.project.project, "members"])
-                .strict_segment(&a.user.0)
+            ApiRequest::delete(&["projects", &a.project.project, "members", &a.user.0])
         }
     })
 }

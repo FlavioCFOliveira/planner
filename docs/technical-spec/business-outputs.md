@@ -21,7 +21,8 @@ The output types of `planner-business-contracts` that the WEBSITE renders ([laye
 
 ```rust
 // planner-business-contracts::dto
-pub struct ResultPage<T> { pub items: Vec<T>, pub total: u32, pub limit: u16, pub offset: u64 }
+pub struct ResultPage<T> { pub items: Vec<T>, pub total: u32, pub limit: u16, pub offset: u64,
+                           pub order: Option<ListOrder> }
 pub struct PageInput     { pub limit: Option<String>, pub offset: Option<String>, pub order: Option<String> }
 pub struct UserRef          { pub id: UserId, pub display: Option<String> }
 pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
@@ -30,6 +31,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
 | `ResultPage` | `items`, `total` | One page of a list and the number of elements of the whole list under its filter ([web-api.md](web-api.md#pagination) W3). Distinct from `planner_data::Page`, which the application layer cannot name. Every list output, present or future, is a `ResultPage` (U, 2026-12-27), except the board read, the Gantt view model, the planning items of a Sprint or a Release, the Work Item tree, the user searches, the filter options, the tag options and the switchers. | FR-PLT-025; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `order` | The order that the request gives, as read; `None` when it gives none. The addresses of the other pages carry it, so the application reads none. For the links drawn again into a list already shown, `IWorkItemService::list_order` reads the text of its address, and no data. (P, rmp #302) | FR-PLT-030; [web-api.md](web-api.md#pagination) |
 | | `limit`, `offset` | The values applied, defaults included. | [web-api.md](web-api.md#pagination) W3 |
 | `PageInput` | `limit`, `offset`, `order` | The page parameters as text, `None` when absent; parsed and refused by the business layer (`internal/input.rs`, one function `page_request` for every list). | FR-PLT-024; LA10 |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
@@ -116,7 +118,7 @@ pub struct ColumnName     { pub id: BoardColumnId, pub kind: BoardColumnKind, pu
 | `assignee_assignable` | The assignee may still be assigned; `false` without one. The option `(not assignable)` comes from it. Two more plain reads for a Work Item with an assignee, the role and the user. (P, rmp #295) | FR-WI-030, FR-WI-033, FR-WI-034 |
 | `WorkItemRowView` | One row of the Work Item list of the WEBSITE: only what the row shows. `assignee`, `assignee_has_photo`, `tags`, `sprint`, `overdue` and `open_blockers` as in `BoardCardView` ([Board read](#board-read)), read by the same code, `planner-business` `internal/rows.rs`. (P, rmp #282) | FR-VIEW-056 |
 | `WorkItemRowsView` | `page`: the rows under the filter, in the order asked; `filter`: the applied filter; `open`, `closed`: the Work Items in each state under the filter without its `state` token, whatever state is applied; `all`: both together; `empty`: why the page has no row, `None` when it has rows: `Project` for a project without Work Items, without a filter or under `state` `=` `open` alone; `Open` when every Work Item is closed and the filter is that token alone; `Filter` otherwise. Reads: [below](#work-item-rows). (P, rmp #282; `all`, `empty`: P, rmp #300) | FR-VIEW-052, FR-VIEW-055, FR-VIEW-062 |
-| Comment list | `ResultPage<CommentView>` of one Work Item. | FR-CMT-002 |
+| Comment list | `CommentListView { wiid, page: ResultPage<CommentView> }` of one Work Item. `delete_comment` returns the `WorkItemId` that the comment was on. So the WEBSITE needs no read before either (LA35). (P, rmp #302) | FR-CMT-002, FR-CMT-007 |
 | `CommentView::author` | The author as `UserRef`. | FR-CMT-011, FR-CMT-013, FR-IDN-026 |
 | `can_edit`, `can_delete` | Flags ([below](#rights-and-state-flags)). | LA29 |
 
@@ -285,7 +287,7 @@ pub struct RememberedBoard { pub board: BoardId, pub filter: AppliedFilter }
 | `switcher` | `IBoardService::board_switcher(caller, project, recent, q)`: every board of the project (`IBoardRepository` scan of id and name), ordered by `name` after `str::to_lowercase` [S158], ties by id; `boards` the first 200 (of those whose lowered name contains the lowered `q`, trimmed of `White_Space`; empty is no search, FR-PLT-006), `more` when others match. `recent`: the given ids that still name a board of the project, in the given order, at most 4 (`dto::RECENT_BOARDS`), empty with a search and unless the project has more than 10 boards. The one rule of the search: the WEBSITE always passes the boards of the cookie and the text as typed, and `planner.js` searches nothing (P, rmp #300). The WEBSITE marks the current board. | FR-KBN-053, FR-KBN-054, FR-KBN-058 |
 | (remembered board) | `IBoardService::remembered_board(caller, project, board: u16, filter: FilterInput) -> Option<RememberedBoard>`: `None` when the board is not a board of the project; otherwise the filter resolved in mode `Remembered`, view `Board`. The caller is permitted by the read check; the result selects only among what that check allows (BR-KBN-007). Envelope: [security.md](security.md#remembered-board-cookie). | FR-KBN-061, FR-KBN-063 |
 | `set_wip_limit` | `IBoardService::set_wip_limit(caller, project, board, column, &ColumnPatch)` → `BoardSummary`; level **W**, role `owner`. `wip_limit`: the JSON number as text, the JSON text or the WEBSITE form field, as received; `null` or an empty text clears. The business layer parses it (whole number, 1–65,535, [web-api.md](web-api.md#board-column-pages)), applies `Board::set_wip_limit`, writes the column and the `modify` `board` entry. | FR-KBN-036, FR-KBN-039 |
-| (reorder to an end) | `IBoardService::reorder_column` input gains `place: Option<String>` with one `wiid`; validated by the unit ([web-api.md](web-api.md#board-column-pages)). | FR-KBN-043 |
+| (reorder to an end) | `IBoardService::reorder_column` input gains `place: Option<String>` with one `wiid`; validated by the unit ([web-api.md](web-api.md#board-column-pages)). It returns the card moved, `None` for the order of several cards. | FR-KBN-043 |
 | `BoardCardView::tags` | Every tag of the Work Item, including those of other columns. | FR-KBN-005, FR-KBN-019 |
 | `BoardCardView::assignee` | As `WorkItemView::assignee`; the users of the distinct assignees of the whole board read, or card page, are read once each, on the read's connection, after the card page statements. (P, rmp #217) | FR-KBN-040 |
 | (card page read) | Set-based, never per card: each card page (the first page of every column of the board read, and each following page) is read with one statement returning the page's cards in card order with the Work Item columns of each (`board_cards` joined with `work_items`, under the filter's `WorkItemQuery`), one statement returning the tags of all the page's Work Items (`work_item_tags` joined with `tags`, `work_item_id IN (…)`), one for their open blocker counts and one for their child progress; the business layer groups them by Work Item in the page's order. A page therefore costs four statements whatever its length, plus one primary-key read of `users` per distinct assignee not already read for the request (P, rmp #217); a request adds one statement for the column counts (one column for a following card page), one each for the project's Sprints and Releases, and the reads that resolve its filter (P, rmp #223). Every statement of one board read, or of one card page request, runs on one pool connection acquired once for the request, not one acquisition per statement. Plain reads after the read permission check, as today; the output is unchanged. Origin: the N+1 found by the indicative performance run (`be7fedd`, [../benchmarks/performance.md](../benchmarks/performance.md), Observed bottlenecks 1; rmp #127, fix #207). (P, rmp #206) | NFR-PERF-003, NFR-PERF-004; DA5 |
@@ -332,7 +334,8 @@ pub enum FilterValue     { Special(SpecialValue), User(UserRef), Tag(Tag), Sprin
                            Release(ReleaseOption), Kind(WorkItemKind), WorkItem(WorkItemId),
                            State(WorkItemState) }
 pub enum SpecialValue    { None, Any, Me, Current, Unreleased, Released }
-pub struct FilterSuggestions { pub fields: Vec<FilterField>, pub ops: Vec<FilterOp>,
+pub struct FilterSuggestions { pub field: Option<FilterField>, pub op: Option<FilterOp>, // as read
+                               pub fields: Vec<FilterField>, pub ops: Vec<FilterOp>,
                                pub values: Vec<FilterValue>, pub single: bool, pub more: bool }
 ```
 

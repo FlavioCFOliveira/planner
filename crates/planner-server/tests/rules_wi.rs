@@ -167,7 +167,7 @@ async fn fr_wi_001_to_006_and_025_kinds_ids_and_mandatory_fields() {
     long.title = Some("é".repeat(200));
     let id = env.create(caller, &long).await.expect("200 code points");
     let too_long = WorkItemPatch {
-        title: Some("é".repeat(201)),
+        title: Some(Some("é".repeat(201))),
         ..WorkItemPatch::default()
     };
     let error = assert_field(env.patch(id, &too_long).await, "title", FieldCode::TooLong);
@@ -203,7 +203,7 @@ async fn fr_wi_010_016_022_kind_immutable_and_hierarchy() {
     let env = Env::start().await;
     let task = env.wi("task", None).await;
     let kind = WorkItemPatch {
-        kind: Some("defect".to_owned()),
+        kind: Some(Some("defect".to_owned())),
         ..WorkItemPatch::default()
     };
     assert_code(env.patch(task, &kind).await, Code::WiKindImmutable);
@@ -698,7 +698,7 @@ async fn fr_wi_021_br_wi_017_fr_aud_014_deletion_effects_and_audit() {
         assert!(detail.item.parent().is_none(), "FR-WI-021: parentless");
         // BR-WI-017: a parentless Task is valid: it can be edited and closed.
         let title = WorkItemPatch {
-            title: Some("still valid".to_owned()),
+            title: Some(Some("still valid".to_owned())),
             ..WorkItemPatch::default()
         };
         env.patch(task, &title).await.expect("BR-WI-017");

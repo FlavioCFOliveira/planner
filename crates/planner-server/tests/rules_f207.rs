@@ -1194,8 +1194,8 @@ async fn fr_aud_017_019_changes_name_each_changed_field_only() {
     env.patch(
         wi,
         &WorkItemPatch {
-            title: Some("New title".into()),
-            desc: Some("New desc".into()),
+            title: Some(Some("New title".into())),
+            desc: Some(Some("New desc".into())),
             ..WorkItemPatch::default()
         },
     )
@@ -1218,7 +1218,7 @@ async fn fr_aud_017_019_changes_name_each_changed_field_only() {
     env.patch(
         wi,
         &WorkItemPatch {
-            title: Some("New title".into()),
+            title: Some(Some("New title".into())),
             ..WorkItemPatch::default()
         },
     )

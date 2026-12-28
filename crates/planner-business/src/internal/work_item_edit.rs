@@ -202,17 +202,14 @@ impl Edit {
         patch: &WorkItemPatch,
     ) -> Result<(Self, Option<Option<NamedUser>>), BusinessError> {
         let mut fields = Fields::new();
-        let kind = match patch.kind.as_deref() {
-            None => None,
-            some => kind_input(&mut fields, some),
-        };
-        let title = patch
-            .title
-            .as_deref()
+        let kind = fields
+            .not_cleared("kind", patch.kind.as_ref())
+            .and_then(|kind| kind_input(&mut fields, Some(kind)));
+        let title = fields
+            .not_cleared("title", patch.title.as_ref())
             .and_then(|t| fields.check("title", Title::new(t), "FR-WI-025"));
-        let desc = patch
-            .desc
-            .as_deref()
+        let desc = fields
+            .not_cleared("desc", patch.desc.as_ref())
             .and_then(|t| fields.check("desc", LongText::new(t), "FR-WI-025"));
         let planstart = fields.patch_date("planstart", patch.planstart.as_ref(), "FR-WI-011");
         let planend = fields.patch_date("planend", patch.planend.as_ref(), "FR-WI-011");

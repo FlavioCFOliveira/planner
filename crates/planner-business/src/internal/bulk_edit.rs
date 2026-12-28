@@ -153,8 +153,9 @@ fn is_change(value: Option<&Option<String>>) -> bool {
 
 impl Changes {
     /// Parses `input`: how many Work Items it names, each once, a known state and at least one
-    /// change (FR-VIEW-098, FR-VIEW-102). An empty value is no change (FR-PLT-006). The change of
-    /// the assignee comes apart, for the caller to give its user id.
+    /// change (FR-VIEW-098, FR-VIEW-102). An empty value is no change (FR-PLT-006), and a state given
+    /// with no value is refused (FR-PLT-038). The change of the assignee comes apart, for the caller
+    /// to give its user id.
     #[allow(
         clippy::option_option,
         clippy::type_complexity,
@@ -163,7 +164,12 @@ impl Changes {
     fn parse(input: &BulkEditInput) -> Result<(Self, Option<Option<NamedUser>>), BusinessError> {
         let mut fields = Fields::new();
         let wiids = named_items(&mut fields, &input.wiids)?;
-        let state = trimmed(input.state.as_deref()).and_then(|text| {
+        // An empty text is what the form sends when nothing is chosen (FR-VIEW-095); `null` asks to
+        // clear the state, which cannot be cleared.
+        if input.state == Some(None) {
+            fields.refuse("state", FieldCode::Required, WHOLE);
+        }
+        let state = trimmed(input.state.as_ref().and_then(Option::as_deref)).and_then(|text| {
             let state = WorkItemState::from_literal(text);
             if state.is_none() {
                 fields.refuse("state", FieldCode::Malformed, "FR-VIEW-095");
@@ -186,7 +192,10 @@ impl Changes {
         let sprint = change(&mut fields, "sprint", input.sprint.as_ref(), "FR-SPR-010");
         let release = change(&mut fields, "release", input.release.as_ref(), "FR-REL-006");
         let parent = change(&mut fields, "parent", input.parent.as_ref(), "FR-WI-015");
-        if trimmed(input.state.as_deref()).is_none()
+        if input
+            .state
+            .as_ref()
+            .is_none_or(|state| state.as_ref().is_some_and(|text| text.trim().is_empty()))
             && !assigns
             && ![&input.sprint, &input.release, &input.parent]
                 .into_iter()

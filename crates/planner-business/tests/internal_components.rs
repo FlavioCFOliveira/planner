@@ -16,7 +16,7 @@ use planner_business::internal::audit_writer::AuditWriter;
 use planner_business::internal::cards::{MAX_POSITION, first_position, target_columns};
 use planner_business::internal::constraints::{self, Table};
 use planner_business::internal::input::{
-    Fields, page_request, parse_date_time, project_path, user_path,
+    Fields, list_order, page_request, parse_date_time, project_path, user_path,
 };
 use planner_business::internal::outputs::{admin_user_view, profile_view, user_card, user_ref};
 use planner_business::internal::permission::{
@@ -25,7 +25,7 @@ use planner_business::internal::permission::{
 use planner_business::internal::photo;
 use planner_business::internal::refusal::{entity_refusal, require_session};
 use planner_business::internal::tx_runner::{MAX_RETRIES, OpError, TxRunner, map_data_error};
-use planner_business_contracts::dto::{NewWorkItemInput, PageInput, WorkItemPatch};
+use planner_business_contracts::dto::{ListOrder, NewWorkItemInput, PageInput, WorkItemPatch};
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::releases::IReleaseService as _;
 use planner_business_contracts::services::sprints::ISprintService as _;
@@ -1213,6 +1213,28 @@ fn page(
         offset: offset.map(str::to_owned),
         order: order.map(str::to_owned),
     })
+    .map(|asked| asked.request)
+}
+
+/// The order given comes back as read, for the addresses of the other pages, the spaces around it
+/// aside; one that is not given is not made up (FR-PLT-034).
+#[test]
+fn the_order_given_is_part_of_the_page_asked_for() {
+    for (order, given, applied) in [
+        (None, None, Order::Asc),
+        (Some("asc"), Some(ListOrder::Asc), Order::Asc),
+        (Some("desc"), Some(ListOrder::Desc), Order::Desc),
+        (Some(" desc\t"), Some(ListOrder::Desc), Order::Desc),
+    ] {
+        let asked = page_request(&PageInput {
+            order: order.map(str::to_owned),
+            ..PageInput::default()
+        })
+        .expect("accepted");
+        assert_eq!((asked.given, asked.order), (given, applied), "{order:?}");
+        assert_eq!(order.and_then(list_order), given, "{order:?}");
+    }
+    assert_eq!(list_order("DESC"), None);
 }
 
 #[test]

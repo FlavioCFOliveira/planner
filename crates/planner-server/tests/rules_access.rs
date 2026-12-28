@@ -84,7 +84,7 @@ async fn set_role(
             project,
             &UserInput::from(user),
             &MemberPatch {
-                role: Some(role.to_owned()),
+                role: Some(Some(role.to_owned())),
             },
         )
         .await
@@ -1574,7 +1574,7 @@ async fn fr_auth_008_024_046_br_auth_001_002_token_permissions() {
     env.patch(
         wi,
         &WorkItemPatch {
-            title: Some("from the website".to_owned()),
+            title: Some(Some("from the website".to_owned())),
             ..WorkItemPatch::default()
         },
     )

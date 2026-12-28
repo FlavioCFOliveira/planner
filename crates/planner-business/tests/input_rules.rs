@@ -6,12 +6,17 @@ mod support;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkEditInput, CardMoveInput, ColumnOrderInput, FilterInput, GanttFilterInput, NewBoardInput,
-    NewReleaseInput, NewWorkItemInput, TagPatch, UserInput, WorkItemListInput, WorkItemPatch,
+    BoardPatch, BulkEditInput, CardMoveInput, ColumnOrderInput, CommentPatch, FilterInput,
+    GanttFilterInput, MemberPatch, NewBoardInput, NewCommentInput, NewReleaseInput,
+    NewWorkItemInput, ReleasePatch, SprintPatch, TagPatch, UserInput, WorkItemListInput,
+    WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
+use planner_business_contracts::services::access::IAccessService as _;
 use planner_business_contracts::services::boards::IBoardService as _;
+use planner_business_contracts::services::comments::ICommentService as _;
 use planner_business_contracts::services::releases::IReleaseService as _;
+use planner_business_contracts::services::sprints::ISprintService as _;
 use planner_business_contracts::services::tags::ITagService as _;
 use planner_business_contracts::services::views::IViewService as _;
 use planner_business_contracts::services::work_items::IWorkItemService as _;
@@ -515,4 +520,157 @@ async fn fr_cli_018_an_email_in_the_filter_is_for_the_tokens() {
     );
     let outsider = p.token_c(p.outsider).await;
     assert_role_refusal(list(&outsider, &[unknown]).await, None, Role::Viewer);
+}
+
+/// FR-PLT-038: a field given as `null` that cannot be cleared is refused as an empty text of it is, on
+/// every `PATCH`; the bulk edit refuses the state so, where an empty text is no choice made
+/// (FR-VIEW-102); nothing changes, and a field that is not given stays as it is.
+#[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one refusal per operation")]
+async fn fr_plt_038_null_on_a_field_that_cannot_be_cleared_is_refused() {
+    let p = Proj::new().await;
+    let wiid = p.wi("task", "Task").await;
+    let tag = p.tag("bug", None).await;
+    let sprint = p.sprint("One", "2026-01-05", "2026-01-16").await;
+    let release = p.release("1.0", None).await;
+    let board = NewBoardInput {
+        name: Some("Main".to_owned()),
+        tags: Vec::new(),
+    };
+    let board =
+        p.w.boards_unit()
+            .create_board(&p.owner_c(), p.name, &board)
+            .await
+            .expect("board");
+    let comments = p.w.comments_unit();
+    let note = NewCommentInput {
+        kind: Some("NOTE".to_owned()),
+        text: Some("Text".to_owned()),
+    };
+    let comment = comments
+        .create_comment(&p.member_c(), p.name, wiid, &note)
+        .await
+        .expect("comment")
+        .comment
+        .id
+        .get();
+    let owner = p.owner_c();
+    let start = p.log().await.len();
+    let required = |field: &str| (field.to_owned(), FieldCode::Required, "FR-PLT-006");
+    for given in [None, Some("  ".to_owned())] {
+        let value = || Some(given.clone());
+        let patch = WorkItemPatch {
+            kind: value(),
+            title: value(),
+            desc: value(),
+            // Cleared, had the others been accepted.
+            planstart: Some(None),
+            ..WorkItemPatch::default()
+        };
+        let items = p.w.work_items_unit();
+        assert_eq!(
+            refused(items.update_work_item(&owner, p.name, wiid, &patch).await),
+            [required("kind"), required("title"), required("desc")]
+        );
+        let patch = CommentPatch { text: value() };
+        assert_eq!(
+            refused(
+                comments
+                    .update_comment(&owner, p.name, comment, &patch)
+                    .await
+            ),
+            [required("text")]
+        );
+        let patch = TagPatch {
+            name: value(),
+            ..TagPatch::default()
+        };
+        assert_eq!(
+            refused(
+                p.w.tags_unit()
+                    .update_tag(&owner, p.name, &tag.to_string(), &patch)
+                    .await
+            ),
+            [required("name")]
+        );
+        let patch = SprintPatch {
+            name: value(),
+            startdt: value(),
+            enddt: value(),
+            ..SprintPatch::default()
+        };
+        assert_eq!(
+            refused(
+                p.w.sprints_unit()
+                    .update_sprint(&owner, p.name, sprint, &patch)
+                    .await
+            ),
+            [required("name"), required("startdt"), required("enddt")]
+        );
+        let patch = ReleasePatch {
+            name: value(),
+            ..ReleasePatch::default()
+        };
+        assert_eq!(
+            refused(
+                p.w.releases_unit()
+                    .update_release(&owner, p.name, release, &patch)
+                    .await
+            ),
+            [required("name")]
+        );
+        let patch = BoardPatch {
+            name: value(),
+            base: Some(Some(board.base())),
+            ..BoardPatch::default()
+        };
+        assert_eq!(
+            refused(
+                p.w.boards_unit()
+                    .update_board(&owner, p.name, board.id.get(), &patch)
+                    .await
+            ),
+            [required("name")]
+        );
+        assert_eq!(
+            refused(
+                p.w.access()
+                    .update_member(
+                        &owner,
+                        p.name,
+                        &UserInput::from(p.member.get()),
+                        &MemberPatch { role: value() },
+                    )
+                    .await
+            ),
+            [required("role")]
+        );
+    }
+
+    let bulk = |state: Option<Option<&str>>, sprint: Option<Option<String>>| BulkEditInput {
+        wiids: vec![wiid.to_string()],
+        state: state.map(|state| state.map(str::to_owned)),
+        sprint,
+        ..BulkEditInput::default()
+    };
+    let items = p.w.work_items_unit();
+    for sprint in [None, Some(Some(sprint.to_string()))] {
+        assert_eq!(
+            refused(
+                items
+                    .bulk_update_work_items(&owner, p.name, &bulk(Some(None), sprint))
+                    .await
+            ),
+            [("state".to_owned(), FieldCode::Required, "FR-VIEW-102")]
+        );
+    }
+    assert_eq!(
+        refused(
+            items
+                .bulk_update_work_items(&owner, p.name, &bulk(Some(Some(" ")), None))
+                .await
+        ),
+        [("changes".to_owned(), FieldCode::Required, "FR-VIEW-102")]
+    );
+    assert_eq!(p.log().await.len(), start, "nothing changed");
 }

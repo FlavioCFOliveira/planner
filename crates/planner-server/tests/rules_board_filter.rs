@@ -890,7 +890,7 @@ async fn fr_kbn_035_039_br_kbn_005_wip_limits() {
             &BoardPatch {
                 name: None,
                 tags: Some(vec![frontend.to_string(), doing.to_string()]),
-                base: Some(list.items[0].base()),
+                base: Some(Some(list.items[0].base())),
             },
         )
         .await

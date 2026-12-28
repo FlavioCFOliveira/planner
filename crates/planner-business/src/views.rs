@@ -311,6 +311,7 @@ where
         let ops = field.operators().to_vec();
         let Some(op_name) = op else {
             return Ok(FilterSuggestions {
+                field: Some(field),
                 ops,
                 ..FilterSuggestions::default()
             });
@@ -344,6 +345,8 @@ where
         values.extend(matching.by_ref().take(SUGGESTIONS));
         let more = matching.next().is_some();
         Ok(FilterSuggestions {
+            field: Some(field),
+            op: Some(op),
             values,
             single: field.takes_one(op),
             more,

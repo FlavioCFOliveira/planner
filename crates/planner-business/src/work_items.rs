@@ -8,11 +8,11 @@ use std::sync::Arc;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     ActivityInput, ActivityItem, ActivityShow, AppliedFilter, BulkEditFields, BulkEditInput,
-    BulkEditParents, BulkEditResult, EmptyList, FilterMode, FilterView, LinkRole, NewWorkItemInput,
-    ParentTitle, ReleaseOption, ResultPage, SprintOption, TagApplication, WorkItemActivityView,
-    WorkItemCandidates, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
-    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemState,
-    WorkItemView,
+    BulkEditParents, BulkEditResult, EmptyList, FilterMode, FilterView, LinkRole, ListOrder,
+    NewWorkItemInput, ParentTitle, ReleaseOption, ResultPage, SprintOption, TagApplication,
+    WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemListInput, WorkItemListView,
+    WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView,
+    WorkItemState, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code};
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -42,7 +42,9 @@ use crate::internal::clock::IClock;
 use crate::internal::closing;
 use crate::internal::designators::{self, NamedUser};
 use crate::internal::filter;
-use crate::internal::input::{Fields, page_request, project_path, trimmed, work_item_path};
+use crate::internal::input::{
+    self, Fields, PageAsked, page_request, project_path, trimmed, work_item_path,
+};
 use crate::internal::outputs::{comment_view, progress};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
@@ -216,7 +218,7 @@ async fn rows_in_tx<B, C, R, P>(
     (central, clock, repositories): (&R, &C, &P),
     caller: &Caller,
     name: &ProjectName,
-    (input, request): (&WorkItemListInput, &PageRequest),
+    (input, request): (&WorkItemListInput, &PageAsked),
 ) -> Result<WorkItemRowsView, OpError>
 where
     B: IDataBackend,
@@ -281,6 +283,7 @@ where
             total: page.total,
             limit: request.limit,
             offset: request.offset,
+            order: request.given,
         },
         filter: resolved.applied,
         open,
@@ -418,7 +421,7 @@ async fn activity_in_tx<B, C, R, P>(
     (central, clock, repositories): (&R, &C, &P),
     caller: &Caller,
     (name, id): (&ProjectName, u32),
-    (show, request): (ActivityShow, &PageRequest),
+    (show, request): (ActivityShow, &PageAsked),
 ) -> Result<WorkItemActivityView, OpError>
 where
     B: IDataBackend,
@@ -508,6 +511,7 @@ where
             },
             limit: request.limit,
             offset: request.offset,
+            order: request.given,
         },
         comments: page.comments,
         changes: page.entries,
@@ -1817,6 +1821,10 @@ where
         input: &WorkItemListInput,
     ) -> Result<WorkItemRowsView, BusinessError> {
         self.rows(caller, project, input).await
+    }
+
+    fn list_order(&self, order: Option<&str>) -> Option<ListOrder> {
+        order.and_then(input::list_order)
     }
 
     async fn work_item_row(

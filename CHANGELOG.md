@@ -81,6 +81,12 @@ See also [Removed](#removed).
   `planner wi tag`, give the tags removed in `replaced_tags`. Tags already stored are not changed
   until one of their name is applied (FR-TAG-005, FR-TAG-016 to FR-TAG-020, FR-KBN-019,
   FR-VIEW-101, FR-VIEW-102, FR-CLI-024).
+- **Breaking (WEB API):** `null` for a member that cannot be cleared is refused with
+  `VALIDATION_FAILED`, `REQUIRED` on that member, as an empty text is. It was ignored, with the answer of
+  a success: `kind`, `title` and `desc` of a Work Item, `text` of a comment, `name` of a tag, `name`,
+  `startdt` and `enddt` of a Sprint, `name` of a Release, `name` and `base` of a board, and `state` of
+  the bulk edit, which refuses the whole operation. A member left out still changes nothing, and `null`
+  still clears the others (FR-PLT-038, FR-VIEW-102).
 - **Breaking (WEB API):** every paged list, the cards of a board column included, is read by
   `limit` (1 to 200, default 50) and `offset` (default 0), and answers
   `{"items", "total", "limit", "offset"}`. An `offset` at or beyond `total` gives no items and
@@ -196,6 +202,17 @@ See also [Removed](#removed).
 
 ### Fixed
 
+- WEBSITE: a WIP limit that is not a number, such as `5-`, is refused, and the limit stays. The browser
+  sent an empty text in its place, which removed the limit. An e-mail address of a profile is sent as
+  typed; the browser rewrote one with letters such as `ü` in its domain (FR-KBN-036, FR-PLT-034).
+- WEBSITE: the bulk edit, the deletion of a comment and the list of comments of the drawer give the
+  refusal that the WEB API gives, with the same role named, also to a user without a role and in a
+  project that does not exist (FR-PLT-034, FR-ACC-024).
+- WEBSITE: an `order` with spaces around it in the address of a list is kept by the links of its pages,
+  and the Work Item list applies it, as the WEB API does (FR-PLT-034).
+- CLI: a tab or a line break in a value that goes into an address, such as the tag of `planner wi tag`,
+  is sent, no longer removed; a number written with zeros before it, such as `007`, is named so in a
+  refusal (FR-PLT-034).
 - WEBSITE, WEB API and CLI: a date before 1000-01-01, such as `0026-12-01` for a year typed as 26, or
   after 9999-12-31 is refused in every field that takes a date, with `VALIDATION_FAILED` and
   `OUT_OF_RANGE`, instead of an internal error. The refusal names the field and states the dates

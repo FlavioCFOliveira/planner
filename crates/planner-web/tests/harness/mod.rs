@@ -52,7 +52,7 @@ use planner_web::http::p8_cookies::CookieKeys;
 use planner_web::router::{WebConfig, router};
 use tower::ServiceExt as _;
 
-use crate::common::World;
+use crate::common::{World, comment_list};
 
 /// `PLANNER_PUBLIC_URL` of every test router.
 pub const PUBLIC_URL: &str = "https://planner.example";
@@ -585,12 +585,14 @@ pub fn script_all(s: &FakeServices, w: &World) {
     wi.remove_blocking.set_default(Ok(()));
 
     let c = s.comments();
-    c.list_comments.set_default(Ok(w.comments.clone()));
+    c.list_comments
+        .set_default(Ok(comment_list(w.comments.clone())));
     c.create_comment.set_default(Ok(w.comment_view.clone()));
     c.get_comment.set_default(Ok(w.comment_view.clone()));
     c.edit_comment_form.set_default(Ok(w.comment_view.clone()));
     c.update_comment.set_default(Ok(w.comment_view.clone()));
-    c.delete_comment.set_default(Ok(()));
+    c.delete_comment
+        .set_default(Ok(w.comment_view.comment.wiid()));
 
     let t = s.tags();
     t.list_tags.set_default(Ok(w.tags.clone()));
@@ -651,7 +653,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
     b.remove_column.set_default(Ok(w.board.clone()));
     b.place_column.set_default(Ok(w.board.clone()));
     b.move_card.set_default(Ok(w.detail.clone()));
-    b.reorder_column.set_default(Ok(()));
+    b.reorder_column.set_default(Ok(None));
     b.set_wip_limit.set_default(Ok(w.board.clone()));
     b.board_switcher
         .set_default(Ok(w.board_view.switcher.clone()));
@@ -671,7 +673,12 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.planning_items.set_default(Ok(w.planning_items.clone()));
     v.resolve_filter
         .set_default(Ok(planner_business_contracts::dto::AppliedFilter::default()));
-    v.filter_suggestions.set_default(Ok(w.suggestions.clone()));
+    // Without a field, the fields of the view.
+    v.filter_suggestions
+        .set_default(Ok(planner_business_contracts::dto::FilterSuggestions {
+            fields: planner_business_contracts::dto::FilterField::ALL.to_vec(),
+            ..planner_business_contracts::dto::FilterSuggestions::default()
+        }));
 
     let au = s.audit();
     au.project_audit.set_default(Ok(w.project_audit.clone()));

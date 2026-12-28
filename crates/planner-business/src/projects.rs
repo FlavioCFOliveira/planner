@@ -14,7 +14,7 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::projects::IProjectService;
 use planner_data::backend::IDataBackend;
-use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::page::{LockMode, Order, Page};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{
     IProjectAuditLogRepository, IProjectSettingsRepository, ProjectRoleFilter,
@@ -32,7 +32,7 @@ use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
-use crate::internal::input::{Fields, page_request, project_path};
+use crate::internal::input::{Fields, PageAsked, page_request, project_path};
 use crate::internal::permission::{
     CallerKind, LockModes, Need, PermissionGrant, effective_permission,
 };
@@ -429,7 +429,7 @@ pub(crate) fn sort_by_name(projects: &mut [ReadableProject]) {
 /// Project listing).
 pub(crate) fn listing_page(
     mut projects: Vec<ReadableProject>,
-    request: &PageRequest,
+    request: &PageAsked,
 ) -> ResultPage<ReadableProject> {
     if request.order == Order::Desc {
         projects.reverse();

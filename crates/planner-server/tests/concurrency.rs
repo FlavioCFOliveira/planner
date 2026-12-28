@@ -983,9 +983,9 @@ async fn board_column_changes_race() {
 
         let base = board.base();
         let save = |name: &str| BoardPatch {
-            name: Some(format!("{name}{i}")),
+            name: Some(Some(format!("{name}{i}"))),
             tags: Some(vec![kept.to_string(), on.to_string()]),
-            base: Some(base.clone()),
+            base: Some(Some(base.clone())),
         };
         let (first, second) = (save("first"), save("second"));
         let (a, b) = race(
@@ -1218,7 +1218,7 @@ async fn tag_against_rename(way: Applies) {
             .await
             .expect("apply the tag to rename");
         let patch = TagPatch {
-            name: Some("prio".to_owned()),
+            name: Some(Some("prio".to_owned())),
             ..TagPatch::default()
         };
         let bulk = BulkEditInput {
@@ -1334,7 +1334,7 @@ async fn tag_application_vs_its_own_rename_race() {
             .await
             .expect("apply the tag it has");
         let patch = TagPatch {
-            name: Some("prio".to_owned()),
+            name: Some(Some("prio".to_owned())),
             ..TagPatch::default()
         };
         let (a, b) = race(
@@ -1393,7 +1393,7 @@ async fn two_renames_into_one_new_name_race() {
                 .expect("apply");
         }
         let patch = TagPatch {
-            name: Some(format!("new{i}")),
+            name: Some(Some(format!("new{i}"))),
             ..TagPatch::default()
         };
         let (a, b) = race(
@@ -1445,7 +1445,7 @@ async fn creation_vs_rename_into_the_name_of_its_other_tag_race() {
             ..NewWorkItemInput::default()
         };
         let patch = TagPatch {
-            name: Some("prio".to_owned()),
+            name: Some(Some("prio".to_owned())),
             ..TagPatch::default()
         };
         let (a, b) = race(
@@ -1502,7 +1502,7 @@ async fn rename_between_the_check_of_a_bulk_edit_and_its_work_item() {
         ..BulkEditInput::default()
     };
     let patch = TagPatch {
-        name: Some("prio".to_owned()),
+        name: Some(Some("prio".to_owned())),
         ..TagPatch::default()
     };
     let (result, ()) = tokio::join!(
@@ -1570,7 +1570,7 @@ async fn rename_of_a_tag_named_by_its_written_form_during_a_bulk_edit() {
         ..BulkEditInput::default()
     };
     let patch = TagPatch {
-        name: Some("another".to_owned()),
+        name: Some(Some("another".to_owned())),
         ..TagPatch::default()
     };
     let (result, ()) = tokio::join!(
@@ -1729,7 +1729,7 @@ async fn deactivation_vs_ownership_of_a_second_project_race() {
     let identity = world.server.services().identity();
     let access = world.server.services().access();
     let role = |name: &str| MemberPatch {
-        role: Some(name.to_owned()),
+        role: Some(Some(name.to_owned())),
     };
     let counts = Counts::start();
     let mut tally = Tally::default();

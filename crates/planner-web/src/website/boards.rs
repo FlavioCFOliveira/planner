@@ -192,7 +192,8 @@ pub(super) fn not_found<S: IServices>(web: &Web<S>, detail: &'static str) -> Web
 /// `GET /projects/{p}/boards` (`all`, `page`, `order`): the boards page. A full-page request with
 /// an empty query string answers 303 to the remembered board of the project, with its filter
 /// resolved leniently, when the cookie names one the caller may open; `all=1`, which every page
-/// link carries, or `page` never does (FR-KBN-057, FR-KBN-061, FR-KBN-063; security.md SE13).
+/// link carries, or `page` never does (FR-KBN-057, FR-KBN-061, FR-KBN-063; security.md SE13). That
+/// read, which has the check and the refusal of the list, answers in its place or gives nothing.
 async fn boards<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
@@ -230,7 +231,7 @@ async fn boards<S: IServices>(
                 .list_boards(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/boards")?, "all=1", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/boards")?, "all=1", &list) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -241,7 +242,7 @@ async fn boards<S: IServices>(
             caller: &web.ctx,
             project: &project,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
@@ -408,7 +409,8 @@ fn redirect_to_board<S: IServices>(
 /// `HX-Redirect` to the board as shown (FR-KBN-066). `columns` marks a form that states the tag
 /// columns, `base` one that states the configuration it was opened with, which the board must
 /// still have (FR-KBN-068): each marker tells a list without a tag from a form without the
-/// list, which leaves the columns as they are, as on the WEB API.
+/// list, which leaves the columns as they are, as on the WEB API; a field of either list states it
+/// without the marker.
 async fn update<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     State(state): State<WebState<S>>,
@@ -422,12 +424,17 @@ async fn update<S: IServices>(
     )?;
     let columns = form.get("columns") == Some("1") || form.get("tag").is_some();
     let tags = columns.then(|| form.texts("tag"));
-    let base = (form.get("base") == Some("1")).then(|| BoardBase {
-        name: form.text("base_name"),
-        tags: Some(form.texts("base_tag")),
+    let states_base = ["base", "base_name", "base_tag"]
+        .iter()
+        .any(|name| form.get(name).is_some());
+    let base = states_base.then(|| {
+        Some(BoardBase {
+            name: form.text("base_name"),
+            tags: Some(form.texts("base_tag")),
+        })
     });
     let patch = BoardPatch {
-        name: form.text("name"),
+        name: form.patch_text("name"),
         tags,
         base,
     };
@@ -776,16 +783,15 @@ async fn reorder<S: IServices>(
         None
     };
     let input = ColumnOrderInput { wiids, wiid, place };
-    web.run(
-        web.services
-            .boards()
-            .reorder_column(&web.caller, &p, id, column_id, &input),
-    )
-    .await?;
-    // A number, since the business layer took it.
-    let moved = input.wiid.and_then(|wiid| wiid.trim().parse().ok());
+    let moved = web
+        .run(
+            web.services
+                .boards()
+                .reorder_column(&web.caller, &p, id, column_id, &input),
+        )
+        .await?;
     Ok(match moved {
-        Some(wiid) => card_places(&web, &state, &headers, &p, id, wiid).await,
+        Some(wiid) => card_places(&web, &state, &headers, &p, id, wiid.get()).await,
         None => no_content(),
     })
 }

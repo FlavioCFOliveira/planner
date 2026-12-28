@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::ops::RangeInclusive;
 use std::str::FromStr;
 
-use planner_business_contracts::dto::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, PageInput};
+use planner_business_contracts::dto::{DEFAULT_PAGE_LIMIT, ListOrder, MAX_PAGE_LIMIT, PageInput};
 use planner_business_contracts::error::{BusinessError, DateRange, FieldCode, FieldError};
 use planner_data::page::{Order, PageRequest};
 use planner_domain::ids::{UserId, WorkItemId};
@@ -119,6 +119,16 @@ impl Fields {
             self.refuse(field, FieldCode::Required, requirement);
         }
         value
+    }
+
+    /// The text of a member of a `PATCH` that cannot be cleared: omitted is `None` (unchanged);
+    /// `null` is `REQUIRED`, as a text empty after trimming, citing FR-PLT-006 (FR-PLT-038).
+    pub fn not_cleared<'v>(
+        &mut self,
+        field: &'static str,
+        value: Option<&'v Option<String>>,
+    ) -> Option<&'v str> {
+        self.required(field, value?.as_deref(), "FR-PLT-006")
     }
 
     /// The value of a required text member: `REQUIRED` citing `required` when absent, then
@@ -468,6 +478,32 @@ pub fn invalid_field(
     BusinessError::validation("One or more fields are invalid.", fields.errors)
 }
 
+/// The page of a list that a request asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageAsked {
+    /// What the data layer reads, the defaults included.
+    pub request: PageRequest,
+    /// The order given, for the output (`ResultPage::order`).
+    pub given: Option<ListOrder>,
+}
+
+impl std::ops::Deref for PageAsked {
+    type Target = PageRequest;
+
+    fn deref(&self) -> &PageRequest {
+        &self.request
+    }
+}
+
+/// The order that `text` names, the spaces around it aside; `None` for any other text.
+#[must_use]
+pub fn list_order(text: &str) -> Option<ListOrder> {
+    let text = text.trim();
+    [ListOrder::Asc, ListOrder::Desc]
+        .into_iter()
+        .find(|order| order.as_param() == text)
+}
+
 /// The page request of `page`, for every list (web-api.md Pagination): `limit` a whole number
 /// from 1 to 200, 50 when absent; `offset` a whole number of at least 0, 0 when absent, read as
 /// 2⁶⁴ − 1 beyond it, so that it gives the empty page of FR-PLT-025; `order` `asc` (default) or
@@ -477,7 +513,7 @@ pub fn invalid_field(
 ///
 /// One `VALIDATION_FAILED` with every refused parameter: `limit` and `offset` as `MALFORMED` or
 /// `OUT_OF_RANGE` with their `value` (FR-PLT-024), `order` as `MALFORMED` (W3).
-pub fn page_request(page: &PageInput) -> Result<PageRequest, BusinessError> {
+pub fn page_request(page: &PageInput) -> Result<PageAsked, BusinessError> {
     let mut fields = Fields::new();
     let mut number = |field, text: Option<&str>, default, range: RangeInclusive<u64>| {
         let Some(text) = text else { return default };
@@ -498,20 +534,22 @@ pub fn page_request(page: &PageInput) -> Result<PageRequest, BusinessError> {
         1..=u64::from(MAX_LIMIT),
     );
     let offset = number("offset", page.offset.as_deref(), 0, 0..=u64::MAX);
-    let order = match page.order.as_deref().map(str::trim) {
-        None | Some("asc") => Order::Asc,
-        Some("desc") => Order::Desc,
-        Some(_) => {
-            fields.refuse("order", FieldCode::Malformed, "W3");
-            Order::Asc
-        }
-    };
+    let given = page.order.as_deref().and_then(list_order);
+    if page.order.is_some() && given.is_none() {
+        fields.refuse("order", FieldCode::Malformed, "W3");
+    }
     fields.finish()?;
-    Ok(PageRequest {
-        offset,
-        // Within 1..=MAX_LIMIT by the range above.
-        limit: u16::try_from(limit).unwrap_or(MAX_LIMIT),
-        order,
+    Ok(PageAsked {
+        request: PageRequest {
+            offset,
+            // Within 1..=MAX_LIMIT by the range above.
+            limit: u16::try_from(limit).unwrap_or(MAX_LIMIT),
+            order: match given {
+                None | Some(ListOrder::Asc) => Order::Asc,
+                Some(ListOrder::Desc) => Order::Desc,
+            },
+        },
+        given,
     })
 }
 

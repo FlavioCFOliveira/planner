@@ -772,6 +772,7 @@ async fn fr_plt_025_every_list_answers_items_total_limit_and_offset() {
             total: 120,
             limit: 200,
             offset: u64::MAX,
+            order: None,
         });
     let body = app
         .send(Req::get("/api/v1/projects?limit=200&offset=99999999999999999999").bearer())
@@ -2565,19 +2566,20 @@ async fn fr_kbn_083_the_base_of_a_board_goes_back_as_given() {
     let given = app.services.boards().list_boards.call_count();
     assert_eq!(given, 1);
     let patch = app.services.boards().update_board.calls()[0].3.clone();
-    let stated = patch.base.expect("base");
+    let stated = patch.base.flatten().expect("base");
     assert_eq!(stated.name.as_deref(), base["name"].as_str());
 
     for (body, want) in [
         (r#"{"name": "B"}"#, None),
-        (r#"{"name": "B", "base": null}"#, None),
-        (r#"{"base": {}}"#, Some(BoardBase::default())),
+        // FR-PLT-038: `null` is no absence, and the business layer refuses it.
+        (r#"{"name": "B", "base": null}"#, Some(None)),
+        (r#"{"base": {}}"#, Some(Some(BoardBase::default()))),
         (
             r#"{"base": {"name": "A", "tags": [3, "p::high"]}}"#,
-            Some(BoardBase {
+            Some(Some(BoardBase {
                 name: Some("A".to_owned()),
                 tags: Some(vec!["3".to_owned(), "p::high".to_owned()]),
-            }),
+            })),
         ),
     ] {
         let app = App::scripted();

@@ -2,8 +2,8 @@
 {#- The suggestions of the filter bar (FR-VIEW-047; board-dom-contract.md §3.1): the fields of the
     view, the operators of a field, or the values of a field and operator, special values
     first; each value carries the token it adds in `template[data-filter-token]`. -#}
-{%- if let Some(field) = field %}
-{%- if let Some(op) = op %}
+{%- if let Some(field) = suggestions.field %}
+{%- if let Some(op) = suggestions.op %}
 {%- let key = crate::filter::key(field, op) %}
 {%- let label = crate::templates::filter_bar::field_label(field) %}
 {%- for value in suggestions.values %}

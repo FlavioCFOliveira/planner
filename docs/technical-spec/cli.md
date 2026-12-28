@@ -139,6 +139,8 @@ C15, FR-PLT-034, FR-CLI-011. (Coordinator, 2026-12-27; the combinations of optio
 | | An empty user or assignee in a body or a query |
 | | `--anchor` without `--place`, and the reverse; `board reorder --place` with several `--wi`; `--no-assignee` with another assignee option |
 
+- Values in an address: in a path, every byte of a value outside the RFC 3986 unreserved set (`A–Z a–z 0–9 - . _ ~`) is percent-encoded, in every command; in a query, the value is form-encoded. None is removed or changed, a tab and a line break included, which `url` leaves out when it adds a path segment. (P, rmp #302)
+- A number of a body is a JSON number when that number has the same text, else a JSON string: `007` is sent as `"007"`, so that a refusal names what was given. (P, rmp #302)
 - A value that is not a number, for a member that takes one, is sent as a JSON string, so that the server refuses it as it refuses any other value of that field ([web-api.md](web-api.md#field-numbers)).
 - The help and `planner schema` list the allowed values and the limits, from `planner_api_types::limits`: the source writes `{name}` and `planner-cli/src/limits.rs` fills it. clap does not enforce them.
 - The CLI's own settings are no value of an operation, and it still checks them: the server URL, `PLANNER_TOKEN`, `PLANNER_DEVICE_ID`, and the pasted code of a login.
@@ -293,7 +295,7 @@ C17, FR-CLI-014, FR-CLI-015, FR-TAG-021. (Coordinator default, 2026-12-27, OQ-23
 | Aspect | Rule |
 |--------|------|
 | Arguments | `wi tag --tag`, `wi untag --tag`, `tag show <TAG>`, `tag update <TAG>`, `tag delete <TAG>`, `board create --column-tag`, `board update --column-tag` (repeatable, order kept), `board add-column --column-tag`, `wi create --tag`, `wi bulk-edit --add-tag` and `--remove-tag` (repeatable), and the tag filter options (C24), whose `None` and `Any` are special values, not written forms |
-| Value | Sent as given, percent-encoded in a path. The server reads digits only as a tag `id`, anything else as a written form ([web-api.md](web-api.md#tag-designation)). The CLI reads no tag list for it. |
+| Value | Sent as given, percent-encoded in a path as every value ([Local validation](#local-validation), Values in an address). The server reads digits only as a tag `id`, anything else as a written form ([web-api.md](web-api.md#tag-designation)). The CLI reads no tag list for it. |
 | No such tag | The server's 404 `NOT_FOUND`, exit 5, with `status`. Its `detail` is replaced by `No tag of project <p> is written <values>; run planner tag list --project <p> for the valid tags.`, `<values>` being those the refusal names (FR-CLI-015). Another refusal that comes first, such as 403, is reported instead. |
 | Filter | A written form is sent as given. An `id` is not a value of the filter on the server (FR-VIEW-040), so the CLI replaces it by its written form, read from `GET /api/v1/projects/{p}/tags?limit=200` and the following pages until it is found; an `id` with leading zeros is the same `id`. An `id` of no tag is a local failure, `NOT_FOUND`, exit 5, no `status`, with the `detail` above; a non-2xx response to the listing is reported as that response. The command's request is then not sent. This difference is one of FR-PLT-035 and stays (U, 2026-12-28, OQ-239.5). (P, rmp #223) |
 
@@ -304,7 +306,7 @@ C18, FR-CLI-018…020. `--user` of `member add`, `member set-role` and `member r
 | Value | Sent |
 |-------|------|
 | Only the digits `0`–`9` | The user `id`: JSON number in the `POST` body, path segment as is. One that does not fit is sent as given and refused by the server. |
-| Any other non-empty value | The `email`: JSON string in the `POST` body; path segment with every byte outside the RFC 3986 unreserved set (`A–Z a–z 0–9 - . _ ~`) percent-encoded. The server resolves it ([web-api.md](web-api.md#member-designation)). |
+| Any other non-empty value | The `email`: JSON string in the `POST` body; path segment ([Local validation](#local-validation), Values in an address). The server resolves it ([web-api.md](web-api.md#member-designation)). |
 
 On a 404 whose `requirement` is FR-CLI-019 from a membership verb, the CLI replaces `detail` with `'<v>' is not a user id (a user id is digits only) and no active user has it as e-mail address; designate the user by user id or e-mail address: run planner member search --project <p> --q <text> to find the user id.`, `<v>` being the `--user` value as given (FR-CLI-019; as C14, the server does not name CLI commands; the value need not look like an e-mail address, so the text states both readings) (P, 2026-12-09). An empty `--user` can be neither a user `id` nor any user's `email` (FR-CLI-018): in `member add` it is sent and the server refuses it; in `set-role` and `remove` it leaves the path without a user, `USAGE`, exit 2 ([Local validation](#local-validation)). `ACC_USER_AMBIGUOUS` (exit 6) and its `matching_users` are passed unchanged (FR-CLI-020). Every other user argument and option takes the user `id` only (FR-IDN-026). (P, 2026-12-08)
 

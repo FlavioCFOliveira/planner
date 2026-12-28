@@ -162,7 +162,7 @@ async fn rename(env: &Env, tag: u16, patch: TagPatch) -> Result<Tag, BusinessErr
 
 fn to_name(name: &str) -> TagPatch {
     TagPatch {
-        name: Some(name.to_owned()),
+        name: Some(Some(name.to_owned())),
         ..TagPatch::default()
     }
 }
@@ -705,7 +705,7 @@ async fn fr_tag_020_tags_stored_before_the_rule_stay_until_one_is_applied() {
     env.patch(
         wi,
         &WorkItemPatch {
-            title: Some("Other".to_owned()),
+            title: Some(Some("Other".to_owned())),
             ..WorkItemPatch::default()
         },
     )

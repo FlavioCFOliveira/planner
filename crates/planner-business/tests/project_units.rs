@@ -17,10 +17,11 @@ use planner_business_contracts::dto::{
     ActivityInput, ActivityItem, ActivityShow, BoardBase, BoardPatch, BoardReadInput,
     BulkEditFields, BulkEditInput, BulkEditParents, CardColumnView, CardMoveInput, CardPageInput,
     CardPlace, CardPlacesView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch,
-    CreationOptions, FilterInput, GanttFilterInput, LinkRole, NewBoardInput, NewColumnInput,
-    NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, PageInput,
-    PlanningItem, PlanningItems, PlanningTarget, Progress, ReleaseInput, ReleasePatch, SprintPatch,
-    TagPatch, UserInput, WorkItemCandidates, WorkItemListInput, WorkItemPatch,
+    CreationOptions, FilterField, FilterInput, FilterOp, GanttFilterInput, LinkRole, NewBoardInput,
+    NewColumnInput, NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput,
+    NewWorkItemInput, PageInput, PlanningItem, PlanningItems, PlanningTarget, Progress,
+    ReleaseInput, ReleasePatch, SprintPatch, TagPatch, UserInput, WorkItemCandidates,
+    WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -196,7 +197,7 @@ async fn fr_aud_014_work_item_create_update_delete_entries() {
         p.name,
         story,
         &WorkItemPatch {
-            title: Some("Story 2".into()),
+            title: Some(Some("Story 2".into())),
             ..Default::default()
         },
     )
@@ -208,7 +209,7 @@ async fn fr_aud_014_work_item_create_update_delete_entries() {
         p.name,
         story,
         &WorkItemPatch {
-            title: Some("Story 2".into()),
+            title: Some(Some("Story 2".into())),
             ..Default::default()
         },
     )
@@ -353,7 +354,7 @@ async fn fr_wi_work_item_refusal_codes() {
             p.name,
             task,
             &WorkItemPatch {
-                kind: Some("defect".into()),
+                kind: Some(Some("defect".into())),
                 ..Default::default()
             },
         )
@@ -890,7 +891,7 @@ async fn fr_wi_034_the_panel_says_whether_the_assignee_may_still_be_assigned() {
             p.name,
             &UserInput::from(viewer.get()),
             &planner_business_contracts::dto::MemberPatch {
-                role: Some("viewer".to_owned()),
+                role: Some(Some("viewer".to_owned())),
             },
         )
         .await
@@ -1750,7 +1751,7 @@ async fn fr_cmt_002_fr_aud_010_work_item_activity_order_show_and_pages() {
     p.patch(
         task,
         WorkItemPatch {
-            title: Some("Task 2".into()),
+            title: Some(Some("Task 2".into())),
             ..Default::default()
         },
     )
@@ -1762,7 +1763,7 @@ async fn fr_cmt_002_fr_aud_010_work_item_activity_order_show_and_pages() {
             p.name,
             c1,
             &CommentPatch {
-                text: Some("edited".into()),
+                text: Some(Some("edited".into())),
             },
         )
         .await
@@ -2233,7 +2234,7 @@ async fn fr_cmt_comment_lifecycle_rights_flags_and_entries() {
     p.w.role(p.id, second, planner_domain::enums::Role::Member)
         .await;
     let patch = CommentPatch {
-        text: Some("edited".into()),
+        text: Some(Some("edited".into())),
     };
     assert_code(
         unit.update_comment(&session(second), p.name, id, &patch)
@@ -2259,7 +2260,7 @@ async fn fr_cmt_comment_lifecycle_rights_flags_and_entries() {
             p.name,
             &UserInput::from(p.member.get()),
             &planner_business_contracts::dto::MemberPatch {
-                role: Some("viewer".into()),
+                role: Some(Some("viewer".into())),
             },
         )
         .await
@@ -2268,9 +2269,12 @@ async fn fr_cmt_comment_lifecycle_rights_flags_and_entries() {
         unit.delete_comment(&p.member_c(), p.name, id).await,
         Code::Forbidden,
     );
-    unit.delete_comment(&p.admin_c(), p.name, id)
+    let on = unit
+        .delete_comment(&p.admin_c(), p.name, id)
         .await
         .expect("admin deletes");
+    // The page lists the comments of that Work Item, which only the comment names.
+    assert_eq!(on.get(), task);
     let log = p.log().await;
     let got: Vec<_> = log
         .iter()
@@ -2425,7 +2429,7 @@ async fn fr_aud_014_tag_edit_and_delete_entries_with_card_maintenance() {
         p.name,
         &tag.to_string(),
         &TagPatch {
-            name: Some("area".into()),
+            name: Some(Some("area".into())),
             ..Default::default()
         },
     )
@@ -2551,7 +2555,7 @@ async fn fr_spr_sprint_refusal_codes_and_flags() {
             p.name,
             s1,
             &SprintPatch {
-                name: Some("S1b".into()),
+                name: Some(Some("S1b".into())),
                 ..Default::default()
             },
         )
@@ -2589,7 +2593,7 @@ async fn fr_spr_014_sprint_entries_and_partial_date_patch() {
             p.name,
             s,
             &SprintPatch {
-                enddt: Some("2026-06-20".into()),
+                enddt: Some(Some("2026-06-20".into())),
                 ..Default::default()
             },
         )
@@ -2605,7 +2609,7 @@ async fn fr_spr_014_sprint_entries_and_partial_date_patch() {
             p.name,
             s,
             &SprintPatch {
-                enddt: Some("2026-05-01".into()),
+                enddt: Some(Some("2026-05-01".into())),
                 ..Default::default()
             },
         )
@@ -2751,7 +2755,7 @@ async fn fr_rel_release_refusal_codes_and_flags() {
             p.name,
             r,
             &ReleasePatch {
-                name: Some("R9".into()),
+                name: Some(Some("R9".into())),
                 ..Default::default()
             },
         )
@@ -2910,18 +2914,18 @@ async fn fr_kbn_068_a_stale_configuration_is_refused() {
     let board = p.board("Main", vec![a, b]).await;
     let id = board.id.get();
     let patch = |name: &str, tags: Vec<u16>| BoardPatch {
-        name: Some("Saved".into()),
+        name: Some(Some("Saved".into())),
         tags: Some(vec![c.to_string()]),
-        base: Some(BoardBase {
+        base: Some(Some(BoardBase {
             name: Some(name.to_owned()),
             tags: Some(tags.iter().map(ToString::to_string).collect()),
-        }),
+        })),
     };
     let stated = |tags: &[&str]| BoardPatch {
-        base: Some(BoardBase {
+        base: Some(Some(BoardBase {
             name: Some("Main".to_owned()),
             tags: Some(tags.iter().map(|tag| (*tag).to_owned()).collect()),
-        }),
+        })),
         ..patch("Main", vec![])
     };
     let start = p.log().await.len();
@@ -2992,22 +2996,31 @@ async fn fr_kbn_083_a_change_states_the_configuration_it_started_from() {
     let a = p.tag("a", None).await;
     let board = p.board("Main", vec![a]).await;
     let id = board.id.get();
-    let name = || Some("Other".to_owned());
+    let name = || Some(Some("Other".to_owned()));
     let without = |base| BoardPatch {
         name: name(),
         tags: Some(vec![]),
         base,
     };
     let half = |name: Option<&str>, tags| {
-        Some(BoardBase {
+        Some(Some(BoardBase {
             name: name.map(str::to_owned),
             tags,
-        })
+        }))
     };
     let start = p.log().await.len();
     for caller in [p.owner_c(), p.token_c(p.owner).await] {
         for (patch, missing) in [
             (without(None), vec!["base"]),
+            // FR-PLT-038: `null`, also when nothing else changes.
+            (without(Some(None)), vec!["base"]),
+            (
+                BoardPatch {
+                    base: Some(None),
+                    ..BoardPatch::default()
+                },
+                vec!["base"],
+            ),
             (
                 BoardPatch {
                     name: name(),
@@ -3063,14 +3076,14 @@ async fn fr_kbn_083_a_change_states_the_configuration_it_started_from() {
         .expect("board list");
     assert_eq!(list.items[0].base(), board.base());
     let saved = unit
-        .update_board(&p.owner_c(), p.name, id, &without(Some(board.base())))
+        .update_board(&p.owner_c(), p.name, id, &without(Some(Some(board.base()))))
         .await
         .expect("the base as given");
     assert_eq!(saved.name.as_str(), "Other");
     assert_eq!(
         saved.base(),
         BoardBase {
-            name: name(),
+            name: name().flatten(),
             tags: Some(vec![]),
         }
     );
@@ -3083,12 +3096,12 @@ async fn fr_kbn_068_line_breaks_of_the_name_are_no_change() {
     let p = Proj::new().await;
     let board = p.board("Two\nlines", vec![]).await;
     let patch = BoardPatch {
-        name: Some("One".into()),
+        name: Some(Some("One".into())),
         tags: Some(vec![]),
-        base: Some(BoardBase {
+        base: Some(Some(BoardBase {
             name: Some("Two\r\nlines".into()),
             tags: Some(vec![]),
-        }),
+        })),
     };
     let saved =
         p.w.boards_unit()
@@ -3401,6 +3414,32 @@ async fn fr_kbn_076_the_search_of_the_tags_is_that_of_the_suggestions() {
         });
         (ids.collect(), found.more)
     };
+    // FR-PLT-034: an empty field or operator is refused, not taken for an absent one, and the
+    // answer names the two as they were read.
+    for (field, op, refused) in [(Some(""), None, "field"), (Some("tag"), Some(""), "op")] {
+        let error = assert_code(
+            views
+                .filter_suggestions(&p.viewer_c(), p.name, FilterView::List, field, op, None)
+                .await,
+            Code::ValidationFailed,
+        );
+        assert_eq!(error.errors()[0].field, refused);
+    }
+    for (field, op, read) in [
+        (None, None, (None, None)),
+        (Some("tag"), None, (Some(FilterField::Tag), None)),
+        (
+            Some("tag"),
+            Some("not"),
+            (Some(FilterField::Tag), Some(FilterOp::IsNot)),
+        ),
+    ] {
+        let found = views
+            .filter_suggestions(&p.viewer_c(), p.name, FilterView::List, field, op, None)
+            .await
+            .expect("suggestions");
+        assert_eq!((found.field, found.op), read);
+    }
     let sorted = |mut ids: Vec<u16>| {
         ids.sort_unstable();
         ids
@@ -3465,6 +3504,34 @@ async fn fr_kbn_043_the_two_forms_of_a_reorder_are_exclusive() {
         let got: Vec<&str> = error.errors().iter().map(|e| &*e.field).collect();
         assert_eq!(got, fields, "{input:?}");
         assert_eq!(p.column(board.id.get(), open).await, [a, b]);
+    }
+    // The answer names the card moved to an end, as read; the other form names none.
+    for (input, moved, order) in [
+        (
+            ColumnOrderInput {
+                wiid: Some(format!(" {a} ")),
+                place: Some("end".to_owned()),
+                ..ColumnOrderInput::default()
+            },
+            Some(a),
+            [b, a],
+        ),
+        (
+            ColumnOrderInput {
+                wiids: vec![a.to_string(), b.to_string()],
+                ..ColumnOrderInput::default()
+            },
+            None,
+            [a, b],
+        ),
+    ] {
+        let named =
+            p.w.boards_unit()
+                .reorder_column(&p.member_c(), p.name, board.id.get(), open.get(), &input)
+                .await
+                .expect("reordered");
+        assert_eq!(named.map(planner_domain::ids::WorkItemId::get), moved);
+        assert_eq!(p.column(board.id.get(), open).await, order);
     }
 }
 
@@ -3720,9 +3787,9 @@ async fn fr_kbn_021_entering_cards_at_the_bottom_and_board_entries() {
                 p.name,
                 board.id.get(),
                 &BoardPatch {
-                    name: Some("Main 2".into()),
+                    name: Some(Some("Main 2".into())),
                     tags: Some(vec![t2.to_string(), t1.to_string()]),
-                    base: Some(board.base()),
+                    base: Some(Some(board.base())),
                 },
             )
             .await
@@ -5471,7 +5538,7 @@ async fn fr_acc_024_role_refusals_name_the_role_and_the_least_role() {
         .id
         .get();
     let edit = CommentPatch {
-        text: Some("edited".into()),
+        text: Some(Some("edited".into())),
     };
     // A `member` editing another user's comment: `owner`.
     assert_role_refusal(
@@ -5523,8 +5590,8 @@ async fn fr_acc_024_role_refusals_name_the_role_and_the_least_role() {
                 p.name,
                 board.id.get(),
                 &BoardPatch {
-                    name: Some("Renamed".into()),
-                    base: Some(board.base()),
+                    name: Some(Some("Renamed".into())),
+                    base: Some(Some(board.base())),
                     ..BoardPatch::default()
                 },
             )
@@ -5561,7 +5628,7 @@ async fn fr_acc_024_role_refusals_name_the_role_and_the_least_role() {
             p.name,
             &UserInput::from(p.member.get()),
             &planner_business_contracts::dto::MemberPatch {
-                role: Some("viewer".into()),
+                role: Some(Some("viewer".into())),
             },
         )
         .await
@@ -6331,7 +6398,7 @@ mod assignee {
                 p.name,
                 &UserInput::from(ana.get()),
                 &MemberPatch {
-                    role: Some("viewer".to_owned()),
+                    role: Some(Some("viewer".to_owned())),
                 },
             )
             .await
