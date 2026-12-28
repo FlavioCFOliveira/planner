@@ -475,6 +475,7 @@ fn query_matches(db: &ProjectDb, item: &WorkItem, query: &WorkItemQuery) -> bool
             .is_some_and(|r| r.releaseddt().is_some() == (state == ReleaseState::Released))
     };
     let parent = item.parent().map(|p| p.id);
+    let linked = |blocker, blocked| db.blockings.rows.contains_key(&(blocker, blocked));
     let condition = |c: &Condition| match c {
         Condition::AssigneeIs(u) => item.assignee() == Some(*u),
         Condition::AssigneeNotIn(us) => item.assignee().is_none_or(|a| !us.contains(&a)),
@@ -502,6 +503,9 @@ fn query_matches(db: &ProjectDb, item: &WorkItem, query: &WorkItemQuery) -> bool
         Condition::ParentNot(p) => parent != Some(*p),
         Condition::ParentNone => parent.is_none(),
         Condition::ParentAny => parent.is_some(),
+        Condition::IdNot(id) => item.id != *id,
+        Condition::NotBlocking(blocked) => !linked(item.id, *blocked),
+        Condition::NotBlockedBy(blocker) => !linked(*blocker, item.id),
         Condition::Open => item.closeddt().is_none(),
         Condition::Closed => item.closeddt().is_some(),
         Condition::Never => false,

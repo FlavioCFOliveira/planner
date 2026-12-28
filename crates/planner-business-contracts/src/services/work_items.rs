@@ -6,9 +6,10 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, TagApplication,
-    WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
-    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
+    ActivityInput, BulkEditFields, BulkEditInput, BulkEditResult, LinkRole, NewWorkItemInput,
+    TagApplication, WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemListInput,
+    WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
+    WorkItemRowsView, WorkItemView,
 };
 use crate::error::BusinessError;
 
@@ -130,6 +131,41 @@ pub trait IWorkItemService: Send + Sync {
         project: &str,
         input: &BulkEditInput,
     ) -> impl Future<Output = Result<BulkEditResult, BusinessError>> + Send;
+
+    /// What a bulk edit admits for Work Items of the kinds `kinds`, the literals of FR-WI-001 in any
+    /// order, and why not (FR-VIEW-096), with the level of the bulk edit. No kind, or a text that
+    /// is none, is refused.
+    fn bulk_edit_fields(
+        &self,
+        caller: &Caller,
+        project: &str,
+        kinds: &[String],
+    ) -> impl Future<Output = Result<BulkEditFields, BusinessError>> + Send;
+
+    /// The open Work Items that `q` finds, by `title` or by `#<id>` (FR-VIEW-041), whose kind is
+    /// allowed as the parent of every one of `kinds` (FR-VIEW-095, BR-WI-014); `None` without a
+    /// text. Level and refusals as [`IWorkItemService::bulk_edit_fields`].
+    fn parent_candidates(
+        &self,
+        caller: &Caller,
+        project: &str,
+        kinds: &[String],
+        q: &str,
+    ) -> impl Future<Output = Result<Option<WorkItemCandidates>, BusinessError>> + Send;
+
+    /// The Work Items that `q` finds, by `title` or by `#<id>` (FR-VIEW-041), and that a new
+    /// blocking link of `id` may name: only Issues for [`LinkRole::BlockedBy`], and neither `id`
+    /// itself nor one already linked to it in that direction (FR-VIEW-078); `None` without a text.
+    /// Needs the level of [`IWorkItemService::add_blocking`]. [`LinkRole::Blocks`] on a Work Item
+    /// that is no Issue is `WI_BLOCKER_NOT_ISSUE` (FR-WI-009).
+    fn link_candidates(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        role: LinkRole,
+        q: &str,
+    ) -> impl Future<Output = Result<Option<WorkItemCandidates>, BusinessError>> + Send;
 
     /// Deletes a Work Item with its comments, links and tag assignments, clearing its
     /// children's parent (FR-WI-020, FR-WI-021, FR-WI-024, FR-AUD-014).

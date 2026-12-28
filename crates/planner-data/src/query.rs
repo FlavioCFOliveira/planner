@@ -85,6 +85,12 @@ pub enum Condition {
     ParentNone,
     /// `parent` `=` `Any`.
     ParentAny,
+    /// Another Work Item than this one (FR-VIEW-078).
+    IdNot(WorkItemId),
+    /// Not already linked as blocking this Work Item (FR-VIEW-078).
+    NotBlocking(WorkItemId),
+    /// Not already linked as blocked by this Work Item (FR-VIEW-078).
+    NotBlockedBy(WorkItemId),
     /// `state` `=` `open`: `closeddt` NULL (FR-VIEW-042).
     Open,
     /// `state` `=` `closed`: `closeddt` set (FR-VIEW-042).

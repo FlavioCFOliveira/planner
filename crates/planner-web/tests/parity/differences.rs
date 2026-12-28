@@ -453,16 +453,6 @@ pub const KNOWN: &[Difference] = &[
         web_api: UNREADABLE,
     },
     Difference {
-        id: "D33",
-        why: "the WEBSITE sends the stored milliseconds instead of the value given",
-        aspect: Aspect::Operation,
-        operations: &["Edit a Work Item"],
-        fields: &["starteddt"],
-        variants: &["the stored value without its milliseconds"],
-        website: "2026-12-01T09:00:00.750Z",
-        web_api: r#""2026-12-01T09:00:00""#,
-    },
-    Difference {
         id: "D34",
         why: "the WEBSITE refuses a number with VALIDATION_FAILED, the WEB API as unreadable",
         aspect: Aspect::Operation,

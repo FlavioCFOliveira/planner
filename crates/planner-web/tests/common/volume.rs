@@ -195,7 +195,8 @@ impl Volume {
                     sprint: None,
                     release: None,
                     open_blockers: 1,
-                    children: Some((3, 10)),
+                    children: Some(crate::common::progress(3, 10)),
+                    assignee_assignable: false,
                 })
             },
             children: whole((2..=11).map(|i| crate::common::row(work_item(i))).collect()),

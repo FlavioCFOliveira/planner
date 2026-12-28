@@ -103,10 +103,11 @@
 //! | `/projects/{p}/user-search` | GET | [`access::IAccessService::search_project_users`] | |
 //! | `/projects/{p}/workitems` | GET | [`work_items::IWorkItemService::list_work_item_rows`] | `filter_options` |
 //! | `/projects/{p}/workitems` | POST | [`work_items::IWorkItemService::create_work_item`] | |
-//! | `/projects/{p}/workitems/new` | GET | [`projects::IProjectService::write_context`] | `filter_options` |
+//! | `/projects/{p}/workitems/new` | GET | [`views::IViewService::creation_options`] | |
 //! | `/projects/{p}/workitems/bulk` | GET | [`views::IViewService::bulk_edit_options`] | `write_context`, `assignee_options`, `tag_options` |
 //! | `/projects/{p}/workitems/bulk` | POST | [`work_items::IWorkItemService::bulk_update_work_items`] | `project_context` |
-//! | `/projects/{p}/workitems/bulk/parents` | GET | [`work_items::IWorkItemService::list_work_item_rows`] | `write_context` |
+//! | `/projects/{p}/workitems/bulk/fields` | GET | [`work_items::IWorkItemService::bulk_edit_fields`] | |
+//! | `/projects/{p}/workitems/bulk/parents` | GET | [`work_items::IWorkItemService::parent_candidates`] | |
 //! | `/projects/{p}/workitems/{id}` | GET | [`work_items::IWorkItemService::work_item_page`] | `list_work_item_rows` (children), `work_item_activity`, `tag_options` |
 //! | `/projects/{p}/workitems/{id}` | PATCH | [`work_items::IWorkItemService::update_work_item`] | |
 //! | `/projects/{p}/workitems/{id}` | DELETE | [`work_items::IWorkItemService::delete_work_item`] | |
@@ -115,7 +116,7 @@
 //! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT | [`work_items::IWorkItemService::apply_tag`] | `tag_options` |
 //! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | DELETE | [`work_items::IWorkItemService::remove_tag`] | `tag_options` |
 //! | `/projects/{p}/workitems/{id}/links/new` | GET | [`projects::IProjectService::write_context`] | `get_work_item` |
-//! | `/projects/{p}/workitems/{id}/links/search` | GET | [`work_items::IWorkItemService::list_work_item_rows`] | `write_context`, `get_work_item` |
+//! | `/projects/{p}/workitems/{id}/links/search` | GET | [`work_items::IWorkItemService::link_candidates`] | `project_context` |
 //! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT | [`work_items::IWorkItemService::add_blocking`] | `work_item_page` (the Work Item shown) |
 //! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | DELETE | [`work_items::IWorkItemService::remove_blocking`] | `work_item_page` (the Work Item shown) |
 //! | `/projects/{p}/workitems/{id}/comments` | GET | [`comments::ICommentService::list_comments`] | |

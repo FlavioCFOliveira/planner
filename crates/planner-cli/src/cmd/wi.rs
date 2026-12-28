@@ -623,6 +623,7 @@ fn request_with(
                 planstart: args::patch(a.planstart, a.clear_planstart),
                 planend: args::patch(a.planend, a.clear_planend),
                 starteddt: args::patch(a.starteddt, a.clear_starteddt),
+                starteddt_stored: None,
                 sprint: args::patch(a.sprint, a.clear_sprint),
                 release: args::patch(a.release, a.clear_release),
                 assignee: None,

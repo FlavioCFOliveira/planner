@@ -18,8 +18,9 @@ use common::{CSRF, REQUEST_ID, Variant, World, XSS, at};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, ActivityShow, AppliedFilter, BoardColumnSummary, BoardTagOption,
-    BoardTagOptions, CardPlacesView, FilterField, FilterOp, FilterValue, GanttRow, GanttView,
-    PlanningItems, PlanningTarget, ProjectContext, UserCard, WorkItemPageView, WorkItemRowView,
+    BoardTagOptions, BulkEditFields, BulkEditParents, CardPlacesView, CreationOptions, FilterField,
+    FilterOp, FilterValue, GanttRow, GanttView, LinkRole, PlanningItems, PlanningTarget,
+    ProjectContext, UserCard, WorkItemCandidates, WorkItemPageView, WorkItemRowView,
     WorkItemRowsView, WorkItemState, WorkItemTree,
 };
 use planner_domain::entities::{AuditChange, AuditValue, Tag};
@@ -46,7 +47,7 @@ use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, ProjectP
 use planner_web::templates::tags::{TagForm, TagsPage};
 use planner_web::templates::tokens::TokenRow;
 use planner_web::templates::work_items::{
-    LinkRole, PanelPlace, PanelSection, RowPlace, WorkItemBulk, WorkItemBulkResult,
+    PanelPlace, PanelSection, RowPlace, WorkItemBulk, WorkItemBulkFields, WorkItemBulkResult,
     WorkItemDetailPage, WorkItemForm, WorkItemLinks, WorkItemLinksForm, WorkItemLinksResults,
     WorkItemList, WorkItemPanel, WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags,
     WorkItemRowBody,
@@ -320,18 +321,19 @@ fn work_item_flags_drive_the_controls() {
                 "hx-get /projects/demo/workitems/10/panel/starteddt?edit=1&place=page",
                 "hx-patch /projects/demo/workitems/10",
                 "hx-delete /projects/demo/workitems/10?place=page",
-                "hx-get /projects/demo/workitems/new?parent=10",
                 "hx-get /projects/demo/workitems/10/links/new",
                 "hx-delete /projects/demo/workitems/12/blocks/10?shown=10&place=page",
                 "hx-post /projects/demo/workitems/10/comments",
             ],
             &["hx-post /projects/demo/workitems/10/close"],
             &["hx-post /projects/demo/workitems/10/reopen"],
+            &["hx-get /projects/demo/workitems/new?parent=10"],
         ],
-        |[can_write, can_close, can_reopen]| {
+        |[can_write, can_close, can_reopen, can_add_child]| {
             let mut project = w.project.clone();
             project.can_write = can_write;
             let mut page = w.page.clone();
+            page.can_add_child = can_add_child;
             page.panel.detail.can_close = can_close;
             page.panel.detail.can_reopen = can_reopen;
             controls(&item_dom(w, &project, &page))
@@ -356,6 +358,7 @@ fn token_flag_drives_revoke() {
         |[can_revoke]| {
             let mut token = w.token.clone();
             token.can_revoke = can_revoke;
+            token.revoked = !can_revoke;
             controls(&render(
                 "token_row",
                 &TokenRow {
@@ -2080,11 +2083,13 @@ fn fr_spr_034_035_fr_rel_028_the_progress_and_the_links() {
         ([1, 0, 0], "0/1", Some("0")),
         ([0, 0, 0], "0/0", None),
     ] {
+        let total: u32 = totals.iter().sum();
         let [unstarted, ongoing, completed] = totals.map(|n| common::planning_tasks(1, n));
         let items = PlanningItems {
             unstarted,
             ongoing,
             completed,
+            progress: (total > 0).then(|| common::progress(totals[2], total)),
         };
         for (page, target, dom) in planning_pages(w, &w.project, &items) {
             let card = by_id(&dom, "progress");
@@ -2735,12 +2740,13 @@ fn overview_scenarios_fr_view_022_to_027() {
 // Error display per form family (architecture.md Error display, A18; task #197)
 // ---------------------------------------------------------------------------------------------
 
-/// Every `<form>` of every template carries `novalidate`, and no control carries `maxlength`
-/// (A18, Constraint attributes).
+/// Every `<form>` of every template carries `novalidate`, and no control carries a constraint of a
+/// value besides `required`: the limits and the forms of the values are rules of the business
+/// layer (LA29).
 macro_rules! form_rules {
     ($($test:ident, $text:literal => |$w:ident| $build:expr;)+) => {
         #[test]
-        fn every_form_is_novalidate_without_maxlength() {
+        fn every_form_is_novalidate_and_no_control_holds_a_rule() {
             $(
                 for variant in Variant::ALL {
                     let $w = world(variant);
@@ -2749,7 +2755,9 @@ macro_rules! form_rules {
                     for form in elements(&dom, "form") {
                         assert!(attr(&form, "novalidate").is_some(), "{name}: form without novalidate");
                     }
-                    assert!(with_any_attr(&dom, "maxlength").is_empty(), "{name}: maxlength");
+                    for rule in ["pattern", "min", "max", "minlength", "maxlength"] {
+                        assert!(with_any_attr(&dom, rule).is_empty(), "{name}: {rule}");
+                    }
                 }
             )+
         }
@@ -2904,15 +2912,12 @@ fn control_key(node: &Node) -> String {
     )
 }
 
-/// The constraint attributes of a control (A18 Constraint attributes): `required`, `pattern`,
-/// and `email` for `type="email"`.
+/// The constraint attributes of a control (A18 Constraint attributes): `required`, and `email` for
+/// `type="email"`.
 fn constraints(node: &Node) -> Vec<String> {
     let mut out = Vec::new();
     if attr(node, "required").is_some() {
         out.push("required".to_owned());
-    }
-    if let Some(pattern) = attr(node, "pattern") {
-        out.push(format!("pattern={pattern}"));
     }
     if attr(node, "type").as_deref() == Some("email") {
         out.push("email".to_owned());
@@ -2977,8 +2982,6 @@ fn family(
     }
 }
 
-const TAG_PATTERN: &str = "pattern=[a-z0-9_\\-]{1,50}";
-
 #[test]
 fn admin_projects_and_project_description_resolve_their_fields() {
     let dom = render("admin_project_form", &AdminProjectForm { csrf_token: CSRF });
@@ -2990,10 +2993,7 @@ fn admin_projects_and_project_description_resolve_their_fields() {
             ("name", Some("#admin-project-name")),
             ("owners", Some("#admin-project-owner-search")),
         ],
-        &[(
-            "#admin-project-name",
-            &["required", "pattern=[a-z][a-z0-9_]{0,49}"],
-        )],
+        &[("#admin-project-name", &["required"])],
     );
     for variant in Variant::ALL {
         let w = world(variant);
@@ -3186,10 +3186,7 @@ fn comments_and_tags_resolve_their_fields() {
                 ("color", Some("#tag-color")),
                 ("desc", Some("#tag-desc")),
             ],
-            &[
-                ("#tag-name", &["required", TAG_PATTERN]),
-                ("#tag-value", &[TAG_PATTERN]),
-            ],
+            &[("#tag-name", &["required"])],
         );
     }
 }
@@ -3999,10 +3996,11 @@ fn wi_new_dom(w: &World) -> Dom {
     render(
         "wi_form",
         &WorkItemForm {
-            project: &w.project,
-            parent: None,
-            options: &w.options,
-            assignees: &w.assignee_options,
+            options: &CreationOptions {
+                parent: None,
+                kinds: WorkItemKind::ALL.to_vec(),
+                ..w.creation.clone()
+            },
             csrf_token: CSRF,
         },
     )
@@ -6659,39 +6657,69 @@ fn fr_view_095_096_the_fields_of_the_panel() {
     }
     let fields = &elements(&dom, "fieldset")[0];
     assert!(attr(fields, "disabled").is_some());
-    let kinds: Vec<(String, bool, bool, String)> = with_any_attr(&dom, "data-bulk-kind")
-        .iter()
-        .map(|n| {
-            (
-                attr(n, "data-bulk-kind").unwrap_or_default(),
-                attr(n, "data-sprint").is_some(),
-                attr(n, "data-release").is_some(),
-                attr(n, "data-parents")
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
-            )
-        })
-        .collect();
-    let kind = |name: &str, sprint, release, parents: &str| {
-        (name.to_owned(), sprint, release, parents.to_owned())
-    };
+    // What the kinds selected admit is asked for, not held here (LA29).
+    let admitted = &with_any_attr(&dom, "data-bulk-admitted")[0];
     assert_eq!(
-        kinds,
-        [
-            kind("epic", false, true, ""),
-            kind("feature", false, true, "epic"),
-            kind("userstory", true, true, "feature"),
-            kind("task", true, true, "userstory defect refactoring spike"),
-            kind("defect", true, true, ""),
-            kind("refactoring", true, true, ""),
-            kind("spike", true, true, ""),
-            kind("issue", true, false, ""),
-        ]
+        attr(admitted, "data-url").as_deref(),
+        Some("/projects/demo/workitems/bulk/fields")
     );
-    for why in ["sprint-why", "release-why", "parent-why", "parent-mixed"] {
+    assert_eq!(words(admitted), "");
+    for why in ["sprint-why", "release-why", "parent-why"] {
         assert!(attr(&by_id(&dom, &format!("wi-bulk-{why}")), "hidden").is_some());
     }
+}
+
+/// FR-VIEW-096: the answer about the kinds selected gives the reason of each field not admitted, and
+/// the kinds of the parents allowed.
+#[test]
+fn fr_view_096_why_a_field_of_the_panel_is_not_admitted() {
+    let answer = |sprint, release, parent| {
+        let fields = BulkEditFields {
+            sprint,
+            release,
+            parent,
+        };
+        let dom = render("wi_bulk_fields", &WorkItemBulkFields { fields: &fields });
+        let parents = attr(&with_any_attr(&dom, "data-parents")[0], "data-parents");
+        let why: Vec<(String, String)> = with_any_attr(&dom, "data-bulk-why")
+            .iter()
+            .map(|n| (attr(n, "data-bulk-why").unwrap_or_default(), text(n)))
+            .collect();
+        (parents.unwrap_or_default(), why)
+    };
+    let why = |field: &str, text: &str| (field.to_owned(), text.to_owned());
+    assert_eq!(
+        answer(
+            true,
+            true,
+            BulkEditParents::Kinds(vec![WorkItemKind::UserStory, WorkItemKind::Defect])
+        ),
+        ("userstory defect".to_owned(), Vec::new())
+    );
+    assert_eq!(
+        answer(false, false, BulkEditParents::Never),
+        (
+            String::new(),
+            vec![
+                why(
+                    "sprint",
+                    "Epics and Features cannot be assigned to a Sprint."
+                ),
+                why("release", "Issues cannot be assigned to a Release."),
+                why(
+                    "parent",
+                    "Epics, Defects, Refactorings, Spikes and Issues have no parent."
+                ),
+            ]
+        )
+    );
+    assert_eq!(
+        answer(true, true, BulkEditParents::NoneInCommon).1,
+        [why(
+            "parent",
+            "No kind of Work Item can be the parent of all the selected ones."
+        )]
+    );
 }
 
 /// FR-VIEW-103, FR-PLT-010: the lines of an outcome: the reason as the operation on one Work Item
@@ -6896,6 +6924,7 @@ fn fr_view_072_a_viewer_sees_values_and_no_control() {
     project.can_write = false;
     let mut page = w.page.clone();
     page.panel.detail.can_close = false;
+    page.can_add_child = false;
     page.panel.sprint = Some(w.options.sprints[0].clone());
     page.overdue = true;
     let dom = item_dom(w, &project, &page);
@@ -7087,7 +7116,8 @@ fn fr_view_076_the_children() {
     assert!(words(&section).ends_with("No children yet"));
     assert_eq!(blocks_in(&section).len(), 0);
     assert!(with_class(&dom, "wi-children-progress").is_empty());
-    // Closed: no new child (FR-CLS-002).
+    // Closed: no new child (FR-CLS-002), which the business layer says.
+    page.can_add_child = false;
     page.panel.detail.item = common::Wi {
         kind: WorkItemKind::UserStory,
         closeddt: Some(common::datetime_ms((2026, 12, 1), (9, 0, 0), 0)),
@@ -7098,6 +7128,7 @@ fn fr_view_076_the_children() {
     assert!(!controls(&dom).contains(new_child));
     assert_eq!(with_attr(&dom, "id", "children").len(), 1);
     // A Task has no children.
+    page.admits_children = false;
     page.panel.detail.item = common::Wi::minimal(10, "Task").build();
     let dom = dom_of(&page, &none);
     assert!(with_attr(&dom, "id", "children").is_empty());
@@ -7110,20 +7141,18 @@ fn fr_view_076_the_children() {
 fn fr_view_076_the_dialog_of_a_new_child() {
     let w = world(Variant::Typical);
     for (kind, want) in [
-        (WorkItemKind::Epic, "feature"),
-        (WorkItemKind::Feature, "userstory"),
-        (WorkItemKind::UserStory, "task"),
-        (WorkItemKind::Defect, "task"),
-        (WorkItemKind::Refactoring, "task"),
-        (WorkItemKind::Spike, "task"),
+        (WorkItemKind::Feature, "feature"),
+        (WorkItemKind::UserStory, "userstory"),
+        (WorkItemKind::Task, "task"),
     ] {
         let dom = render(
             "wi_form",
             &WorkItemForm {
-                project: &w.project,
-                parent: Some((common::wid(71), kind)),
-                options: &w.options,
-                assignees: &w.assignee_options,
+                options: &CreationOptions {
+                    parent: Some(common::wid(71)),
+                    kinds: vec![kind],
+                    ..w.creation.clone()
+                },
                 csrf_token: CSRF,
             },
         );
@@ -7198,6 +7227,7 @@ fn fr_view_077_the_blocking_links() {
         ]
     );
     // An Issue: both groups, the empty one said so.
+    page.may_block = true;
     page.panel.detail.item = common::issue_row(10, "Issue", true).item;
     page.blocks = vec![common::row(common::Wi::minimal(17, "Deploy").build())];
     page.blocked_by.clear();
@@ -7208,7 +7238,11 @@ fn fr_view_077_the_blocking_links() {
         attr(&form, "hx-delete").as_deref(),
         Some("/projects/demo/workitems/10/blocks/17?shown=10&place=page")
     );
+    // An Issue that blocks nothing says so beside what blocks it.
+    page.blocked_by = vec![common::issue_row(54, "Broken build", true)];
     page.blocks.clear();
+    assert_eq!(groups(&dom_of(&page)), ["Blocked by", "Blocks: none"]);
+    page.blocked_by.clear();
     let dom = dom_of(&page);
     assert_eq!(groups(&dom).len(), 0);
     assert!(words(&by_id(&dom, "links")).contains("No blocking links"));
@@ -7218,7 +7252,7 @@ fn fr_view_077_the_blocking_links() {
 #[test]
 fn fr_view_078_the_results_of_the_search() {
     let w = world(Variant::Typical);
-    let items = [common::issue_row(54, "Broken build", true)];
+    let items = vec![common::issue_row(54, "Broken build", true).item];
     for (role, address) in [
         (
             LinkRole::BlockedBy,
@@ -7234,10 +7268,12 @@ fn fr_view_078_the_results_of_the_search() {
                 "wi_links_results",
                 &WorkItemLinksResults {
                     project: &w.project,
-                    wiid: w.detail.item.id,
+                    wiid: 10,
                     role,
-                    items: &items,
-                    more,
+                    found: &WorkItemCandidates {
+                        items: items.clone(),
+                        more,
+                    },
                 },
             );
             let radio = &with_attr(&dom, "name", "wiid")[0];
@@ -7251,10 +7287,9 @@ fn fr_view_078_the_results_of_the_search() {
         "wi_links_results",
         &WorkItemLinksResults {
             project: &w.project,
-            wiid: w.detail.item.id,
+            wiid: 10,
             role: LinkRole::BlockedBy,
-            items: &[],
-            more: false,
+            found: &WorkItemCandidates::default(),
         },
     );
     assert_eq!(words(none.root()), "No Issue found");

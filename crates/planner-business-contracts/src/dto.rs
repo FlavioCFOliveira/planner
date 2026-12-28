@@ -235,8 +235,11 @@ pub struct WorkItemPanelView {
     pub release: Option<ReleaseOption>,
     /// The number of open Issues that block it (FR-KBN-074, FR-WI-009).
     pub open_blockers: u32,
-    /// The child progress `(closed, total)`; `None` without children (FR-KBN-073, FR-KBN-040).
-    pub children: Option<(u32, u32)>,
+    /// The progress of its children; `None` without children (FR-KBN-073, FR-VIEW-076).
+    pub children: Option<Progress>,
+    /// The assignee may still be assigned to Work Items of the project (FR-WI-030); `false` for
+    /// one who no longer may (FR-WI-033, FR-WI-034) and without an assignee.
+    pub assignee_assignable: bool,
 }
 
 /// The parent of a Work Item, by its `title` together with its `id` (FR-KBN-074).
@@ -303,6 +306,10 @@ pub struct CommentView {
 /// [`WorkItemRowView`] filtered by `parent`, and its activity ([`WorkItemActivityView`])
 /// (FR-WI-002, FR-WI-009, FR-AUD-010).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are the fields of business-outputs.md (LA28, LA29)"
+)]
 pub struct WorkItemPageView {
     /// The Work Item as the drawer shows it (FR-KBN-073 to FR-KBN-075).
     pub panel: WorkItemPanelView,
@@ -310,6 +317,14 @@ pub struct WorkItemPageView {
     pub assignee_has_photo: bool,
     /// As [`WorkItemRowView::overdue`] (FR-PLT-005).
     pub overdue: bool,
+    /// Its kind admits children (BR-WI-014, FR-VIEW-076).
+    pub admits_children: bool,
+    /// `can_write`, the Work Item is open and its kind admits children (LA29; FR-VIEW-076,
+    /// FR-CLS-002).
+    pub can_add_child: bool,
+    /// Its kind may block other Work Items, whatever the rights of the caller (FR-WI-009,
+    /// FR-VIEW-077).
+    pub may_block: bool,
     /// The Issues that block it, in ascending id (FR-WI-009, FR-WI-017).
     pub blocked_by: Vec<WorkItemRowView>,
     /// The Work Items it blocks, in ascending id (FR-WI-009, FR-WI-017).
@@ -440,6 +455,24 @@ pub struct AssigneeOptions {
     pub members: Vec<UserRef>,
 }
 
+/// What the create dialog of a Work Item offers (FR-VIEW-063, FR-VIEW-076).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreationOptions {
+    /// The project of the new Work Item.
+    pub project: ProjectName,
+    /// The parent asked for, which admits children; `None` without one.
+    pub parent: Option<WorkItemId>,
+    /// The kinds of the new Work Item, in FR-WI-001 order: those that the parent admits
+    /// (BR-WI-014), or all of them without one.
+    pub kinds: Vec<WorkItemKind>,
+    /// Every Sprint of the project (FR-WI-018).
+    pub sprints: Vec<SprintOption>,
+    /// Every Release of the project (FR-WI-019).
+    pub releases: Vec<ReleaseOption>,
+    /// Who may be assigned, as [`AssigneeOptions::members`] (FR-WI-038).
+    pub assignees: Vec<UserRef>,
+}
+
 /// Every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and
 /// the bulk edit (FR-TAG-005). The tag list page is paged instead; the board forms take
 /// [`BoardTagOptions`].
@@ -456,6 +489,66 @@ pub struct BulkEditOptions {
     pub sprints: Vec<SprintOption>,
     /// Every Release of the project that is not released (FR-REL-015).
     pub releases: Vec<ReleaseOption>,
+}
+
+/// What a bulk edit admits for Work Items of the kinds given, all together (FR-VIEW-096).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditFields {
+    /// A Sprint: every kind may join one (FR-SPR-011).
+    pub sprint: bool,
+    /// A Release: every kind may join one (FR-REL-007).
+    pub release: bool,
+    /// A parent (BR-WI-014, BR-WI-016).
+    pub parent: BulkEditParents,
+}
+
+/// The parents that Work Items of several kinds can share (BR-WI-014).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BulkEditParents {
+    /// These kinds, at least one, in FR-WI-001 order.
+    Kinds(Vec<WorkItemKind>),
+    /// None: one of the kinds never has a parent (BR-WI-016).
+    Never,
+    /// None: each kind may have a parent, but no kind is allowed for all of them.
+    NoneInCommon,
+}
+
+/// What a new blocking link says of the Work Item it is added from (FR-VIEW-078).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkRole {
+    /// It is blocked by the Issue chosen.
+    BlockedBy,
+    /// It, an Issue, blocks the Work Item chosen.
+    Blocks,
+}
+
+impl LinkRole {
+    /// The literal of the role.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BlockedBy => "blocked_by",
+            Self::Blocks => "blocks",
+        }
+    }
+
+    /// The role of a literal; `None` for any other text.
+    #[must_use]
+    pub fn from_literal(text: &str) -> Option<Self> {
+        [Self::BlockedBy, Self::Blocks]
+            .into_iter()
+            .find(|role| role.as_str() == text)
+    }
+}
+
+/// The Work Items that a search found among those that may be chosen: for a blocking link
+/// (FR-VIEW-078) or as the parent of a bulk edit (FR-VIEW-095).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkItemCandidates {
+    /// The first 20, in ascending id.
+    pub items: Vec<WorkItem>,
+    /// More match.
+    pub more: bool,
 }
 
 /// One Sprint option of a filter (FR-VIEW-006, FR-KBN-018).
@@ -1092,7 +1185,7 @@ pub enum PlanningTarget {
 
 /// Every Work Item assigned to a Sprint or a Release, unpaged, in the three groups of FR-SPR-030.
 /// Each is in exactly one group, and each group is in ascending `id` (FR-SPR-032). The lengths
-/// are the counts of the groups and the terms of the progress (FR-SPR-031, FR-SPR-034).
+/// are the counts of the groups (FR-SPR-031).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanningItems {
     /// "Unstarted": open, without an assignee.
@@ -1101,6 +1194,8 @@ pub struct PlanningItems {
     pub ongoing: Vec<PlanningItem>,
     /// "Completed": closed, with or without an assignee.
     pub completed: Vec<PlanningItem>,
+    /// The progress over the three groups; `None` without a Work Item (FR-SPR-034).
+    pub progress: Option<Progress>,
 }
 
 /// A Work Item of [`PlanningItems`], with what a group shows of it (FR-SPR-032).
@@ -1154,17 +1249,20 @@ pub struct WorkItemTreeNode {
     pub depth: u8,
     /// The descendant Tasks at any depth, open and closed; `None` without one, so always for a
     /// Task (FR-VIEW-025, BR-VIEW-002).
-    pub progress: Option<TaskProgress>,
+    pub progress: Option<Progress>,
 }
 
-/// The progress of a Work Item over its descendant Tasks (FR-VIEW-025): `0 ≤ closed ≤ total`,
+/// How many Work Items of a set are closed: the descendant Tasks of one (FR-VIEW-025), its
+/// children (FR-VIEW-076), or those of a Sprint or a Release (FR-SPR-034). `0 ≤ closed ≤ total`,
 /// `total ≥ 1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TaskProgress {
-    /// The number of closed descendant Tasks.
+pub struct Progress {
+    /// The number of closed Work Items.
     pub closed: u32,
-    /// The number of descendant Tasks.
+    /// The number of Work Items.
     pub total: u32,
+    /// ⌊100 × `closed` / `total`⌋, so 100 only when every one is closed.
+    pub percent: u8,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1203,8 +1301,10 @@ pub struct TokenView {
     pub last_use: Option<UtcDateTime>,
     /// The expiry date-time (FR-AUTH-026, FR-AUTH-059).
     pub expiresdt: UtcDateTime,
-    /// Always true in the list, which holds active tokens only; false in the row answering a
-    /// revocation, the token being revoked (LA29; FR-AUTH-004, FR-AUTH-028).
+    /// The token is revoked: never in the list, which holds active tokens only; always in the row
+    /// answering a revocation (FR-AUTH-004).
+    pub revoked: bool,
+    /// The token is not revoked (LA29; FR-AUTH-028).
     pub can_revoke: bool,
 }
 
@@ -1639,6 +1739,10 @@ pub struct WorkItemPatch {
     pub planend: Option<Option<String>>,
     /// The start date-time (FR-WI-012).
     pub starteddt: Option<Option<String>>,
+    /// The start date-time that `starteddt` was edited from, by a control that shows whole
+    /// seconds: when `starteddt` is this value without its milliseconds, it is this value
+    /// (TOQ-050, FR-WI-026).
+    pub starteddt_stored: Option<String>,
     /// The Sprint id, or cleared (FR-WI-018, FR-SPR-012, FR-SPR-020).
     pub sprint: Option<Option<u16>>,
     /// The Release id, or cleared (FR-WI-019, FR-REL-015).

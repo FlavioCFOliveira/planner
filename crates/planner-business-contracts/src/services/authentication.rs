@@ -72,7 +72,7 @@ pub trait IAuthenticationService: Send + Sync {
 
     /// Revokes one of the caller's tokens, audited `modify` `token` with the token's
     /// `DEVICE-ID`; session only (FR-AUTH-004, FR-AUTH-005, FR-AUTH-028, FR-AUD-016). Returns
-    /// the revoked token's row, with `can_revoke` false. `POST /tokens/{id}/revoke`.
+    /// the revoked token's row, with `revoked` true. `POST /tokens/{id}/revoke`.
     fn revoke_token(
         &self,
         caller: &Caller,

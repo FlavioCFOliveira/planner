@@ -513,7 +513,7 @@ fn issued(
 }
 
 /// The view of `token` in the token list (FR-AUTH-044).
-fn token_view(token: &Token, can_revoke: bool) -> TokenView {
+fn token_view(token: &Token) -> TokenView {
     TokenView {
         id: token.id,
         kind: token.kind(),
@@ -521,7 +521,8 @@ fn token_view(token: &Token, can_revoke: bool) -> TokenView {
         issueddt: token.issueddt(),
         last_use: token.last_use(),
         expiresdt: token.expiresdt(),
-        can_revoke,
+        revoked: token.revoked(),
+        can_revoke: !token.revoked(),
     }
 }
 
@@ -1010,7 +1011,7 @@ where
         .await
         .map_err(from_op)?;
         Ok(ResultPage {
-            items: page.items.iter().map(|t| token_view(t, true)).collect(),
+            items: page.items.iter().map(token_view).collect(),
             total: page.total,
             limit: request.limit,
             offset: request.offset,
@@ -1063,7 +1064,7 @@ where
                 (tx, result)
             })
             .await?;
-        Ok(token_view(&token, false))
+        Ok(token_view(&token))
     }
 
     async fn authorize(

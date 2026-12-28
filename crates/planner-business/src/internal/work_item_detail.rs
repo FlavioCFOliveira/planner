@@ -20,6 +20,12 @@ use crate::internal::plumbing::project::blockings;
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
 
+/// Whether a Work Item of `kind` may block others: an Issue (FR-WI-009).
+#[must_use]
+pub const fn may_block(kind: WorkItemKind) -> bool {
+    matches!(kind, WorkItemKind::Issue)
+}
+
 /// The flags of a Work Item for a caller who may write or not (business-outputs.md, Rights and
 /// state flags; LA29): `can_close`, `can_reopen`, `can_block`.
 const fn flags(item: &WorkItem, can_write: bool) -> (bool, bool, bool) {
@@ -27,7 +33,7 @@ const fn flags(item: &WorkItem, can_write: bool) -> (bool, bool, bool) {
     (
         can_write && !closed,
         can_write && closed,
-        can_write && matches!(item.kind(), WorkItemKind::Issue),
+        can_write && may_block(item.kind()),
     )
 }
 

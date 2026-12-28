@@ -9,13 +9,14 @@ use planner_business_contracts::dto::UserRef;
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
+use planner_data::repositories::ProjectRoleFilter;
 use planner_domain::entities::User;
 use planner_domain::enums::Role;
 use planner_domain::ids::{ProjectId, UserId};
 
 use crate::internal::calls;
 use crate::internal::outputs::{user_label, user_ref};
-use crate::internal::plumbing::central::users;
+use crate::internal::plumbing::central::{project_roles, users};
 use crate::internal::refusal::{conflict, internal, not_found};
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::OpError;
@@ -93,6 +94,32 @@ where
     } else {
         Err(ineligible(user).into())
     }
+}
+
+/// Whether `user`, the assignee of a Work Item of the project `project`, may still be assigned
+/// (FR-WI-030, FR-WI-033, FR-WI-034), by plain reads: what a page shows, not a check of a write.
+///
+/// # Errors
+///
+/// A data failure.
+pub async fn is_assignable<B, R>(
+    central: &R,
+    project: ProjectId,
+    user: UserId,
+) -> Result<bool, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+{
+    let filter = ProjectRoleFilter {
+        project: Some(project),
+        user: Some(user),
+    };
+    let roles =
+        project_roles::list_all::<B, R::ProjectRoles>(central.project_roles(), None, &filter)
+            .await?;
+    let row = users::get::<B, R::Users>(central.users(), None, &user).await?;
+    Ok(row.is_some_and(|row| may_be_assigned(&row, roles.first().map(|role| role.role))))
 }
 
 /// The `UserRef` of each of `ids`, each distinct user read once, by primary key, with a plain

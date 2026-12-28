@@ -12,7 +12,9 @@
 //! * the barriers between the layers that the crate edges cannot show (CLAUDE.md, Layers): the
 //!   tags of a Work Item and the refusals of each shared rule have one file, the business units
 //!   share only internal components, the business layer holds no storage name, the data layer
-//!   and the domain read no clock, and the server calls the data layer only to build it.
+//!   and the domain read no clock, the server calls the data layer only to build it, and the
+//!   applications ask the domain for no rule of the kinds of Work Items and build none of its
+//!   values.
 //!
 //! External-crate bans are enforced by `cargo deny check bans` (`deny.toml`); TOQ-028 confirmed
 //! that cargo-deny 0.22.0 accepts workspace members as `wrappers`.
@@ -702,6 +704,119 @@ fn the_refusals_of_a_shared_rule_are_raised_in_one_file() {
     );
 }
 
+/// The functions of the domain that say what a kind of Work Item admits (BR-WI-014, FR-SPR-011,
+/// FR-REL-007).
+const KIND_RULES: [&str; 8] = [
+    "may_have_parent_of",
+    "may_have_parent",
+    "allowed_parent_kinds",
+    "common_parent_kinds",
+    "allowed_child_kinds",
+    "longest_parent_chain",
+    "may_join_sprint",
+    "may_join_release",
+];
+
+/// The rules of [`KIND_RULES`] that `text`, a Rust source or a template, calls.
+fn kind_rules_called(text: &str) -> Vec<&'static str> {
+    let name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    KIND_RULES
+        .into_iter()
+        .filter(|rule| {
+            text.match_indices(rule).any(|(at, _)| {
+                !text[..at].ends_with(name) && text[at + rule.len()..].starts_with('(')
+            })
+        })
+        .collect()
+}
+
+/// CLAUDE.md, Layers; layered-architecture.md LA29: an application decides nothing. Neither its
+/// code nor its templates ask the domain what a kind admits: the business layer says it in what it
+/// returns.
+#[test]
+fn the_applications_ask_no_rule_of_the_kinds() {
+    let mut sources = production_sources("planner-web");
+    let templates = workspace_root().join("crates/planner-web/templates");
+    let mut folders = vec![templates];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).expect("read the templates") {
+            let path = entry.expect("a template").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let text = fs::read_to_string(&path).expect("read a template");
+                sources.push((path.to_string_lossy().into_owned(), text));
+            }
+        }
+    }
+    assert!(
+        sources
+            .iter()
+            .any(|(path, _)| path.ends_with("wi_bulk.html"))
+    );
+    let violations: Vec<String> = sources
+        .iter()
+        .flat_map(|(path, text)| {
+            kind_rules_called(text)
+                .into_iter()
+                .map(move |rule| format!("{rule} in {path}"))
+        })
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "a rule of the kinds asked by an application (LA29):\n  {}",
+        violations.join("\n  ")
+    );
+}
+
+/// The values that `text` builds from a text or a number with a type it takes from
+/// `planner-domain`.
+fn domain_values_built(text: &str) -> Vec<String> {
+    let toks = tokens(text);
+    let mut types = BTreeSet::new();
+    for (i, w) in toks.windows(2).enumerate() {
+        if matches!(w, [Token::Ident(root), Token::PathSep] if root == "planner_domain") {
+            path_tree(&toks, i + 2, &mut types);
+        }
+    }
+    toks.windows(4)
+        .filter_map(|w| match w {
+            [
+                Token::Ident(ty),
+                Token::PathSep,
+                Token::Ident(function),
+                Token::Punct('('),
+            ] if types.contains(ty)
+                && (function == "new"
+                    || function == "from_literal"
+                    || function.starts_with("parse")) =>
+            {
+                Some(format!("{ty}::{function}"))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// CLAUDE.md, Layers; layered-architecture.md LA10, LA21: only the business layer builds the types
+/// of the domain from input; an application passes the input on, and reads them in the outputs.
+#[test]
+fn the_applications_build_no_domain_value() {
+    let violations: Vec<String> = production_sources("planner-web")
+        .iter()
+        .flat_map(|(path, text)| {
+            domain_values_built(text)
+                .into_iter()
+                .map(move |value| format!("{value} in planner-web/src/{path}"))
+        })
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "a domain value built by an application (LA10, LA21):\n  {}",
+        violations.join("\n  ")
+    );
+}
+
 /// The modules of the crate root that `text` reaches through `root::`, `root` being one of
 /// `roots`: the first segment of a path, or each first segment of a use tree.
 fn root_modules(text: &str, roots: &[&[&str]]) -> BTreeSet<String> {
@@ -997,6 +1112,35 @@ fn the_searches_of_the_barriers_find_every_form() {
     assert_eq!(
         codes_named("// AccLastOwner\n\"AccLastOwner\"", &codes).len(),
         0
+    );
+
+    assert_eq!(
+        kind_rules_called("{% if kind.may_join_sprint() %}"),
+        ["may_join_sprint"]
+    );
+    assert_eq!(
+        kind_rules_called("WorkItemKind::allowed_child_kinds(kind)"),
+        ["allowed_child_kinds"]
+    );
+    assert_eq!(
+        kind_rules_called("problem.allowed_parent_kinds = x; xmay_join_sprint()"),
+        Vec::<&str>::new()
+    );
+
+    let head = "use planner_domain::{enums::WorkItemKind, values::ProjectName};\n";
+    let built = |body: &str| domain_values_built(&format!("{head}{body}"));
+    assert_eq!(built("ProjectName::new(p)"), ["ProjectName::new"]);
+    assert_eq!(
+        built("WorkItemKind::from_literal(text)"),
+        ["WorkItemKind::from_literal"]
+    );
+    assert_eq!(
+        domain_values_built("planner_domain::values::Title::new(t)"),
+        ["Title::new"]
+    );
+    assert_eq!(
+        built("// ProjectName::new(p)\nWeb::new(p); LinkRole::from_literal(t); name.as_str()"),
+        Vec::<String>::new()
     );
 
     let modules = |text: &str| -> Vec<String> {

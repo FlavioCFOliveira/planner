@@ -1,4 +1,4 @@
-//! The bulk edit of the WEBSITE's Work Item list (FR-VIEW-098…103; data-integrity-and-
+//! The bulk edit of Work Items, and what it admits for their kinds (FR-VIEW-096, FR-VIEW-098…103; data-integrity-and-
 //! concurrency.md, Other composite operations, Bulk edit).
 //!
 //! Not all-or-nothing, unlike the bulk assignment ([`crate::internal::bulk_assignment`]): one transaction checks what
@@ -16,7 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkEditFailure, BulkEditInput, BulkEditItem, BulkEditRefusal, BulkEditResult, WorkItemState,
+    BulkEditFailure, BulkEditFields, BulkEditInput, BulkEditItem, BulkEditParents, BulkEditRefusal,
+    BulkEditResult, WorkItemState,
 };
 use planner_business_contracts::error::{
     BusinessError, ErrorExtension, ErrorKind, FieldCode, FieldError,
@@ -24,9 +25,11 @@ use planner_business_contracts::error::{
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
 use planner_data::source::IDataSource;
+use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{ReleaseId, SprintId, TagId, WorkItemId};
 use planner_domain::values::{ProjectName, Title};
 
+use crate::internal::assignment::{self, Plan};
 use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, project_path, work_item_path};
@@ -38,8 +41,8 @@ use crate::internal::tag_names::{self, TagSets};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write};
 use crate::internal::work_item_edit::{
-    Edit, assignee_change, close_locked, edit_locked, lock_assigned, lock_tag, reopen_locked,
-    write_changes,
+    Edit, assignee_change, close_locked, edit_locked, kind_input, lock_assigned, lock_tag,
+    reopen_locked, write_changes,
 };
 
 /// The most Work Items of one bulk edit (FR-VIEW-098).
@@ -132,6 +135,39 @@ fn missing(field: &'static str) -> BusinessError {
     reference_not_found("A value of the bulk edit does not exist in the project.")
         .with_requirement(WHOLE)
         .with_extension(ErrorExtension::MissingReference { field })
+}
+
+/// The kinds that `texts` name, for what a bulk edit of Work Items of these kinds admits: at least
+/// one, each a literal of FR-WI-001.
+pub(crate) fn kinds(texts: &[String]) -> Result<Vec<WorkItemKind>, BusinessError> {
+    let mut fields = Fields::new();
+    if texts.is_empty() {
+        fields.refuse("kind", FieldCode::Required, "FR-VIEW-096");
+    }
+    let kinds = texts
+        .iter()
+        .filter_map(|text| kind_input(&mut fields, Some(text)))
+        .collect();
+    fields.finish()?;
+    Ok(kinds)
+}
+
+/// What a bulk edit admits for Work Items of all of `kinds` (FR-VIEW-096), by the rules that refuse
+/// the change on each of them: [`assignment::check`] and the parent of
+/// [`planner_domain::entities::WorkItem::set_parent`].
+pub(crate) fn admitted(kinds: &[WorkItemKind]) -> BulkEditFields {
+    let parents = WorkItemKind::common_parent_kinds(kinds);
+    BulkEditFields {
+        sprint: assignment::admits(Plan::Sprint, kinds),
+        release: assignment::admits(Plan::Release, kinds),
+        parent: if !parents.is_empty() {
+            BulkEditParents::Kinds(parents)
+        } else if kinds.iter().all(|kind| kind.may_have_parent()) {
+            BulkEditParents::NoneInCommon
+        } else {
+            BulkEditParents::Never
+        },
+    }
 }
 
 /// Whether `error` refuses one Work Item; otherwise the operation itself failed.

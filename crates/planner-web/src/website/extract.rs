@@ -48,7 +48,7 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::render;
-use super::switcher::{self, PageRoute};
+use super::switcher::{self, PageRoute, ShownProject};
 use crate::error::{
     PresentationCode, PresentationRefusal, request_id_in, retry_after_of, status_of,
 };
@@ -362,6 +362,8 @@ pub struct Web<S> {
     /// handler has parsed its input and run its operations (P6 refusals call no business
     /// operation).
     switcher_request: Option<(PageRoute, Option<String>)>,
+    /// On a project page, where its project is recorded for the remembered-project cookie.
+    shown: Option<ShownProject>,
 }
 
 impl<S: IServices> Web<S> {
@@ -448,12 +450,17 @@ impl<S: IServices> Web<S> {
 
     /// The project of a project page and the caller's rights on it.
     pub async fn project(&self, project: &str) -> Result<ProjectContext, WebError> {
-        self.run(
-            self.services
-                .projects()
-                .project_context(&self.caller, project),
-        )
-        .await
+        let context = self
+            .run(
+                self.services
+                    .projects()
+                    .project_context(&self.caller, project),
+            )
+            .await?;
+        if let Some(shown) = &self.shown {
+            shown.set(&context.name);
+        }
+        Ok(context)
     }
 
     /// An optional number field: absent or empty is `None`; otherwise it must parse (P6).
@@ -760,6 +767,7 @@ fn session<S>(
                 htmx,
                 route: WebRoute::of(parts),
                 switcher_request: None,
+                shown: parts.extensions.get().cloned(),
             })
         }
         Ok(None) => Err(unauthenticated(&parts.headers, &state.site.public_origin)),

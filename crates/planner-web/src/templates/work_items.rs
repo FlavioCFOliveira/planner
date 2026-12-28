@@ -7,16 +7,17 @@
 //! is `fragments/wi_row_body.html`, rendered in the page and out of band after a write from the
 //! drawer; the children and the blocking links of the item page use it too. Close and reopen
 //! render
-//! from `WorkItemDetail::can_close` / `can_reopen`; the other controls from
-//! `ProjectContext::can_write` (LA29).
+//! from `WorkItemDetail::can_close` / `can_reopen`, `New child` from
+//! `WorkItemPageView::can_add_child`; the other controls from `ProjectContext::can_write` (LA29).
 
 use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    AppliedFilter, AssigneeOptions, BulkEditOptions, BulkEditResult, FilterField, FilterOptions,
-    FilterValue, FilterView, ProjectContext, ResultPage, TagOptions, TaskProgress, UserRef,
-    WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemState,
+    AppliedFilter, AssigneeOptions, BulkEditFields, BulkEditOptions, BulkEditParents,
+    BulkEditResult, CreationOptions, FilterField, FilterOptions, FilterValue, FilterView, LinkRole,
+    ProjectContext, ResultPage, TagOptions, UserRef, WorkItemCandidates, WorkItemPageView,
+    WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemState,
 };
 use planner_business_contracts::error::{BusinessError, ErrorExtension};
 use planner_domain::entities::Tag;
@@ -70,28 +71,6 @@ pub const WORK_ITEM_KINDS: [(WorkItemKind, &str); 8] = [
         "A Work Item that blocks the progress of the team's work.",
     ),
 ];
-
-/// True when a new Work Item of the kind `kind` may have a parent of the kind `parent`, or none
-/// (BR-WI-014): the kinds the create form offers.
-#[must_use]
-pub fn admits(parent: &Option<WorkItemKind>, kind: &WorkItemKind) -> bool {
-    parent.is_none_or(|parent| kind.may_have_parent_of(parent))
-}
-
-/// True when a Work Item of the kind `kind` may have a parent of the kind `parent` (BR-WI-014): the
-/// parents that the bulk edit offers.
-#[must_use]
-pub const fn admits_parent(kind: &WorkItemKind, parent: &WorkItemKind) -> bool {
-    kind.may_have_parent_of(*parent)
-}
-
-/// True when a Work Item of the kind `kind` may have children (BR-WI-014).
-#[must_use]
-pub fn has_children(kind: WorkItemKind) -> bool {
-    WORK_ITEM_KINDS
-        .iter()
-        .any(|(child, _)| child.may_have_parent_of(kind))
-}
 
 /// The address of a page of the Work Item list: the canonical filter, then the order.
 pub type WorkItemListUrl<'a> = ListAddress<ProjectUrl<'a>, Canonical<'a>>;
@@ -380,27 +359,6 @@ impl WorkItemDetailPage<'_> {
         }
     }
 
-    /// The section of the children is shown: the Work Item has some, or may (FR-VIEW-076).
-    #[must_use]
-    pub fn shows_children(&self) -> bool {
-        self.children.total > 0 || has_children(self.page.panel.detail.item.kind())
-    }
-
-    /// `New child` is offered: to a writer, on an open Work Item whose kind admits children
-    /// (FR-VIEW-076, FR-CLS-002).
-    #[must_use]
-    pub fn can_add_child(&self) -> bool {
-        let item = &self.page.panel.detail.item;
-        self.project.can_write && item.closeddt().is_none() && has_children(item.kind())
-    }
-
-    /// The part of its children that is closed, in whole percent.
-    #[must_use]
-    pub fn children_percent(&self) -> u64 {
-        let (closed, total) = self.page.panel.children.unwrap_or_default();
-        super::overview::percent(&TaskProgress { closed, total })
-    }
-
     /// The sections of the details, on the page.
     #[must_use]
     pub const fn place(&self) -> PanelPlace {
@@ -492,27 +450,11 @@ pub const CHILDREN_PAGE: &str = "children_page";
 #[derive(Debug, Template)]
 #[template(path = "fragments/wi_form.html")]
 pub struct WorkItemForm<'a> {
-    /// The project and the caller's rights on it.
-    pub project: &'a ProjectContext,
-    /// The parent of the new Work Item, with its kind; `None` when the form does not come from
-    /// an item page.
-    pub parent: Option<(WorkItemId, WorkItemKind)>,
-    /// Every Sprint and Release of the project: the options of the Sprint and Release
-    /// fields (business-outputs.md `FilterOptions`; FR-WI-018, FR-WI-019).
-    pub options: &'a FilterOptions,
-    /// The assignable members, the options of the assignee select (business-outputs.md
-    /// `AssigneeOptions`; FR-WI-038).
-    pub assignees: &'a AssigneeOptions,
+    /// The project, the parent of a form that comes from an item page, and the options of the
+    /// fields.
+    pub options: &'a CreationOptions,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
-}
-
-impl WorkItemForm<'_> {
-    /// The kind of the parent.
-    #[must_use]
-    pub fn parent_kind(&self) -> Option<WorkItemKind> {
-        self.parent.map(|(_, kind)| kind)
-    }
 }
 
 /// True when the tag `id` is among `tags`, the tags applied to the Work Item: its checkbox in the
@@ -533,40 +475,12 @@ pub struct WorkItemLinks<'a> {
     pub page: &'a WorkItemPageView,
 }
 
-/// What a new blocking link says of the Work Item shown (FR-VIEW-078).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkRole {
-    /// It is blocked by the Issue chosen.
-    BlockedBy,
-    /// It, an Issue, blocks the Work Item chosen.
-    Blocks,
-}
-
-impl LinkRole {
-    /// The value of the parameter `role`.
-    #[must_use]
-    pub const fn as_param(self) -> &'static str {
-        match self {
-            Self::BlockedBy => "blocked_by",
-            Self::Blocks => "blocks",
-        }
-    }
-
-    /// The kind of the dialog that asks before such a link is removed.
-    #[must_use]
-    pub const fn dialog_kind(self) -> &'static str {
-        match self {
-            Self::BlockedBy => "link-blocked_by",
-            Self::Blocks => "link-blocks",
-        }
-    }
-
-    /// The role named by the parameter value `text`.
-    #[must_use]
-    pub fn from_param(text: &str) -> Option<Self> {
-        [Self::BlockedBy, Self::Blocks]
-            .into_iter()
-            .find(|role| role.as_param() == text)
+/// The kind of the dialog that asks before a link of `role` is removed.
+#[must_use]
+pub const fn role_dialog(role: &LinkRole) -> &'static str {
+    match role {
+        LinkRole::BlockedBy => "link-blocked_by",
+        LinkRole::Blocks => "link-blocks",
     }
 }
 
@@ -637,13 +551,11 @@ pub struct WorkItemLinksResults<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The Work Item shown.
-    pub wiid: WorkItemId,
+    pub wiid: u32,
     /// What the link says.
     pub role: LinkRole,
-    /// The first results.
-    pub items: &'a [WorkItemRowView],
-    /// More Work Items match.
-    pub more: bool,
+    /// The Work Items found.
+    pub found: &'a WorkItemCandidates,
 }
 
 /// Where a section of a Work Item is rendered, with what only the item page shows of it.
@@ -860,16 +772,14 @@ pub struct PanelChoices<'a> {
     pub tags: &'a TagOptions,
 }
 
-impl PanelChoices<'_> {
-    /// The current assignee when they are not among the assignable members: no longer `owner` or
-    /// `member`, or deactivated (FR-WI-033, FR-WI-034).
-    #[must_use]
-    pub fn not_assignable<'v>(&self, view: &'v WorkItemPanelView) -> Option<&'v UserRef> {
-        view.detail
-            .assignee
-            .as_ref()
-            .filter(|a| !self.assignees.members.iter().any(|m| m.id == a.id))
-    }
+/// The current assignee of `view` when they may no longer be assigned, and so are not among the
+/// members offered (FR-WI-033, FR-WI-034).
+#[must_use]
+pub fn not_assignable(view: &WorkItemPanelView) -> Option<&UserRef> {
+    view.detail
+        .assignee
+        .as_ref()
+        .filter(|_| !view.assignee_assignable)
 }
 
 /// `fragments/wi_panel.html`: the content of the board drawer, the response to `GET
@@ -987,15 +897,22 @@ pub struct WorkItemBulk<'a> {
     pub tags: &'a TagOptions,
 }
 
+/// `fragments/wi_bulk_fields.html`: which fields the bulk edit admits for the kinds selected, the
+/// answer of `…/workitems/bulk/fields`, which `planner.js` applies to the panel (FR-VIEW-096).
+#[derive(Debug, Template)]
+#[template(path = "fragments/wi_bulk_fields.html")]
+pub struct WorkItemBulkFields<'a> {
+    /// What the business layer admits, and why not.
+    pub fields: &'a BulkEditFields,
+}
+
 /// `fragments/wi_bulk_parents.html`: the answer of `…/workitems/bulk/parents`: the Work Items
 /// that can be the parent of the selected ones (FR-VIEW-095).
 #[derive(Debug, Template)]
 #[template(path = "fragments/wi_bulk_parents.html")]
 pub struct WorkItemBulkParents<'a> {
-    /// The first results.
-    pub items: &'a [WorkItemRowView],
-    /// More Work Items match.
-    pub more: bool,
+    /// The Work Items found.
+    pub found: &'a WorkItemCandidates,
 }
 
 /// `fragments/wi_bulk_result.html`: the outcome of a bulk edit, the response to `POST
@@ -1088,6 +1005,7 @@ impl<'a> RefusalNames<'a> {
 crate::render_size!(
     WorkItemList<'_>,
     WorkItemBulk<'_>,
+    WorkItemBulkFields<'_>,
     WorkItemBulkParents<'_>,
     WorkItemBulkResult<'_>,
     WorkItemRowBody<'_>,

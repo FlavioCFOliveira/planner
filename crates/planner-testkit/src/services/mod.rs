@@ -290,8 +290,20 @@ impl Own<u32> for u32 {
     }
 }
 
-impl Own<Vec<u16>> for &[u16] {
-    fn own(self) -> Vec<u16> {
+impl Own<Option<u32>> for Option<u32> {
+    fn own(self) -> Self {
+        self
+    }
+}
+
+impl Own<planner_business_contracts::dto::LinkRole> for planner_business_contracts::dto::LinkRole {
+    fn own(self) -> Self {
+        self
+    }
+}
+
+impl<T: Clone> Own<Vec<T>> for &[T] {
+    fn own(self) -> Vec<T> {
         self.to_vec()
     }
 }

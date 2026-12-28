@@ -2519,7 +2519,7 @@ async fn fr_auth_004_028_044_token_list_and_website_revocation() {
         .await
         .expect("list");
     assert_eq!(page.items.len(), 2);
-    assert!(page.items.iter().all(|v| v.can_revoke));
+    assert!(page.items.iter().all(|v| v.can_revoke && !v.revoked));
     let (login_view, setup_view) = (&page.items[0], &page.items[1]);
     assert_eq!(login_view.kind, TokenKind::Login);
     assert!(login_view.last_use.is_some());
@@ -2534,7 +2534,7 @@ async fn fr_auth_004_028_044_token_list_and_website_revocation() {
         .revoke_token(&p.member_c(), setup_view.id.get())
         .await
         .expect("revoke");
-    assert!(!view.can_revoke);
+    assert!(view.revoked && !view.can_revoke);
     assert_eq!(
         token_entries(&p.w).await.last().cloned(),
         Some((

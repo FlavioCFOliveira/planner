@@ -320,6 +320,10 @@ pub struct WorkItemPatchRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub starteddt: Option<Option<String>>,
+    /// The start date-time that `starteddt` was edited from: when `starteddt` is this value without
+    /// its milliseconds, they are kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starteddt_stored: Option<String>,
     /// The Sprint id; `null` clears it.
     #[serde(
         default,

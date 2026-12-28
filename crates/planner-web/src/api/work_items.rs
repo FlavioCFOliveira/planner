@@ -149,6 +149,7 @@ async fn update_work_item<S: IServices>(
         planstart: body.planstart,
         planend: body.planend,
         starteddt: body.starteddt,
+        starteddt_stored: body.starteddt_stored,
         sprint: body.sprint,
         release: body.release,
         assignee,

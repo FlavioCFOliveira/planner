@@ -7,14 +7,14 @@
 <div class="card-body">
 <div class="d-flex flex-wrap align-items-center gap-2">
 <h2 class="card-title mb-0">Progress</h2>
-<span>{{ section.closed() }}/{{ section.total() }}</span>{% if let Some(n) = section.percent() +%} <span class="text-secondary">{{ n }}%</span>{% endif %}
+<span>{{ section.closed() }}/{{ section.total() }}</span>{% if let Some(progress) = section.items.progress +%} <span class="text-secondary">{{ progress.percent }}%</span>{% endif %}
 <div class="btn-list ms-auto">
 <a class="btn btn-sm" href="{{ section.open_url() }}">Open Work Items <span class="badge ms-2">{{ section.open() }}</span></a>
 <a class="btn btn-sm" href="{{ section.closed_url() }}">Closed Work Items <span class="badge ms-2">{{ section.closed() }}</span></a>
 </div>
 </div>
-{%- if let Some(n) = section.percent() %}
-<div class="mt-3">{% call m::progress_bar(n) %}{% endcall %}</div>
+{%- if let Some(progress) = section.items.progress %}
+<div class="mt-3">{% call m::progress_bar(progress.percent) %}{% endcall %}</div>
 {%- endif %}
 </div>
 </section>
