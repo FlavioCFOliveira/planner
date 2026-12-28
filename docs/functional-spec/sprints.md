@@ -36,7 +36,7 @@ A Sprint is an iteration of a project. Work Items are assigned to Sprints. Sprin
 ### Assignment
 
 - FR-SPR-010: A Work Item SHALL be assigned to at most one Sprint, through its optional `sprint` field, which holds the Sprint's `id` ([work-items.md](work-items.md)).
-- FR-SPR-011: Only Work Items of kind `userstory`, `defect`, `refactoring`, `spike`, `task` or `issue` MAY be assigned to a Sprint. IF a request would assign an Epic or a Feature to a Sprint, THEN the system SHALL refuse it.
+- FR-SPR-011: Only Work Items of kind `userstory`, `defect`, `refactoring`, `spike`, `task` or `issue` MAY be assigned to a Sprint. IF a request would assign an Epic or a Feature to a Sprint, THEN the system SHALL refuse it. WHERE the Sprint is also closed (FR-SPR-020), the request SHALL be refused under this requirement, for the `kind`, in every operation that assigns a Work Item to a Sprint: creation, modification, bulk assignment and bulk edit. Coordinator default (OQ-235).
 - FR-SPR-019: The system SHALL allow both open and closed Work Items to be assigned to a `planned` or `active` Sprint.
 - FR-SPR-020: The assignments of a closed Sprint SHALL be frozen. IF a request would assign a Work Item to a closed Sprint, or remove or move a Work Item out of a closed Sprint, THEN the system SHALL refuse it. A refusal because a Work Item would be removed or moved out of a closed Sprint SHALL state this rule and name the `id` of the closed Sprint to which the Work Item is assigned (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle. This freezing concerns a Work Item's `sprint` field only; it SHALL NOT prevent a change of the `assignee` of a Work Item assigned to a closed Sprint (FR-WI-035), as decided by the user on 2026-12-09.
 - FR-SPR-022: A closed Sprint SHALL be fully frozen. IF a request would edit any field of a closed Sprint, THEN the system SHALL refuse it. The fields of its Work Items are not fields of the Sprint; in particular, their `assignee` may change (FR-WI-035).
@@ -110,6 +110,7 @@ Acceptance criteria:
 - Given a planned Sprint, when a user changes its state to `closed`, then the request is refused.
 - Given a closed Sprint, when a user changes its state to `active`, then the request is refused.
 - Given a Feature, when a user assigns it to a Sprint, then the request is refused.
+- Given an Epic and a closed Sprint, when a user assigns the Epic to the Sprint by its `sprint` field, by a bulk assignment or by a bulk edit, or creates an Epic with that `sprint`, then each request refuses the Epic under FR-SPR-011, for its `kind`, and not under FR-SPR-020 (FR-SPR-011).
 - Given a closed Task, when a user assigns it to an active Sprint, then the assignment is accepted.
 - Given a closed Sprint, when a user assigns a Work Item to it or removes one from it, then the request is refused.
 - Given Task #12 assigned to the closed Sprint with `id` 3 and the active Sprint with `id` 4, when a user removes #12 from its Sprint or moves it to Sprint `id` 4, then the refusal states the rule of FR-SPR-020 and names Sprint `id` 3 (FR-SPR-020).

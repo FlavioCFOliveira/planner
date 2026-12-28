@@ -29,6 +29,10 @@ Tags classify Work Items. The model follows GitLab labels: simple tags and scope
 - FR-TAG-010: WHEN a tag is deleted, the system SHALL remove it from every Work Item and SHALL remove every Kanban board column it defines.
 - FR-TAG-011: Users with the `owner` or `member` role SHALL be able to create, edit, delete and apply tags. Users with the `viewer` role SHALL NOT. Tag management is not a project setting.
 
+### Designating a tag
+
+- FR-TAG-021: Every request through the WEB API or the CLI that designates a tag SHALL accept either the tag's `id` or its written form, with the meaning that FR-CLI-014 gives them. IF the value designates no tag of the project, THEN the system SHALL refuse the request as not found, and the refusal SHALL name the value given (FR-PLT-010). A tag designated by its written form SHALL be subject to the same rules, and to the same order of refusals, as a tag designated by its `id` and as any other field: in particular, a user who lacks the permission is refused for that reason, whether or not the tag exists. The `tag` token of the filter follows FR-VIEW-040 instead. Coordinator default (OQ-236).
+
 ### One tag of each name on a Work Item
 
 The rule of FR-TAG-005 is a directive of the user of 2026-12-27 (OQ-225). FR-TAG-016 to FR-TAG-020 state how it is kept; they are coordinator defaults, for the user to confirm (OQ-226 to OQ-231, OQ-233).
@@ -48,6 +52,7 @@ The rule of FR-TAG-005 is a directive of the user of 2026-12-27 (OQ-225). FR-TAG
 ## Acceptance Criteria
 
 - Given a Work Item tagged `frontend`, when a user applies `frontend` to it again, then the request is refused.
+- Given a project with the scoped tag `prioridade::1-critica` of `id` 12, when a `member` applies it to a Work Item through the WEB API as `12` or as `prioridade::1-critica`, then the result is the same; when the `member` gives `prioridade::9-x`, which no tag has, then the request is refused as not found and names `prioridade::9-x`; when a `viewer` gives any of the three, then the request is refused for lack of permission (FR-TAG-021).
 - Given a tag `prioridade::1-critica`, when a user creates another `prioridade::1-critica` in the same project, then the request is refused.
 - Given a scoped tag `prioridade::1-critica`, when a user creates the simple tag `prioridade`, then it is accepted.
 - Given a tag applied to two Work Items and defining a board column, when a user renames it, then both Work Items keep it and the column remains.

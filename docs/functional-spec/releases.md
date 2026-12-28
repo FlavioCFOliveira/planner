@@ -36,7 +36,7 @@ A Release is a version of the software that a project delivers. Work Items are a
 ### Assignment
 
 - FR-REL-006: A Work Item SHALL be assigned to at most one Release, through its optional `release` field, which holds the Release's `id` ([work-items.md](work-items.md)).
-- FR-REL-007: Work Items of every kind except `issue` MAY be assigned to a Release. IF a request would assign an Issue to a Release, THEN the system SHALL refuse it.
+- FR-REL-007: Work Items of every kind except `issue` MAY be assigned to a Release. IF a request would assign an Issue to a Release, THEN the system SHALL refuse it. WHERE the Release is also released (FR-REL-015), the request SHALL be refused under this requirement, for the `kind`, in every operation that assigns a Work Item to a Release: creation, modification, bulk assignment and bulk edit. Coordinator default (OQ-235).
 - FR-REL-015: The assignments of a released Release SHALL be frozen. IF a request would assign a Work Item to a released Release, or remove or move a Work Item out of a released Release, THEN the system SHALL refuse it. A refusal because a Work Item would be removed or moved out of a released Release SHALL state this rule and name the `id` of the released Release to which the Work Item is assigned (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle. This freezing concerns a Work Item's `release` field only; it SHALL NOT prevent a change of the `assignee` of a Work Item assigned to a released Release (FR-WI-035), as decided by the user on 2026-12-09.
 
 ### Bulk assignment
@@ -97,6 +97,7 @@ Acceptance criteria:
 - Given a released Release with no assigned Work Items, when a user deletes it, then the request is refused.
 - Given an unreleased Release whose Work Items are all closed, when a user sets its `releaseddt` to the day after the current UTC date, then the request is refused.
 - Given a released Release, when a user assigns a Work Item to it or removes one from it, then the request is refused.
+- Given an Issue and a released Release, when a user assigns the Issue to the Release by its `release` field, by a bulk assignment or by a bulk edit, or creates an Issue with that `release`, then each request refuses the Issue under FR-REL-007, for its `kind`, and not under FR-REL-015 (FR-REL-007).
 - Given closed Task #12 assigned to the released Release with `id` 3 and the unreleased Release with `id` 4, when a user removes #12 from its Release or moves it to Release `id` 4, then the refusal states the rule of FR-REL-015 and names Release `id` 3 (FR-REL-015).
 - Given an Issue, when a user assigns it to a Release, then the request is refused.
 - Given a Release with one assigned Work Item, when a user deletes the Release, then the request is refused.
