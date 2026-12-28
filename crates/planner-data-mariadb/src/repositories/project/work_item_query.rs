@@ -159,7 +159,7 @@ impl Builder<'_> {
         let not = if negated { "NOT " } else { "" };
         self.condition(&format!("w.`kind` {not}IN ({marks})"));
         for kind in kinds {
-            self.rendered.binds.push(Bind::Literal(kind.as_db_str()));
+            self.rendered.binds.push(Bind::Literal(kind.as_str()));
         }
         Ok(())
     }

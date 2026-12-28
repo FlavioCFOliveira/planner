@@ -9,7 +9,7 @@
 {%- let p = project.name.as_str() %}
 {%- let w = view.detail.item.id.get() %}
 <div id="wi-panel-head" hx-swap-oob="innerHTML">
-<h2 class="offcanvas-title">{% call m::icon(crate::templates::boards::kind_icon(view.detail.item.kind()), "me-1") %}{% endcall %}<span class="visually-hidden">{{ view.detail.item.kind().as_db_str() }}</span> #{{ w }}</h2>
+<h2 class="offcanvas-title">{% call m::icon(crate::templates::boards::kind_icon(view.detail.item.kind()), "me-1") %}{% endcall %}<span class="visually-hidden">{{ view.detail.item.kind().as_str() }}</span> #{{ w }}</h2>
 <a class="ms-auto" href="/projects/{{ p }}/workitems/{{ w }}">Open the item page</a>
 {%- if project.can_write %}
 <div class="dropdown">

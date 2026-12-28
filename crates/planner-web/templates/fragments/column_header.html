@@ -9,8 +9,8 @@
 <h2 class="board-column-title" id="col-{{ cid }}-title">{{ crate::templates::boards::column_title(column) }}</h2>
 <span class="board-column-count{% if column.wip_exceeded +%} text-danger{% endif %}" data-column-count data-count="{{ column.count }}"{% if let Some(limit) = column.wip_limit +%} data-wip-limit="{{ limit.get() }}"{% endif %}><span data-count-value>{{ column.count }}{% if let Some(limit) = column.wip_limit %}/{{ limit.get() }}{% endif %}</span><span class="visually-hidden" data-wip-exceeded{% if !column.wip_exceeded +%} hidden{% endif %}>WIP limit exceeded</span></span>
 <div class="board-column-actions">
-{%- if project.can_write && column.kind.as_db_str() != "closed" %}
-<button type="button" class="btn btn-action" aria-label="New Work Item in {%+ if let Some(t) = column.tag %}{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}{% else %}{{ column.kind.as_db_str() }}{% endif %}" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ cid }}/new" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}</button>
+{%- if project.can_write && column.kind.as_str() != "closed" %}
+<button type="button" class="btn btn-action" aria-label="New Work Item in {%+ if let Some(t) = column.tag %}{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}{% else %}{{ column.kind.as_str() }}{% endif %}" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ cid }}/new" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}</button>
 {%- endif %}
 {%- if project.can_manage_settings && column.tag.is_some() %}
 <div class="dropdown">

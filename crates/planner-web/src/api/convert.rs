@@ -79,7 +79,7 @@ pub fn datetime_ms(datetime: UtcDateTimeMs) -> String {
 pub fn work_item(item: &WorkItem, assignee: Option<&UserRef>) -> api::WorkItem {
     api::WorkItem {
         id: item.id.get(),
-        kind: item.kind().as_db_str().to_owned(),
+        kind: item.kind().as_str().to_owned(),
         title: item.title.as_str().to_owned(),
         desc: item.desc.as_str().to_owned(),
         parent: item.parent().map(|parent| parent.id.get()),
@@ -139,7 +139,7 @@ pub fn comment(view: CommentView) -> api::Comment {
     api::Comment {
         id: comment.id.get(),
         wiid: comment.wiid().get(),
-        kind: comment.kind().as_db_str().to_owned(),
+        kind: comment.kind().as_str().to_owned(),
         text: comment.text().as_str().to_owned(),
         author: user(view.author),
         createddt: datetime(comment.createddt()),
@@ -158,7 +158,7 @@ pub fn sprint(view: &SprintView) -> api::Sprint {
         goal: sprint.goal().map(|goal| goal.as_str().to_owned()),
         startdt: date(sprint.startdt()),
         enddt: date(sprint.enddt()),
-        state: sprint.state().as_db_str().to_owned(),
+        state: sprint.state().as_str().to_owned(),
     }
 }
 
@@ -180,7 +180,7 @@ pub fn release(view: &ReleaseView) -> api::Release {
 pub fn board_column(column: &BoardColumnSummary) -> api::BoardColumn {
     api::BoardColumn {
         id: column.id.get(),
-        kind: column.kind.as_db_str().to_owned(),
+        kind: column.kind.as_str().to_owned(),
         tag: column.tag.as_ref().map(tag),
         wip_limit: column.wip_limit.map(WipLimit::get),
         wip_exceeded: column.wip_exceeded,
@@ -220,7 +220,7 @@ pub fn card(card: &BoardCardView) -> api::Card {
 fn board_view_column(column: BoardColumnView) -> api::BoardViewColumn {
     api::BoardViewColumn {
         id: column.id.get(),
-        kind: column.kind.as_db_str().to_owned(),
+        kind: column.kind.as_str().to_owned(),
         tag: column.tag.as_ref().map(tag),
         count: column.count,
         wip_limit: column.wip_limit.map(WipLimit::get),
@@ -313,8 +313,8 @@ pub fn audit_entry(view: AuditEntryView<ProjectAuditEntity>) -> api::AuditEntry 
         createddt: datetime_ms(entry.createddt()),
         user: user(view.user),
         deviceid: entry.deviceid().as_str().to_owned(),
-        action: entry.action().as_db_str().to_owned(),
-        entity: entry.entity().as_db_str().to_owned(),
+        action: entry.action().as_str().to_owned(),
+        entity: entry.entity().as_str().to_owned(),
         entityid: entry.entityid(),
         changes: entry
             .changes()

@@ -15,7 +15,8 @@ use planner_data::error::ForeignKeyKind;
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
-    AssignedTo, AssignedWorkItem, IWorkItemRepository, WorkItemFilter, WorkItemOutline,
+    AssignedTo, AssignedWorkItem, IWorkItemRepository, OutlineScope, WorkItemFilter,
+    WorkItemOutline,
 };
 use planner_data_mariadb::repositories::project::WorkItemRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
@@ -658,11 +659,17 @@ async fn mediumint_ids_above_255_round_trip() {
     env.rollback(tx).await;
 }
 
+/// The outline the business layer asks for: no Issue, no title of a closed Work Item.
+const TREE: OutlineScope<'static> = OutlineScope {
+    without: &[WorkItemKind::Issue],
+    closed_titles: false,
+};
+
 /// `list_outline` (layered-architecture.md Work Item outline; testing.md Work Item outline):
-/// every non-Issue Work Item in ascending id, no Issue, `closed` and `parent` as stored, the
-/// title on open rows only; ids above 255 (MEDIUMINT).
+/// every Work Item of the scope in ascending id, `closed` and `parent` as stored, the titles the
+/// scope asks for; ids above 255 (MEDIUMINT).
 #[tokio::test]
-async fn list_outline_reads_every_non_issue_row_with_open_titles_only() {
+async fn list_outline_reads_the_kinds_and_the_titles_of_its_scope() {
     let (env, p) = Env::project().await;
     let repo = WorkItemRepository::new(env.pool.clone());
     set_auto_increment(&env, &database(&p), "work_items", 300).await;
@@ -682,7 +689,7 @@ async fn list_outline_reads_every_non_issue_row_with_open_titles_only() {
         }
     };
     assert_eq!(
-        repo.list_outline(None, &p).await.expect("empty"),
+        repo.list_outline(None, &p, TREE).await.expect("empty"),
         Vec::<WorkItemOutline>::new()
     );
     let epic = create(new_work_item(WorkItemKind::Epic, "epic", None, None, None)).await;
@@ -744,16 +751,46 @@ async fn list_outline_reads_every_non_issue_row_with_open_titles_only() {
         outline(spike, WorkItemKind::Spike, None, Some("spike")),
     ];
     assert_eq!(
-        repo.list_outline(None, &p).await.expect("outline"),
+        repo.list_outline(None, &p, TREE).await.expect("outline"),
         expected
     );
     // Inside a transaction, the same rows.
     let mut tx = env.begin().await;
     assert_eq!(
-        repo.list_outline(Some(&mut tx), &p).await.expect("in tx"),
+        repo.list_outline(Some(&mut tx), &p, TREE)
+            .await
+            .expect("in tx"),
         expected
     );
     env.rollback(tx).await;
+
+    // Another scope: every kind, and the titles of closed Work Items.
+    let everything = repo
+        .list_outline(
+            None,
+            &p,
+            OutlineScope {
+                without: &[],
+                closed_titles: true,
+            },
+        )
+        .await
+        .expect("outline");
+    let titles: Vec<_> = everything
+        .iter()
+        .map(|row| (row.id, row.title.as_ref().map(Title::as_str)))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            (epic, Some("epic")),
+            (issue, Some("issue")),
+            (feature, Some("feature")),
+            (story, Some("story")),
+            (done, Some("done")),
+            (spike, Some("spike")),
+        ]
+    );
 }
 
 /// `list_assigned` (layered-architecture.md Assigned Work Items; FR-SPR-030…033, FR-REL-027):

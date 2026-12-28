@@ -114,7 +114,7 @@ impl fmt::Display for Capitalised<'_> {
 /// `open` or `closed`, capitalised.
 #[must_use]
 pub fn column_title(column: &BoardColumnView) -> Capitalised<'_> {
-    Capitalised(column.tag.as_ref().map_or(column.kind.as_db_str(), |tag| {
+    Capitalised(column.tag.as_ref().map_or(column.kind.as_str(), |tag| {
         tag.value
             .as_ref()
             .map_or(tag.name.as_str(), |value| value.as_str())

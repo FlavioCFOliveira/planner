@@ -10,8 +10,9 @@
 //! write one form.
 
 use std::fmt::Write as _;
+use std::time::SystemTime;
 
-use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
+use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time};
 
 /// A calendar date, interpreted as a UTC date (FR-PLT-005); column type `DATE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -56,12 +57,6 @@ impl UtcDate {
 pub struct UtcDateTime(PrimitiveDateTime);
 
 impl UtcDateTime {
-    /// The current UTC instant, truncated to whole seconds (D6).
-    #[must_use]
-    pub fn now() -> Self {
-        UtcDateTimeMs::now().to_whole_seconds()
-    }
-
     /// Wraps a date-time that already denotes a UTC instant in whole seconds, such as a
     /// `DATETIME` value read on a `time_zone = '+00:00'` connection (D6).
     ///
@@ -85,7 +80,13 @@ impl UtcDateTime {
     /// other text, another offset or a fraction.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let (at, millis) = parse_date_time(text.strip_suffix('Z')?)?;
+        Self::parse_local(text.strip_suffix('Z')?)
+    }
+
+    /// Parses [`UtcDateTime::parse`]'s form without the trailing `Z`.
+    #[must_use]
+    pub fn parse_local(text: &str) -> Option<Self> {
+        let (at, millis) = parse_date_time(text)?;
         if millis.is_some() {
             return None;
         }
@@ -112,14 +113,15 @@ impl UtcDateTime {
 pub struct UtcDateTimeMs(PrimitiveDateTime);
 
 impl UtcDateTimeMs {
-    /// The current UTC instant, truncated to the millisecond (DM8; `time` 0.3.55
-    /// `Time::truncate_to_millisecond`).
+    /// The UTC instant `at`, truncated to the millisecond (DM8; `time` 0.3.55
+    /// `Time::truncate_to_millisecond`). Reading a clock is not done here.
     #[must_use]
-    pub fn now() -> Self {
-        let now = OffsetDateTime::now_utc().to_offset(UtcOffset::UTC);
+    pub fn from_system_time(at: SystemTime) -> Self {
+        // `From<SystemTime>` gives the offset UTC.
+        let at = OffsetDateTime::from(at);
         Self(PrimitiveDateTime::new(
-            now.date(),
-            now.time().truncate_to_millisecond(),
+            at.date(),
+            at.time().truncate_to_millisecond(),
         ))
     }
 

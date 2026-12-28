@@ -26,8 +26,8 @@ use planner_data_mariadb::catalogue::{
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
-use planner_domain::time::UtcDateTime;
 use planner_domain::values::ProjectName;
+use planner_testkit::clock::now;
 use planner_testkit::mariadb::{
     ACCOUNT_HOST, Account, DbSet, ROOT_PASSWORD, TestMariaDb, start_mariadb,
 };
@@ -181,26 +181,23 @@ async fn migrate_central(config: &MariaDbConfig) {
         matches!(state, SchemaState::Empty),
         "fresh planner: {state:?}"
     );
-    migrator
-        .bootstrap(UtcDateTime::now())
-        .await
-        .expect("bootstrap");
+    migrator.bootstrap(now()).await.expect("bootstrap");
     for migration in CENTRAL_CATALOGUE {
         let steps = u16::try_from(migration.steps.len()).expect("step count");
         migrator
-            .start_migration(&central, migration.number, UtcDateTime::now())
+            .start_migration(&central, migration.number, now())
             .await
             .expect("start migration");
         for step in 0..steps {
             migrator
-                .run_step(&central, migration.number, step, UtcDateTime::now())
+                .run_step(&central, migration.number, step, now())
                 .await
                 .unwrap_or_else(|error| {
                     panic!("migration {} step {step}: {error}", migration.number)
                 });
         }
         migrator
-            .complete_migration(&central, migration.number, UtcDateTime::now())
+            .complete_migration(&central, migration.number, now())
             .await
             .expect("complete migration");
     }
@@ -212,7 +209,7 @@ async fn provision(config: &MariaDbConfig, name: &str) {
     let project = ProjectName::new(name).expect("valid project name");
     let provisioner = ProjectProvisioner::new(config);
     provisioner
-        .create(&project, UtcDateTime::now())
+        .create(&project, now())
         .await
         .unwrap_or_else(|error| panic!("provision {name}: {error}"));
 }

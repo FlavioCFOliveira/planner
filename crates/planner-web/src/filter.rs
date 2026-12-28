@@ -189,7 +189,7 @@ impl fmt::Display for ValueText<'_> {
             FilterValue::Tag(tag) => Written(tag).fmt(f),
             FilterValue::Sprint(sprint) => write!(f, "{}", sprint.id.get()),
             FilterValue::Release(release) => write!(f, "{}", release.id.get()),
-            FilterValue::Kind(kind) => f.write_str(kind.as_db_str()),
+            FilterValue::Kind(kind) => f.write_str(kind.as_str()),
             FilterValue::WorkItem(id) => write!(f, "{}", id.get()),
             FilterValue::State(state) => f.write_str(state.as_str()),
         }

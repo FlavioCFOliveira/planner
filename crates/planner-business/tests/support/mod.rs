@@ -219,9 +219,9 @@ impl IPhotoStore for RecordingPhotoStore {
         self.inner.read(key).await
     }
 
-    async fn touch(&self, key: &PhotoKey) -> Result<bool, DataError> {
+    async fn touch(&self, key: &PhotoKey, at: UtcDateTime) -> Result<bool, DataError> {
         self.record("touch", Some(*key)).await;
-        self.inner.touch(key).await
+        self.inner.touch(key, at).await
     }
 
     async fn list(&self) -> Result<Vec<PhotoFile>, DataError> {
@@ -471,6 +471,7 @@ impl World {
             }),
             IdpSubject::new(FIRST_ADMIN_SUB).expect("valid sub"),
             ABSOLUTE,
+            "/oauth/authorize".to_owned(),
         )
     }
 
@@ -481,7 +482,7 @@ impl World {
             self.central(),
             IDLE,
             ABSOLUTE,
-            PUBLIC_ORIGIN,
+            &format!("{PUBLIC_ORIGIN}/oauth/code"),
         )
     }
 

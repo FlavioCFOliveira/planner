@@ -13,11 +13,11 @@ use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, Fie
 use planner_business_contracts::services::access::IAccessService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
-use planner_data::repositories::ProjectRoleFilter;
+use planner_data::repositories::{ProjectRoleFilter, UserSearch};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewProjectRole, User};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
-use planner_domain::ids::{ProjectId, UserId};
+use planner_domain::ids::UserId;
 use planner_domain::values::ProjectName;
 
 use crate::internal::actor;
@@ -26,11 +26,13 @@ use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, invalid_field, page_request, project_path, user_path};
-use crate::internal::outputs::{admin_user_view, user_ref};
+use crate::internal::last_holders::{Leaving, keep_an_administrator, keep_an_owner};
+use crate::internal::outputs::{NAMELESS_PREFIX, admin_user_view, user_ref};
 use crate::internal::permission::{LockModes, Need, PermissionGrant};
 use crate::internal::plumbing::central::{project_roles, users};
 use crate::internal::refusal::{
-    conflict, forbidden, from_check, from_op, internal, not_found, require_session, user_not_found,
+    conflict, forbidden, from_check, from_op, internal, not_found, require_session,
+    user_deactivated, user_not_found,
 };
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::{OpError, TxRunner};
@@ -130,7 +132,13 @@ where
         if term.chars().count() < 2 {
             return Err(invalid_field("q", FieldCode::TooShort, requirement));
         }
-        let mut rows = calls::search_users::<B, R::Users>(self.central.users(), term, SEARCH_ROWS)
+        let search = UserSearch {
+            term,
+            active_only: true,
+            nameless_prefix: NAMELESS_PREFIX,
+            limit: SEARCH_ROWS,
+        };
+        let mut rows = calls::search_users::<B, R::Users>(self.central.users(), &search)
             .await
             .map_err(from_op)?;
         let more = rows.len() > SEARCH_RESULTS;
@@ -199,7 +207,9 @@ where
                     };
                     let demotes = role.role == Role::Owner && change != Change::Set(Role::Owner);
                     if demotes {
-                        last_owner_check::<B, R>(&mut tx, central, grant.project.id).await?;
+                        let in_project = grant.project.id;
+                        keep_an_owner::<B, R>(&mut tx, central, in_project, user, Leaving::Role)
+                            .await?;
                     }
                     let mut audit = AuditWriter::for_caller(caller);
                     match change {
@@ -305,40 +315,6 @@ where
     }
 }
 
-/// Refuses with `ACC_LAST_OWNER` when `project` has one `owner` or none left besides the one
-/// being demoted or removed (FR-ACC-014). The roles are read with S locks under the X lock on
-/// the `projects` row, so the count is current (L1).
-async fn last_owner_check<B, R>(
-    tx: &mut B::Tx<'_>,
-    central: &R,
-    project: ProjectId,
-) -> Result<(), OpError>
-where
-    B: IDataBackend,
-    R: ICentralRepositories<B>,
-{
-    let roles = project_roles::list_locked::<B, R::ProjectRoles>(
-        central.project_roles(),
-        tx,
-        &ProjectRoleFilter {
-            project: Some(project),
-            user: None,
-        },
-        LockMode::Shared,
-    )
-    .await?;
-    let owners = roles.iter().filter(|r| r.role == Role::Owner).count();
-    if owners <= 1 {
-        return Err(conflict(
-            Code::AccLastOwner,
-            "FR-ACC-014",
-            "The project must keep at least one owner.",
-        )
-        .into());
-    }
-    Ok(())
-}
-
 /// `NOT_FOUND`, requirement FR-ACC-023: the user id `user` given designates no user
 /// (web-api.md Member designation, step 5; `user_id`).
 fn no_user(user: u32) -> BusinessError {
@@ -389,15 +365,7 @@ where
             .await?
             .ok_or_else(|| user_not_found().into());
     };
-    let active = admins.iter().filter(|u| !u.is_deactivated()).count();
-    if !user.is_deactivated() && active <= 1 {
-        return Err(conflict(
-            Code::AccLastAdmin,
-            "FR-ACC-016",
-            "The platform must keep at least one active administrator.",
-        )
-        .into());
-    }
+    keep_an_administrator(&admins, target, Leaving::Role)?;
     Ok(user)
 }
 
@@ -409,19 +377,10 @@ fn already_member(role: Role) -> BusinessError {
         "FR-ACC-025",
         &format!(
             "The user already holds a role in this project ({}).",
-            role.as_db_str()
+            role.as_str()
         ),
     )
     .with_extension(ErrorExtension::CurrentRole(role))
-}
-
-/// `ACC_USER_DEACTIVATED`: a role for a deactivated user (FR-ACC-022).
-pub(crate) fn user_deactivated() -> BusinessError {
-    conflict(
-        Code::AccUserDeactivated,
-        "FR-ACC-022",
-        "The user is deactivated.",
-    )
 }
 
 /// The validated role of a membership input (FR-ACC-002).
@@ -436,7 +395,7 @@ fn role_input(fields: &mut Fields, role: Option<&str>) -> Option<Role> {
             None
         }
         Some(text) => {
-            let role = Role::from_db_str(text);
+            let role = Role::from_literal(text);
             if role.is_none() {
                 fields.refuse("role", FieldCode::Malformed, "FR-ACC-002");
             }

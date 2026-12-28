@@ -135,6 +135,9 @@ services:
   # HTTPS in front of both applications (dev/idp/Caddyfile), with the dev CA's certificate.
   idp-proxy:
     image: caddy:2.10.2
+    # The health check's `wget` leaves an `ssl_client` child at every run, which caddy, as PID 1,
+    # never reaps: in a day the zombies use up the processes of the Docker VM. An init reaps them.
+    init: true
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     volumes:
       - ./idp/Caddyfile:/etc/caddy/Caddyfile:ro

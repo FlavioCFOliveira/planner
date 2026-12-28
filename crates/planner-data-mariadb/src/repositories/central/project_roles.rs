@@ -54,7 +54,7 @@ fn entity(row: &Row) -> Result<ProjectRole, DataError> {
         role_id(row.id)?,
         ProjectId::new(row.project_id),
         user_id(row.user_id)?,
-        known(PROJECT_ROLES.table, "role", Role::from_db_str(&row.role))?,
+        known(PROJECT_ROLES.table, "role", Role::from_literal(&row.role))?,
     ))
 }
 
@@ -175,7 +175,7 @@ impl ICreateRepository<MariaDb> for ProjectRoleRepository {
         let row = NewRef {
             project_id: new.project().get(),
             user_id: new.user().get(),
-            role: new.role().as_db_str(),
+            role: new.role().as_str(),
         };
         role_id(base::create(tx, &self.pool, &row).await?)
     }
@@ -192,7 +192,7 @@ impl IUpdateRepository<MariaDb> for ProjectRoleRepository {
             id: entity.id.get(),
             project_id: entity.project().get(),
             user_id: entity.user().get(),
-            role: entity.role.as_db_str(),
+            role: entity.role.as_str(),
         };
         base::update(tx, &self.pool, &row).await
     }

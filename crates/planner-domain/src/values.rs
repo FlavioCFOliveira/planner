@@ -209,7 +209,7 @@ impl Name64 {
     }
 }
 
-/// Byte limit of a `MEDIUMTEXT` value (database-schema.md D7).
+/// The most UTF-8 bytes of a [`LongText`].
 pub const LONG_TEXT_MAX_BYTES: usize = 16_777_215;
 
 text_value!(
@@ -666,14 +666,13 @@ impl PkceChallenge {
 }
 
 /// The redirect URI of a CLI login (security.md SE9, Authorization request): the loopback
-/// listener `http://127.0.0.1:<port>/callback`, or the pasted-code mode, whose URI is
-/// `PLANNER_PUBLIC_URL` + `/oauth/code`. Stored as `auth_codes.redirect_port`, NULL for the
-/// pasted-code mode.
+/// listener `http://127.0.0.1:<port>/callback`, or the pasted-code mode, whose URI is a page of
+/// planner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RedirectTarget {
     /// `http://127.0.0.1:<port>/callback`.
     Loopback(std::num::NonZeroU16),
-    /// `PLANNER_PUBLIC_URL` + `/oauth/code`.
+    /// The page of planner that shows the code to paste.
     PastedCode,
 }
 
@@ -687,7 +686,7 @@ impl RedirectTarget {
         }
     }
 
-    /// The target stored as `redirect_port`: `None` is the pasted-code mode; `Some(0)` is no
+    /// The target of the port `port`: `None` is the pasted-code mode; `Some(0)` is no
     /// valid port and gives `None`.
     #[must_use]
     pub fn from_port(port: Option<u16>) -> Option<Self> {
@@ -698,74 +697,7 @@ impl RedirectTarget {
     }
 }
 
-/// The origin of an absolute `http` or `https` URL in the serialisation of RFC 6454 §6.2, and
-/// the rest of the URL (path, query and fragment, unchanged): scheme and host lower-cased, the
-/// default port of the scheme (`:443` for `https`, `:80` for `http`) removed (RFC 3986
-/// §6.2.2.1, §6.2.3). `None` when `url` is not such a URL: another scheme, no host, user
-/// information, or a port that is not decimal digits.
-///
-/// The one normalisation of `PLANNER_PUBLIC_URL`, its origin (security.md, CSRF) and the
-/// pasted-code `redirect_uri` of the CLI login (security.md, Authorization request; U,
-/// 2026-12-04).
-#[must_use]
-pub fn split_http_origin(url: &str) -> Option<(String, &str)> {
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    let default_port = match scheme.as_str() {
-        "https" => "443",
-        "http" => "80",
-        _ => return None,
-    };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(end);
-    if authority.is_empty() || authority.contains('@') {
-        return None;
-    }
-    let authority = authority.to_ascii_lowercase();
-    let (host, port) = match authority.rsplit_once(':') {
-        // A port, not the inside of an IPv6 literal.
-        Some((host, port)) if !port.contains(']') => (host, Some(port)),
-        _ => (authority.as_str(), None),
-    };
-    if host.is_empty() {
-        return None;
-    }
-    let origin = match port {
-        None | Some("") => format!("{scheme}://{host}"),
-        Some(port) if port == default_port => format!("{scheme}://{host}"),
-        Some(port) if port.bytes().all(|b| b.is_ascii_digit()) => {
-            format!("{scheme}://{host}:{port}")
-        }
-        Some(_) => return None,
-    };
-    Some((origin, tail))
-}
-
-/// `url` normalised by [`split_http_origin`]: its origin followed by its path, query and
-/// fragment unchanged (the path is kept as it is, case and trailing slash included).
-#[must_use]
-pub fn normalise_http_url(url: &str) -> Option<String> {
-    split_http_origin(url).map(|(origin, rest)| format!("{origin}{rest}"))
-}
-
-/// The redirect URI of the pasted-code mode for `public_url` (`PLANNER_PUBLIC_URL`):
-/// the normalised URL without the trailing `/` of its path, then `/oauth/code` (security.md,
-/// Authorization request). `None` when `public_url` is not an absolute `http(s)` URL.
-#[must_use]
-pub fn pasted_redirect_uri(public_url: &str) -> Option<String> {
-    let normalised = normalise_http_url(public_url)?;
-    Some(format!("{}/oauth/code", normalised.trim_end_matches('/')))
-}
-
-/// Whether the `redirect_uri` of a request names the pasted-code mode of `pasted` (the value
-/// of [`pasted_redirect_uri`]): equal once both are normalised by [`normalise_http_url`].
-#[must_use]
-pub fn is_pasted_redirect(redirect_uri: &str, pasted: &str) -> bool {
-    normalise_http_url(redirect_uri).is_some_and(|uri| uri == pasted)
-}
-
-/// The WIP limit of a tag column (FR-KBN-036): a whole number from 1 to 65,535, the range of
-/// `board_columns.wip_limit SMALLINT UNSIGNED` (database-schema.md D33).
+/// The WIP limit of a tag column (FR-KBN-036): a whole number from 1 to 65,535.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WipLimit(std::num::NonZeroU16);
 
@@ -788,128 +720,5 @@ impl WipLimit {
     #[must_use]
     pub const fn get(self) -> u16 {
         self.0.get()
-    }
-}
-
-#[cfg(test)]
-mod url_tests {
-    use super::*;
-
-    #[test]
-    fn scheme_and_host_are_lower_cased_and_the_default_port_removed() {
-        for (input, expected) in [
-            (
-                "https://Planner.Example.ORG/oauth/code",
-                "https://planner.example.org/oauth/code",
-            ),
-            (
-                "HTTPS://planner.example.org:443/oauth/code",
-                "https://planner.example.org/oauth/code",
-            ),
-            (
-                "http://127.0.0.1:80/oauth/code",
-                "http://127.0.0.1/oauth/code",
-            ),
-            (
-                "http://127.0.0.1:8080/oauth/code",
-                "http://127.0.0.1:8080/oauth/code",
-            ),
-            (
-                "https://planner.example.org:8443",
-                "https://planner.example.org:8443",
-            ),
-            ("https://[::1]:443/x", "https://[::1]/x"),
-            ("https://[::1]/x", "https://[::1]/x"),
-            // The path is kept: case and trailing slash.
-            (
-                "https://h.example/Prefix/oauth/code/",
-                "https://h.example/Prefix/oauth/code/",
-            ),
-        ] {
-            assert_eq!(
-                normalise_http_url(input).as_deref(),
-                Some(expected),
-                "{input}"
-            );
-        }
-        for bad in [
-            "ftp://h.example/",
-            "h.example/oauth/code",
-            "https:///oauth/code",
-            "https://user@h.example/",
-            "https://h.example:44a/",
-            "https://:443/",
-        ] {
-            assert_eq!(normalise_http_url(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn the_pasted_redirect_drops_one_trailing_slash_of_the_public_url() {
-        for (public, expected) in [
-            (
-                "https://planner.example.org",
-                "https://planner.example.org/oauth/code",
-            ),
-            (
-                "https://planner.example.org/",
-                "https://planner.example.org/oauth/code",
-            ),
-            (
-                "https://PLANNER.example.org:443",
-                "https://planner.example.org/oauth/code",
-            ),
-            (
-                "https://h.example/planner",
-                "https://h.example/planner/oauth/code",
-            ),
-            (
-                "https://h.example/planner/",
-                "https://h.example/planner/oauth/code",
-            ),
-            (
-                "http://127.0.0.1:41234",
-                "http://127.0.0.1:41234/oauth/code",
-            ),
-        ] {
-            assert_eq!(
-                pasted_redirect_uri(public).as_deref(),
-                Some(expected),
-                "{public}"
-            );
-        }
-        assert_eq!(pasted_redirect_uri("not a url"), None);
-    }
-
-    #[test]
-    fn a_redirect_uri_matches_after_normalisation_only() {
-        let pasted = pasted_redirect_uri("https://planner.example.org").expect("valid");
-        for same in [
-            "https://planner.example.org/oauth/code",
-            "HTTPS://Planner.Example.Org:443/oauth/code",
-        ] {
-            assert!(is_pasted_redirect(same, &pasted), "{same}");
-        }
-        for other in [
-            "https://planner.example.org/oauth/code/",
-            "https://planner.example.org/OAuth/code",
-            "https://planner.example.org/prefix/oauth/code",
-            "http://planner.example.org/oauth/code",
-            "https://planner.example.org:8443/oauth/code",
-            "https://planner.example.org/oauth/code?x=1",
-            "https://user@planner.example.org/oauth/code",
-            "planner.example.org/oauth/code",
-        ] {
-            assert!(!is_pasted_redirect(other, &pasted), "{other}");
-        }
-        let prefixed = pasted_redirect_uri("https://h.example/planner/").expect("valid");
-        assert!(is_pasted_redirect(
-            "https://H.example:443/planner/oauth/code",
-            &prefixed
-        ));
-        assert!(!is_pasted_redirect(
-            "https://h.example/oauth/code",
-            &prefixed
-        ));
     }
 }

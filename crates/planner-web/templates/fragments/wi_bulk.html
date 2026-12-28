@@ -7,7 +7,7 @@
 <fieldset data-bulk-fields disabled>
 <legend class="visually-hidden">Changes to the selected Work Items</legend>
 {%- for (kind, _) in crate::templates::work_items::WORK_ITEM_KINDS %}
-<span hidden data-bulk-kind="{{ kind.as_db_str() }}"{% if kind.may_join_sprint() +%} data-sprint{% endif %}{% if kind.may_join_release() +%} data-release{% endif +%} data-parents="{% for (parent, _) in crate::templates::work_items::WORK_ITEM_KINDS if crate::templates::work_items::admits_parent(kind, parent) %}{{ parent.as_db_str() +}} {%+ endfor %}"></span>
+<span hidden data-bulk-kind="{{ kind.as_str() }}"{% if kind.may_join_sprint() +%} data-sprint{% endif %}{% if kind.may_join_release() +%} data-release{% endif +%} data-parents="{% for (parent, _) in crate::templates::work_items::WORK_ITEM_KINDS if crate::templates::work_items::admits_parent(kind, parent) %}{{ parent.as_str() +}} {%+ endfor %}"></span>
 {%- endfor %}
 <p class="text-secondary" data-bulk-hint>Select Work Items in the list to change them.</p>
 <div class="mb-3">

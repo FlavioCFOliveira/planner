@@ -35,7 +35,7 @@
 <ul class="list-group list-group-flush">
 {%- for wi in group.items %}
 <li class="list-group-item">
-<div class="text-break"><span class="badge">{{ wi.kind.as_db_str() }}</span> <span class="text-secondary">#{{ wi.id.get() }}</span> <a href="/projects/{{ section.project.as_str() }}/workitems/{{ wi.id.get() }}">{{ wi.title.as_str() }}</a></div>
+<div class="text-break"><span class="badge">{{ wi.kind.as_str() }}</span> <span class="text-secondary">#{{ wi.id.get() }}</span> <a href="/projects/{{ section.project.as_str() }}/workitems/{{ wi.id.get() }}">{{ wi.title.as_str() }}</a></div>
 <div class="text-secondary small text-break mt-1">{% if let Some(a) = wi.assignee %}{% call m::user(a) %}{% endcall %}{% else %}No assignee{% endif %}</div>
 </li>
 {%- endfor %}

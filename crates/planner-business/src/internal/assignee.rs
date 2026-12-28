@@ -9,11 +9,12 @@ use planner_business_contracts::dto::UserRef;
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
+use planner_domain::entities::User;
 use planner_domain::enums::Role;
 use planner_domain::ids::{ProjectId, UserId};
 
 use crate::internal::calls;
-use crate::internal::outputs::user_ref;
+use crate::internal::outputs::{user_label, user_ref};
 use crate::internal::plumbing::central::users;
 use crate::internal::refusal::{conflict, internal, not_found};
 use crate::internal::repositories::ICentralRepositories;
@@ -40,6 +41,13 @@ pub fn ineligible(user: u32) -> BusinessError {
         ),
     )
     .with_extension(ErrorExtension::UserId(user))
+}
+
+/// Whether `user`, who holds `role` in a project, may be the assignee of its Work Items: active,
+/// with the owner or member role (FR-WI-030).
+#[must_use]
+pub const fn may_be_assigned(user: &User, role: Option<Role>) -> bool {
+    !user.is_deactivated() && matches!(role, Some(Role::Owner | Role::Member))
 }
 
 /// The eligibility of `user` as assignee of a Work Item of the project `project`, checked in
@@ -80,9 +88,7 @@ where
         LockMode::Shared,
     )
     .await?;
-    let assignable =
-        !row.is_deactivated() && role.is_some_and(|r| matches!(r.role, Role::Owner | Role::Member));
-    if assignable {
+    if may_be_assigned(&row, role.map(|r| r.role)) {
         Ok(id)
     } else {
         Err(ineligible(user).into())
@@ -181,11 +187,5 @@ pub fn lookup(refs: &BTreeMap<UserId, UserRef>, id: Option<UserId>) -> Option<Us
 /// `User #<id>`, ties by user id (business-outputs.md, `FilterOptions::assignees`,
 /// `AssigneeOptions::members`).
 pub fn sort_by_display(users: &mut [UserRef]) {
-    users.sort_by_cached_key(|u| {
-        let label = u
-            .display
-            .clone()
-            .unwrap_or_else(|| format!("User #{}", u.id.get()));
-        (label.to_lowercase(), u.id)
-    });
+    users.sort_by_cached_key(|u| (user_label(u).to_lowercase(), u.id));
 }

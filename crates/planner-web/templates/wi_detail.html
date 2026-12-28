@@ -26,7 +26,7 @@
 <h1 id="wi-page-title">{{ detail.item.title.as_str() }}</h1>
 <div class="wi-page-info">
 {% call m::state_badge(detail.item.closeddt().is_some()) %}{% endcall +%}
-<span>{% call m::icon(crate::templates::boards::kind_icon(detail.item.kind()), "me-1") %}{% endcall %}{{ detail.item.kind().as_db_str() }}</span>
+<span>{% call m::icon(crate::templates::boards::kind_icon(detail.item.kind()), "me-1") %}{% endcall %}{{ detail.item.kind().as_str() }}</span>
 <span>#{{ w }}</span>
 {%- if let Some(created) = page.created +%}
 <span>Created {{+ created.entry.createddt()|utc_datetime +}} by {%+ call m::user(created.user) %}{% endcall %}</span>

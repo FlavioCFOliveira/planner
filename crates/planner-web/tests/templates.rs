@@ -4564,7 +4564,7 @@ fn fr_plt_016_020_add_and_role_forms_reset() {
     assert_eq!(selected.len(), 1, "the role last saved is selected");
     assert_eq!(
         attr(&selected[0], "value").as_deref(),
-        Some(w.member.role.as_db_str())
+        Some(w.member.role.as_str())
     );
 }
 
@@ -6512,7 +6512,7 @@ fn fr_view_091_the_checkboxes_and_the_panel() {
         assert_eq!(attr(input, "value"), Some(row.item.id.get().to_string()));
         assert_eq!(
             attr(input, "data-bulk-item").as_deref(),
-            Some(row.item.kind().as_db_str())
+            Some(row.item.kind().as_str())
         );
         assert_eq!(attr(input, "form").as_deref(), Some("wi-bulk-form"));
         assert_eq!(attr(input, "name").as_deref(), Some("wiid"));

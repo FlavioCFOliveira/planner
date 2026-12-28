@@ -23,7 +23,8 @@ use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{BoardCardFilter, BoardFilter, ReleaseFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    Board, BoardCard, BoardCardKey, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, Place, Tag,
+    Board, BoardCard, BoardCardKey, BoardColumn, EntityError, NewBoard, Place, Tag,
+    check_tag_columns,
 };
 use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity};
 use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, TagId, UserId, WorkItemId};
@@ -41,15 +42,16 @@ use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
     board_cards, board_columns, boards, releases, tags, work_items,
 };
-use crate::internal::refusal::{conflict, entity_refusal, from_op, internal, not_found};
+use crate::internal::refusal::{
+    conflict, entity_refusal, from_op, internal, not_found, work_item_not_found,
+};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::rows::{self, RowContext};
 use crate::internal::tag_names::{self, AppliedTags};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_read_in, check_write, write_audit};
-use crate::work_items::{
-    close_locked, detail_in_tx, lock_assigned, reopen_locked, work_item_not_found,
-};
+use crate::internal::work_item_detail;
+use crate::internal::work_item_edit::{close_locked, lock_assigned, reopen_locked};
 
 /// The `Boards` unit (LA2 naming: `IBoardService` / `BoardService`), over the data source `D`,
 /// the clock `C`, the central repositories `R` and the project repositories `P`
@@ -96,17 +98,7 @@ fn column_kind(board: &Board, id: BoardColumnId) -> Result<BoardColumnKind, Busi
 /// The tag columns asked for, in column order: a tag given twice is `KBN_DUPLICATE_COLUMN`
 /// (FR-KBN-020), more than 50 `KBN_TOO_MANY_COLUMNS` (FR-KBN-024).
 fn tag_columns(tags: &[u16]) -> Result<Vec<TagId>, BusinessError> {
-    let mut checked: Vec<TagId> = Vec::with_capacity(tags.len());
-    for tag in tags.iter().copied().map(TagId::new) {
-        if checked.contains(&tag) {
-            return Err(entity_refusal(EntityError::BoardDuplicateTagColumn(tag)));
-        }
-        if checked.len() == MAX_TAG_COLUMNS {
-            return Err(entity_refusal(EntityError::BoardTooManyTagColumns));
-        }
-        checked.push(tag);
-    }
-    Ok(checked)
+    check_tag_columns(tags.iter().copied().map(TagId::new)).map_err(entity_refusal)
 }
 
 /// The position of a card move (FR-KBN-026): the neighbour's raw `wiid` and the side. The
@@ -1098,8 +1090,8 @@ where
     let from_kind = column_kind(board, from)?;
     if from == to {
         // No-op (web-api.md No-op requests): nothing changes, no audit entry.
-        return detail_in_tx::<B, R, P>(
-            tx,
+        return work_item_detail::read::<B, R, P>(
+            Some(tx),
             (central, repositories),
             name,
             assigned.item,
@@ -1170,7 +1162,14 @@ where
         .finish_at(now)?
         .write_project::<B, P::AuditLog>(&mut *tx, repositories.audit_log(), name)
         .await?;
-    detail_in_tx::<B, R, P>(tx, (central, repositories), name, item, &grant.permission).await
+    work_item_detail::read::<B, R, P>(
+        Some(tx),
+        (central, repositories),
+        name,
+        item,
+        &grant.permission,
+    )
+    .await
 }
 
 /// The source column of a move that omits it (FR-KBN-029, FR-KBN-030; data-integrity-and-
@@ -1679,8 +1678,8 @@ where
         fields.finish()?;
         let board_name =
             board_name.ok_or_else(|| internal("board input accepted without a name"))?;
-        let tags = tag_columns(&input.tags)?;
-        let new = NewBoard::new(board_name, tags).map_err(entity_refusal)?;
+        let new = NewBoard::new(board_name, input.tags.iter().copied().map(TagId::new))
+            .map_err(entity_refusal)?;
         let board = self
             .configure(caller, project, Configure::Create(new))
             .await?

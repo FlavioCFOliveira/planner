@@ -35,6 +35,15 @@ use crate::templates::oauth::{
     CodePage, ConsentPage, HandBackPage, LoginOutcome, LoginResultPage, RefusedPage,
 };
 
+/// The path of the consent page, the only one a login returns to (FR-AUTH-031). The container
+/// gives it to the Identity unit. The route below writes it as a literal, which the tests of the
+/// route table read.
+pub const CONSENT_PATH: &str = "/oauth/authorize";
+
+/// The path of the page that the pasted-code mode of the CLI login names as `redirect_uri`
+/// (security.md SE9). The container gives its address to the Authentication unit.
+pub const PASTED_CODE_PATH: &str = "/oauth/code";
+
 /// The routes of this module.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
     Router::new()
@@ -181,6 +190,12 @@ async fn result(WebQuery(query): WebQuery, parts: Parts) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_consent_path_is_the_route_of_the_consent_page() {
+        let route = format!("(\"{CONSENT_PATH}\", get(authorize");
+        assert!(include_str!("oauth.rs").contains(&route), "{route}");
+    }
 
     #[test]
     fn the_return_value_is_percent_encoded() {

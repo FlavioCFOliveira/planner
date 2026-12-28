@@ -22,10 +22,11 @@ use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
 use planner_domain::entities::WorkItem;
-use planner_domain::enums::{ProjectAuditEntity, SprintState};
+use planner_domain::enums::ProjectAuditEntity;
 use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
 use planner_domain::values::ProjectName;
 
+use crate::internal::assignment::{self, End, Plan};
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
@@ -79,28 +80,11 @@ impl Target {
         }
     }
 
-    /// Whether a Work Item of `item`'s kind may join a target of this kind (FR-SPR-011,
-    /// FR-REL-007).
-    const fn kind_allowed(self, item: &WorkItem) -> bool {
+    /// The kind of plan the target is.
+    const fn plan(self) -> Plan {
         match self {
-            Self::Sprint(_) => item.kind().may_join_sprint(),
-            Self::Release(_) => item.kind().may_join_release(),
-        }
-    }
-
-    /// `(code, requirement)` of the kind refusal.
-    const fn kind_refusal(self) -> (Code, &'static str) {
-        match self {
-            Self::Sprint(_) => (Code::SprKindNotAllowed, "FR-SPR-011"),
-            Self::Release(_) => (Code::RelKindNotAllowed, "FR-REL-007"),
-        }
-    }
-
-    /// `(code, requirement)` of the frozen refusal.
-    const fn frozen_refusal(self) -> (Code, &'static str) {
-        match self {
-            Self::Sprint(_) => (Code::SprAssignmentFrozen, "FR-SPR-020"),
-            Self::Release(_) => (Code::RelAssignmentFrozen, "FR-REL-015"),
+            Self::Sprint(_) => Plan::Sprint,
+            Self::Release(_) => Plan::Release,
         }
     }
 
@@ -143,15 +127,14 @@ pub(crate) fn named(
     }
 }
 
-/// The frozen state of a locked Sprint or Release: closed (FR-SPR-020) or released
-/// (FR-REL-015). `None` when the row does not exist.
-async fn lock_frozen<B, P>(
+/// The Sprint or Release `id`, locked S; `None` when the row does not exist.
+async fn lock_end<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
     name: &ProjectName,
     target: Target,
     id: u16,
-) -> Result<Option<bool>, OpError>
+) -> Result<Option<End>, OpError>
 where
     B: IDataBackend,
     P: IProjectRepositories<B>,
@@ -165,7 +148,8 @@ where
             LockMode::Shared,
         )
         .await?
-        .map(|s| s.state() == SprintState::Closed),
+        .as_ref()
+        .map(End::from),
         Target::Release(_) => releases::get_locked::<B, P::Releases>(
             repositories.releases(),
             tx,
@@ -174,7 +158,8 @@ where
             LockMode::Shared,
         )
         .await?
-        .map(|r| r.releaseddt().is_some()),
+        .as_ref()
+        .map(End::from),
     })
 }
 
@@ -223,13 +208,13 @@ where
         }
     }
     // (2) S on the target and the current Sprints (Releases), ascending (L3).
-    let mut frozen: BTreeMap<u16, bool> = BTreeMap::new();
+    let mut ends: BTreeMap<u16, End> = BTreeMap::new();
     for id in &to_lock {
-        if let Some(state) = lock_frozen::<B, P>(&mut *tx, repositories, name, target, *id).await? {
-            frozen.insert(*id, state);
+        if let Some(end) = lock_end::<B, P>(&mut *tx, repositories, name, target, *id).await? {
+            ends.insert(*id, end);
         }
     }
-    let Some(&target_frozen) = frozen.get(&target_id) else {
+    let Some(&target_end) = ends.get(&target_id) else {
         return Err(not_found(match target {
             Target::Sprint(_) => "The Sprint does not exist.",
             Target::Release(_) => "The Release does not exist.",
@@ -251,7 +236,7 @@ where
             if direction == Direction::Assign
                 && target
                     .of(&item)
-                    .is_some_and(|current| !frozen.contains_key(&current))
+                    .is_some_and(|current| !ends.contains_key(&current))
             {
                 // Its Sprint (Release) changed after the plain read: re-run (L4), which locks
                 // the new one in L3 order.
@@ -291,34 +276,26 @@ where
             continue;
         };
         let current = target.of(item);
-        let current_frozen = current
-            .and_then(|c| frozen.get(&c).copied())
-            .unwrap_or(false);
-        match direction {
-            Direction::Assign if current == Some(target_id) => unchanged.push(item.id),
-            Direction::Assign if !target.kind_allowed(item) => {
-                failures.push(failure(target.kind_refusal()));
+        let joined = match direction {
+            Direction::Assign if current == Some(target_id) => {
+                unchanged.push(item.id);
+                continue;
             }
-            Direction::Assign if target_frozen || current_frozen => {
-                // `closed_sprint` / `released_release`: the frozen current Sprint (Release)
-                // the item would leave; `null` for an assign to a frozen target from one that
-                // is not frozen or from none (web-api.md Bulk assignment).
-                failures.push(BulkFailure {
-                    frozen_source: current.filter(|_| current_frozen).map(u32::from),
-                    ..failure(target.frozen_refusal())
-                });
-            }
+            Direction::Assign => Some(target_end),
             Direction::Unassign if current != Some(target_id) => {
                 failures.push(failure(target.not_assigned_refusal()));
+                continue;
             }
-            Direction::Unassign if target_frozen => {
-                // The item would leave the frozen `{id}`, which the entry names.
-                failures.push(BulkFailure {
-                    frozen_source: Some(u32::from(target_id)),
-                    ..failure(target.frozen_refusal())
-                });
-            }
-            Direction::Assign | Direction::Unassign => changed.push(item.id),
+            Direction::Unassign => None,
+        };
+        let left = current.and_then(|id| ends.get(&id).copied());
+        match assignment::check(target.plan(), item.kind(), left, joined) {
+            Ok(()) => changed.push(item.id),
+            // `closed_sprint` / `released_release` of the entry (web-api.md Bulk assignment).
+            Err(refused) => failures.push(BulkFailure {
+                frozen_source: refused.frozen_source(),
+                ..failure(refused.rule())
+            }),
         }
     }
     if !failures.is_empty() {

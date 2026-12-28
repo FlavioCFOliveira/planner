@@ -22,16 +22,15 @@ use planner_domain::values::{LongText, ProjectName};
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
-use crate::internal::input::{Fields, page_request, project_path};
-use crate::internal::outputs::user_ref;
+use crate::internal::input::{Fields, page_request, project_path, work_item_path};
+use crate::internal::outputs::{comment_view, user_ref};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::central::users;
 use crate::internal::plumbing::project::{comments, work_items};
-use crate::internal::refusal::{from_op, internal, not_found};
+use crate::internal::refusal::{from_op, internal, not_found, work_item_not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write};
-use crate::work_items::{work_item_not_found, work_item_path};
 
 /// The `Comments` unit (LA2 naming: `ICommentService` / `CommentService`), over the data source
 /// `D`, the clock `C`, the central repositories `R` and the project repositories `P`
@@ -70,24 +69,6 @@ fn absent_comment(permission: EffectivePermission) -> BusinessError {
     }
 }
 
-/// The comment view of `comment` by `author` for a caller with `permission` (LA29): edit and
-/// delete need `read+write` and the owner's rights, or the authorship while holding `member` or
-/// `owner` (FR-CMT-006, FR-CMT-007, FR-CMT-010).
-pub(crate) fn view(
-    comment: Comment,
-    author: UserRef,
-    caller: &Caller,
-    permission: EffectivePermission,
-) -> CommentView {
-    let allowed = permission.allows_comment_change(comment.author() == caller.user());
-    CommentView {
-        comment,
-        author,
-        can_edit: allowed,
-        can_delete: allowed,
-    }
-}
-
 /// The comment type of an input (FR-CMT-003, BR-CMT-001): one of the fifteen literals after
 /// trimming.
 fn kind_input(fields: &mut Fields, value: Option<&str>) -> Option<CommentKind> {
@@ -96,7 +77,7 @@ fn kind_input(fields: &mut Fields, value: Option<&str>) -> Option<CommentKind> {
         fields.refuse("kind", FieldCode::Required, "FR-PLT-006");
         return None;
     }
-    let kind = CommentKind::from_db_str(text);
+    let kind = CommentKind::from_literal(text);
     if kind.is_none() {
         fields.refuse("kind", FieldCode::Malformed, "BR-CMT-001");
     }
@@ -187,7 +168,7 @@ where
             None => Ok(None),
             Some((comment, permission)) => {
                 let author = self.author(comment.author()).await?;
-                Ok(Some(view(comment, author, caller, permission)))
+                Ok(Some(comment_view(comment, author, caller, permission)))
             }
         }
     }
@@ -309,7 +290,7 @@ where
                 authors.insert(author.id, author.clone());
                 author
             };
-            items.push(view(comment, author, caller, grant.permission));
+            items.push(comment_view(comment, author, caller, grant.permission));
         }
         Ok(ResultPage {
             items,
@@ -386,7 +367,7 @@ where
                         now,
                         new.editeddt(),
                     );
-                    Ok(view(
+                    Ok(comment_view(
                         comment,
                         user_ref(&grant.user),
                         caller,
@@ -407,7 +388,7 @@ where
     ) -> Result<CommentView, BusinessError> {
         let (comment, permission) = self.read(caller, project, id, Need::Read).await?;
         let author = self.author(comment.author()).await?;
-        Ok(view(comment, author, caller, permission))
+        Ok(comment_view(comment, author, caller, permission))
     }
 
     async fn edit_comment_form(
@@ -419,7 +400,7 @@ where
         let (comment, permission) = self.read(caller, project, id, Need::CommentChange).await?;
         permission.require_comment_change(comment.author() == caller.user())?;
         let author = self.author(comment.author()).await?;
-        Ok(view(comment, author, caller, permission))
+        Ok(comment_view(comment, author, caller, permission))
     }
 
     async fn update_comment(

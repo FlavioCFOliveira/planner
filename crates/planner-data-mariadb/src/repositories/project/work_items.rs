@@ -9,7 +9,7 @@ use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, Page, PageRequest};
 use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
-    AssignedTo, AssignedWorkItem, ChildProgress, IWorkItemRepository, WorkItemFilter,
+    AssignedTo, AssignedWorkItem, ChildProgress, IWorkItemRepository, OutlineScope, WorkItemFilter,
     WorkItemOutline,
 };
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
@@ -54,7 +54,7 @@ pub(super) fn work_item_id(id: u32) -> Result<WorkItemId, DataError> {
 
 /// A stored `kind` literal.
 fn kind(column: &str, literal: &str) -> Result<WorkItemKind, DataError> {
-    WorkItemKind::from_db_str(literal)
+    WorkItemKind::from_literal(literal)
         .ok_or_else(|| mapping::unknown_literal(TABLE, column, literal))
 }
 
@@ -98,22 +98,22 @@ fn user_id(id: u32) -> Result<UserId, DataError> {
     UserId::new(id).map_err(mapping::corrupt)
 }
 
-/// A row of the outline query: `id`, `kind`, `parent_id`, `closed`, `title` (NULL when closed).
+/// A row of the outline query: `id`, `kind`, `parent_id`, `closed`, `title` (NULL when not asked
+/// for).
 type OutlineRow = (u32, String, Option<u32>, bool, Option<String>);
 
 fn outline(row: &OutlineRow) -> Result<WorkItemOutline, DataError> {
     let (id, kind_literal, parent, closed, title) = row;
-    let title = match (closed, title) {
-        (false, Some(title)) => Some(Title::new(title).map_err(mapping::corrupt)?),
-        (true, None) => None,
-        _ => return Err(mapping::inconsistent(TABLE, "outline title of an open row")),
-    };
     Ok(WorkItemOutline {
         id: work_item_id(*id)?,
         kind: kind("kind", kind_literal)?,
         parent: parent.map(work_item_id).transpose()?,
         closed: *closed,
-        title,
+        title: title
+            .as_deref()
+            .map(Title::new)
+            .transpose()
+            .map_err(mapping::corrupt)?,
     })
 }
 
@@ -159,11 +159,11 @@ fn row(item: &WorkItem) -> base::RowRef<'_> {
     let parent = item.parent();
     base::RowRef {
         id: item.id.get(),
-        kind: item.kind().as_db_str(),
+        kind: item.kind().as_str(),
         title: item.title.as_str(),
         description: item.desc.as_str(),
         parent_id: parent.map(|p| p.id.get()),
-        parent_kind: parent.map(|p| p.kind.as_db_str()),
+        parent_kind: parent.map(|p| p.kind.as_str()),
         planstart: item.planstart.map(UtcDate::get),
         planend: item.planend.map(UtcDate::get),
         starteddt: item.starteddt.map(UtcDateTimeMs::get),
@@ -177,11 +177,11 @@ fn row(item: &WorkItem) -> base::RowRef<'_> {
 fn new_row(new: &NewWorkItem) -> base::NewRef<'_> {
     let parent = new.parent();
     base::NewRef {
-        kind: new.kind().as_db_str(),
+        kind: new.kind().as_str(),
         title: new.title().as_str(),
         description: new.desc().as_str(),
         parent_id: parent.map(|p| p.id.get()),
-        parent_kind: parent.map(|p| p.kind.as_db_str()),
+        parent_kind: parent.map(|p| p.kind.as_str()),
         planstart: new.planstart().map(UtcDate::get),
         planend: new.planend().map(UtcDate::get),
         starteddt: new.starteddt().map(UtcDateTimeMs::get),
@@ -398,20 +398,27 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
+        scope: OutlineScope<'_>,
     ) -> Result<Vec<WorkItemOutline>, DataError> {
         // One primary-key scan (layered-architecture.md Work Item outline): no `description`,
-        // no title of a closed row, no Issue.
+        // and only the kinds and the titles asked for.
         let db = project_database(project);
-        let rows: Vec<OutlineRow> = run!(
-            sqlx::query_as(AssertSqlSafe(format!(
-                "SELECT `id`, `kind`, `parent_id`, `closeddt` IS NOT NULL AS `closed`, \
-                 IF(`closeddt` IS NULL, `title`, NULL) AS `title` \
-                 FROM {db}.`work_items` WHERE `kind` <> 'issue' ORDER BY `id`"
-            ))),
-            fetch_all,
-            tx,
-            self.pool
-        )?;
+        let kinds = if scope.without.is_empty() {
+            String::new()
+        } else {
+            let marks = vec!["?"; scope.without.len()].join(", ");
+            format!("WHERE `kind` NOT IN ({marks}) ")
+        };
+        let mut query = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT `id`, `kind`, `parent_id`, `closeddt` IS NOT NULL AS `closed`, \
+             IF(`closeddt` IS NULL OR ?, `title`, NULL) AS `title` \
+             FROM {db}.`work_items` {kinds}ORDER BY `id`"
+        )))
+        .bind(scope.closed_titles);
+        for kind in scope.without {
+            query = query.bind(kind.as_str());
+        }
+        let rows: Vec<OutlineRow> = run!(query, fetch_all, tx, self.pool)?;
         rows.iter().map(outline).collect()
     }
 

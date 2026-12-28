@@ -49,7 +49,7 @@ fn entity(row: &base::Row) -> Result<Sprint, DataError> {
             .map_err(mapping::corrupt)?,
         mapping::date(row.startdt),
         mapping::date(row.enddt),
-        SprintState::from_db_str(&row.state)
+        SprintState::from_literal(&row.state)
             .ok_or_else(|| mapping::unknown_literal(TABLE, "state", &row.state))?,
     ))
 }
@@ -65,7 +65,7 @@ fn row(sprint: &Sprint) -> base::RowRef<'_> {
         goal: sprint.goal().map(LongText::as_str),
         startdt: sprint.startdt().get(),
         enddt: sprint.enddt().get(),
-        state: sprint.state().as_db_str(),
+        state: sprint.state().as_str(),
     }
 }
 
@@ -75,7 +75,7 @@ fn new_row(new: &NewSprint) -> base::NewRef<'_> {
         goal: new.goal().map(LongText::as_str),
         startdt: UtcDate::get(new.startdt()),
         enddt: UtcDate::get(new.enddt()),
-        state: new.state().as_db_str(),
+        state: new.state().as_str(),
     }
 }
 

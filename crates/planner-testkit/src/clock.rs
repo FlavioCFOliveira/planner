@@ -8,9 +8,21 @@
 //! is the instant, [`ControlledClock::now`] the same truncated to the second.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
+
+/// The current instant of the host, truncated to the second.
+#[must_use]
+pub fn now() -> UtcDateTime {
+    now_ms().to_whole_seconds()
+}
+
+/// The current instant of the host, with its milliseconds, as the business clock gives it.
+#[must_use]
+pub fn now_ms() -> UtcDateTimeMs {
+    UtcDateTimeMs::from_system_time(SystemTime::now())
+}
 
 /// A settable and advanceable current instant. Cloning gives another handle to the same
 /// instant, so a test keeps one handle and gives another to the code under test.
@@ -92,7 +104,7 @@ mod tests {
 
     #[test]
     fn set_and_advance_are_seen_by_every_handle() {
-        let start = UtcDateTime::now();
+        let start = now();
         let clock = ControlledClock::new(start);
         let other = clock.clone();
         assert_eq!(other.now(), start);
@@ -109,7 +121,7 @@ mod tests {
 
     #[test]
     fn milliseconds_are_kept_and_truncated_by_now() {
-        let start = UtcDateTime::now();
+        let start = now();
         let clock = ControlledClock::new(start);
         clock.advance(Duration::from_millis(1500));
         assert_eq!(clock.now_ms().millisecond(), 500);
@@ -122,7 +134,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "below the millisecond")]
     fn advance_refuses_a_digit_below_the_millisecond() {
-        let clock = ControlledClock::new(UtcDateTime::now());
+        let clock = ControlledClock::new(now());
         clock.advance(Duration::from_micros(1500));
     }
 }

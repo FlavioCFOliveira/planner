@@ -53,7 +53,7 @@ fn entity(row: &Row) -> Result<AuthCode, DataError> {
     Ok(AuthCode::restore(
         code_hash(&row.code_hash)?,
         stored(t, "user_id", UserId::new(row.user_id))?,
-        known(t, "kind", TokenKind::from_db_str(&row.kind))?,
+        known(t, "kind", TokenKind::from_literal(&row.kind))?,
         stored(t, "deviceid", CliDeviceId::new(&row.deviceid))?,
         stored(t, "code_challenge", PkceChallenge::new(&row.code_challenge))?,
         known(
@@ -75,7 +75,7 @@ fn row_ref(code: &AuthCode) -> RowRef<'_> {
     RowRef {
         code_hash: code.code_hash().as_bytes(),
         user_id: code.user().get(),
-        kind: code.kind().as_db_str(),
+        kind: code.kind().as_str(),
         deviceid: code.deviceid().as_str(),
         code_challenge: code.challenge().as_str(),
         redirect_port: code.redirect().port(),
@@ -188,7 +188,7 @@ impl ICreateRepository<MariaDb> for AuthCodeRepository {
         let row = RowRef {
             code_hash: new.code_hash().as_bytes(),
             user_id: new.user().get(),
-            kind: new.kind().as_db_str(),
+            kind: new.kind().as_str(),
             deviceid: new.deviceid().as_str(),
             code_challenge: new.challenge().as_str(),
             redirect_port: new.redirect().port(),

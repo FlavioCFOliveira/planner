@@ -16,7 +16,7 @@ use planner_data::repositories::{
     BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress, CommentFilter,
     IBlockingRepository, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
     ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository, IReleaseRepository,
-    ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository,
+    ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository, OutlineScope,
     ProjectAuditLogFilter, ProjectSettingsFilter, ReleaseFilter, SprintFilter, TagFilter,
     WorkItemEnds, WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
 };
@@ -25,9 +25,7 @@ use planner_domain::entities::{
     NewAuditEntry, NewBoard, NewBoardColumn, NewComment, NewRelease, NewSprint, NewTag,
     NewWorkItem, ProjectSettings, Release, Sprint, Tag, WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{
-    AuditAction, BoardColumnKind, ProjectAuditEntity, SprintState, WorkItemKind,
-};
+use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, SprintState};
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId,
 };
@@ -684,6 +682,7 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
+        scope: OutlineScope<'_>,
     ) -> Result<Vec<WorkItemOutline>, DataError> {
         self.faults.check()?;
         self.data.read(tx, |state| {
@@ -692,7 +691,7 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                 .work_items
                 .rows
                 .values()
-                .filter(|w| w.kind() != WorkItemKind::Issue)
+                .filter(|w| !scope.without.contains(&w.kind()))
                 .map(|w| {
                     let closed = w.closeddt().is_some();
                     WorkItemOutline {
@@ -700,7 +699,7 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                         kind: w.kind(),
                         parent: w.parent().map(|p| p.id),
                         closed,
-                        title: (!closed).then(|| w.title.clone()),
+                        title: (!closed || scope.closed_titles).then(|| w.title.clone()),
                     }
                 })
                 .collect())

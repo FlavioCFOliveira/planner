@@ -24,6 +24,7 @@ mod listener;
 mod rules_support;
 mod support;
 
+use planner_testkit::clock::now_ms;
 use std::time::{Duration, Instant};
 
 use planner_business_contracts::dto::{
@@ -1036,7 +1037,7 @@ async fn l9_a_close_that_waited_for_its_childs_close_records_a_later_instant() {
     let close_task = async {
         wait_for_lock_wait(&env).await;
         // The Task is closed now, after the Story's operation started, and committed.
-        let now = planner_domain::time::UtcDateTimeMs::now().format();
+        let now = now_ms().format();
         let now = now.trim_end_matches('Z');
         root.execute(&format!(
             "UPDATE planner_{PROJECT}.work_items SET closeddt = '{now}' WHERE id = {task}"

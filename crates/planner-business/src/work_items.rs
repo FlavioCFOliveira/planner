@@ -13,48 +13,51 @@ use planner_business_contracts::dto::{
     WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView,
     WorkItemState, WorkItemView,
 };
-use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_data::backend::IDataBackend;
-use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
     ActivityFilter, ActivityKey, BlockingFilter, CommentFilter, WorkItemEnds, WorkItemFilter,
 };
 use planner_data::source::IDataSource;
-use planner_domain::entities::{
-    Blocking, BlockingKey, Board, EntityError, NewWorkItem, ParentRef, Release, Sprint, Tag,
-    WorkItem,
-};
+use planner_domain::entities::{Blocking, BlockingKey, NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
-use planner_domain::ids::{ProjectId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId, TagId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{LongText, ProjectName, Title};
 
-use crate::bulk_edit;
-use crate::comments::view as comment_view;
 use crate::internal::activity::{self, References};
 use crate::internal::assignee;
+use crate::internal::assignment::{self, release_released, sprint_closed};
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::bulk_edit;
 use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
 use crate::internal::closing;
 use crate::internal::filter;
-use crate::internal::input::{Fields, page_request, project_path};
+use crate::internal::input::{Fields, page_request, project_path, work_item_path};
+use crate::internal::outputs::comment_view;
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
     blockings, comments, project_settings, releases, sprints, tags, work_items,
 };
 use crate::internal::refusal::{
     conflict, entity_refusal, from_op, internal, not_found, reference_not_found,
+    work_item_not_found,
 };
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::rows::{self, RowContext};
 use crate::internal::tag_names::{self, NewItemTags};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_read_in, check_write, result_page, write_audit};
+use crate::internal::work_item_detail::{self, link_sets};
+use crate::internal::work_item_edit::{
+    Edit, assignee_change, close_locked, edit_locked, kind_input, lock_assigned, lock_tag,
+    parent_id, reopen_locked, write_changes,
+};
 
 /// The `WorkItems` unit (LA2 naming: `IWorkItemService` / `WorkItemService`), over the data
 /// source `D`, the clock `C`, the central repositories `R` and the project repositories `P`
@@ -75,213 +78,8 @@ impl<B, D, C, R, P> WorkItemService<B, D, C, R, P> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Refusals and small rules
-// ---------------------------------------------------------------------------------------------
-
-/// `NOT_FOUND` for a Work Item id that names no Work Item.
-pub(crate) fn work_item_not_found() -> BusinessError {
-    not_found("The Work Item does not exist.")
-}
-
-/// The Work Item named by a path parameter; an id beyond the `work_items` id range names no
-/// Work Item, `NOT_FOUND`.
-pub(crate) fn work_item_path(id: u32) -> Result<WorkItemId, BusinessError> {
-    WorkItemId::new(id).map_err(|_| work_item_not_found())
-}
-
-/// `SPR_ASSIGNMENT_FROZEN` (FR-SPR-020) naming `closed_sprint`: the Work Item's current Sprint
-/// when it is closed (a removal, or a move out of it), `None` for an assignment to a closed
-/// Sprint from one that is not closed or from none (web-api.md Errors).
-fn sprint_frozen(closed_sprint: Option<SprintId>) -> BusinessError {
-    conflict(
-        Code::SprAssignmentFrozen,
-        "FR-SPR-020",
-        "The assignments of a closed Sprint are frozen.",
-    )
-    .with_extension(ErrorExtension::ClosedSprint(
-        closed_sprint.map(|id| u32::from(id.get())),
-    ))
-}
-
-/// `REL_ASSIGNMENT_FROZEN` (FR-REL-015) naming `released_release`, as [`sprint_frozen`] for the
-/// Work Item's current Release when it is released.
-fn release_frozen(released_release: Option<ReleaseId>) -> BusinessError {
-    conflict(
-        Code::RelAssignmentFrozen,
-        "FR-REL-015",
-        "The assignments of a released Release are frozen.",
-    )
-    .with_extension(ErrorExtension::ReleasedRelease(
-        released_release.map(|id| u32::from(id.get())),
-    ))
-}
-
-/// Whether `sprint` is closed (FR-SPR-020, FR-CLS-006).
-pub(crate) fn sprint_closed(sprint: Option<&Sprint>) -> bool {
-    sprint.is_some_and(|s| s.state() == planner_domain::enums::SprintState::Closed)
-}
-
-/// Whether `release` is released (FR-REL-015, FR-CLS-006).
-pub(crate) fn release_released(release: Option<&Release>) -> bool {
-    release.is_some_and(|r| r.releaseddt().is_some())
-}
-
-/// The flags of a Work Item for a caller who may write or not (business-outputs.md, Rights and
-/// state flags; LA29): `can_close`, `can_reopen`, `can_block`.
-const fn flags(item: &WorkItem, can_write: bool) -> (bool, bool, bool) {
-    let closed = item.closeddt().is_some();
-    (
-        can_write && !closed,
-        can_write && closed,
-        can_write && matches!(item.kind(), WorkItemKind::Issue),
-    )
-}
-
-// ---------------------------------------------------------------------------------------------
-// Locks
-// ---------------------------------------------------------------------------------------------
-
-/// A Work Item locked X with its Sprint and Release locked S, and the target Sprint and
-/// Release of an assignment change locked S (data-integrity-and-concurrency.md, Rule
-/// enforcement: FR-CLS-006, FR-WI-024, FR-SPR-020, FR-REL-015).
-#[derive(Debug)]
-pub(crate) struct Assigned {
-    /// The Work Item, locked X.
-    pub item: WorkItem,
-    /// Its Sprint, locked S.
-    pub sprint: Option<Sprint>,
-    /// Its Release, locked S.
-    pub release: Option<Release>,
-    /// The target Sprint asked for, locked S.
-    pub target_sprint: Option<Sprint>,
-    /// The target Release asked for, locked S.
-    pub target_release: Option<Release>,
-}
-
-/// Locks the Work Item `id` in L3 order (Sprint and Release rows before Work Item rows): a
-/// plain read gives its Sprint and Release, which are locked S with `target_sprint` and
-/// `target_release` (ascending id per table), then the Work Item is locked X; if its Sprint or
-/// Release changed meanwhile, the whole transaction is re-run (`Retryable`, L4). `NOT_FOUND`
-/// when the Work Item is absent; `REFERENCE_NOT_FOUND` when a target is absent.
-pub(crate) async fn lock_assigned<B, P>(
-    tx: &mut B::Tx<'_>,
-    repositories: &P,
-    project: &ProjectName,
-    id: WorkItemId,
-    target_sprint: Option<SprintId>,
-    target_release: Option<ReleaseId>,
-) -> Result<Assigned, OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-{
-    let Some(seen) =
-        work_items::get::<B, P::WorkItems>(repositories.work_items(), Some(&mut *tx), project, &id)
-            .await?
-    else {
-        return Err(work_item_not_found().into());
-    };
-    let sprint_ids: BTreeSet<SprintId> = seen.sprint().into_iter().chain(target_sprint).collect();
-    let mut sprint_rows = Vec::new();
-    for sid in &sprint_ids {
-        let row = sprints::get_locked::<B, P::Sprints>(
-            repositories.sprints(),
-            tx,
-            project,
-            sid,
-            LockMode::Shared,
-        )
-        .await?;
-        sprint_rows.push((*sid, row));
-    }
-    let release_ids: BTreeSet<ReleaseId> =
-        seen.release().into_iter().chain(target_release).collect();
-    let mut release_rows = Vec::new();
-    for rid in &release_ids {
-        let row = releases::get_locked::<B, P::Releases>(
-            repositories.releases(),
-            tx,
-            project,
-            rid,
-            LockMode::Shared,
-        )
-        .await?;
-        release_rows.push((*rid, row));
-    }
-    let Some(item) = work_items::get_locked::<B, P::WorkItems>(
-        repositories.work_items(),
-        tx,
-        project,
-        &id,
-        LockMode::Exclusive,
-    )
-    .await?
-    else {
-        return Err(work_item_not_found().into());
-    };
-    if item.sprint() != seen.sprint() || item.release() != seen.release() {
-        // The assignment changed between the plain read and the lock: re-run (L4).
-        return Err(OpError::Data {
-            error: DataError::Retryable,
-            table: None,
-        });
-    }
-    let sprint_of = |wanted: Option<SprintId>| {
-        wanted.and_then(|w| {
-            sprint_rows
-                .iter()
-                .find(|(sid, _)| *sid == w)
-                .and_then(|(_, row)| row.clone())
-        })
-    };
-    let release_of = |wanted: Option<ReleaseId>| {
-        wanted.and_then(|w| {
-            release_rows
-                .iter()
-                .find(|(rid, _)| *rid == w)
-                .and_then(|(_, row)| row.clone())
-        })
-    };
-    let sprint = sprint_of(item.sprint());
-    let release = release_of(item.release());
-    if item.sprint().is_some() && sprint.is_none() || item.release().is_some() && release.is_none()
-    {
-        return Err(internal("a Work Item names a Sprint or Release that does not exist").into());
-    }
-    let target_sprint_row = sprint_of(target_sprint);
-    if target_sprint.is_some() && target_sprint_row.is_none() {
-        return Err(reference_not_found("The Sprint does not exist.").into());
-    }
-    let target_release_row = release_of(target_release);
-    if target_release.is_some() && target_release_row.is_none() {
-        return Err(reference_not_found("The Release does not exist.").into());
-    }
-    Ok(Assigned {
-        item,
-        sprint,
-        release,
-        target_sprint: target_sprint_row,
-        target_release: target_release_row,
-    })
-}
-
-// ---------------------------------------------------------------------------------------------
 // Input
 // ---------------------------------------------------------------------------------------------
-
-/// The kind of an input (FR-WI-001): one of the eight literals, after trimming.
-fn kind_input(fields: &mut Fields, value: Option<&str>) -> Option<WorkItemKind> {
-    let text = fields.required("kind", value, "FR-WI-005")?.trim();
-    if text.is_empty() {
-        fields.refuse("kind", FieldCode::Required, "FR-PLT-006");
-        return None;
-    }
-    let kind = WorkItemKind::from_db_str(text);
-    if kind.is_none() {
-        fields.refuse("kind", FieldCode::Malformed, "FR-WI-001");
-    }
-    kind
-}
 
 /// A validated creation input (FR-WI-002…005, FR-WI-011, FR-WI-012, FR-WI-025).
 #[derive(Debug)]
@@ -348,209 +146,6 @@ impl NewItem {
         }
     }
 }
-
-/// A validated `PATCH` (FR-WI-022): `None` leaves a field unchanged; `Some(None)` clears an
-/// optional one.
-#[derive(Debug, Default)]
-#[allow(
-    clippy::option_option,
-    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
-)]
-pub(crate) struct Edit {
-    pub kind: Option<WorkItemKind>,
-    pub title: Option<Title>,
-    pub desc: Option<LongText>,
-    pub parent: Option<Option<WorkItemId>>,
-    pub planstart: Option<Option<UtcDate>>,
-    pub planend: Option<Option<UtcDate>>,
-    pub starteddt: Option<Option<UtcDateTimeMs>>,
-    pub sprint: Option<Option<SprintId>>,
-    pub release: Option<Option<ReleaseId>>,
-    /// The user id as given; [`assignee_change`] checks it.
-    pub assignee: Option<Option<u32>>,
-}
-
-impl Edit {
-    /// Parses `patch`; every refused field in one `VALIDATION_FAILED`.
-    fn parse(patch: &WorkItemPatch) -> Result<Self, BusinessError> {
-        let mut fields = Fields::new();
-        let kind = match patch.kind.as_deref() {
-            None => None,
-            some => kind_input(&mut fields, some),
-        };
-        let title = patch
-            .title
-            .as_deref()
-            .and_then(|t| fields.check("title", Title::new(t), "FR-WI-025"));
-        let desc = patch
-            .desc
-            .as_deref()
-            .and_then(|t| fields.check("desc", LongText::new(t), "FR-WI-025"));
-        let planstart = fields.patch_date("planstart", patch.planstart.as_ref(), "FR-WI-011");
-        let planend = fields.patch_date("planend", patch.planend.as_ref(), "FR-WI-011");
-        let starteddt =
-            fields.patch_date_time_ms("starteddt", patch.starteddt.as_ref(), "FR-WI-012");
-        fields.finish()?;
-        let parent = match patch.parent {
-            Some(Some(parent)) => Some(Some(parent_id(parent)?)),
-            Some(None) => Some(None),
-            None => None,
-        };
-        Ok(Self {
-            kind,
-            title,
-            desc,
-            parent,
-            planstart,
-            planend,
-            starteddt,
-            sprint: patch.sprint.map(|s| s.map(SprintId::new)),
-            release: patch.release.map(|r| r.map(ReleaseId::new)),
-            assignee: patch.assignee,
-        })
-    }
-}
-
-impl Edit {
-    /// Copies the plain fields of the edit (title, description, dates) into `item`.
-    fn apply_fields(&self, item: &mut WorkItem) {
-        if let Some(title) = &self.title {
-            item.title = title.clone();
-        }
-        if let Some(desc) = &self.desc {
-            item.desc = desc.clone();
-        }
-        if let Some(planstart) = self.planstart {
-            item.planstart = planstart;
-        }
-        if let Some(planend) = self.planend {
-            item.planend = planend;
-        }
-        if let Some(starteddt) = self.starteddt {
-            item.starteddt = starteddt;
-        }
-    }
-}
-
-/// The new `ParentRef` of `item`, locked X, for the parent `parent` asked for (FR-WI-022): the
-/// parent row is locked S after the Work Item (no row is locked S first and X later, L3); an
-/// open Work Item cannot get a closed parent, `CLS_NEW_PARENT_CLOSED` (FR-CLS-005).
-async fn parent_change<B, P>(
-    tx: &mut B::Tx<'_>,
-    repositories: &P,
-    name: &ProjectName,
-    item: &WorkItem,
-    parent: Option<WorkItemId>,
-) -> Result<Option<ParentRef>, OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-{
-    let Some(pid) = parent else {
-        return Ok(None);
-    };
-    if Some(pid) == item.parent().map(|p| p.id) {
-        return Ok(item.parent());
-    }
-    let row = work_items::get_locked::<B, P::WorkItems>(
-        repositories.work_items(),
-        tx,
-        name,
-        &pid,
-        LockMode::Shared,
-    )
-    .await?
-    .ok_or_else(|| reference_not_found("The parent Work Item does not exist."))?;
-    if item.closeddt().is_none() && row.closeddt().is_some() {
-        return Err(conflict(
-            Code::ClsNewParentClosed,
-            "FR-CLS-005",
-            "The new parent Work Item is closed.",
-        )
-        .with_extension(ErrorExtension::Parent(row.id.get()))
-        .into());
-    }
-    Ok(Some(ParentRef {
-        id: row.id,
-        kind: row.kind(),
-    }))
-}
-
-/// The parent id of an input; an id beyond the `work_items` id range names no Work Item, the
-/// refusal of the foreign key, `REFERENCE_NOT_FOUND`.
-fn parent_id(id: u32) -> Result<WorkItemId, BusinessError> {
-    WorkItemId::new(id).map_err(|_| reference_not_found("The parent Work Item does not exist."))
-}
-
-/// The `blocked_by` and `blocks` sets of `wiid` among `links` (FR-WI-009).
-pub(crate) fn link_sets(
-    links: &[Blocking],
-    wiid: WorkItemId,
-) -> (BTreeSet<WorkItemId>, BTreeSet<WorkItemId>) {
-    let blocked_by = links
-        .iter()
-        .filter(|l| l.blocked() == wiid)
-        .map(Blocking::blocker)
-        .collect();
-    let blocks = links
-        .iter()
-        .filter(|l| l.blocker() == wiid)
-        .map(Blocking::blocked)
-        .collect();
-    (blocked_by, blocks)
-}
-
-/// The [`WorkItemDetail`] of `item` read in the transaction `tx`, after its writes: its tags
-/// with their rows (one statement), its blocking links by a locking read (L7), so the detail is
-/// current (FR-KBN-028), and its assignee's name by a plain read (FR-WI-037).
-pub(crate) async fn detail_in_tx<B, R, P>(
-    tx: &mut B::Tx<'_>,
-    (central, repositories): (&R, &P),
-    name: &ProjectName,
-    item: WorkItem,
-    permission: &EffectivePermission,
-) -> Result<WorkItemDetail, OpError>
-where
-    B: IDataBackend,
-    R: ICentralRepositories<B>,
-    P: IProjectRepositories<B>,
-{
-    let refs = assignee::user_refs::<B, R>(Some(&mut *tx), central, item.assignee()).await?;
-    let item_tags = calls::tags_with_rows::<B, P::WorkItemTags>(
-        repositories.work_item_tags(),
-        Some(&mut *tx),
-        name,
-        &[item.id],
-    )
-    .await?
-    .into_iter()
-    .map(|(_, tag)| tag)
-    .collect();
-    let links = calls::lock_links_of::<B, P::Blockings>(
-        repositories.blockings(),
-        tx,
-        name,
-        item.id,
-        LockMode::Shared,
-    )
-    .await?;
-    let (blocked_by, blocks) = link_sets(&links, item.id);
-    let (can_close, can_reopen, can_block) = flags(&item, permission.allows(Need::Write));
-    Ok(WorkItemDetail {
-        assignee: assignee::lookup(&refs, item.assignee()),
-        item,
-        tags: item_tags,
-        blocked_by: blocked_by.into_iter().collect(),
-        blocks: blocks.into_iter().collect(),
-        can_close,
-        can_reopen,
-        can_block,
-    })
-}
-
-// ---------------------------------------------------------------------------------------------
-// Operations
-// ---------------------------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------------------------
 // Rows of the WEBSITE's Work Item list
@@ -906,53 +501,15 @@ where
         item: WorkItem,
         permission: &EffectivePermission,
     ) -> Result<WorkItemDetail, BusinessError> {
-        let repositories = &*self.deps.project;
-        let item_tags = calls::tags_with_rows::<B, P::WorkItemTags>(
-            repositories.work_item_tags(),
+        work_item_detail::read::<B, R, P>(
             None,
+            (&*self.deps.central, &*self.deps.project),
             project,
-            &[item.id],
-        )
-        .await
-        .map_err(from_op)?
-        .into_iter()
-        .map(|(_, tag)| tag)
-        .collect();
-        let filter = BlockingFilter {
-            involving: Some(item.id),
-        };
-        let links = blockings::list_all::<B, P::Blockings>(
-            repositories.blockings(),
-            None,
-            project,
-            &filter,
-        )
-        .await
-        .map_err(from_op)?;
-        let blocked_by = links
-            .iter()
-            .filter(|l| l.blocked() == item.id)
-            .map(planner_domain::entities::Blocking::blocker)
-            .collect();
-        let blocks = links
-            .iter()
-            .filter(|l| l.blocker() == item.id)
-            .map(planner_domain::entities::Blocking::blocked)
-            .collect();
-        let refs = assignee::user_refs::<B, R>(None, &*self.deps.central, item.assignee())
-            .await
-            .map_err(from_op)?;
-        let (can_close, can_reopen, can_block) = flags(&item, permission.allows(Need::Write));
-        Ok(WorkItemDetail {
-            assignee: assignee::lookup(&refs, item.assignee()),
             item,
-            tags: item_tags,
-            blocked_by,
-            blocks,
-            can_close,
-            can_reopen,
-            can_block,
-        })
+            permission,
+        )
+        .await
+        .map_err(from_op)
     }
 
     /// The Work Items of the project with their assignees, under the filter, every token and
@@ -1583,8 +1140,8 @@ where
                             );
                         }
                     }
-                    let detail = detail_in_tx::<B, R, P>(
-                        &mut tx,
+                    let detail = work_item_detail::read::<B, R, P>(
+                        Some(&mut tx),
                         (central, repositories),
                         name,
                         item,
@@ -1635,218 +1192,6 @@ where
             .await?;
         self.detail(name, item, &permission).await
     }
-}
-
-/// Closes `item`, which the caller holds X (FR-WI-007): `CLS_ALREADY_CLOSED` first
-/// (FR-CLS-007, DM5), then the closing rules (BR-CLS-001, BR-CLS-002), whose locking reads may
-/// wait for another operation; only then is the clock read (L9), so `closeddt` is no earlier
-/// than the close it waited for (FR-WI-026). Returns that instant, the operation's one instant
-/// (L5). Changes `item` only; the caller writes it, syncs its cards and audits.
-pub(crate) async fn close_locked<B, P, C>(
-    tx: &mut B::Tx<'_>,
-    repositories: &P,
-    name: &ProjectName,
-    item: &mut WorkItem,
-    clock: &C,
-) -> Result<UtcDateTimeMs, OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-    C: IClock,
-{
-    if item.closeddt().is_some() {
-        return Err(entity_refusal(EntityError::WorkItemAlreadyClosed).into());
-    }
-    repositories
-        .closing()
-        .check_close::<B>(tx, name, item)
-        .await?;
-    let now = clock.now();
-    item.close(now).map_err(entity_refusal)?;
-    Ok(now)
-}
-
-/// Reopens the Work Item of `assigned`, held X with its Sprint and Release held S (FR-WI-008):
-/// `CLS_NOT_CLOSED` first (FR-CLS-008, DM5), then the reopen rules (FR-CLS-002, FR-CLS-003,
-/// FR-CLS-006). Changes the Work Item only; the caller writes it, syncs its cards and audits.
-pub(crate) async fn reopen_locked<B, P>(
-    tx: &mut B::Tx<'_>,
-    repositories: &P,
-    name: &ProjectName,
-    assigned: &mut Assigned,
-) -> Result<(), OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-{
-    if assigned.item.closeddt().is_none() {
-        return Err(entity_refusal(EntityError::WorkItemNotClosed).into());
-    }
-    repositories
-        .closing()
-        .check_reopen::<B>(
-            tx,
-            name,
-            &assigned.item,
-            assigned.sprint.as_ref(),
-            assigned.release.as_ref(),
-        )
-        .await?;
-    assigned.item.reopen().map_err(entity_refusal)?;
-    Ok(())
-}
-
-/// Writes what an operation changed in `item`, held X, from `before`, and in its tags, from
-/// `tags_before` to `tags_after`, whose rows the caller has written: the Work Item when a field
-/// of its own changed; its cards on `boards` (as `CardMaintenance::lock_boards` returned them)
-/// when its state or its tags did (FR-KBN-004…006, FR-KBN-021); and one `modify` `workitem` entry
-/// with every change, stamped `now` (L5, FR-AUD-014). Nothing when nothing changed.
-pub(crate) async fn write_changes<B, P>(
-    tx: &mut B::Tx<'_>,
-    repositories: &P,
-    caller: &Caller,
-    (name, boards): (&ProjectName, &[Board]),
-    (before, item): (&WorkItem, &WorkItem),
-    (tags_before, tags_after): (&BTreeSet<TagId>, &BTreeSet<TagId>),
-    now: UtcDateTimeMs,
-) -> Result<(), OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-{
-    let retagged = tags_before != tags_after;
-    if item == before && !retagged {
-        return Ok(());
-    }
-    if item != before {
-        work_items::update::<B, P::WorkItems>(repositories.work_items(), tx, name, item).await?;
-    }
-    if retagged || item.closeddt() != before.closeddt() {
-        repositories
-            .cards()
-            .sync_work_item::<B>(tx, name, boards, item)
-            .await?;
-    }
-    let mut audit = AuditWriter::for_caller(caller);
-    audit.project_modify(
-        ProjectAuditEntity::WorkItem,
-        item.id.get(),
-        WorkItemChanges::new()
-            .fields(before, item)
-            .tags(tags_before, tags_after)
-            .finish(),
-    );
-    audit
-        .finish_at(now)?
-        .write_project::<B, P::AuditLog>(tx, repositories.audit_log(), name)
-        .await
-}
-
-/// S on the `tags` row of `tag`, applied to or removed from a Work Item already locked (L3);
-/// `NOT_FOUND` when there is none.
-pub(crate) async fn lock_tag<B, P>(
-    tx: &mut B::Tx<'_>,
-    repositories: &P,
-    name: &ProjectName,
-    tag: TagId,
-) -> Result<Tag, OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-{
-    tags::get_locked::<B, P::Tags>(repositories.tags(), tx, name, &tag, LockMode::Shared)
-        .await?
-        .ok_or_else(|| not_found("The tag does not exist.").into())
-}
-
-/// The new assignee of a write that `assignee` asks for, checked after the permission check and
-/// before any project row, even when it is the current one (FR-WI-030, FR-WI-031, FR-WI-034); an
-/// unassignment examines nothing.
-#[allow(
-    clippy::option_option,
-    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
-)]
-pub(crate) async fn assignee_change<B, R>(
-    tx: &mut B::Tx<'_>,
-    central: &R,
-    project: ProjectId,
-    assignee: Option<Option<u32>>,
-) -> Result<Option<Option<UserId>>, OpError>
-where
-    B: IDataBackend,
-    R: ICentralRepositories<B>,
-{
-    Ok(match assignee {
-        None => None,
-        Some(None) => Some(None),
-        Some(Some(user)) => Some(Some(
-            assignee::check_eligible::<B, R>(tx, central, project, user).await?,
-        )),
-    })
-}
-
-/// Applies `edit` to the Work Item of `assigned`, as [`lock_assigned`] locked it with the target
-/// Sprint and Release of `edit`, under the rules of FR-WI-010, FR-WI-016, FR-CLS-005, FR-SPR-011,
-/// FR-SPR-020, FR-REL-007 and FR-REL-015; `new_assignee` comes from [`assignee_change`]. Changes
-/// the Work Item only; the caller writes it with [`write_changes`].
-#[allow(
-    clippy::option_option,
-    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
-)]
-pub(crate) async fn edit_locked<B, P>(
-    tx: &mut B::Tx<'_>,
-    repositories: &P,
-    name: &ProjectName,
-    assigned: &mut Assigned,
-    edit: &Edit,
-    new_assignee: Option<Option<UserId>>,
-) -> Result<(), OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-{
-    let item = &mut assigned.item;
-    if edit.kind.is_some_and(|k| k != item.kind()) {
-        return Err(conflict(
-            Code::WiKindImmutable,
-            "FR-WI-010",
-            "The kind of a Work Item cannot change.",
-        )
-        .into());
-    }
-    edit.apply_fields(item);
-    if let Some(parent) = edit.parent {
-        let parent_ref = parent_change::<B, P>(&mut *tx, repositories, name, item, parent).await?;
-        item.set_parent(parent_ref).map_err(entity_refusal)?;
-    }
-    if let Some(sprint) = edit.sprint
-        && sprint != item.sprint()
-    {
-        if sprint_closed(assigned.sprint.as_ref()) {
-            // A removal or a move out of the closed Sprint names it.
-            return Err(sprint_frozen(item.sprint()).into());
-        }
-        if sprint_closed(assigned.target_sprint.as_ref()) {
-            return Err(sprint_frozen(None).into());
-        }
-        item.set_sprint(sprint).map_err(entity_refusal)?;
-    }
-    if let Some(release) = edit.release
-        && release != item.release()
-    {
-        if release_released(assigned.release.as_ref()) {
-            return Err(release_frozen(item.release()).into());
-        }
-        if release_released(assigned.target_release.as_ref()) {
-            return Err(release_frozen(None).into());
-        }
-        item.set_release(release).map_err(entity_refusal)?;
-    }
-    // FR-WI-035: no freeze or state check applies to the assignee.
-    if let Some(assignee) = new_assignee {
-        item.set_assignee(assignee);
-    }
-    Ok(())
 }
 
 /// Which state change [`WorkItemService::change_state`] makes.
@@ -1967,6 +1312,8 @@ where
     };
     // L3: the boards and columns step (S on the boards, X on the columns), then the Sprint and
     // Release rows, then Work Item rows.
+    // A frozen Sprint or Release is refused here, before the parent and the tags, and the kind
+    // before it; with one that is not frozen, `NewWorkItem::new` refuses the kind, after them.
     let boards = repositories
         .cards()
         .lock_boards::<B>(&mut *tx, name)
@@ -1982,8 +1329,7 @@ where
         .await?
         .ok_or_else(|| reference_not_found("The Sprint does not exist."))?;
         if sprint_closed(Some(&row)) {
-            // A creation leaves no Sprint: `closed_sprint` null.
-            return Err(sprint_frozen(None).into());
+            assignment::check_sprint(new.kind, None, Some(&row))?;
         }
     }
     if let Some(release) = new.release {
@@ -1997,7 +1343,7 @@ where
         .await?
         .ok_or_else(|| reference_not_found("The Release does not exist."))?;
         if release_released(Some(&row)) {
-            return Err(release_frozen(None).into());
+            assignment::check_release(new.kind, None, Some(&row))?;
         }
     }
     let parent_ref = match parent {
@@ -2142,26 +1488,14 @@ where
     .await?;
     let assigned = lock_assigned::<B, P>(&mut *tx, repositories, name, id, None, None).await?;
     // FR-WI-024: both read under the S locks of `lock_assigned`, both named.
-    let closed_sprint = assigned
-        .sprint
-        .as_ref()
-        .filter(|s| sprint_closed(Some(s)))
-        .map(|s| u32::from(s.id.get()));
-    let released_release = assigned
-        .release
-        .as_ref()
-        .filter(|r| release_released(Some(r)))
-        .map(|r| u32::from(r.id.get()));
-    if closed_sprint.is_some() || released_release.is_some() {
+    if let Some(frozen) = assignment::frozen_in(assigned.sprint.as_ref(), assigned.release.as_ref())
+    {
         return Err(conflict(
             Code::WiDeleteFrozen,
             "FR-WI-024",
             "The Work Item is in a closed Sprint or a released Release.",
         )
-        .with_extension(ErrorExtension::Frozen {
-            closed_sprint,
-            released_release,
-        })
+        .with_extension(frozen)
         .into());
     }
     let children = work_items::list_locked::<B, P::WorkItems>(

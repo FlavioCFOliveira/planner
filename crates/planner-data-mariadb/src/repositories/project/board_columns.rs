@@ -44,7 +44,7 @@ impl BoardColumnRepository {
 /// `tag_id`, or a `position` that does not match the kind, breaks a row check and is reported as
 /// inconsistent.
 fn entity(row: &base::Row) -> Result<BoardColumn, DataError> {
-    let kind = BoardColumnKind::from_db_str(&row.kind, row.tag_id.map(TagId::new))
+    let kind = BoardColumnKind::from_literal(&row.kind, row.tag_id.map(TagId::new))
         .ok_or_else(|| mapping::inconsistent(TABLE, "kind and tag_id (ck_board_columns_tag)"))?;
     match (kind, row.position) {
         (BoardColumnKind::Tag(_), Some(_))
@@ -175,7 +175,7 @@ impl ICreateRepository<MariaDb> for BoardColumnRepository {
     ) -> Result<BoardColumnId, DataError> {
         let row = base::NewRef {
             board_id: new.board().get(),
-            kind: new.kind().as_db_str(),
+            kind: new.kind().as_str(),
             tag_id: new.kind().tag_id().map(TagId::get),
             position: new.position(),
             // A new column has no WIP limit (FR-KBN-036; domain-model.md NewBoardColumn).
@@ -196,7 +196,7 @@ impl IUpdateRepository<MariaDb> for BoardColumnRepository {
         let row = base::RowRef {
             id: entity.id.get(),
             board_id: entity.board().get(),
-            kind: entity.kind.as_db_str(),
+            kind: entity.kind.as_str(),
             tag_id: entity.kind.tag_id().map(TagId::get),
             position: entity.position(),
             wip_limit: entity.wip_limit().map(WipLimit::get),

@@ -48,7 +48,7 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
 fn project_item(project: &ReadableProject) -> ProjectItem {
     ProjectItem {
         name: project.name.as_str().to_owned(),
-        role: project.role.map(|role| role.as_db_str().to_owned()),
+        role: project.role.map(|role| role.as_str().to_owned()),
     }
 }
 
@@ -63,7 +63,7 @@ fn member(member: ProjectMember) -> Member {
     Member {
         user: convert::user(member.user),
         email: member.email,
-        role: member.role.as_db_str().to_owned(),
+        role: member.role.as_str().to_owned(),
     }
 }
 

@@ -52,7 +52,7 @@ fn entity(row: &Row) -> Result<Token, DataError> {
     Ok(Token::restore(
         token_id(row.id)?,
         stored(t, "user_id", UserId::new(row.user_id))?,
-        known(t, "kind", TokenKind::from_db_str(&row.kind))?,
+        known(t, "kind", TokenKind::from_literal(&row.kind))?,
         stored(t, "deviceid", CliDeviceId::new(&row.deviceid))?,
         CredentialHash::new(bytes(t, "access_hash", &row.access_hash)?),
         datetime(t, "access_expiresdt", row.access_expiresdt)?,
@@ -73,7 +73,7 @@ fn row_ref(token: &Token) -> RowRef<'_> {
     RowRef {
         id: token.id.get(),
         user_id: token.user().get(),
-        kind: token.kind().as_db_str(),
+        kind: token.kind().as_str(),
         access_hash: token.access_hash().as_bytes(),
         access_expiresdt: token.access_expiresdt().get(),
         deviceid: token.deviceid().as_str(),
@@ -270,7 +270,7 @@ impl ICreateRepository<MariaDb> for TokenRepository {
     ) -> Result<TokenId, DataError> {
         let row = NewRef {
             user_id: new.user().get(),
-            kind: new.kind().as_db_str(),
+            kind: new.kind().as_str(),
             access_hash: new.access_hash().as_bytes(),
             access_expiresdt: new.access_expiresdt().get(),
             deviceid: new.deviceid().as_str(),

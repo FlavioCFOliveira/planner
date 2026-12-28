@@ -1940,7 +1940,11 @@ async fn architecture_photo_replacement_order_write_touch_then_commit() {
         .iter()
         .find(|f| f.name == PhotoFileName::Photo(old))
         .expect("old");
-    assert!(old_file.modified > ancient);
+    assert_eq!(
+        old_file.modified,
+        p.w.clock.now(),
+        "the instant of the business clock"
+    );
     let content =
         p.w.photos
             .read(&new_key)

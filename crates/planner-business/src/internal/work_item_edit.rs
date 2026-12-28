@@ -1,0 +1,511 @@
+//! The steps that change one Work Item, shared by the `WorkItems` unit, the bulk edit and the
+//! Boards unit: its lock with those of its Sprint and Release, its state change, its field changes and
+//! the write of what changed with its cards and its audit entry (data-integrity-and-
+//! concurrency.md, Rule enforcement; work-items.md, closing-rules.md).
+
+use std::collections::BTreeSet;
+
+use planner_business_contracts::caller::Caller;
+use planner_business_contracts::dto::WorkItemPatch;
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
+use planner_data::backend::IDataBackend;
+use planner_data::error::DataError;
+use planner_data::page::LockMode;
+use planner_domain::entities::{Board, EntityError, ParentRef, Release, Sprint, Tag, WorkItem};
+use planner_domain::enums::{ProjectAuditEntity, WorkItemKind};
+use planner_domain::ids::{ProjectId, ReleaseId, SprintId, TagId, UserId, WorkItemId};
+use planner_domain::time::{UtcDate, UtcDateTimeMs};
+use planner_domain::values::{LongText, ProjectName, Title};
+
+use crate::internal::assignee;
+use crate::internal::assignment;
+use crate::internal::audit_writer::AuditWriter;
+use crate::internal::changes::WorkItemChanges;
+use crate::internal::clock::IClock;
+use crate::internal::input::Fields;
+use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
+use crate::internal::refusal::{
+    conflict, entity_refusal, internal, not_found, reference_not_found, work_item_not_found,
+};
+use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
+use crate::internal::tx_runner::OpError;
+
+/// A Work Item locked X with its Sprint and Release locked S, and the target Sprint and
+/// Release of an assignment change locked S (data-integrity-and-concurrency.md, Rule
+/// enforcement: FR-CLS-006, FR-WI-024, FR-SPR-020, FR-REL-015).
+#[derive(Debug)]
+pub(crate) struct Assigned {
+    /// The Work Item, locked X.
+    pub item: WorkItem,
+    /// Its Sprint, locked S.
+    pub sprint: Option<Sprint>,
+    /// Its Release, locked S.
+    pub release: Option<Release>,
+    /// The target Sprint asked for, locked S.
+    pub target_sprint: Option<Sprint>,
+    /// The target Release asked for, locked S.
+    pub target_release: Option<Release>,
+}
+
+/// Locks the Work Item `id` in L3 order (Sprint and Release rows before Work Item rows): a
+/// plain read gives its Sprint and Release, which are locked S with `target_sprint` and
+/// `target_release` (ascending id per table), then the Work Item is locked X; if its Sprint or
+/// Release changed meanwhile, the whole transaction is re-run (`Retryable`, L4). `NOT_FOUND`
+/// when the Work Item is absent; `REFERENCE_NOT_FOUND` when a target is absent.
+pub(crate) async fn lock_assigned<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    project: &ProjectName,
+    id: WorkItemId,
+    target_sprint: Option<SprintId>,
+    target_release: Option<ReleaseId>,
+) -> Result<Assigned, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let Some(seen) =
+        work_items::get::<B, P::WorkItems>(repositories.work_items(), Some(&mut *tx), project, &id)
+            .await?
+    else {
+        return Err(work_item_not_found().into());
+    };
+    let sprint_ids: BTreeSet<SprintId> = seen.sprint().into_iter().chain(target_sprint).collect();
+    let mut sprint_rows = Vec::new();
+    for sid in &sprint_ids {
+        let row = sprints::get_locked::<B, P::Sprints>(
+            repositories.sprints(),
+            tx,
+            project,
+            sid,
+            LockMode::Shared,
+        )
+        .await?;
+        sprint_rows.push((*sid, row));
+    }
+    let release_ids: BTreeSet<ReleaseId> =
+        seen.release().into_iter().chain(target_release).collect();
+    let mut release_rows = Vec::new();
+    for rid in &release_ids {
+        let row = releases::get_locked::<B, P::Releases>(
+            repositories.releases(),
+            tx,
+            project,
+            rid,
+            LockMode::Shared,
+        )
+        .await?;
+        release_rows.push((*rid, row));
+    }
+    let Some(item) = work_items::get_locked::<B, P::WorkItems>(
+        repositories.work_items(),
+        tx,
+        project,
+        &id,
+        LockMode::Exclusive,
+    )
+    .await?
+    else {
+        return Err(work_item_not_found().into());
+    };
+    if item.sprint() != seen.sprint() || item.release() != seen.release() {
+        // The assignment changed between the plain read and the lock: re-run (L4).
+        return Err(OpError::Data {
+            error: DataError::Retryable,
+            table: None,
+        });
+    }
+    let sprint_of = |wanted: Option<SprintId>| {
+        wanted.and_then(|w| {
+            sprint_rows
+                .iter()
+                .find(|(sid, _)| *sid == w)
+                .and_then(|(_, row)| row.clone())
+        })
+    };
+    let release_of = |wanted: Option<ReleaseId>| {
+        wanted.and_then(|w| {
+            release_rows
+                .iter()
+                .find(|(rid, _)| *rid == w)
+                .and_then(|(_, row)| row.clone())
+        })
+    };
+    let sprint = sprint_of(item.sprint());
+    let release = release_of(item.release());
+    if item.sprint().is_some() && sprint.is_none() || item.release().is_some() && release.is_none()
+    {
+        return Err(internal("a Work Item names a Sprint or Release that does not exist").into());
+    }
+    let target_sprint_row = sprint_of(target_sprint);
+    if target_sprint.is_some() && target_sprint_row.is_none() {
+        return Err(reference_not_found("The Sprint does not exist.").into());
+    }
+    let target_release_row = release_of(target_release);
+    if target_release.is_some() && target_release_row.is_none() {
+        return Err(reference_not_found("The Release does not exist.").into());
+    }
+    Ok(Assigned {
+        item,
+        sprint,
+        release,
+        target_sprint: target_sprint_row,
+        target_release: target_release_row,
+    })
+}
+
+/// The kind of an input (FR-WI-001): one of the eight literals, after trimming.
+pub(crate) fn kind_input(fields: &mut Fields, value: Option<&str>) -> Option<WorkItemKind> {
+    let text = fields.required("kind", value, "FR-WI-005")?.trim();
+    if text.is_empty() {
+        fields.refuse("kind", FieldCode::Required, "FR-PLT-006");
+        return None;
+    }
+    let kind = WorkItemKind::from_literal(text);
+    if kind.is_none() {
+        fields.refuse("kind", FieldCode::Malformed, "FR-WI-001");
+    }
+    kind
+}
+
+/// A validated `PATCH` (FR-WI-022): `None` leaves a field unchanged; `Some(None)` clears an
+/// optional one.
+#[derive(Debug, Default)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub(crate) struct Edit {
+    pub kind: Option<WorkItemKind>,
+    pub title: Option<Title>,
+    pub desc: Option<LongText>,
+    pub parent: Option<Option<WorkItemId>>,
+    pub planstart: Option<Option<UtcDate>>,
+    pub planend: Option<Option<UtcDate>>,
+    pub starteddt: Option<Option<UtcDateTimeMs>>,
+    pub sprint: Option<Option<SprintId>>,
+    pub release: Option<Option<ReleaseId>>,
+    /// The user id as given; [`assignee_change`] checks it.
+    pub assignee: Option<Option<u32>>,
+}
+
+impl Edit {
+    /// Parses `patch`; every refused field in one `VALIDATION_FAILED`.
+    pub fn parse(patch: &WorkItemPatch) -> Result<Self, BusinessError> {
+        let mut fields = Fields::new();
+        let kind = match patch.kind.as_deref() {
+            None => None,
+            some => kind_input(&mut fields, some),
+        };
+        let title = patch
+            .title
+            .as_deref()
+            .and_then(|t| fields.check("title", Title::new(t), "FR-WI-025"));
+        let desc = patch
+            .desc
+            .as_deref()
+            .and_then(|t| fields.check("desc", LongText::new(t), "FR-WI-025"));
+        let planstart = fields.patch_date("planstart", patch.planstart.as_ref(), "FR-WI-011");
+        let planend = fields.patch_date("planend", patch.planend.as_ref(), "FR-WI-011");
+        let starteddt =
+            fields.patch_date_time_ms("starteddt", patch.starteddt.as_ref(), "FR-WI-012");
+        fields.finish()?;
+        let parent = match patch.parent {
+            Some(Some(parent)) => Some(Some(parent_id(parent)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
+        Ok(Self {
+            kind,
+            title,
+            desc,
+            parent,
+            planstart,
+            planend,
+            starteddt,
+            sprint: patch.sprint.map(|s| s.map(SprintId::new)),
+            release: patch.release.map(|r| r.map(ReleaseId::new)),
+            assignee: patch.assignee,
+        })
+    }
+}
+
+impl Edit {
+    /// Copies the plain fields of the edit (title, description, dates) into `item`.
+    fn apply_fields(&self, item: &mut WorkItem) {
+        if let Some(title) = &self.title {
+            item.title = title.clone();
+        }
+        if let Some(desc) = &self.desc {
+            item.desc = desc.clone();
+        }
+        if let Some(planstart) = self.planstart {
+            item.planstart = planstart;
+        }
+        if let Some(planend) = self.planend {
+            item.planend = planend;
+        }
+        if let Some(starteddt) = self.starteddt {
+            item.starteddt = starteddt;
+        }
+    }
+}
+
+/// The new `ParentRef` of `item`, locked X, for the parent `parent` asked for (FR-WI-022): the
+/// parent row is locked S after the Work Item (no row is locked S first and X later, L3); an
+/// open Work Item cannot get a closed parent, `CLS_NEW_PARENT_CLOSED` (FR-CLS-005).
+async fn parent_change<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    item: &WorkItem,
+    parent: Option<WorkItemId>,
+) -> Result<Option<ParentRef>, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let Some(pid) = parent else {
+        return Ok(None);
+    };
+    if Some(pid) == item.parent().map(|p| p.id) {
+        return Ok(item.parent());
+    }
+    let row = work_items::get_locked::<B, P::WorkItems>(
+        repositories.work_items(),
+        tx,
+        name,
+        &pid,
+        LockMode::Shared,
+    )
+    .await?
+    .ok_or_else(|| reference_not_found("The parent Work Item does not exist."))?;
+    if item.closeddt().is_none() && row.closeddt().is_some() {
+        return Err(conflict(
+            Code::ClsNewParentClosed,
+            "FR-CLS-005",
+            "The new parent Work Item is closed.",
+        )
+        .with_extension(ErrorExtension::Parent(row.id.get()))
+        .into());
+    }
+    Ok(Some(ParentRef {
+        id: row.id,
+        kind: row.kind(),
+    }))
+}
+
+/// The parent id of an input; an id beyond the `work_items` id range names no Work Item, the
+/// refusal of the foreign key, `REFERENCE_NOT_FOUND`.
+pub(crate) fn parent_id(id: u32) -> Result<WorkItemId, BusinessError> {
+    WorkItemId::new(id).map_err(|_| reference_not_found("The parent Work Item does not exist."))
+}
+
+/// Closes `item`, which the caller holds X (FR-WI-007): `CLS_ALREADY_CLOSED` first
+/// (FR-CLS-007, DM5), then the closing rules (BR-CLS-001, BR-CLS-002), whose locking reads may
+/// wait for another operation; only then is the clock read (L9), so `closeddt` is no earlier
+/// than the close it waited for (FR-WI-026). Returns that instant, the operation's one instant
+/// (L5). Changes `item` only; the caller writes it, syncs its cards and audits.
+pub(crate) async fn close_locked<B, P, C>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    item: &mut WorkItem,
+    clock: &C,
+) -> Result<UtcDateTimeMs, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+    C: IClock,
+{
+    if item.closeddt().is_some() {
+        return Err(entity_refusal(EntityError::WorkItemAlreadyClosed).into());
+    }
+    repositories
+        .closing()
+        .check_close::<B>(tx, name, item)
+        .await?;
+    let now = clock.now();
+    item.close(now).map_err(entity_refusal)?;
+    Ok(now)
+}
+
+/// Reopens the Work Item of `assigned`, held X with its Sprint and Release held S (FR-WI-008):
+/// `CLS_NOT_CLOSED` first (FR-CLS-008, DM5), then the reopen rules (FR-CLS-002, FR-CLS-003,
+/// FR-CLS-006). Changes the Work Item only; the caller writes it, syncs its cards and audits.
+pub(crate) async fn reopen_locked<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    assigned: &mut Assigned,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    if assigned.item.closeddt().is_none() {
+        return Err(entity_refusal(EntityError::WorkItemNotClosed).into());
+    }
+    repositories
+        .closing()
+        .check_reopen::<B>(
+            tx,
+            name,
+            &assigned.item,
+            assigned.sprint.as_ref(),
+            assigned.release.as_ref(),
+        )
+        .await?;
+    assigned.item.reopen().map_err(entity_refusal)?;
+    Ok(())
+}
+
+/// Writes what an operation changed in `item`, held X, from `before`, and in its tags, from
+/// `tags_before` to `tags_after`, whose rows the caller has written: the Work Item when a field
+/// of its own changed; its cards on `boards` (as `CardMaintenance::lock_boards` returned them)
+/// when its state or its tags did (FR-KBN-004…006, FR-KBN-021); and one `modify` `workitem` entry
+/// with every change, stamped `now` (L5, FR-AUD-014). Nothing when nothing changed.
+pub(crate) async fn write_changes<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    caller: &Caller,
+    (name, boards): (&ProjectName, &[Board]),
+    (before, item): (&WorkItem, &WorkItem),
+    (tags_before, tags_after): (&BTreeSet<TagId>, &BTreeSet<TagId>),
+    now: UtcDateTimeMs,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let retagged = tags_before != tags_after;
+    if item == before && !retagged {
+        return Ok(());
+    }
+    if item != before {
+        work_items::update::<B, P::WorkItems>(repositories.work_items(), tx, name, item).await?;
+    }
+    if retagged || item.closeddt() != before.closeddt() {
+        repositories
+            .cards()
+            .sync_work_item::<B>(tx, name, boards, item)
+            .await?;
+    }
+    let mut audit = AuditWriter::for_caller(caller);
+    audit.project_modify(
+        ProjectAuditEntity::WorkItem,
+        item.id.get(),
+        WorkItemChanges::new()
+            .fields(before, item)
+            .tags(tags_before, tags_after)
+            .finish(),
+    );
+    audit
+        .finish_at(now)?
+        .write_project::<B, P::AuditLog>(tx, repositories.audit_log(), name)
+        .await
+}
+
+/// S on the `tags` row of `tag`, applied to or removed from a Work Item already locked (L3);
+/// `NOT_FOUND` when there is none.
+pub(crate) async fn lock_tag<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    tag: TagId,
+) -> Result<Tag, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    tags::get_locked::<B, P::Tags>(repositories.tags(), tx, name, &tag, LockMode::Shared)
+        .await?
+        .ok_or_else(|| not_found("The tag does not exist.").into())
+}
+
+/// The new assignee of a write that `assignee` asks for, checked after the permission check and
+/// before any project row, even when it is the current one (FR-WI-030, FR-WI-031, FR-WI-034); an
+/// unassignment examines nothing.
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub(crate) async fn assignee_change<B, R>(
+    tx: &mut B::Tx<'_>,
+    central: &R,
+    project: ProjectId,
+    assignee: Option<Option<u32>>,
+) -> Result<Option<Option<UserId>>, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+{
+    Ok(match assignee {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(user)) => Some(Some(
+            assignee::check_eligible::<B, R>(tx, central, project, user).await?,
+        )),
+    })
+}
+
+/// Applies `edit` to the Work Item of `assigned`, as [`lock_assigned`] locked it with the target
+/// Sprint and Release of `edit`, under the rules of FR-WI-010, FR-WI-016, FR-CLS-005, FR-SPR-011,
+/// FR-SPR-020, FR-REL-007 and FR-REL-015; `new_assignee` comes from [`assignee_change`]. Changes
+/// the Work Item only; the caller writes it with [`write_changes`].
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub(crate) async fn edit_locked<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    assigned: &mut Assigned,
+    edit: &Edit,
+    new_assignee: Option<Option<UserId>>,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let item = &mut assigned.item;
+    if edit.kind.is_some_and(|k| k != item.kind()) {
+        return Err(conflict(
+            Code::WiKindImmutable,
+            "FR-WI-010",
+            "The kind of a Work Item cannot change.",
+        )
+        .into());
+    }
+    edit.apply_fields(item);
+    if let Some(parent) = edit.parent {
+        let parent_ref = parent_change::<B, P>(&mut *tx, repositories, name, item, parent).await?;
+        item.set_parent(parent_ref).map_err(entity_refusal)?;
+    }
+    if let Some(sprint) = edit.sprint
+        && sprint != item.sprint()
+    {
+        assignment::check_sprint(
+            item.kind(),
+            assigned.sprint.as_ref(),
+            assigned.target_sprint.as_ref(),
+        )?;
+        item.set_sprint(sprint).map_err(entity_refusal)?;
+    }
+    if let Some(release) = edit.release
+        && release != item.release()
+    {
+        assignment::check_release(
+            item.kind(),
+            assigned.release.as_ref(),
+            assigned.target_release.as_ref(),
+        )?;
+        item.set_release(release).map_err(entity_refusal)?;
+    }
+    // FR-WI-035: no freeze or state check applies to the assignee.
+    if let Some(assignee) = new_assignee {
+        item.set_assignee(assignee);
+    }
+    Ok(())
+}

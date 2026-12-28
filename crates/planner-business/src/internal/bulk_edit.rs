@@ -1,9 +1,9 @@
 //! The bulk edit of the WEBSITE's Work Item list (FR-VIEW-098…103; data-integrity-and-
 //! concurrency.md, Other composite operations, Bulk edit).
 //!
-//! Not all-or-nothing, unlike the bulk assignment (`crate::bulk`): one transaction checks what
+//! Not all-or-nothing, unlike the bulk assignment ([`crate::internal::bulk_assignment`]): one transaction checks what
 //! refuses the operation as a whole, then each Work Item is updated in a transaction of its own,
-//! under the rules and the locks of the operations on one Work Item (`crate::work_items`): the
+//! under the rules and the locks of the operations on one Work Item ([`crate::internal::work_item_edit`]): the
 //! state first, then the fields, then the tags, with one `modify` entry for all of them.
 //!
 //! The order of the Work Items does not matter (FR-VIEW-101). A refusal that another Work Item
@@ -29,7 +29,7 @@ use planner_domain::values::{ProjectName, Title};
 
 use crate::internal::calls;
 use crate::internal::clock::IClock;
-use crate::internal::input::{Fields, project_path};
+use crate::internal::input::{Fields, project_path, work_item_path};
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::reference_not_found;
@@ -37,9 +37,9 @@ use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tag_names::{self, TagSets};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write};
-use crate::work_items::{
+use crate::internal::work_item_edit::{
     Edit, assignee_change, close_locked, edit_locked, lock_assigned, lock_tag, reopen_locked,
-    work_item_path, write_changes,
+    write_changes,
 };
 
 /// The most Work Items of one bulk edit (FR-VIEW-098).

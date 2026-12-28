@@ -189,13 +189,13 @@ pub fn map_data_error(error: DataError, table: Option<Table>) -> BusinessError {
     match error {
         DataError::UniqueViolation { constraint } => match table.and_then(|t| t.unique(constraint))
         {
-            Some(mapped) => constraint_refusal(mapped),
+            Some(mapped) => constraint_refusal(mapped, constraint),
             None => unknown_constraint(constraint, table),
         },
         DataError::ForeignKeyViolation { constraint, kind } => {
             let referenced = kind == ForeignKeyKind::Referenced;
             match table.and_then(|t| t.foreign_key(constraint, referenced)) {
-                Some(mapped) => constraint_refusal(mapped),
+                Some(mapped) => constraint_refusal(mapped, constraint),
                 None => unknown_constraint(constraint, table),
             }
         }
@@ -238,17 +238,20 @@ pub fn map_data_error(error: DataError, table: Option<Table>) -> BusinessError {
             Code::PoolExhausted,
             "No database connection is available; retry later.",
         ),
-        DataError::IdSpaceExhausted { table } => BusinessError::new(
+        DataError::IdSpaceExhausted { .. } => BusinessError::new(
             ErrorKind::Internal,
             Code::IdSpaceExhausted,
-            format!("No id is left for a new row of {table}."),
+            format!(
+                "No id is left for a new {}.",
+                table.map_or("entity", Table::entity)
+            ),
         ),
     }
 }
 
 /// The refusal of a mapped constraint violation (409, or 422 for `REFERENCE_NOT_FOUND` by
 /// code, LA33), with the `detail` of its code (W16, FR-PLT-010).
-fn constraint_refusal(mapped: Mapped) -> BusinessError {
+fn constraint_refusal(mapped: Mapped, constraint: &str) -> BusinessError {
     let detail = constraint_detail(mapped.code).unwrap_or_else(|| {
         // Every code the generated mapping returns has a text; a code without one is a defect
         // of this table, reported without hiding the code from the caller.
@@ -259,22 +262,18 @@ fn constraint_refusal(mapped: Mapped) -> BusinessError {
     // is unreachable while it holds; reached, it is a defect, logged at ERROR, and the refusal
     // carries no extension member (web-api.md Constraint refusal details).
     let safety_net = match mapped.code {
-        Code::SprAlreadyActive => Some(
-            "uq_sprints_one_active refused an activation the locking read let through (FR-SPR-008)",
-        ),
-        Code::SprHasItems => Some(
-            "fk_work_items_sprint refused a Sprint deletion the locking read let through (FR-SPR-021)",
-        ),
-        Code::RelHasItems => Some(
-            "fk_work_items_release refused a Release deletion the locking read let through (FR-REL-016)",
-        ),
-        Code::AccAlreadyMember => {
-            Some("uq_project_roles refused an add the locking read let through (FR-ACC-025)")
-        }
+        Code::SprAlreadyActive => Some("a Sprint activation (FR-SPR-008)"),
+        Code::SprHasItems => Some("a Sprint deletion (FR-SPR-021)"),
+        Code::RelHasItems => Some("a Release deletion (FR-REL-016)"),
+        Code::AccAlreadyMember => Some("a member add (FR-ACC-025)"),
         _ => None,
     };
-    if let Some(defect) = safety_net {
-        tracing::error!(code = %mapped.code, "{defect}");
+    if let Some(operation) = safety_net {
+        tracing::error!(
+            code = %mapped.code,
+            constraint,
+            "the constraint refused {operation} that the locking read let through"
+        );
     }
     let error = BusinessError::new(ErrorKind::Conflict, mapped.code, detail);
     match mapped.requirement {

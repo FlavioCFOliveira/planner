@@ -17,8 +17,8 @@ use planner_data::repositories::{
     IBlockingRepository, IBoardCardRepository, IBoardRepository, ICommentRepository,
     IProjectAuditLogRepository, IProjectRepository, IProjectRoleRepository,
     IRefreshCredentialRepository, ISessionRepository, ISprintRepository, ITagRepository,
-    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, WorkItemEnds,
-    WorkItemOutline,
+    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, OutlineScope,
+    UserSearch, WorkItemEnds, WorkItemOutline,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -620,7 +620,7 @@ where
     }
 }
 
-/// `IWorkItemRepository::list_outline`, plain read: the outline of every non-Issue Work Item,
+/// `IWorkItemRepository::list_outline`, plain read: the outline of every Work Item of `scope`,
 /// open and closed, in ascending id (business-outputs.md, Work Item tree).
 #[expect(
     clippy::manual_async_fn,
@@ -629,6 +629,7 @@ where
 pub fn work_item_outline<'a, B, R>(
     repository: &'a R,
     project: &'a ProjectName,
+    scope: OutlineScope<'a>,
 ) -> impl Future<Output = Result<Vec<WorkItemOutline>, OpError>> + Send + 'a
 where
     B: IDataBackend,
@@ -636,7 +637,7 @@ where
 {
     async move {
         repository
-            .list_outline(None, project)
+            .list_outline(None, project, scope)
             .await
             .on(work_items::TABLE)
     }
@@ -746,8 +747,8 @@ where
     }
 }
 
-/// `ICreateRepository::create` on `users` in `tx`; the `DataError` is returned as is, so the
-/// caller maps `uq_users_idp_subject` (FR-IDN-004).
+/// `ICreateRepository::create` on `users` in `tx`; the `DataError` is returned as is, so that the
+/// caller re-runs a login that lost to another of the same `sub` (FR-IDN-004).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
@@ -787,8 +788,7 @@ where
 )]
 pub fn search_users<'a, B, R>(
     repository: &'a R,
-    term: &'a str,
-    limit: u16,
+    search: &'a UserSearch<'_>,
 ) -> impl Future<Output = Result<Vec<(UserId, Option<String>)>, OpError>> + Send + 'a
 where
     B: IDataBackend,
@@ -796,7 +796,7 @@ where
 {
     async move {
         repository
-            .search_by_display_name(None, term, limit)
+            .search_by_display_name(None, search)
             .await
             .on(users::TABLE)
     }

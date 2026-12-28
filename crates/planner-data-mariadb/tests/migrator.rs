@@ -7,10 +7,9 @@
 
 mod schema_support;
 
-use planner_data::error::DataError;
 use planner_data::migrator::{
     ISchemaMigrator, MigrationKind, MigrationStatus, SchemaState, SchemaTarget, StepKind,
-    VersionedSchema,
+    StepUndone, VersionedSchema,
 };
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data_mariadb::catalogue::{
@@ -18,7 +17,7 @@ use planner_data_mariadb::catalogue::{
     RenderContext, Step,
 };
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_domain::time::UtcDateTime;
+use planner_testkit::clock::now;
 use planner_testkit::mariadb::{DbSet, TestMariaDb};
 use schema_support::{
     config, connect, exec, finish_migration, migrate_from, migrator, project,
@@ -85,9 +84,9 @@ async fn close_ends_the_migration_session_and_every_later_operation_fails() {
         "no session after the close"
     );
     assert!(migrator.inspect(&SchemaTarget::Central).await.is_err());
-    assert!(migrator.bootstrap(UtcDateTime::now()).await.is_err());
+    assert!(migrator.bootstrap(now()).await.is_err());
     let step = migrator
-        .run_step(&SchemaTarget::Central, 1, 0, UtcDateTime::now())
+        .run_step(&SchemaTarget::Central, 1, 0, now())
         .await
         .expect_err("run_step after the close");
     assert!(step.statement.is_empty() && step.db_error_code.is_none());
@@ -153,7 +152,7 @@ async fn initial_setup_runs_the_migrations_and_records_migration_rows() {
         migrator.inspect(&central).await.expect("inspect"),
         SchemaState::Empty
     );
-    let at = UtcDateTime::now();
+    let at = now();
     migrator.bootstrap(at).await.expect("bootstrap");
     let schema = versioned(&migrator, &central).await;
     assert_eq!((schema.version, schema.step), (0, 0));
@@ -220,10 +219,7 @@ async fn central_run_resumed_after_each_step_ends_at_the_uninterrupted_schema() 
                 let set = TestMariaDb::fresh_set().await;
                 let config = config(&set);
                 let first = migrator(&config);
-                first
-                    .bootstrap(UtcDateTime::now())
-                    .await
-                    .expect("bootstrap");
+                first.bootstrap(now()).await.expect("bootstrap");
                 for earlier in 1..number {
                     finish_migration(&first, &central, earlier, 0).await;
                 }
@@ -263,10 +259,7 @@ async fn migration_2_revokes_the_tokens_issued_with_grants() {
     let set = TestMariaDb::fresh_set().await;
     let migrator = migrator(&config(&set));
     let central = SchemaTarget::Central;
-    migrator
-        .bootstrap(UtcDateTime::now())
-        .await
-        .expect("bootstrap");
+    migrator.bootstrap(now()).await.expect("bootstrap");
     finish_migration(&migrator, &central, 1, 0).await;
     let mut root = root(&set).await;
     for sql in [
@@ -330,10 +323,7 @@ async fn migration_2_rerun_after_its_revoke_step_ran() {
         .expect("migration 2 has a REVOKE step");
     let revoke_k = u16::try_from(revoke).expect("fits");
     let first = migrator(&config);
-    first
-        .bootstrap(UtcDateTime::now())
-        .await
-        .expect("bootstrap");
+    first.bootstrap(now()).await.expect("bootstrap");
     finish_migration(&first, &central, 1, 0).await;
     let mut root = root(&set).await;
     let grant_rows = "SELECT COUNT(*) FROM mysql.tables_priv \
@@ -453,7 +443,7 @@ async fn failing_dml_step_leaves_data_and_step_unchanged_and_is_recorded() {
     .await;
 
     let error = migrator
-        .run_step(&target, 1, dml, UtcDateTime::now())
+        .run_step(&target, 1, dml, now())
         .await
         .expect_err("the DML step fails");
     // The fields the data layer gives to `migration_failed` (operations.md Migration log).
@@ -464,6 +454,7 @@ async fn failing_dml_step_leaves_data_and_step_unchanged_and_is_recorded() {
     assert_eq!(error.migration, 1);
     assert_eq!(error.step, dml);
     assert_eq!(error.step_kind, Some(StepKind::Dml));
+    assert_eq!(error.undone, Some(StepUndone::RolledBack));
     assert_eq!(error.statement, statements[0].replace("{project}", "fail"));
     assert_eq!(error.db_error_code, Some(1364));
     assert_eq!(error.sqlstate.as_deref(), Some("HY000"));
@@ -506,7 +497,7 @@ async fn failing_dml_step_leaves_data_and_step_unchanged_and_is_recorded() {
     )
     .await;
     migrator
-        .start_migration(&target, 1, UtcDateTime::now())
+        .start_migration(&target, 1, now())
         .await
         .expect("start_migration");
     let row = &versioned(&migrator, &target).await.history[0];
@@ -514,12 +505,12 @@ async fn failing_dml_step_leaves_data_and_step_unchanged_and_is_recorded() {
     assert_eq!(row.attempts, 2);
     for step in dml..steps_of(&migrator, &target, 1) {
         migrator
-            .run_step(&target, 1, step, UtcDateTime::now())
+            .run_step(&target, 1, step, now())
             .await
             .unwrap_or_else(|error| panic!("run_step {step}: {error}"));
     }
     migrator
-        .complete_migration(&target, 1, UtcDateTime::now())
+        .complete_migration(&target, 1, now())
         .await
         .expect("complete_migration");
     let schema = versioned(&migrator, &target).await;
@@ -558,10 +549,11 @@ async fn dml_step_is_rolled_back_when_its_counter_update_fails() {
     .await;
 
     let error = migrator
-        .run_step(&target, 1, dml, UtcDateTime::now())
+        .run_step(&target, 1, dml, now())
         .await
         .expect_err("the counter update misses");
     assert_eq!(error.step_kind, Some(StepKind::Dml));
+    assert_eq!(error.undone, Some(StepUndone::RolledBack));
     assert_eq!(error.db_error_code, None);
     assert!(
         error.statement.contains("schema_version"),
@@ -616,10 +608,7 @@ async fn interrupted_bootstrap_is_completed_and_ends_at_the_uninterrupted_schema
         let set = TestMariaDb::fresh_set().await;
         let config = config(&set);
         let first = migrator(&config);
-        first
-            .bootstrap(UtcDateTime::now())
-            .await
-            .expect("bootstrap");
+        first.bootstrap(now()).await.expect("bootstrap");
         first.close().await.expect("close");
         let mut migration = connect(&set, &set.migration).await;
         for statement in statements {
@@ -633,10 +622,7 @@ async fn interrupted_bootstrap_is_completed_and_ends_at_the_uninterrupted_schema
         } else {
             assert!(matches!(state, SchemaState::Versioned(_)), "{label}");
         }
-        second
-            .bootstrap(UtcDateTime::now())
-            .await
-            .expect("bootstrap again");
+        second.bootstrap(now()).await.expect("bootstrap again");
         let schema = versioned(&second, &central).await;
         assert_eq!((schema.version, schema.step), (0, 0), "{label}");
         assert_eq!(schema.history, vec![], "{label}");
@@ -702,10 +688,7 @@ async fn tables_without_a_version_row_are_an_unknown_state() {
         let set = TestMariaDb::fresh_set().await;
         let migrator = migrator(&config(&set));
         if label != "another table only" {
-            migrator
-                .bootstrap(UtcDateTime::now())
-                .await
-                .expect("bootstrap");
+            migrator.bootstrap(now()).await.expect("bootstrap");
         }
         let mut migration = connect(&set, &set.migration).await;
         for statement in statements {
@@ -854,7 +837,7 @@ async fn provisioned_project_equals_one_migrated_from_migration_1() {
 
     let provisioner = provisioner(&config);
     provisioner
-        .create(&project("built"), UtcDateTime::now())
+        .create(&project("built"), now())
         .await
         .expect("create");
     let built = SchemaTarget::Project(project("built"));
@@ -951,12 +934,12 @@ async fn undeclared_migration_or_step_is_a_step_error_not_a_panic() {
     let target = SchemaTarget::Central;
 
     let error = migrator
-        .run_step(&target, 999, 0, UtcDateTime::now())
+        .run_step(&target, 999, 0, now())
         .await
         .expect_err("migration 999 is not in the catalogue");
     assert_eq!(error.database, target);
     assert_eq!((error.migration, error.step), (999, 0));
-    assert_eq!(error.step_kind, None);
+    assert_eq!((error.step_kind, error.undone), (None, None));
     assert!(error.statement.is_empty(), "{}", error.statement);
     assert_eq!(
         (error.db_error_code, error.sqlstate.as_deref()),
@@ -966,11 +949,11 @@ async fn undeclared_migration_or_step_is_a_step_error_not_a_panic() {
 
     let steps = steps_of(&migrator, &target, 1);
     let error = migrator
-        .run_step(&target, 1, steps, UtcDateTime::now())
+        .run_step(&target, 1, steps, now())
         .await
         .expect_err("migration 1 has no such step");
     assert_eq!((error.migration, error.step), (1, steps));
-    assert_eq!(error.step_kind, None);
+    assert_eq!((error.step_kind, error.undone), (None, None));
     assert!(error.statement.is_empty(), "{}", error.statement);
     assert!(
         error.message.contains(&format!("no step {steps}")),
@@ -984,34 +967,22 @@ async fn undeclared_migration_or_step_is_a_step_error_not_a_panic() {
 }
 
 #[tokio::test]
-async fn over_long_failure_summary_is_refused_before_any_statement() {
-    // NC1 (task #163): `last_error` is TEXT (65,535 bytes). A longer summary is refused with
-    // `InvalidInput` (LA19) and the row is left as it was; the Maintenance unit truncates the
-    // summary before calling (database-schema.md D21).
+async fn over_long_failure_summary_is_cut_to_the_column() {
+    // NC1 (task #163), D21: `last_error` is TEXT (65,535 bytes). A longer summary is stored cut
+    // on a character boundary.
     let set = TestMariaDb::fresh_set().await;
     let config = config(&set);
     let migrator = migrator(&config);
     setup_central(&migrator).await;
     let target = SchemaTarget::Central;
-    let before = versioned(&migrator, &target).await.history[0].clone();
-    assert_eq!(before.status, MigrationStatus::Applied);
-
     let over = "é".repeat(32_768); // 65,536 bytes
-    let error = migrator
+    migrator
         .record_failure(&target, 1, &over)
         .await
-        .expect_err("an over-long summary is refused");
-    assert!(
-        matches!(
-            error,
-            DataError::InvalidInput {
-                column: "last_error",
-                ..
-            }
-        ),
-        "{error:?}"
-    );
-    assert_eq!(versioned(&migrator, &target).await.history[0], before);
+        .expect("record_failure");
+    let row = &versioned(&migrator, &target).await.history[0];
+    assert_eq!(row.status, MigrationStatus::Failed);
+    assert_eq!(row.last_error.as_deref(), Some(&over[..65_534]));
 
     // A summary of exactly 65,535 bytes fits and is stored unchanged.
     let fits = "x".repeat(65_535);

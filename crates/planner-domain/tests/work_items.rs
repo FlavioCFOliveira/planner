@@ -493,6 +493,10 @@ fn fr_tag_009_tag_fields_are_editable() {
     tag.value = Some(TagValue::new("v").unwrap());
     tag.color = Some(Color::from_rgb(1).unwrap());
     tag.desc = Some(LongText::new("d").unwrap());
+    assert_eq!(tag.written(), "b::v", "BR-TAG-002");
+    tag.value = None;
+    assert_eq!(tag.written(), "b", "BR-TAG-002");
+    tag.value = Some(TagValue::new("v").unwrap());
     assert_eq!(tag.name.as_str(), "b");
     assert_eq!(tag.value.as_ref().map(TagValue::as_str), Some("v"));
 }

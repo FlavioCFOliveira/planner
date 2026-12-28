@@ -39,7 +39,7 @@ use crate::internal::permission::{
 use crate::internal::plumbing::central::{project_roles, projects, users};
 use crate::internal::plumbing::project::project_settings;
 use crate::internal::refusal::{
-    conflict, from_check, from_op, internal, project_not_found, require_session,
+    conflict, from_check, from_op, internal, project_not_found, require_session, user_deactivated,
 };
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::{TxRunner, map_data_error};
@@ -459,7 +459,7 @@ fn owner_refusal(user: Option<&User>) -> Result<(), BusinessError> {
             "FR-ACC-018",
             "A named owner has no profile.",
         )),
-        Some(user) if user.is_deactivated() => Err(crate::access::user_deactivated()),
+        Some(user) if user.is_deactivated() => Err(user_deactivated()),
         Some(_) => Ok(()),
     }
 }

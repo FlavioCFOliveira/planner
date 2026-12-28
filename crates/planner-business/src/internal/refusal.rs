@@ -8,6 +8,7 @@ use planner_business_contracts::error::{
 use planner_data::error::DataError;
 use planner_domain::entities::EntityError;
 
+use crate::internal::assignment::{Plan, Refused};
 use crate::internal::constraints::Table;
 use crate::internal::input::invalid_field;
 use crate::internal::permission::CheckError;
@@ -31,6 +32,22 @@ pub fn project_not_found() -> BusinessError {
 #[must_use]
 pub fn user_not_found() -> BusinessError {
     not_found("The user does not exist.")
+}
+
+/// `NOT_FOUND` for a Work Item id that names no Work Item.
+#[must_use]
+pub fn work_item_not_found() -> BusinessError {
+    not_found("The Work Item does not exist.")
+}
+
+/// `ACC_USER_DEACTIVATED`: a role for a deactivated user (FR-ACC-022).
+#[must_use]
+pub fn user_deactivated() -> BusinessError {
+    conflict(
+        Code::AccUserDeactivated,
+        "FR-ACC-022",
+        "The user is deactivated.",
+    )
 }
 
 /// `FORBIDDEN`: insufficient level or role (security.md, Authorisation; web-api.md Status
@@ -106,14 +123,8 @@ pub fn entity_refusal(error: EntityError) -> BusinessError {
             Code::WiParentNotAllowed,
             "The parent's kind is not allowed for this Work Item.",
         ),
-        EntityError::WorkItemSprintNotAllowed(_) => (
-            Code::SprKindNotAllowed,
-            "A Work Item of this kind cannot join a Sprint.",
-        ),
-        EntityError::WorkItemReleaseNotAllowed(_) => (
-            Code::RelKindNotAllowed,
-            "A Work Item of this kind cannot join a Release.",
-        ),
+        EntityError::WorkItemSprintNotAllowed(_) => return Refused::Kind(Plan::Sprint).into(),
+        EntityError::WorkItemReleaseNotAllowed(_) => return Refused::Kind(Plan::Release).into(),
         EntityError::WorkItemAlreadyClosed => {
             (Code::ClsAlreadyClosed, "The Work Item is already closed.")
         }

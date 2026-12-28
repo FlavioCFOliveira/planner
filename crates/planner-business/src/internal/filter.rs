@@ -22,7 +22,7 @@ use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::values::{ProjectName, TagName, TagValue};
 
 use crate::internal::calls;
-use crate::internal::outputs::user_ref;
+use crate::internal::outputs::{user_label, user_ref};
 use crate::internal::plumbing::central::users;
 use crate::internal::plumbing::project::{releases, sprints, work_items};
 use crate::internal::refusal::not_found;
@@ -72,9 +72,11 @@ pub fn fields_of(view: FilterView) -> Vec<FilterField> {
         .collect()
 }
 
-/// Whether `special` may be given with `op` (FR-VIEW-039); `None` and `Any` also need to be
-/// the sole value of their `=` key, checked by the caller.
-const fn special_allows(special: SpecialValue, op: FilterOp) -> bool {
+/// Whether `special` may be given with `op`, and is suggested with it (FR-VIEW-039,
+/// FR-VIEW-047); `None` and `Any` also need to be the sole value of their `=` key, checked by
+/// [`parse`].
+#[must_use]
+pub const fn special_allows(special: SpecialValue, op: FilterOp) -> bool {
     match special {
         SpecialValue::None | SpecialValue::Any => matches!(op, FilterOp::Is),
         SpecialValue::Me => true,
@@ -103,15 +105,6 @@ pub fn written_form(text: &str) -> Option<(TagName, Option<TagValue>)> {
         Some(value) => Some(TagValue::new(value).ok().filter(|v| v.as_str() == value)?),
     };
     Some((tag_name, tag_value))
-}
-
-/// The written form of `tag`: `name`, or `name::value` (BR-TAG-002).
-#[must_use]
-pub fn tag_written(tag: &Tag) -> String {
-    match &tag.value {
-        Some(value) => format!("{}::{}", tag.name.as_str(), value.as_str()),
-        None => tag.name.as_str().to_owned(),
-    }
 }
 
 /// A value of a parsed token, before resolution.
@@ -493,7 +486,7 @@ fn raw_value(field: FilterField, value: &str) -> Result<Raw, &'static str> {
         FilterField::Tag => written_form(value)
             .map(|(name, tag_value)| Raw::Tag(value.to_owned(), name, tag_value))
             .ok_or("FR-VIEW-036"),
-        FilterField::Kind => WorkItemKind::from_db_str(value)
+        FilterField::Kind => WorkItemKind::from_literal(value)
             .map(Raw::Kind)
             .ok_or("FR-VIEW-036"),
         FilterField::State => match value {
@@ -558,7 +551,7 @@ impl Value {
                 String::new(),
             ),
             Self::User(user) => (1, u64::from(user.id.get()), String::new()),
-            Self::Tag(tag) => (1, 0, tag_written(tag)),
+            Self::Tag(tag) => (1, 0, tag.written()),
             Self::Sprint(sprint) => (1, u64::from(sprint.id.get()), String::new()),
             Self::Release(release) => (1, u64::from(release.id.get()), String::new()),
             Self::Kind(kind) => (
@@ -956,14 +949,11 @@ fn release_conditions(op: FilterOp, values: &[Value]) -> Vec<Condition> {
 pub fn label(value: &FilterValue) -> String {
     match value {
         FilterValue::Special(special) => special.as_str().to_owned(),
-        FilterValue::User(user) => user
-            .display
-            .clone()
-            .unwrap_or_else(|| format!("User #{}", user.id.get())),
-        FilterValue::Tag(tag) => tag_written(tag),
+        FilterValue::User(user) => user_label(user),
+        FilterValue::Tag(tag) => tag.written(),
         FilterValue::Sprint(sprint) => sprint.name.as_str().to_owned(),
         FilterValue::Release(release) => release.name.as_str().to_owned(),
-        FilterValue::Kind(kind) => kind.as_db_str().to_owned(),
+        FilterValue::Kind(kind) => kind.as_str().to_owned(),
         FilterValue::WorkItem(id) => format!("#{}", id.get()),
         FilterValue::State(state) => state.as_str().to_owned(),
     }

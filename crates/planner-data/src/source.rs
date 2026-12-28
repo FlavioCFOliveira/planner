@@ -24,4 +24,8 @@ pub trait IDataSource<B: IDataBackend>: Send + Sync {
     /// by the Maintenance unit's readiness check (layered-architecture.md P9; operations.md
     /// Observability `/ready`).
     fn ping(&self) -> impl Future<Output = Result<(), DataError>> + Send;
+
+    /// Closes the pool: waits for the connections in use to return, then closes every
+    /// connection. Every later operation of the data layer on the pool fails.
+    fn close(&self) -> impl Future<Output = ()> + Send;
 }

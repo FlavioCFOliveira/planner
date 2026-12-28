@@ -24,7 +24,7 @@
 //! The central tables exist only once the server under test has run its startup migration, so
 //! [`Fixtures::connect`] is called after the server has started.
 
-use planner_domain::time::UtcDateTime;
+use crate::clock::now;
 use sqlx::{AssertSqlSafe, Connection, MySqlConnection, Row as _};
 
 use crate::mariadb::{DbSet, ROOT_PASSWORD};
@@ -491,7 +491,7 @@ impl Fixtures {
     pub async fn insert_session(&mut self, session: &NewSession) -> SessionFixture {
         let cookie = base64url(&self.random_bytes().await);
         let csrf = self.random_bytes().await;
-        let now = UtcDateTime::now().get();
+        let now = now().get();
         sqlx::query(
             "INSERT INTO sessions (id_hash, user_id, csrf_token, createddt, lastseendt) \
              VALUES (UNHEX(SHA2(?, 256)), ?, ?, ? + INTERVAL ? SECOND, ? + INTERVAL ? SECOND)",
@@ -701,7 +701,7 @@ impl Fixtures {
     ///
     /// Panics when the read fails.
     pub async fn session_row(&mut self, cookie: &str) -> Option<SessionRow> {
-        let now = UtcDateTime::now().get();
+        let now = now().get();
         let row: Option<(u64, i64, i64)> = sqlx::query_as(
             "SELECT CAST(user_id AS UNSIGNED), \
              TIMESTAMPDIFF(SECOND, createddt, ?), \
@@ -735,7 +735,7 @@ impl Fixtures {
         created_offset_secs: i64,
         last_seen_offset_secs: i64,
     ) {
-        let now = UtcDateTime::now().get();
+        let now = now().get();
         let result = sqlx::query(
             "UPDATE sessions SET createddt = ? + INTERVAL ? SECOND, \
              lastseendt = ? + INTERVAL ? SECOND \

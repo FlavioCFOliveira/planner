@@ -3,7 +3,7 @@
     and its controls name its author and date-time (FR-VIEW-084, FR-VIEW-087). -#}
 {%- if at.is_drawer() %}
 <li class="list-group-item comment" id="comment-{{ view.comment.id.get() }}">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">{{ view.comment.kind().as_db_str() }}</span> <strong>{% call m::user(view.author) %}{% endcall %}</strong> <span class="text-secondary">{{ view.comment.createddt()|utc_datetime }}</span>
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">{{ view.comment.kind().as_str() }}</span> <strong>{% call m::user(view.author) %}{% endcall %}</strong> <span class="text-secondary">{{ view.comment.createddt()|utc_datetime }}</span>
 {%- if let Some(edited) = view.comment.editeddt() +%} <span class="text-secondary">(edited {{+ edited|utc_datetime }})</span>{% endif %}
 {%- if view.can_edit || view.can_delete %}
 <span class="btn-list ms-auto">
@@ -21,7 +21,7 @@
 {%- else %}
 {%- let id = view.comment.id.get() %}
 <li class="wi-activity-comment comment" id="comment-{{ id }}">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta">{% call m::avatar(view.author.id, photo, "avatar-sm") %}{% endcall %}<strong>{% call m::user(view.author) %}{% endcall %}</strong> <span class="badge bg-blue-lt">{{ view.comment.kind().as_db_str() }}</span> <a class="wi-activity-time" href="{{ crate::templates::comments::comment_link(project.name, view.comment, at) }}">{{ view.comment.createddt()|utc_datetime }}</a>
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta">{% call m::avatar(view.author.id, photo, "avatar-sm") %}{% endcall %}<strong>{% call m::user(view.author) %}{% endcall %}</strong> <span class="badge bg-blue-lt">{{ view.comment.kind().as_str() }}</span> <a class="wi-activity-time" href="{{ crate::templates::comments::comment_link(project.name, view.comment, at) }}">{{ view.comment.createddt()|utc_datetime }}</a>
 {%- if let Some(edited) = view.comment.editeddt() +%} <span class="text-secondary">(edited {{+ edited|utc_datetime }})</span>{% endif %}
 {%- if view.can_edit || view.can_delete %}
 <span class="btn-list ms-auto">

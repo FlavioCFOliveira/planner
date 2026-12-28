@@ -128,10 +128,7 @@ async fn modified(env: &Env, since: usize) -> Vec<(u32, Vec<AuditChange>)> {
         .iter()
         .map(|view| {
             assert_eq!(
-                (
-                    view.entry.action().as_db_str(),
-                    view.entry.entity().as_db_str()
-                ),
+                (view.entry.action().as_str(), view.entry.entity().as_str()),
                 ("modify", "workitem")
             );
             (

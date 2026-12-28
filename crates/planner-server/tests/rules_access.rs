@@ -101,7 +101,7 @@ async fn members(env: &Env, project: &str) -> Vec<(u32, &'static str)> {
     let mut members: Vec<_> = page
         .items
         .iter()
-        .map(|m| (m.user.id.get(), m.role.as_db_str()))
+        .map(|m| (m.user.id.get(), m.role.as_str()))
         .collect();
     members.sort_unstable();
     members
@@ -387,8 +387,8 @@ async fn fr_acc_007_011_013_016_fr_idn_020_administrators() {
     let last = &central.items[0].entry;
     assert_eq!(
         (
-            last.action().as_db_str(),
-            last.entity().as_db_str(),
+            last.action().as_str(),
+            last.entity().as_str(),
             last.entityid()
         ),
         ("modify", "user", env.admin.id)

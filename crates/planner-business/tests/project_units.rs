@@ -36,7 +36,7 @@ use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepositor
 use planner_data::error::DataError;
 use planner_data::migrator::{
     CatalogueDescription, ISchemaMigrator as _, MigrationChecksum, MigrationDescription,
-    MigrationStepError, SchemaState, SchemaTarget, StepKind, VersionedSchema,
+    MigrationStepError, SchemaState, SchemaTarget, StepKind, StepUndone, VersionedSchema,
 };
 use planner_data::page::{Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore as _, PhotoFileName};
@@ -568,6 +568,98 @@ async fn fr_spr_011_020_fr_rel_007_015_fr_wi_024_assignment_rules() {
     );
 }
 
+/// FR-SPR-011 before FR-SPR-020, FR-REL-007 before FR-REL-015: the creation, the edit, the bulk
+/// edit and the bulk assignment name the kind of a Work Item that never joins, sent to a closed
+/// Sprint or a released Release. In a creation the kind keeps its place after the parent when
+/// the Sprint is not frozen.
+#[tokio::test]
+async fn fr_spr_011_fr_rel_007_every_operation_refuses_the_kind_before_the_freeze() {
+    use planner_business_contracts::dto::{BulkAssignmentInput, BulkEditInput};
+    use planner_business_contracts::error::ErrorExtension;
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let (sprints, releases) = (p.w.sprints_unit(), p.w.releases_unit());
+    let closed = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let planned = p.sprint("S2", "2026-06-15", "2026-06-28").await;
+    let shipped = p.release("R1", None).await;
+    let caller = p.member_c();
+    sprints
+        .activate_sprint(&caller, p.name, closed)
+        .await
+        .expect("activate");
+    sprints
+        .close_sprint(&caller, p.name, closed)
+        .await
+        .expect("close");
+    let on = ReleaseInput {
+        releaseddt: Some("2026-06-15".into()),
+    };
+    releases
+        .release_release(&caller, p.name, shipped, &on)
+        .await
+        .expect("release");
+
+    for (kind, sprint, release, code) in [
+        ("epic", Some(closed), None, Code::SprKindNotAllowed),
+        ("feature", Some(closed), None, Code::SprKindNotAllowed),
+        ("issue", None, Some(shipped), Code::RelKindNotAllowed),
+    ] {
+        let id = p.wi(kind, "never joins").await;
+        let input = NewWorkItemInput {
+            sprint,
+            release,
+            ..wi_input(kind)
+        };
+        assert_code(wi.create_work_item(&caller, p.name, &input).await, code);
+        let patch = WorkItemPatch {
+            sprint: sprint.map(Some),
+            release: release.map(Some),
+            ..WorkItemPatch::default()
+        };
+        assert_code(wi.update_work_item(&caller, p.name, id, &patch).await, code);
+        let bulk = BulkEditInput {
+            wiids: vec![id],
+            sprint: sprint.map(Some),
+            release: release.map(Some),
+            ..BulkEditInput::default()
+        };
+        let edited = wi
+            .bulk_update_work_items(&caller, p.name, &bulk)
+            .await
+            .expect("bulk edit");
+        let refused: Vec<Code> = edited.refused.iter().map(|r| r.error.code()).collect();
+        assert_eq!(refused, [code], "{kind}: bulk edit");
+        let wiids = BulkAssignmentInput {
+            wiids: Some(vec![id]),
+        };
+        let assigned = if sprint.is_some() {
+            sprints.assign(&caller, p.name, closed, &wiids).await
+        } else {
+            releases.assign(&caller, p.name, shipped, &wiids).await
+        };
+        let error = assigned.expect_err("refused");
+        let Some(ErrorExtension::Failures(failures)) = error.extension() else {
+            panic!("the failures of a bulk assignment: {error:?}");
+        };
+        let refused: Vec<Code> = failures.iter().map(|f| f.code).collect();
+        assert_eq!(refused, [code], "{kind}: bulk assignment");
+    }
+
+    let parent = p.wi("epic", "closed").await;
+    p.close(parent).await;
+    for (sprint, code) in [
+        (planned, Code::ClsParentClosed),
+        (closed, Code::SprKindNotAllowed),
+    ] {
+        let input = NewWorkItemInput {
+            parent: Some(parent),
+            sprint: Some(sprint),
+            ..wi_input("feature")
+        };
+        assert_code(wi.create_work_item(&caller, p.name, &input).await, code);
+    }
+}
+
 #[tokio::test]
 async fn business_outputs_work_item_flags_and_rights() {
     let p = Proj::new().await;
@@ -1085,7 +1177,7 @@ fn labels(view: &planner_business_contracts::dto::WorkItemActivityView) -> Vec<S
         .map(|item| match item {
             ActivityItem::Comment(c) => format!("c{}", c.comment.id.get()),
             ActivityItem::Change(c) => c.entry.changes().map_or_else(
-                || c.entry.action().as_db_str().to_owned(),
+                || c.entry.action().as_str().to_owned(),
                 |changes| {
                     let fields: Vec<&str> = changes
                         .iter()
@@ -1953,7 +2045,7 @@ async fn fr_spr_014_sprint_entries_and_partial_date_patch() {
         .expect("patch end");
     assert_eq!(
         v.sprint.startdt(),
-        planner_business::internal::input::parse_date("2026-06-01").expect("d")
+        planner_domain::time::UtcDate::parse("2026-06-01").expect("d")
     );
     assert_field(
         unit.update_sprint(
@@ -2936,7 +3028,7 @@ async fn fr_kbn_016_board_delete_entry() {
 // =============================================================================================
 
 fn d(text: &str) -> planner_domain::time::UtcDate {
-    planner_business::internal::input::parse_date(text).expect("date")
+    planner_domain::time::UtcDate::parse(text).expect("date")
 }
 
 #[tokio::test]
@@ -3357,7 +3449,7 @@ fn planning_rows(items: &[PlanningItem]) -> Vec<(u32, &'static str, &str, Option
         .map(|i| {
             (
                 i.id.get(),
-                i.kind.as_db_str(),
+                i.kind.as_str(),
                 i.title.as_str(),
                 i.assignee.as_ref().map(|a| a.id.get()),
             )
@@ -3798,17 +3890,18 @@ async fn startup_refused_when_the_instance_lock_is_held_elsewhere() {
 }
 
 #[tokio::test]
-async fn d22_first_failure_stops_and_summary_truncated_to_65535_bytes_on_a_utf8_boundary() {
+async fn d22_first_failure_stops_and_the_whole_summary_is_recorded() {
     let w = World::with_catalogues(catalogue_of(1), catalogue_of(1));
     stray_project(&w, "gamma", ProjectState::Provisioning).await;
     let (capture, _guard) = capture();
-    // "step 0; " is 8 bytes; 40,000 two-byte characters put byte 65,535 inside a character.
+    // Longer than the column: the data layer cuts it (its own tests).
     let message = "é".repeat(40_000);
     w.migrator.fail_next_step(MigrationStepError {
         database: SchemaTarget::Central,
         migration: 1,
         step: 0,
         step_kind: None,
+        undone: None,
         statement: "CREATE TABLE t (x INT)".into(),
         db_error_code: None,
         sqlstate: None,
@@ -3830,13 +3923,7 @@ async fn d22_first_failure_stops_and_summary_truncated_to_65535_bytes_on_a_utf8_
         .find(|r| r.version == 1)
         .expect("history row");
     let last_error = row.last_error.as_deref().expect("recorded");
-    assert!(last_error.len() <= 65_535);
-    assert_eq!(
-        last_error.len(),
-        65_534,
-        "floored to the character boundary"
-    );
-    assert!(format!("step 0; {message}").starts_with(last_error));
+    assert_eq!(last_error, format!("step 0; {message}"));
     // The recovery (step 4) did not run.
     assert_eq!(
         w.projects
@@ -3866,6 +3953,7 @@ async fn operations_migration_failed_names_the_step_kind_when_known() {
         migration: 1,
         step: 1,
         step_kind: Some(StepKind::Ddl),
+        undone: Some(StepUndone::StatementReversed),
         statement: "ALTER".into(),
         db_error_code: Some(1050),
         sqlstate: Some("42S01".into()),
@@ -3881,7 +3969,11 @@ async fn operations_migration_failed_names_the_step_kind_when_known() {
         .find(|e| e.text.contains("message=migration_failed"))
         .expect("migration_failed");
     assert!(failed.text.contains("step_kind="), "{}", failed.text);
-    assert!(failed.text.contains("transaction="), "{}", failed.text);
+    assert!(
+        failed.text.contains("transaction=statement_reversed"),
+        "{}",
+        failed.text
+    );
 }
 
 #[tokio::test]
@@ -3986,6 +4078,15 @@ async fn a10_instance_guard_loss_is_reported() {
     m.startup().await.expect("startup");
     assert!(w.guard.lose(DataError::Other("connection lost".into())));
     assert_code(m.instance_guard_lost().await, Code::Internal);
+}
+
+#[tokio::test]
+async fn shutdown_closes_the_data_source() {
+    let w = World::new();
+    let m = w.maintenance(Duration::from_hours(48));
+    assert!(!w.source.is_closed());
+    m.shutdown().await;
+    assert!(w.source.is_closed());
 }
 
 #[tokio::test]

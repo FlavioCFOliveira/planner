@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::clock::now;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{IssuedToken, NewTagInput, PageInput, RefreshInput};
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
@@ -13,7 +14,6 @@ use planner_business_contracts::services::views::IViewService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_domain::enums::TokenKind;
 use planner_domain::ids::UserId;
-use planner_domain::time::UtcDateTime;
 use planner_domain::values::{CliDeviceId, SessionIdHash};
 
 use super::*;
@@ -125,8 +125,8 @@ async fn a_default_built_for_each_call() {
             access_token: format!("plnr_at_{}", "a".repeat(43)),
             refresh_token: Some(format!("plnr_rt_{}", "b".repeat(43))),
             kind: TokenKind::Login,
-            access_expiresdt: UtcDateTime::now(),
-            expiresdt: UtcDateTime::now(),
+            access_expiresdt: now(),
+            expiresdt: now(),
             expires_in: 28_800,
             deviceid: CliDeviceId::new("AbCdEfGhIjKlMnOpQrStUv01").expect("a device id"),
         })

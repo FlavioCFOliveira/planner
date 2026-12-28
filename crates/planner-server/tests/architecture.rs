@@ -8,7 +8,11 @@
 //!   `planner-business`) must not be named in another crate's sources, except `planner-server`.
 //!   A name counts when it is reached through the implementation crate (a path or `use` tree
 //!   rooted at the crate, its Cargo rename or an alias of it, or a glob import of it); a bare
-//!   identifier of the same name, a comment or a string literal does not.
+//!   identifier of the same name, a comment or a string literal does not;
+//! * the barriers between the layers that the crate edges cannot show (CLAUDE.md, Layers): the
+//!   tags of a Work Item and the refusals of each shared rule have one file, the business units
+//!   share only internal components, the business layer holds no storage name, the data layer
+//!   and the domain read no clock, and the server calls the data layer only to build it.
 //!
 //! External-crate bans are enforced by `cargo deny check bans` (`deny.toml`); TOQ-028 confirmed
 //! that cargo-deny 0.22.0 accepts workspace members as `wrappers`.
@@ -299,8 +303,20 @@ fn raw_string_end(chars: &[char], i: usize) -> Option<usize> {
 /// Tokenises Rust source, skipping whitespace, comments (nested block comments included),
 /// string, byte-string, raw-string and character literals, and numeric literals.
 fn tokens(text: &str) -> Vec<Token> {
+    lex(text).0
+}
+
+/// The string literals of Rust source, raw and byte strings included, without their quotes and
+/// as written, escapes included; those of comments are not literals.
+fn literals(text: &str) -> Vec<String> {
+    lex(text).1
+}
+
+/// The tokens and the string literals of Rust source ([`tokens`], [`literals`]).
+fn lex(text: &str) -> (Vec<Token>, Vec<String>) {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
+    let mut strings = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -336,12 +352,20 @@ fn tokens(text: &str) -> Vec<Token> {
                     .flatten()
             })
         {
+            let raw: String = chars[i..end].iter().collect();
+            strings.push(
+                raw.trim_start_matches(['b', 'r'])
+                    .trim_matches(['#', '"'])
+                    .to_owned(),
+            );
             i = end;
         } else if c == '"' {
             i += 1;
+            let start = i;
             while i < chars.len() && chars[i] != '"' {
                 i += if chars[i] == '\\' { 2 } else { 1 };
             }
+            strings.push(chars[start..i.min(chars.len())].iter().collect());
             i += 1;
         } else if c == '\'' {
             if next == Some('\\') {
@@ -374,7 +398,7 @@ fn tokens(text: &str) -> Vec<Token> {
             i += 1;
         }
     }
-    out
+    (out, strings)
 }
 
 /// Collects every identifier of the path or use tree that starts at `toks[i]` (just after a
@@ -595,6 +619,454 @@ fn a_write_of_tags_is_found_however_it_is_written() {
     ] {
         assert_eq!(tag_writes(text), BTreeSet::new(), "{text}");
     }
+}
+
+/// The source files of `src/` of the crate `name`, each with its path from `src/` and its text
+/// without the unit tests, which every file keeps at its end.
+fn production_sources(name: &str) -> Vec<(String, String)> {
+    let src = workspace_root().join("crates").join(name).join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    assert!(!files.is_empty(), "{name} has sources");
+    let mut sources: Vec<(String, String)> = files
+        .iter()
+        .map(|file| {
+            let path = file.strip_prefix(&src).expect("a file of src/");
+            let text = fs::read_to_string(file).expect("read source file");
+            let path = path.to_string_lossy().replace('\\', "/");
+            (path, without_tests(&text).to_owned())
+        })
+        .collect();
+    sources.sort();
+    sources
+}
+
+/// `text` up to its unit tests.
+fn without_tests(text: &str) -> &str {
+    text.split("\n#[cfg(test)]\nmod ").next().unwrap_or(text)
+}
+
+/// Refusal codes of a rule that several operations share, with the one file of
+/// `planner-business/src` that raises them, so that the rule is written once.
+const REFUSAL_DOORS: [(&str, &[&str]); 2] = [
+    (
+        "internal/assignment.rs",
+        &[
+            "SprKindNotAllowed",
+            "RelKindNotAllowed",
+            "SprAssignmentFrozen",
+            "RelAssignmentFrozen",
+        ],
+    ),
+    (
+        "internal/last_holders.rs",
+        &["AccLastOwner", "AccLastAdmin"],
+    ),
+];
+
+/// The codes of `codes` that `text` names.
+fn codes_named(text: &str, codes: &[&'static str]) -> BTreeSet<&'static str> {
+    let toks = tokens(text);
+    codes
+        .iter()
+        .copied()
+        .filter(|code| toks.contains(&Token::Ident((*code).to_owned())))
+        .collect()
+}
+
+/// CLAUDE.md, Layers: each rule is written once. Which Work Item may join or leave a Sprint or a
+/// Release (FR-SPR-011, FR-SPR-020, FR-REL-007, FR-REL-015), and who may not be the last to leave
+/// (FR-ACC-014, FR-ACC-016, FR-IDN-018, FR-IDN-020), are each decided in one file.
+#[test]
+fn the_refusals_of_a_shared_rule_are_raised_in_one_file() {
+    let sources = production_sources("planner-business");
+    let mut violations = Vec::new();
+    for (door, codes) in REFUSAL_DOORS {
+        for (path, text) in &sources {
+            let named = codes_named(text, codes);
+            if path == door {
+                assert_eq!(named.len(), codes.len(), "{door} raises {named:?}");
+            } else {
+                violations.extend(
+                    named
+                        .iter()
+                        .map(|code| format!("{code} in {path}, not {door}")),
+                );
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "a shared rule decided in a second place:\n  {}",
+        violations.join("\n  ")
+    );
+}
+
+/// The modules of the crate root that `text` reaches through `root::`, `root` being one of
+/// `roots`: the first segment of a path, or each first segment of a use tree.
+fn root_modules(text: &str, roots: &[&[&str]]) -> BTreeSet<String> {
+    let toks = tokens(text);
+    let mut found = BTreeSet::new();
+    for root in roots {
+        let prefix: Vec<Token> = root
+            .iter()
+            .flat_map(|segment| [Token::Ident((*segment).to_owned()), Token::PathSep])
+            .collect();
+        for start in 0..toks.len() {
+            if !toks[start..].starts_with(&prefix) || start > 0 && toks[start - 1] == Token::PathSep
+            {
+                continue;
+            }
+            let rest = &toks[start + prefix.len()..];
+            match rest.first() {
+                Some(Token::Ident(module)) => {
+                    found.insert(module.clone());
+                }
+                Some(Token::Punct('{')) => {
+                    let mut depth = 0_usize;
+                    let mut first = true;
+                    for tok in rest {
+                        match tok {
+                            Token::Punct('{') => depth += 1,
+                            Token::Punct('}') => depth -= 1,
+                            Token::Punct(',') if depth == 1 => first = true,
+                            Token::Ident(module) if depth == 1 && first => {
+                                found.insert(module.clone());
+                                first = false;
+                            }
+                            _ => {}
+                        }
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                }
+                Some(Token::Punct('*')) => {
+                    found.insert("*".to_owned());
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// layered-architecture.md LA14: a unit does not use another unit, nor an internal component a
+/// unit; what several units share is an internal component.
+#[test]
+fn the_business_units_share_only_internal_components() {
+    let mut violations = Vec::new();
+    for (path, text) in production_sources("planner-business") {
+        let roots: &[&[&str]] = if path.contains('/') {
+            &[&["crate"], &["super", "super"]]
+        } else {
+            &[&["crate"], &["super"]]
+        };
+        violations.extend(
+            root_modules(&text, roots)
+                .into_iter()
+                .filter(|module| module != "internal" && module != "super")
+                .map(|module| format!("crate::{module} in {path}")),
+        );
+    }
+    assert!(
+        violations.is_empty(),
+        "a unit used outside its own file (LA14):\n  {}",
+        violations.join("\n  ")
+    );
+}
+
+/// The storage names of `text`: a literal that names a constraint (`uq_…`, `fk_…`, `ck_…`) or
+/// builds the name of a project database (`planner_{…}`).
+fn storage_names(text: &str) -> Vec<String> {
+    literals(text)
+        .into_iter()
+        .filter(|literal| {
+            literal.contains("planner_{")
+                || literal
+                    .split(|c: char| !is_ident_continue(c))
+                    .any(|word| ["uq_", "fk_", "ck_"].iter().any(|p| word.starts_with(p)))
+        })
+        .collect()
+}
+
+/// layered-architecture.md LA12, LA13: the names of the constraints reach the business layer only
+/// through the generated mapping, and that of a database through the data layer.
+#[test]
+fn the_business_layer_holds_no_storage_name() {
+    let violations: Vec<String> = production_sources("planner-business")
+        .iter()
+        .flat_map(|(path, text)| {
+            storage_names(text)
+                .into_iter()
+                .map(move |name| format!("{name:?} in {path}"))
+        })
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "storage names in the business layer:\n  {}",
+        violations.join("\n  ")
+    );
+}
+
+/// The readings of a clock in `text`: a call of `<Type>::now…`, or an SQL function that gives the
+/// server's instant.
+fn clock_readings(text: &str) -> Vec<String> {
+    let toks = tokens(text);
+    let calls = toks.windows(4).filter_map(|w| match w {
+        [
+            Token::Ident(ty),
+            Token::PathSep,
+            Token::Ident(name),
+            Token::Punct('('),
+        ] if name == "now" || name.starts_with("now_") => Some(format!("{ty}::{name}")),
+        _ => None,
+    });
+    let sql = literals(text).into_iter().filter(|literal| {
+        let upper = literal.to_uppercase();
+        [
+            "NOW(",
+            "SYSDATE(",
+            "CURDATE(",
+            "CURTIME(",
+            "UTC_TIMESTAMP",
+            "UTC_DATE",
+            "UTC_TIME",
+            "CURRENT_TIMESTAMP",
+            "CURRENT_DATE",
+            "CURRENT_TIME",
+            "UNIX_TIMESTAMP(",
+        ]
+        .iter()
+        .any(|function| upper.contains(function))
+    });
+    calls.chain(sql).collect()
+}
+
+/// layered-architecture.md R6: the clock is a business concern. The data layer is given every
+/// instant it writes or compares, and the domain types read none.
+#[test]
+fn the_data_layer_and_the_domain_read_no_clock() {
+    let mut violations = Vec::new();
+    for name in [
+        "planner-domain",
+        "planner-data",
+        "planner-data-mariadb",
+        "planner-data-fs",
+    ] {
+        for (path, text) in production_sources(name) {
+            violations.extend(
+                clock_readings(&text)
+                    .into_iter()
+                    .map(|reading| format!("{reading} in {name}/src/{path}")),
+            );
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "a clock read below the business layer (R6):\n  {}",
+        violations.join("\n  ")
+    );
+}
+
+/// The crates of the data layer, as the sources name them.
+const DATA_ROOTS: [&str; 3] = ["planner_data", "planner_data_mariadb", "planner_data_fs"];
+
+/// The index after an optional `&`, `mut`, `Arc<` or `Arc::new(` at `toks[i]`.
+fn after_wrapper(toks: &[Token], mut i: usize) -> usize {
+    loop {
+        i += match &toks[i.min(toks.len())..] {
+            [Token::Punct('&'), ..] => 1,
+            [Token::Ident(kw), ..] if kw == "mut" => 1,
+            [Token::Ident(arc), Token::Punct('<'), ..] if arc == "Arc" => 2,
+            [
+                Token::Ident(arc),
+                Token::PathSep,
+                Token::Ident(new),
+                Token::Punct('('),
+                ..,
+            ] if arc == "Arc" && new == "new" => 4,
+            _ => return i,
+        };
+    }
+}
+
+/// The calls of `text` on the data layer other than to build a part of it: a function of a data
+/// type or module besides `new` and `lazy_pool`, and a method besides `clone` of a value whose
+/// type, or whose construction, names a data type.
+fn data_calls(text: &str) -> BTreeSet<String> {
+    let toks = tokens(text);
+    let mut names = BTreeSet::new();
+    for (i, tok) in toks.iter().enumerate() {
+        if let Token::Ident(root) = tok
+            && DATA_ROOTS.contains(&root.as_str())
+            && toks.get(i + 1) == Some(&Token::PathSep)
+        {
+            // What the path or the use tree brings into scope: its last segments, not the modules
+            // on the way (`config` of `planner_data_mariadb::config::MariaDbConfig`).
+            let end = path_tree(&toks, i + 2, &mut BTreeSet::new());
+            for at in i + 2..end {
+                if let Token::Ident(name) = &toks[at]
+                    && toks.get(at + 1) != Some(&Token::PathSep)
+                {
+                    names.insert(name.clone());
+                }
+            }
+            names.insert(root.clone());
+        }
+    }
+    let is_data =
+        |i: usize| matches!(toks.get(i), Some(Token::Ident(name)) if names.contains(name));
+    let mut values = BTreeSet::new();
+    let mut found = BTreeSet::new();
+    for (i, tok) in toks.iter().enumerate() {
+        let Token::Ident(ident) = tok else { continue };
+        match toks.get(i + 1) {
+            // `value: Type`, a field or a parameter; `let value = Type::new(…)`.
+            Some(Token::Punct(':' | '=')) if is_data(after_wrapper(&toks, i + 2)) => {
+                values.insert(ident.clone());
+            }
+            _ => {}
+        }
+        // `Type::function(`, from the first segment of the path.
+        if is_data(i) && (i == 0 || toks[i - 1] != Token::PathSep) {
+            let mut end = i;
+            while toks.get(end + 1) == Some(&Token::PathSep)
+                && matches!(toks.get(end + 2), Some(Token::Ident(_)))
+            {
+                end += 2;
+            }
+            if let (Token::Ident(function), Some(Token::Punct('('))) =
+                (&toks[end], toks.get(end + 1))
+                && function.starts_with(char::is_lowercase)
+                && !["new", "lazy_pool"].contains(&function.as_str())
+            {
+                found.insert(format!("{ident}…{function}()"));
+            }
+        }
+    }
+    for w in toks.windows(4) {
+        if let [
+            Token::Ident(value),
+            Token::Punct('.'),
+            Token::Ident(method),
+            Token::Punct('('),
+        ] = w
+            && values.contains(value)
+            && method != "clone"
+        {
+            found.insert(format!("{value}.{method}()"));
+        }
+    }
+    found
+}
+
+/// CLAUDE.md, Layers; layered-architecture.md LA20: the application uses the business layer only.
+/// The container names the data layer, and only to build it.
+#[test]
+fn the_server_only_builds_the_data_layer() {
+    let mut violations = Vec::new();
+    for (path, text) in production_sources("planner-server") {
+        if path == "container.rs" {
+            violations.extend(
+                data_calls(&text)
+                    .into_iter()
+                    .map(|call| format!("{call} in {path}")),
+            );
+        } else {
+            let toks = tokens(&text);
+            violations.extend(toks.windows(2).filter_map(|w| match w {
+                [Token::Ident(root), Token::PathSep] if DATA_ROOTS.contains(&root.as_str()) => {
+                    Some(format!("{root}:: in {path}"))
+                }
+                _ => None,
+            }));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "the data layer used by the server (LA20):\n  {}",
+        violations.join("\n  ")
+    );
+}
+
+#[test]
+fn the_searches_of_the_barriers_find_every_form() {
+    let codes = ["AccLastOwner"];
+    assert_eq!(codes_named("Err(Code::AccLastOwner)", &codes).len(), 1);
+    assert_eq!(
+        codes_named("// AccLastOwner\n\"AccLastOwner\"", &codes).len(),
+        0
+    );
+
+    let modules = |text: &str| -> Vec<String> {
+        root_modules(text, &[&["crate"], &["super"]])
+            .into_iter()
+            .collect()
+    };
+    assert_eq!(modules("use crate::boards::x;"), ["boards"]);
+    assert_eq!(
+        modules("Err(crate::access::user_deactivated())"),
+        ["access"]
+    );
+    assert_eq!(
+        modules("use crate::{internal::{calls, unit::Deps}, views as v, tags::*};"),
+        ["internal", "tags", "views"]
+    );
+    assert_eq!(modules("use super::bulk;"), ["bulk"]);
+    assert_eq!(
+        modules("// crate::boards\nlet s = \"crate::tags\";"),
+        Vec::<String>::new()
+    );
+
+    for text in [
+        r#"DataError::UniqueViolation { constraint: "uq_users_idp_subject" }"#,
+        r##"let s = r#"refused by fk_work_items_sprint"#;"##,
+        r#"format!("planner_{}", project)"#,
+        r#"format!("planner_{project}")"#,
+    ] {
+        assert_eq!(storage_names(text).len(), 1, "{text}");
+    }
+    for text in [
+        r#""planner::migration" "check_x" "truck_1""#,
+        "// \"uq_users_idp_subject\"\nlet a = b;",
+    ] {
+        assert_eq!(storage_names(text), Vec::<String>::new(), "{text}");
+    }
+
+    for text in [
+        "file.set_modified(SystemTime::now())",
+        "time::OffsetDateTime::now_utc()",
+        r#"query("UPDATE t SET at = now(3)")"#,
+        r#"query("SELECT utc_timestamp")"#,
+    ] {
+        assert_eq!(clock_readings(text).len(), 1, "{text}");
+    }
+    assert_eq!(
+        clock_readings("// SystemTime::now()\nlet known = is_known(now);"),
+        Vec::<String>::new()
+    );
+
+    let head = "use planner_data_mariadb::{pool::{RuntimePool, lazy_pool}, backend::DataSource};\n";
+    let calls = |body: &str| data_calls(&format!("{head}{body}")).len();
+    for body in [
+        "struct C { pool: RuntimePool } fn f(c: C) { self.pool.close() }",
+        "fn f(pool: &RuntimePool) { pool.close() }",
+        "let pool = lazy_pool(&db); pool.close();",
+        "let source = Arc::new(DataSource::new(pool.clone())); source.ping();",
+        "planner_data_mariadb::pool::open_pool(&db);",
+        "DataSource::ping(&source);",
+    ] {
+        assert_eq!(calls(body), 1, "{body}");
+    }
+    assert_eq!(
+        calls("struct W { origin: pool.origin.clone() } origin.as_str();"),
+        0
+    );
+    assert_eq!(
+        calls("let pool = lazy_pool(&db); let s = Arc::new(DataSource::new(pool.clone())); f(s);"),
+        0
+    );
 }
 
 #[test]

@@ -67,7 +67,7 @@ impl ProjectAuditLogRepository {
 
 /// The entry stored in `row` (LA8, DM4); `changes` NULL is `None` (TOQ-051).
 fn entity(row: &base::Row) -> Result<AuditEntry<ProjectAuditEntity>, DataError> {
-    let entity = ProjectAuditEntity::from_db_str(&row.entity)
+    let entity = ProjectAuditEntity::from_literal(&row.entity)
         .ok_or_else(|| mapping::unknown_literal(TABLE, "entity", &row.entity))?;
     let changes = row
         .changes
@@ -79,7 +79,7 @@ fn entity(row: &base::Row) -> Result<AuditEntry<ProjectAuditEntity>, DataError> 
         mapping::datetime_ms(TABLE, row.createddt)?,
         UserId::new(row.user_id).map_err(mapping::corrupt)?,
         DeviceId::new(&row.deviceid).map_err(mapping::corrupt)?,
-        AuditAction::from_db_str(&row.action)
+        AuditAction::from_literal(&row.action)
             .ok_or_else(|| mapping::unknown_literal(TABLE, "action", &row.action))?,
         entity,
         row.entityid,
@@ -100,8 +100,8 @@ fn new_row<'a>(
         createddt: new.createddt().get(),
         user_id: new.user().get(),
         deviceid: new.deviceid().as_str(),
-        action: new.action().as_db_str(),
-        entity: new.entity().as_db_str(),
+        action: new.action().as_str(),
+        entity: new.entity().as_str(),
         entityid: new.entityid(),
         changes,
     }

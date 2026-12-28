@@ -57,4 +57,8 @@ impl IDataSource<MariaDb> for DataSource {
             .map(|_| ())
             .map_err(map_error)
     }
+
+    async fn close(&self) {
+        self.pool.close().await;
+    }
 }

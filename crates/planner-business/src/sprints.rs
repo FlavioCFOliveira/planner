@@ -19,8 +19,8 @@ use planner_domain::ids::SprintId;
 use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200, ProjectName};
 
-use crate::bulk::{self, Direction, Target};
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::bulk_assignment::{self, Direction, Target};
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
@@ -302,14 +302,14 @@ where
     ) -> Result<BulkAssignmentResult, BusinessError> {
         let name = project_path(project)?;
         let target = Target::Sprint(id);
-        let wiids = bulk::named(input, target)?;
+        let wiids = bulk_assignment::named(input, target)?;
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let (name, wiids) = (&name, wiids.as_slice());
         self.deps
             .runner()
             .run(|mut tx| async move {
-                let result = bulk::bulk_in_tx::<B, C, R, P>(
+                let result = bulk_assignment::bulk_in_tx::<B, C, R, P>(
                     &mut tx,
                     (central, clock, repositories),
                     caller,

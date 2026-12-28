@@ -478,11 +478,11 @@ fn extension_members(problem: &mut Problem, extension: &ErrorExtension) {
             child_kind,
             allowed_parent_kinds,
         } => {
-            problem.child_kind = Some(child_kind.as_db_str().to_owned());
+            problem.child_kind = Some(child_kind.as_str().to_owned());
             problem.allowed_parent_kinds = Some(
                 allowed_parent_kinds
                     .iter()
-                    .map(|kind| kind.as_db_str().to_owned())
+                    .map(|kind| kind.as_str().to_owned())
                     .collect(),
             );
         }
@@ -504,14 +504,14 @@ fn extension_members(problem: &mut Problem, extension: &ErrorExtension) {
         ErrorExtension::ReleasedRelease(id) => problem.released_release = Some(*id),
         ErrorExtension::AssignedItems(ids) => problem.assigned_items = Some(ids.clone()),
         ErrorExtension::CurrentRole(role) => {
-            problem.current_role = Some(role.as_db_str().to_owned());
+            problem.current_role = Some(role.as_str().to_owned());
         }
         ErrorExtension::RoleRefusal {
             caller_role,
             required_role,
         } => {
-            problem.caller_role = Some(caller_role.map(|role| role.as_db_str().to_owned()));
-            problem.required_role = Some(required_role.as_db_str().to_owned());
+            problem.caller_role = Some(caller_role.map(|role| role.as_str().to_owned()));
+            problem.required_role = Some(required_role.as_str().to_owned());
         }
         ErrorExtension::UserId(id) => problem.user_id = Some(*id),
         ErrorExtension::FilterValue { field, value } => {

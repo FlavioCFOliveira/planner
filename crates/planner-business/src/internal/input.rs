@@ -11,12 +11,11 @@ use std::ops::RangeInclusive;
 use planner_business_contracts::dto::PageInput;
 use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
 use planner_data::page::{Order, PageRequest};
-use planner_domain::ids::UserId;
+use planner_domain::ids::{UserId, WorkItemId};
 use planner_domain::time::{MsParseError, UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{ProjectName, ValueError, ValueRule, optional_text};
-use time::{Date, Month, PrimitiveDateTime, Time};
 
-use crate::internal::refusal::{project_not_found, user_not_found};
+use crate::internal::refusal::{project_not_found, user_not_found, work_item_not_found};
 
 /// The default page size (web-api.md Pagination).
 pub const DEFAULT_LIMIT: u16 = 50;
@@ -179,7 +178,7 @@ impl Fields {
         requirement: &'static str,
     ) -> Option<UtcDate> {
         let text = trimmed(value)?;
-        let date = parse_date(text);
+        let date = UtcDate::parse(text);
         if date.is_none() {
             self.refuse(field, FieldCode::Malformed, requirement);
         }
@@ -435,47 +434,15 @@ pub fn user_path(id: u32) -> Result<UserId, BusinessError> {
     UserId::new(id).map_err(|_| user_not_found())
 }
 
-/// The decimal number of the ASCII digits `text`, or `None` when one is not a digit.
-fn digits(text: &str) -> Option<u32> {
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    text.parse().ok()
-}
-
-/// A date `YYYY-MM-DD` (RFC 3339 `full-date`), or `None` for any other text or an impossible
-/// calendar date.
-#[must_use]
-pub fn parse_date(text: &str) -> Option<UtcDate> {
-    let bytes = text.as_bytes();
-    if bytes.len() != 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
-        return None;
-    }
-    let year = i32::try_from(digits(text.get(0..4)?)?).ok()?;
-    let month = Month::try_from(u8::try_from(digits(text.get(5..7)?)?).ok()?).ok()?;
-    let day = u8::try_from(digits(text.get(8..10)?)?).ok()?;
-    Date::from_calendar_date(year, month, day)
-        .ok()
-        .map(UtcDate::new)
+/// The Work Item named by a path parameter; an id beyond the `work_items` id range names no
+/// Work Item, `NOT_FOUND`.
+pub fn work_item_path(id: u32) -> Result<WorkItemId, BusinessError> {
+    WorkItemId::new(id).map_err(|_| work_item_not_found())
 }
 
 /// A UTC date-time `YYYY-MM-DDTHH:MM:SS`, optionally followed by `Z`, whole seconds; `None`
 /// for any other text, another offset or a fraction (web-api.md Representation).
 #[must_use]
 pub fn parse_date_time(text: &str) -> Option<UtcDateTime> {
-    let text = text.strip_suffix('Z').unwrap_or(text);
-    let bytes = text.as_bytes();
-    if bytes.len() != 19
-        || bytes.get(10) != Some(&b'T')
-        || bytes.get(13) != Some(&b':')
-        || bytes.get(16) != Some(&b':')
-    {
-        return None;
-    }
-    let date = parse_date(text.get(0..10)?)?;
-    let hour = u8::try_from(digits(text.get(11..13)?)?).ok()?;
-    let minute = u8::try_from(digits(text.get(14..16)?)?).ok()?;
-    let second = u8::try_from(digits(text.get(17..19)?)?).ok()?;
-    let time = Time::from_hms(hour, minute, second).ok()?;
-    UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(date.get(), time))
+    UtcDateTime::parse_local(text.strip_suffix('Z').unwrap_or(text))
 }

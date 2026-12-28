@@ -26,8 +26,8 @@ mod support;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewReleaseInput, NewSprintInput, NewWorkItemInput, ReleaseInput, ReleasePatch, ReleaseView,
-    SprintPatch, SprintView, WorkItemPatch,
+    BulkAssignmentInput, BulkEditInput, NewReleaseInput, NewSprintInput, NewWorkItemInput,
+    ReleaseInput, ReleasePatch, ReleaseView, SprintPatch, SprintView, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::identity::IIdentityService;
@@ -370,6 +370,92 @@ async fn fr_spr_007_008_009_uc_spr_001_state_transitions() {
         .await
         .expect("no other active Sprint now");
 
+    env.stop().await;
+}
+
+/// FR-SPR-011 before FR-SPR-020, FR-REL-007 before FR-REL-015: a kind that never joins, sent to a
+/// closed Sprint or a released Release, is refused for its kind by every operation: the creation,
+/// the edit, the bulk edit and the bulk assignment.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_spr_011_fr_rel_007_the_kind_is_refused_before_the_freeze_in_every_operation() {
+    let env = Env::start().await;
+    let caller = &env.member.caller;
+    let (s1, open_sprint) = (sprint(&env, "S1").await, sprint(&env, "S2").await);
+    let r1 = release(&env, "R1").await;
+    activate(&env, s1).await.expect("activate");
+    close_sprint(&env, s1).await.expect("close the sprint");
+    release_on(&env, r1, &rules_support::today())
+        .await
+        .expect("release");
+
+    for (kind, to_sprint, code) in [
+        ("epic", true, Code::SprKindNotAllowed),
+        ("issue", false, Code::RelKindNotAllowed),
+    ] {
+        let id = env.wi(kind, None).await;
+        let (sprint, release) = if to_sprint {
+            (Some(s1), None)
+        } else {
+            (None, Some(r1))
+        };
+        let created = NewWorkItemInput {
+            sprint,
+            release,
+            ..rules_support::new_wi(kind, None)
+        };
+        assert_code(env.create(caller, &created).await, code);
+        let patch = WorkItemPatch {
+            sprint: sprint.map(Some),
+            release: release.map(Some),
+            ..WorkItemPatch::default()
+        };
+        assert_code(env.patch(id, &patch).await, code);
+        let bulk = BulkEditInput {
+            wiids: vec![id],
+            sprint: sprint.map(Some),
+            release: release.map(Some),
+            ..BulkEditInput::default()
+        };
+        let edited = env
+            .services()
+            .work_items()
+            .bulk_update_work_items(caller, PROJECT, &bulk)
+            .await
+            .expect("bulk edit");
+        assert_eq!(edited.refused.len(), 1, "{kind}");
+        assert_eq!(edited.refused[0].error.code(), code);
+        let wiids = BulkAssignmentInput {
+            wiids: Some(vec![id]),
+        };
+        let assigned = if to_sprint {
+            let sprints = env.services().sprints();
+            sprints.assign(caller, PROJECT, s1, &wiids).await
+        } else {
+            let releases = env.services().releases();
+            releases.assign(caller, PROJECT, r1, &wiids).await
+        };
+        let refusal = rules_support::refusal(assigned);
+        let Some(ErrorExtension::Failures(failures)) = refusal.extension() else {
+            panic!("the bulk assignment lists its failures: {refusal:?}");
+        };
+        assert_eq!(failures.len(), 1, "{kind}");
+        assert_eq!(failures[0].code, code);
+    }
+
+    // The place of the kind among the other refusals of a creation does not change: after the
+    // parent, unless the Sprint is frozen.
+    let parent = env.wi("epic", None).await;
+    env.close(parent).await.expect("close the parent");
+    for (sprint, code) in [
+        (open_sprint, Code::ClsParentClosed),
+        (s1, Code::SprKindNotAllowed),
+    ] {
+        let input = NewWorkItemInput {
+            sprint: Some(sprint),
+            ..rules_support::new_wi("feature", Some(parent))
+        };
+        assert_code(env.create(caller, &input).await, code);
+    }
     env.stop().await;
 }
 

@@ -12,6 +12,7 @@
 
 #![allow(dead_code, reason = "each rule suite uses a part of the support")]
 
+use planner_testkit::clock::now;
 use std::fmt::Debug;
 use std::num::NonZeroU32;
 
@@ -207,8 +208,8 @@ impl Env {
                 .await
                 .unwrap_or_else(|e| panic!("read the project audit log: {e}"));
             entries.extend(result.items.iter().map(|view| Entry {
-                action: view.entry.action().as_db_str(),
-                entity: view.entry.entity().as_db_str(),
+                action: view.entry.action().as_str(),
+                entity: view.entry.entity().as_str(),
                 entityid: view.entry.entityid(),
                 deviceid: view.entry.deviceid().as_str().to_owned(),
                 user: view.entry.user().get(),
@@ -240,8 +241,8 @@ impl Env {
                 .await
                 .unwrap_or_else(|e| panic!("read the central audit log: {e}"));
             entries.extend(result.items.iter().map(|view| Entry {
-                action: view.entry.action().as_db_str(),
-                entity: view.entry.entity().as_db_str(),
+                action: view.entry.action().as_str(),
+                entity: view.entry.entity().as_str(),
                 entityid: view.entry.entityid(),
                 deviceid: view.entry.deviceid().as_str().to_owned(),
                 user: view.entry.user().get(),
@@ -382,7 +383,7 @@ pub fn today() -> String {
 /// The UTC date `days` days from the current one (negative: in the past), `YYYY-MM-DD`.
 #[must_use]
 pub fn days_from_today(days: i32) -> String {
-    let mut date = UtcDateTime::now().get().date();
+    let mut date = now().get().date();
     for _ in 0..days.unsigned_abs() {
         date = if days > 0 {
             date.next_day().expect("a representable date")

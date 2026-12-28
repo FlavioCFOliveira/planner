@@ -16,7 +16,7 @@ use planner_business::internal::audit_writer::AuditWriter;
 use planner_business::internal::cards::{MAX_POSITION, first_position, target_columns};
 use planner_business::internal::constraints::{self, Table};
 use planner_business::internal::input::{
-    Fields, page_request, parse_date, parse_date_time, project_path, user_path,
+    Fields, page_request, parse_date_time, project_path, user_path,
 };
 use planner_business::internal::outputs::{admin_user_view, profile_view, user_card, user_ref};
 use planner_business::internal::permission::{
@@ -38,6 +38,7 @@ use planner_domain::enums::{
     AuditAction, PlatformAuditEntity, ProjectAuditEntity, Role, SprintState, WorkItemKind,
 };
 use planner_domain::ids::{BoardColumnId, BoardId, TagId, UserId};
+use planner_domain::time::UtcDate;
 use planner_domain::values::{DeviceId, IdpSubject, Name200, ProjectName};
 use planner_testkit::fakes::FakeBackend;
 use support::*;
@@ -135,6 +136,10 @@ impl planner_data::source::IDataSource<FakeBackend> for CountingSource {
 
     async fn ping(&self) -> Result<(), DataError> {
         self.inner.ping().await
+    }
+
+    async fn close(&self) {
+        self.inner.close().await;
     }
 }
 
@@ -247,6 +252,8 @@ async fn la22_id_space_exhausted_maps_to_id_space_exhausted() {
         Code::IdSpaceExhausted,
     );
     assert_eq!(error.kind(), ErrorKind::Internal);
+    assert_eq!(error.detail(), "No id is left for a new user.");
+    assert_eq!(error.requirement(), None);
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
 
@@ -1264,9 +1271,9 @@ fn fr_plt_024_page_request_refusals_name_the_value() {
 
 #[test]
 fn representation_dates_and_date_times() {
-    assert!(parse_date("2026-02-28").is_some());
-    assert!(parse_date("2026-02-29").is_none(), "impossible date");
-    assert!(parse_date("2026-2-28").is_none());
+    assert!(UtcDate::parse("2026-02-28").is_some());
+    assert!(UtcDate::parse("2026-02-29").is_none(), "impossible date");
+    assert!(UtcDate::parse("2026-2-28").is_none());
     assert!(parse_date_time("2026-06-15T10:00:00").is_some());
     assert!(parse_date_time("2026-06-15T10:00:00Z").is_some());
     assert!(
@@ -1277,6 +1284,7 @@ fn representation_dates_and_date_times() {
         parse_date_time("2026-06-15T10:00:00+01:00").is_none(),
         "offset"
     );
+    assert!(parse_date_time("2026-06-15T10:00:00ZZ").is_none());
 }
 
 #[test]

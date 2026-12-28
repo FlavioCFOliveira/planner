@@ -370,7 +370,7 @@ async fn bulk_parents<S: IServices>(
 ) -> WebResult {
     let text = web.once(&query, "q")?.unwrap_or_default().trim().to_owned();
     let children: Option<Vec<WorkItemKind>> =
-        query.all("child").map(WorkItemKind::from_db_str).collect();
+        query.all("child").map(WorkItemKind::from_literal).collect();
     let children = children
         .filter(|kinds| !kinds.is_empty())
         .ok_or_else(|| web.invalid("The parameter `child` names no kind.".to_owned()))?;
@@ -387,7 +387,7 @@ async fn bulk_parents<S: IServices>(
         WorkItemKind::ALL
             .into_iter()
             .filter(|parent| children.iter().all(|kind| kind.may_have_parent_of(*parent)))
-            .map(|parent| ("or[kind]".to_owned(), parent.as_db_str().to_owned())),
+            .map(|parent| ("or[kind]".to_owned(), parent.as_str().to_owned())),
     );
     let (mut items, mut more) = (Vec::new(), false);
     // Without a kind in common, the filter would admit every kind.

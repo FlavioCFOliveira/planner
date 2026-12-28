@@ -476,7 +476,7 @@ pub fn consent(user: UserRef, kind: TokenKind) -> ConsentView {
             code_challenge_method: "S256".to_owned(),
             state: "s".repeat(43),
             device_id: device().as_str().to_owned(),
-            token_kind: kind.as_db_str().to_owned(),
+            token_kind: kind.as_str().to_owned(),
         },
     }
 }

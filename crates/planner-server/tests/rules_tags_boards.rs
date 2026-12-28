@@ -42,7 +42,7 @@ use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_domain::enums::BoardColumnKind;
-use planner_domain::time::UtcDateTime;
+use planner_testkit::clock::now;
 use rules_support::{
     Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, named, within,
 };
@@ -514,11 +514,11 @@ async fn fr_cmt_002_to_006_008_011_013_br_cmt_001_comment_lifecycle() {
     let env = Env::start().await;
     let wi = env.wi("task", None).await;
     let since = env.audit().await.len();
-    let before = UtcDateTime::now();
+    let before = now();
     let created = comment(&env, &env.member.caller, wi, "PROGRESS", "did it")
         .await
         .expect("create");
-    let after = UtcDateTime::now();
+    let after = now();
     assert_eq!(created.comment.author().get(), env.member.id, "FR-CMT-011");
     assert_eq!(created.comment.wiid().get(), wi, "FR-CMT-002");
     assert!(
@@ -582,11 +582,11 @@ async fn fr_cmt_002_to_006_008_011_013_br_cmt_001_comment_lifecycle() {
         );
     }
 
-    let before = UtcDateTime::now();
+    let before = now();
     let edited = edit_comment(&env, &env.member.caller, id, Some("did it twice"))
         .await
         .expect("edit");
-    let after = UtcDateTime::now();
+    let after = now();
     assert_eq!(edited.comment.text().as_str(), "did it twice");
     let editeddt = edited.comment.editeddt().expect("FR-CMT-008");
     assert!(within(editeddt, before, after));
@@ -1219,11 +1219,11 @@ async fn uc_kbn_001_fr_kbn_007_to_012_019_br_kbn_001_003_moves() {
         .expect("review → open");
     assert_eq!(tags_of(&env, wi).await, [extra], "FR-KBN-010");
 
-    let before = UtcDateTime::now();
+    let before = now();
     move_card(&env, member, b, fresh, doing_col, closed_col)
         .await
         .expect("doing → closed");
-    let after = UtcDateTime::now();
+    let after = now();
     let detail = env.get(fresh).await;
     assert_eq!(detail.tags.len(), 0, "FR-KBN-011");
     assert!(within(

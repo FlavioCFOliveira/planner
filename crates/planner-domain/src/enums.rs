@@ -1,12 +1,12 @@
 //! Closed enumerations of the domain model (domain-model.md Enumerations).
 //!
-//! Each variant maps one-to-one to the `ENUM` literal of its column in database-schema.md:
-//! `as_db_str` returns the literal and `from_db_str` reads it back.
+//! Each variant maps one-to-one to a literal, the same wherever the value is written (the API, the
+//! pages, the storage): `as_str` returns it and `from_literal` reads it back.
 
 use crate::ids::TagId;
 
-/// Declares a field-less enum with its one-to-one schema literals.
-macro_rules! db_enum {
+/// Declares a field-less enum with its one-to-one literals.
+macro_rules! literal_enum {
     (
         $(#[$meta:meta])*
         $name:ident { $($(#[$vmeta:meta])* $variant:ident => $literal:literal,)+ }
@@ -18,17 +18,17 @@ macro_rules! db_enum {
         }
 
         impl $name {
-            /// The schema `ENUM` literal of this variant.
+            /// The literal of this variant.
             #[must_use]
-            pub const fn as_db_str(self) -> &'static str {
+            pub const fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$variant => $literal,)+
                 }
             }
 
-            /// The variant of a schema `ENUM` literal; `None` for any other string.
+            /// The variant of a literal; `None` for any other string.
             #[must_use]
-            pub fn from_db_str(literal: &str) -> Option<Self> {
+            pub fn from_literal(literal: &str) -> Option<Self> {
                 match literal {
                     $($literal => Some(Self::$variant),)+
                     _ => None,
@@ -38,8 +38,8 @@ macro_rules! db_enum {
     };
 }
 
-db_enum! {
-    /// Kind of a Work Item (FR-WI-001); columns `work_items.kind`, `parent_kind`, `blocker_kind`.
+literal_enum! {
+    /// Kind of a Work Item (FR-WI-001).
     WorkItemKind {
         Epic => "epic",
         Feature => "feature",
@@ -91,6 +91,31 @@ impl WorkItemKind {
         )
     }
 
+    /// Whether a Work Item of this kind may have a parent at all (BR-WI-016).
+    #[must_use]
+    pub fn may_have_parent(self) -> bool {
+        Self::ALL
+            .into_iter()
+            .any(|parent| self.may_have_parent_of(parent))
+    }
+
+    /// The most ancestors a Work Item of this kind can have under BR-WI-014.
+    #[must_use]
+    pub const fn longest_parent_chain(self) -> u8 {
+        let mut longest = 0;
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if self.may_have_parent_of(Self::ALL[i]) {
+                let links = 1 + Self::ALL[i].longest_parent_chain();
+                if links > longest {
+                    longest = links;
+                }
+            }
+            i += 1;
+        }
+        longest
+    }
+
     /// Whether a Work Item of this kind may be assigned to a Sprint (FR-SPR-011): every kind
     /// except Epic and Feature.
     #[must_use]
@@ -106,9 +131,8 @@ impl WorkItemKind {
     }
 }
 
-db_enum! {
-    /// Type of a comment (BR-CMT-001); column `comments.kind`. The literal is the upper-case
-    /// name.
+literal_enum! {
+    /// Type of a comment (BR-CMT-001). The literal is the upper-case name.
     CommentKind {
         Hypothesis => "HYPOTHESIS",
         Test => "TEST",
@@ -128,8 +152,8 @@ db_enum! {
     }
 }
 
-db_enum! {
-    /// State of a Sprint (FR-SPR-005); column `sprints.state`.
+literal_enum! {
+    /// State of a Sprint (FR-SPR-005).
     SprintState {
         Planned => "planned",
         Active => "active",
@@ -137,8 +161,8 @@ db_enum! {
     }
 }
 
-db_enum! {
-    /// Project role of a user (FR-ACC-002, BR-ACC-001); column `project_roles.role`.
+literal_enum! {
+    /// Project role of a user (FR-ACC-002, BR-ACC-001).
     Role {
         Owner => "owner",
         Member => "member",
@@ -146,18 +170,16 @@ db_enum! {
     }
 }
 
-db_enum! {
-    /// Kind of a CLI token, set at its creation and never changed (FR-AUTH-062); columns
-    /// `tokens.kind` and `auth_codes.kind`.
+literal_enum! {
+    /// Kind of a CLI token, set at its creation and never changed (FR-AUTH-062).
     TokenKind {
         Login => "login",
         SetupToken => "setup-token",
     }
 }
 
-db_enum! {
-    /// Action recorded by an audit entry (audit-log.md Inputs / Outputs); column
-    /// `audit_log.action` of both logs.
+literal_enum! {
+    /// Action recorded by an audit entry (audit-log.md Inputs / Outputs).
     AuditAction {
         Create => "create",
         Modify => "modify",
@@ -165,9 +187,8 @@ db_enum! {
     }
 }
 
-db_enum! {
-    /// Entity named by a project audit entry (FR-AUD-009, FR-AUD-015); column
-    /// `planner_<project>.audit_log.entity`.
+literal_enum! {
+    /// Entity named by a project audit entry (FR-AUD-009, FR-AUD-015).
     ProjectAuditEntity {
         WorkItem => "workitem",
         Comment => "comment",
@@ -179,8 +200,8 @@ db_enum! {
     }
 }
 
-db_enum! {
-    /// Entity named by a platform audit entry (FR-AUD-007); column `planner.audit_log.entity`.
+literal_enum! {
+    /// Entity named by a platform audit entry (FR-AUD-007).
     PlatformAuditEntity {
         Project => "project",
         User => "user",
@@ -189,10 +210,9 @@ db_enum! {
     }
 }
 
-db_enum! {
+literal_enum! {
     /// Technical lifecycle state of a project, not part of the API
-    /// (data-integrity-and-concurrency.md, Project provisioning and deletion); column
-    /// `projects.state`.
+    /// (data-integrity-and-concurrency.md, Project provisioning and deletion).
     ProjectState {
         Provisioning => "provisioning",
         Active => "active",
@@ -200,8 +220,7 @@ db_enum! {
     }
 }
 
-/// Kind of a board column (FR-KBN-002, FR-KBN-003). In the database: `board_columns.kind` plus
-/// `tag_id`, which is set exactly for `Tag` (`ck_board_columns_tag`).
+/// Kind of a board column (FR-KBN-002, FR-KBN-003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BoardColumnKind {
     /// The fixed first column `open`.
@@ -213,9 +232,9 @@ pub enum BoardColumnKind {
 }
 
 impl BoardColumnKind {
-    /// The schema literal of `board_columns.kind`.
+    /// The literal of the kind, `tag` for every tag column.
     #[must_use]
-    pub const fn as_db_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Open => "open",
             Self::Tag(_) => "tag",
@@ -223,7 +242,7 @@ impl BoardColumnKind {
         }
     }
 
-    /// The tag of a `Tag` column, stored in `board_columns.tag_id`; `None` otherwise.
+    /// The tag of a `Tag` column; `None` otherwise.
     #[must_use]
     pub const fn tag_id(self) -> Option<TagId> {
         match self {
@@ -232,10 +251,10 @@ impl BoardColumnKind {
         }
     }
 
-    /// The kind stored as `kind` literal plus `tag_id`. `None` when the literal is unknown or
-    /// `tag_id` is not set exactly for `tag` (`ck_board_columns_tag`).
+    /// The kind of the literal `literal` and the tag `tag_id`. `None` when the literal is unknown
+    /// or a tag is not given exactly for `tag`.
     #[must_use]
-    pub fn from_db_str(literal: &str, tag_id: Option<TagId>) -> Option<Self> {
+    pub fn from_literal(literal: &str, tag_id: Option<TagId>) -> Option<Self> {
         match (literal, tag_id) {
             ("open", None) => Some(Self::Open),
             ("tag", Some(tag)) => Some(Self::Tag(tag)),

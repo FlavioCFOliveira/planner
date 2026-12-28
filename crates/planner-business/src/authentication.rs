@@ -16,6 +16,7 @@ use planner_business_contracts::dto::{
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode};
 use planner_business_contracts::services::authentication::IAuthenticationService;
+use planner_business_contracts::url::normalise_http_url;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
@@ -37,6 +38,7 @@ use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, trimmed};
 use crate::internal::outputs::user_ref;
+use crate::internal::permission::valid_token;
 use crate::internal::plumbing::central::{
     auth_codes, refresh_credentials, sessions, tokens, users,
 };
@@ -68,11 +70,10 @@ pub struct AuthenticationService<B, D, C, R> {
 impl<B, D, C, R> AuthenticationService<B, D, C, R> {
     /// The unit over its dependencies, each shared by the container (LA20), with the session
     /// timeouts of the configuration, `PLANNER_SESSION_IDLE_TIMEOUT` and
-    /// `PLANNER_SESSION_ABSOLUTE_TIMEOUT` (security.md SE2), and `PLANNER_PUBLIC_URL`, whose
-    /// `/oauth/code` is the redirect URI of the pasted-code mode (security.md SE9), compared
-    /// after normalisation ([`planner_domain::values::normalise_http_url`]). The server
-    /// validates `PLANNER_PUBLIC_URL` at startup; a value that is no absolute `http(s)` URL is
-    /// used as given and matches nothing but itself.
+    /// `PLANNER_SESSION_ABSOLUTE_TIMEOUT` (security.md SE2), and `pasted_redirect`, the absolute
+    /// URL that is the redirect URI of the pasted-code mode (security.md SE9), compared after
+    /// normalisation ([`normalise_http_url`]). A value that is no absolute `http(s)` URL is used
+    /// as given and matches nothing but itself.
     #[must_use]
     pub fn new(
         source: Arc<D>,
@@ -80,7 +81,7 @@ impl<B, D, C, R> AuthenticationService<B, D, C, R> {
         central: Arc<R>,
         idle_timeout: Duration,
         absolute_timeout: Duration,
-        public_url: &str,
+        pasted_redirect: &str,
     ) -> Self {
         Self {
             source,
@@ -88,8 +89,8 @@ impl<B, D, C, R> AuthenticationService<B, D, C, R> {
             central,
             idle_timeout,
             absolute_timeout,
-            pasted_redirect: planner_domain::values::pasted_redirect_uri(public_url)
-                .unwrap_or_else(|| format!("{}/oauth/code", public_url.trim_end_matches('/'))),
+            pasted_redirect: normalise_http_url(pasted_redirect)
+                .unwrap_or_else(|| pasted_redirect.to_owned()),
             backend: PhantomData,
         }
     }
@@ -176,7 +177,7 @@ impl Authorization {
             code_challenge_method: "S256".to_owned(),
             state: self.state.clone(),
             device_id: self.deviceid.as_str().to_owned(),
-            token_kind: self.kind.as_db_str().to_owned(),
+            token_kind: self.kind.as_str().to_owned(),
         }
     }
 }
@@ -204,6 +205,12 @@ fn single<'a>(params: &'a [(String, String)], name: &str) -> Result<Option<&'a s
     } else {
         Ok(first)
     }
+}
+
+/// Whether the `redirect_uri` of a request names the pasted-code mode, whose normalised URI is
+/// `pasted`: equal once normalised by [`normalise_http_url`].
+fn is_pasted_redirect(redirect_uri: &str, pasted: &str) -> bool {
+    normalise_http_url(redirect_uri).is_some_and(|uri| uri == pasted)
 }
 
 /// `<port>` of `http://127.0.0.1:<port>/callback`: decimal 1–65535 without leading zero
@@ -270,7 +277,7 @@ impl<B, D, C, R> AuthenticationService<B, D, C, R> {
     /// Whether `redirect_uri` names the pasted-code mode.
     fn is_pasted(&self, redirect_uri: &str) -> bool {
         redirect_uri == self.pasted_redirect
-            || planner_domain::values::is_pasted_redirect(redirect_uri, &self.pasted_redirect)
+            || is_pasted_redirect(redirect_uri, &self.pasted_redirect)
     }
 
     /// Validates an authorization request in the order of security.md, Authorization request:
@@ -327,7 +334,7 @@ impl<B, D, C, R> AuthenticationService<B, D, C, R> {
             _ => return Err(invalid("The device_id is missing or repeated.")),
         };
         let kind = match single(params, "token_kind") {
-            Ok(Some(value)) => TokenKind::from_db_str(value)
+            Ok(Some(value)) => TokenKind::from_literal(value)
                 .ok_or_else(|| invalid("The token_kind must be login or setup-token."))?,
             _ => return Err(invalid("The token_kind is missing or repeated.")),
         };
@@ -436,7 +443,7 @@ fn exchange_input(input: &CodeExchangeInput) -> Result<Exchange, BusinessError> 
     let kind = fields
         .required("token_kind", input.token_kind.as_deref(), "FR-AUTH-062")
         .and_then(|k| {
-            let kind = TokenKind::from_db_str(k);
+            let kind = TokenKind::from_literal(k);
             if kind.is_none() {
                 fields.refuse("token_kind", FieldCode::Malformed, "FR-AUTH-062");
             }
@@ -962,26 +969,15 @@ where
             &hash_of(&credential),
         )
         .await
-        .map_err(from_op)?
-        .ok_or_else(invalid)?;
-        if token.revoked() {
-            return Err(unauthenticated(Code::TokenRevoked, "The token is revoked."));
-        }
-        let instant = self.clock.now();
-        let now = instant.to_whole_seconds();
-        if token.access_expiresdt() <= now || token.expiresdt() <= now {
-            return Err(unauthenticated(Code::TokenExpired, "The token is expired."));
-        }
-        let device = device_id
-            .and_then(|d| CliDeviceId::new(d).ok())
-            .filter(|d| d == token.deviceid())
-            .ok_or_else(|| {
-                unauthenticated(
-                    Code::DeviceMismatch,
-                    "The DEVICE-ID differs from the token's device.",
-                )
-            })?;
-        Ok(Caller::token(token.user(), token.id, token.kind(), device))
+        .map_err(from_op)?;
+        let device = device_id.and_then(|d| CliDeviceId::new(d).ok());
+        let token = valid_token(token, self.clock.now().to_whole_seconds(), device.as_ref())?;
+        Ok(Caller::token(
+            token.user(),
+            token.id,
+            token.kind(),
+            token.deviceid().clone(),
+        ))
     }
 
     async fn logout(&self, caller: &Caller) -> Result<(), BusinessError> {
@@ -1298,6 +1294,37 @@ fn token_not_found() -> BusinessError {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_redirect_uri_matches_after_normalisation_only() {
+        let pasted = "https://planner.example.org/oauth/code";
+        for same in [
+            "https://planner.example.org/oauth/code",
+            "HTTPS://Planner.Example.Org:443/oauth/code",
+        ] {
+            assert!(is_pasted_redirect(same, pasted), "{same}");
+        }
+        for other in [
+            "https://planner.example.org/oauth/code/",
+            "https://planner.example.org/OAuth/code",
+            "https://planner.example.org/prefix/oauth/code",
+            "http://planner.example.org/oauth/code",
+            "https://planner.example.org:8443/oauth/code",
+            "https://planner.example.org/oauth/code?x=1",
+            "https://user@planner.example.org/oauth/code",
+            "planner.example.org/oauth/code",
+        ] {
+            assert!(!is_pasted_redirect(other, pasted), "{other}");
+        }
+        let prefixed = "https://h.example/planner/oauth/code";
+        assert!(is_pasted_redirect(
+            "https://H.example:443/planner/oauth/code",
+            prefixed
+        ));
+        assert!(!is_pasted_redirect(
+            "https://h.example/oauth/code",
+            prefixed
+        ));
+    }
     #[test]
     fn se9_loopback_ports_are_decimal_without_leading_zero() {
         assert_eq!(

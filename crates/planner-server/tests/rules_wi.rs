@@ -35,7 +35,7 @@ use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_domain::enums::WorkItemKind;
-use planner_domain::time::UtcDateTime;
+use planner_testkit::clock::now;
 use rules_support::{
     Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, new_wi, today, within,
 };
@@ -131,7 +131,7 @@ async fn fr_wi_001_to_006_and_025_kinds_ids_and_mandatory_fields() {
         );
         previous = id;
         let detail = env.get(id).await;
-        assert_eq!(detail.item.kind().as_db_str(), kind);
+        assert_eq!(detail.item.kind().as_str(), kind);
         assert_eq!(detail.item.title.as_str(), format!("a {kind}"));
         assert!(detail.item.closeddt().is_none(), "FR-WI-006");
     }
@@ -280,9 +280,9 @@ async fn uc_cls_001_fr_wi_007_008_fr_cls_007_008_close_and_reopen() {
     env.close(story).await.expect("close the story");
 
     let since = env.audit().await.len();
-    let before = UtcDateTime::now();
+    let before = now();
     let closed = env.close(feature).await.expect("close the feature");
-    let after = UtcDateTime::now();
+    let after = now();
     let closeddt = closed.item.closeddt().expect("closeddt set (FR-WI-007)");
     assert!(
         within(closeddt.to_whole_seconds(), before, after),

@@ -21,6 +21,8 @@ use planner_data::error::DataError;
 use planner_data::page::PageRequest;
 use planner_domain::values::ProjectName;
 
+use crate::migrator::PROJECT_DATABASE_PREFIX;
+
 /// Evaluates `$read`, an expression of type `Result<_, DataError>` in the transaction `$conn`:
 /// the caller's `$tx` when it is `Some`, otherwise one read-only transaction of `$pool`, so that
 /// the statements of `$read` see one snapshot (layered-architecture.md R1). For the body of a
@@ -90,7 +92,7 @@ pub(crate) mod project {
 /// The qualified name of the database of `project`, `` `planner_<project>` `` (DA2). The name
 /// is a validated `ProjectName` (`^[a-z][a-z0-9_]{0,49}$`), so it is safe inside backquotes.
 pub(crate) fn project_database(project: &ProjectName) -> String {
-    format!("`planner_{}`", project.as_str())
+    format!("`{PROJECT_DATABASE_PREFIX}{}`", project.as_str())
 }
 
 /// The `AUTO_INCREMENT` id an `INSERT` returned, in the type of its column.

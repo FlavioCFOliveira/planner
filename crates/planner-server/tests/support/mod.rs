@@ -270,7 +270,7 @@ impl TestServer {
                 Err(error) => Err(format!("the listener task failed: {error}")),
             },
         };
-        self.container.close().await;
+        self.container.maintenance().shutdown().await;
         outcome
     }
 

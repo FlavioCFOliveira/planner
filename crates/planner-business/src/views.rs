@@ -13,10 +13,10 @@ use std::sync::Arc;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AppliedFilter, AssigneeOptions, BulkEditOptions, FilterField, FilterInput, FilterMode,
-    FilterOp, FilterOptions, FilterSuggestions, FilterValue, FilterView, GanttAxis,
-    GanttFilterInput, GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint,
-    GanttView, PlanningItem, PlanningItems, PlanningTarget, ReleaseOption, SpecialValue,
-    SprintOption, TagOptions, TaskProgress, UserRef, WorkItemState, WorkItemTree, WorkItemTreeNode,
+    FilterOptions, FilterSuggestions, FilterValue, FilterView, GanttAxis, GanttFilterInput,
+    GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView,
+    PlanningItem, PlanningItems, PlanningTarget, ReleaseOption, SprintOption, TagOptions,
+    TaskProgress, UserRef, WorkItemState, WorkItemTree, WorkItemTreeNode,
 };
 use planner_business_contracts::error::{BusinessError, FieldCode};
 use planner_business_contracts::services::views::IViewService;
@@ -24,17 +24,18 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::{Order, PageRequest};
 use planner_data::query::{Search, WorkItemQuery};
 use planner_data::repositories::{
-    AssignedTo, ProjectRoleFilter, ReleaseFilter, SprintFilter, TagFilter, WorkItemFilter,
-    WorkItemOutline,
+    AssignedTo, OutlineScope, ProjectRoleFilter, ReleaseFilter, SprintFilter, TagFilter,
+    WorkItemFilter, WorkItemOutline,
 };
 use planner_data::source::IDataSource;
-use planner_domain::entities::{Release, Sprint, WorkItem};
-use planner_domain::enums::{Role, WorkItemKind};
+use planner_domain::entities::{Release, Sprint, Tag, WorkItem};
+use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{ProjectId, ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use time::Date;
 
 use crate::internal::assignee;
+use crate::internal::assignment::{release_released, sprint_closed};
 use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::filter;
@@ -46,7 +47,6 @@ use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::{self, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::unit::ProjectDeps;
-use crate::work_items::{release_released, sprint_closed};
 
 /// The `Views` unit (LA2 naming: `IViewService` / `ViewService`), over the data source `D`, the
 /// clock `C`, the central repositories `R` and the project repositories `P`
@@ -229,24 +229,22 @@ where
             project: Some(grant.project.id),
             user: None,
         };
-        // Every role of the project, kept when `owner` or `member` (FR-WI-030); a deactivated
-        // user holds no role (FR-IDN-012).
+        // Every role of the project whose user may be assigned (FR-WI-030).
         let roles =
             project_roles::list_all::<B, R::ProjectRoles>(central.project_roles(), None, &filter)
                 .await
                 .map_err(from_op)?;
         let mut members = Vec::new();
-        for role in roles
-            .iter()
-            .filter(|r| matches!(r.role, Role::Owner | Role::Member))
-        {
+        for role in &roles {
             let user = users::get::<B, R::Users>(central.users(), None, &role.user())
                 .await
                 .map_err(from_op)?
                 .ok_or_else(|| {
                     refusal::internal("a project role names a user without a users row")
                 })?;
-            members.push(user_ref(&user));
+            if assignee::may_be_assigned(&user, Some(role.role)) {
+                members.push(user_ref(&user));
+            }
         }
         assignee::sort_by_display(&mut members);
         Ok(AssigneeOptions { members })
@@ -333,7 +331,7 @@ where
             .special_values()
             .iter()
             .copied()
-            .filter(|s| special_takes(*s, op))
+            .filter(|s| filter::special_allows(*s, op))
             .map(FilterValue::Special)
             .collect();
         let entities = self
@@ -367,6 +365,7 @@ where
         let rows = calls::work_item_outline::<B, P::WorkItems>(
             self.deps.project.work_items(),
             grant.project.name(),
+            TREE,
         )
         .await
         .map_err(from_op)?;
@@ -440,17 +439,6 @@ where
 /// The most entities a suggestion list holds (business-outputs.md Work Item filter).
 const SUGGESTIONS: usize = 20;
 
-/// Whether the filter bar suggests `special` with `op` (FR-VIEW-039, FR-VIEW-047).
-const fn special_takes(special: SpecialValue, op: FilterOp) -> bool {
-    match special {
-        SpecialValue::None | SpecialValue::Any => matches!(op, FilterOp::Is),
-        SpecialValue::Me => true,
-        SpecialValue::Current | SpecialValue::Unreleased | SpecialValue::Released => {
-            matches!(op, FilterOp::Is | FilterOp::IsNot)
-        }
-    }
-}
-
 impl<B, D, C, R, P> ViewService<B, D, C, R, P>
 where
     B: IDataBackend,
@@ -511,7 +499,7 @@ where
                     tags::list_all::<B, P::Tags>(repositories.tags(), None, name, &filter)
                         .await
                         .map_err(from_op)?;
-                tags.sort_by_cached_key(filter::tag_written);
+                tags.sort_by_cached_key(Tag::written);
                 tags.into_iter().map(FilterValue::Tag).collect()
             }
             FilterField::Sprint => sprints::list_all::<B, P::Sprints>(
@@ -879,19 +867,28 @@ pub fn gantt_view(
 // Work Item tree
 // ---------------------------------------------------------------------------------------------
 
-/// The longest parent chain: Task → User Story → Feature → Epic (`ck_work_items_hierarchy`).
-const MAX_LINKS: u8 = 3;
+/// What the tree reads: no Issue, which is never in it, and no title of a closed Work Item, which
+/// is never shown (FR-VIEW-021).
+const TREE: OutlineScope<'static> = OutlineScope {
+    without: &[WorkItemKind::Issue],
+    closed_titles: false,
+};
 
-/// True for the kinds whose open Work Items are root nodes (FR-VIEW-022 items 1–2); they never
-/// have a parent (BR-WI-016).
-const fn is_root_kind(kind: WorkItemKind) -> bool {
-    matches!(
-        kind,
-        WorkItemKind::Epic | WorkItemKind::Defect | WorkItemKind::Refactoring | WorkItemKind::Spike
-    )
-}
+/// The longest parent chain BR-WI-014 allows: Task → User Story → Feature → Epic.
+const MAX_LINKS: u8 = {
+    let mut longest = 0;
+    let mut i = 0;
+    while i < WorkItemKind::ALL.len() {
+        let links = WorkItemKind::ALL[i].longest_parent_chain();
+        if links > longest {
+            longest = links;
+        }
+        i += 1;
+    }
+    longest
+};
 
-/// The Work Item tree of the outline `rows`, every non-Issue Work Item, open and closed, in
+/// The Work Item tree of the outline `rows`, every Work Item of [`TREE`], open and closed, in
 /// ascending `id` (business-outputs.md, Work Item tree; FR-VIEW-021…025, BR-VIEW-001,
 /// BR-VIEW-002).
 ///
@@ -908,20 +905,13 @@ const fn is_root_kind(kind: WorkItemKind) -> bool {
 /// title.
 fn work_item_tree(rows: &[WorkItemOutline]) -> Result<WorkItemTree, &'static str> {
     let outline = Outline::new(rows)?;
-    let roots = outline.preorder(outline.top(|k| k == WorkItemKind::Epic).chain(outline.top(
-        |k| {
-            matches!(
-                k,
-                WorkItemKind::Defect | WorkItemKind::Refactoring | WorkItemKind::Spike
-            )
-        },
-    )))?;
-    let no_parent = outline.preorder(outline.top(|k| {
-        matches!(
-            k,
-            WorkItemKind::Feature | WorkItemKind::UserStory | WorkItemKind::Task
-        )
-    }))?;
+    // FR-VIEW-022: the Epics, then the other kinds that never have a parent (BR-WI-016).
+    let roots = outline.preorder(
+        outline
+            .top(|k| k == WorkItemKind::Epic)
+            .chain(outline.top(|k| k != WorkItemKind::Epic && !k.may_have_parent())),
+    )?;
+    let no_parent = outline.preorder(outline.top(WorkItemKind::may_have_parent))?;
     Ok(WorkItemTree { roots, no_parent })
 }
 
@@ -1052,7 +1042,7 @@ fn open_children(
     let mut starts = vec![0_usize; rows.len() + 1];
     for (row, parent) in rows.iter().zip(parents) {
         let Some(parent) = *parent else { continue };
-        if is_root_kind(row.kind) {
+        if !row.kind.may_have_parent() {
             return Err("work item outline root kind with a parent");
         }
         if row.closed {

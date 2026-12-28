@@ -10,7 +10,7 @@ use planner_data::repositories::{
     AuthCodeFilter, CentralAuditLogFilter, IAuthCodeRepository, ICentralAuditLogRepository,
     IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository, ISessionRepository,
     ITokenRepository, IUserRepository, ProjectFilter, ProjectRoleFilter, RefreshCredentialFilter,
-    SessionFilter, TokenFilter, UserFilter,
+    SessionFilter, TokenFilter, UserFilter, UserSearch,
 };
 use planner_domain::entities::{
     AuditEntry, AuthCode, NewAuditEntry, NewAuthCode, NewProject, NewProjectRole,
@@ -164,12 +164,11 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
     async fn search_by_display_name(
         &self,
         tx: Option<&mut Tx<'_>>,
-        term: &str,
-        limit: u16,
+        search: &UserSearch<'_>,
     ) -> Result<Vec<(UserId, Option<String>)>, DataError> {
         self.faults.check()?;
-        check_limit(Self::TABLE, limit)?;
-        let term = term.to_lowercase();
+        check_limit(Self::TABLE, search.limit)?;
+        let term = search.term.to_lowercase();
         self.data.read(tx, |state| {
             let contains =
                 |value: Option<&str>| value.is_some_and(|v| v.to_lowercase().contains(&term));
@@ -178,7 +177,7 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
                 .users
                 .rows
                 .values()
-                .filter(|u| !u.is_deactivated())
+                .filter(|u| !search.active_only || !u.is_deactivated())
                 .filter(|u| {
                     contains(u.name())
                         || contains(u.displayname.as_ref().map(Name200::as_str))
@@ -190,11 +189,11 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
                         .as_ref()
                         .map(|d| d.as_str().to_owned())
                         .or_else(|| u.name().map(str::to_owned));
-                    // A user without a name sorts as `User #<id>` (web-api.md User search;
-                    // FR-ACC-020, FR-IDN-030), lower-cased like the other keys.
+                    // A user without a name sorts by the caller's text and the id (web-api.md
+                    // User search; FR-ACC-020, FR-IDN-030), lower-cased like the other keys.
                     let order = display
                         .clone()
-                        .unwrap_or_else(|| format!("User #{}", u.id.get()))
+                        .unwrap_or_else(|| format!("{}{}", search.nameless_prefix, u.id.get()))
                         .to_lowercase();
                     (order, u.id, display)
                 })
@@ -202,7 +201,7 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
             hits.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
             Ok(hits
                 .into_iter()
-                .take(usize::from(limit))
+                .take(usize::from(search.limit))
                 .map(|(_, id, display)| (id, display))
                 .collect())
         })

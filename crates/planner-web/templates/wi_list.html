@@ -50,7 +50,7 @@
 {%- let w = row.item.id.get() %}
 <li class="wi-row" data-wiid="{{ w }}" tabindex="0" data-panel-url="/projects/{{ project.name.as_str() }}/workitems/{{ w }}/panel" aria-labelledby="wi-row-{{ w }}-title">
 {%- if project.can_write %}
-<label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="{{ w }}" aria-label="{{ row.item.title.as_str() }}" autocomplete="off" data-bulk-item="{{ row.item.kind().as_db_str() }}"></label>
+<label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="{{ w }}" aria-label="{{ row.item.title.as_str() }}" autocomplete="off" data-bulk-item="{{ row.item.kind().as_str() }}"></label>
 {%- endif %}
 {% include "fragments/wi_row_body.html" %}
 </li>

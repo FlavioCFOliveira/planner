@@ -70,7 +70,7 @@ async fn modified(env: &Env, since: usize) -> Vec<Entry> {
         .iter()
         .map(|view| {
             assert_eq!(view.entry.action(), AuditAction::Modify);
-            assert_eq!(view.entry.entity().as_db_str(), "workitem");
+            assert_eq!(view.entry.entity().as_str(), "workitem");
             (
                 view.entry.entityid(),
                 view.entry.changes().expect("changes").to_vec(),

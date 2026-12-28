@@ -32,6 +32,8 @@ pub struct FakeMaintenanceService {
     pub sweep_photos: FakeMethod<(), ()>,
     /// The scripted results and recorded calls of [`IMaintenanceService::readiness`].
     pub readiness: FakeMethod<(), bool>,
+    /// The scripted results and recorded calls of [`IMaintenanceService::shutdown`].
+    pub shutdown: FakeMethod<(), ()>,
 }
 
 impl FakeMaintenanceService {
@@ -48,6 +50,7 @@ impl FakeMaintenanceService {
             purge_login_credentials: FakeMethod::new(NAME, "purge_login_credentials", &log),
             sweep_photos: FakeMethod::new(NAME, "sweep_photos", &log),
             readiness: FakeMethod::new(NAME, "readiness", &log),
+            shutdown: FakeMethod::new(NAME, "shutdown", &log),
             log,
         }
     }
@@ -111,5 +114,11 @@ impl IMaintenanceService for FakeMaintenanceService {
 
     fn readiness(&self) -> impl Future<Output = Result<bool, BusinessError>> + Send {
         std::future::ready(self.readiness.call(()))
+    }
+
+    /// Records the call; it returns nothing, so it needs no scripted result.
+    fn shutdown(&self) -> impl Future<Output = ()> + Send {
+        let _ = self.shutdown.try_call(());
+        std::future::ready(())
     }
 }

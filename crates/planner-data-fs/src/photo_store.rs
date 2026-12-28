@@ -13,9 +13,8 @@ use std::time::SystemTime;
 
 use planner_data::error::DataError;
 use planner_data::photo_store::{IPhotoStore, PhotoFile, PhotoFileName};
-use planner_domain::time::UtcDateTime;
+use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::PhotoKey;
-use time::{OffsetDateTime, PrimitiveDateTime};
 
 /// Storage name used in [`DataError::InvalidInput`] for photo files (layered-architecture.md
 /// Data validation, row "Photo files").
@@ -91,15 +90,16 @@ impl IPhotoStore for PhotoStore {
             .await
     }
 
-    async fn touch(&self, key: &PhotoKey) -> Result<bool, DataError> {
+    async fn touch(&self, key: &PhotoKey, at: UtcDateTime) -> Result<bool, DataError> {
         let name = file_name(&PhotoFileName::Photo(*key));
+        let at = SystemTime::from(at.get().assume_utc());
         self.blocking(move |dir| {
             // Write access: setting file times requires it on some platforms (std `set_times`).
             let opened = OpenOptions::new().write(true).open(dir.join(name));
             let Some(file) = absent_as_none(opened)? else {
                 return Ok(false);
             };
-            file.set_modified(SystemTime::now()).map_err(other)?;
+            file.set_modified(at).map_err(other)?;
             Ok(true)
         })
         .await
@@ -190,10 +190,7 @@ fn parse_key(hex: &str) -> Option<PhotoKey> {
 
 /// A file modification time as a UTC date-time truncated to whole seconds.
 fn to_utc(at: SystemTime) -> UtcDateTime {
-    let at = OffsetDateTime::from(at);
-    let whole = PrimitiveDateTime::new(at.date(), at.time().truncate_to_second());
-    UtcDateTime::from_whole_seconds(whole)
-        .expect("a time truncated to whole seconds has no fractional second")
+    UtcDateTimeMs::from_system_time(at).to_whole_seconds()
 }
 
 /// `Ok(None)` for "not found", the value for success, `DataError::Other` for any other error.

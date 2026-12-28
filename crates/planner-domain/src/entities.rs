@@ -202,25 +202,25 @@ impl fmt::Display for EntityError {
             Self::WorkItemParentNotAllowed { kind, parent } => write!(
                 f,
                 "{} {} cannot have {} {} parent",
-                article(kind.as_db_str()),
-                kind.as_db_str(),
-                article(parent.as_db_str()),
-                parent.as_db_str()
+                article(kind.as_str()),
+                kind.as_str(),
+                article(parent.as_str()),
+                parent.as_str()
             )?,
             Self::WorkItemSprintNotAllowed(kind) => {
                 write!(
                     f,
                     "{} {} cannot join a sprint",
-                    article(kind.as_db_str()),
-                    kind.as_db_str()
+                    article(kind.as_str()),
+                    kind.as_str()
                 )?;
             }
             Self::WorkItemReleaseNotAllowed(kind) => {
                 write!(
                     f,
                     "{} {} cannot join a release",
-                    article(kind.as_db_str()),
-                    kind.as_db_str()
+                    article(kind.as_str()),
+                    kind.as_str()
                 )?;
             }
             Self::WorkItemAlreadyClosed => f.write_str("work item is already closed")?,
@@ -229,16 +229,16 @@ impl fmt::Display for EntityError {
                 write!(
                     f,
                     "{} {} cannot block a work item",
-                    article(kind.as_db_str()),
-                    kind.as_db_str()
+                    article(kind.as_str()),
+                    kind.as_str()
                 )?;
             }
             Self::SelfBlock => f.write_str("a work item cannot block itself")?,
             Self::SprintInvalidTransition { from, to } => write!(
                 f,
                 "sprint cannot change from {} to {}",
-                from.as_db_str(),
-                to.as_db_str()
+                from.as_str(),
+                to.as_str()
             )?,
             Self::SprintEndBeforeStart => f.write_str("sprint ends before it starts")?,
             Self::SprintFrozen => f.write_str("sprint is closed")?,
@@ -271,8 +271,8 @@ impl fmt::Display for EntityError {
             Self::ProjectInvalidTransition { from, to } => write!(
                 f,
                 "project cannot change from {} to {}",
-                from.as_db_str(),
-                to.as_db_str()
+                from.as_str(),
+                to.as_str()
             )?,
             Self::TokenExpiryOutOfRange => f.write_str("token expiry is out of range")?,
             Self::TokenAlreadyRevoked => f.write_str("token is already revoked")?,
@@ -882,6 +882,17 @@ pub struct Tag {
     pub desc: Option<LongText>,
 }
 
+impl Tag {
+    /// The written form of the tag: `name`, or `name::value` (BR-TAG-002).
+    #[must_use]
+    pub fn written(&self) -> String {
+        match &self.value {
+            Some(value) => format!("{}::{}", self.name.as_str(), value.as_str()),
+            None => self.name.as_str().to_owned(),
+        }
+    }
+}
+
 /// A Sprint not yet stored: the [`Sprint`] without its id (DM3), built by [`NewSprint::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSprint {
@@ -1289,6 +1300,22 @@ fn tag_position(index: usize) -> Result<u8, EntityError> {
         .ok_or(EntityError::BoardTooManyTagColumns)
 }
 
+/// The tags of the tag columns of a board, in column order: refuses a tag given twice
+/// (FR-KBN-020) and more than [`MAX_TAG_COLUMNS`] tags (FR-KBN-024).
+pub fn check_tag_columns(tags: impl IntoIterator<Item = TagId>) -> Result<Vec<TagId>, EntityError> {
+    let mut checked: Vec<TagId> = Vec::new();
+    for tag in tags {
+        if checked.contains(&tag) {
+            return Err(EntityError::BoardDuplicateTagColumn(tag));
+        }
+        if checked.len() == MAX_TAG_COLUMNS {
+            return Err(EntityError::BoardTooManyTagColumns);
+        }
+        checked.push(tag);
+    }
+    Ok(checked)
+}
+
 /// A board not yet stored: the [`Board`] without its ids (DM3), built by [`NewBoard::new`].
 ///
 /// Its columns are `open`, one tag column per entry of [`NewBoard::tags`] in that order, and
@@ -1301,22 +1328,11 @@ pub struct NewBoard {
 
 impl NewBoard {
     /// A board with the columns `open`, one per tag in the given order, and `closed`
-    /// (FR-KBN-002, FR-KBN-003, FR-KBN-023). Refuses a tag given twice (FR-KBN-020) and more
-    /// than [`MAX_TAG_COLUMNS`] tags (FR-KBN-024).
+    /// (FR-KBN-002, FR-KBN-003, FR-KBN-023), under the refusals of [`check_tag_columns`].
     pub fn new(name: Name200, tags: impl IntoIterator<Item = TagId>) -> Result<Self, EntityError> {
-        let mut checked: Vec<TagId> = Vec::new();
-        for tag in tags {
-            if checked.contains(&tag) {
-                return Err(EntityError::BoardDuplicateTagColumn(tag));
-            }
-            if checked.len() == MAX_TAG_COLUMNS {
-                return Err(EntityError::BoardTooManyTagColumns);
-            }
-            checked.push(tag);
-        }
         Ok(Self {
             name,
-            tags: checked,
+            tags: check_tag_columns(tags)?,
         })
     }
 

@@ -25,8 +25,8 @@ use std::error::Error;
 
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
-use planner_domain::time::UtcDateTime;
 use planner_domain::values::ProjectName;
+use planner_testkit::clock::now;
 
 /// The usage line printed on a malformed invocation.
 const USAGE: &str = "usage: setup_reference_project create|drop <project>";
@@ -60,7 +60,7 @@ async fn run(
     provisioner.revoke_grants(project).await?;
     provisioner.drop_database(project).await?;
     if create {
-        provisioner.create(project, UtcDateTime::now()).await?;
+        provisioner.create(project, now()).await?;
         println!("planner: reference project database planner_{name} created");
     } else {
         println!("planner: reference project database planner_{name} dropped");

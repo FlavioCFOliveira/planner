@@ -31,7 +31,8 @@ use planner_data::repositories::{
 use planner_domain::entities::{Project, ProjectRole, Token, User};
 use planner_domain::enums::{ProjectState, Role};
 use planner_domain::ids::UserId;
-use planner_domain::values::{DeviceId, ProjectName};
+use planner_domain::time::UtcDateTime;
+use planner_domain::values::{CliDeviceId, DeviceId, ProjectName};
 
 use crate::internal::clock::IClock;
 
@@ -232,12 +233,12 @@ fn project_not_found() -> BusinessError {
 /// (web-api.md Role refusals). The refusal states nothing else about the project.
 #[must_use]
 pub fn role_refusal(caller: Option<Role>, required: Role) -> BusinessError {
-    let required_text = required.as_db_str();
+    let required_text = required.as_str();
     let detail = match caller {
         Some(role) => format!(
             "Your role in this project ({}) does not permit this operation; the least role \
              that permits it is {required_text}.",
-            role.as_db_str()
+            role.as_str()
         ),
         None => format!(
             "You hold no role in this project; the least role that permits this operation is \
@@ -625,7 +626,11 @@ impl<'a, P, U, R, T, C> PermissionCheck<'a, P, U, R, T, C> {
         let kind = match token {
             TokenRow::Session => CallerKind::Session,
             TokenRow::Read(token) => {
-                valid_token(token, caller, self.clock)?;
+                let device = match caller.device() {
+                    DeviceId::Device(device) => Some(device),
+                    DeviceId::Gui => None,
+                };
+                valid_token(token, self.clock.now().to_whole_seconds(), device.as_ref())?;
                 CallerKind::Token
             }
         };
@@ -674,29 +679,33 @@ fn active_project(project: Option<Project>, name: &ProjectName) -> Result<Projec
     }
 }
 
-/// The token of a token caller, refused unless it exists, is not revoked, neither its access
-/// credential nor itself has expired, and it is bound to the request's device (FR-AUTH-002,
-/// FR-AUTH-010, FR-AUTH-011, FR-AUTH-041; security.md, Request authentication).
-fn valid_token(
+/// `token`, the row read for the credential or the token id of a request, refused unless it
+/// exists, is not revoked, neither its access credential nor itself has expired at `now`, and it
+/// is bound to `device`, the device of the request (FR-AUTH-002, FR-AUTH-010, FR-AUTH-011,
+/// FR-AUTH-041; security.md, Request authentication): the one check of a token, at the
+/// authentication of the request and again with the rows of each permission check.
+///
+/// # Errors
+///
+/// The first of those reasons, status 401.
+pub fn valid_token(
     token: Option<Token>,
-    caller: &Caller,
-    clock: &impl IClock,
-) -> Result<Token, CheckError> {
-    let instant = clock.now();
-    let now = instant.to_whole_seconds();
+    now: UtcDateTime,
+    device: Option<&CliDeviceId>,
+) -> Result<Token, BusinessError> {
     let (code, detail) = match token {
         None => (Code::TokenInvalid, "The token is unknown."),
         Some(t) if t.revoked() => (Code::TokenRevoked, "The token is revoked."),
         Some(t) if t.access_expiresdt() <= now || t.expiresdt() <= now => {
             (Code::TokenExpired, "The token is expired.")
         }
-        Some(t) if DeviceId::Device(t.deviceid().clone()) != caller.device() => (
+        Some(t) if device != Some(t.deviceid()) => (
             Code::DeviceMismatch,
             "The DEVICE-ID differs from the token's device.",
         ),
         Some(t) => return Ok(t),
     };
-    Err(BusinessError::new(ErrorKind::Unauthenticated, code, detail).into())
+    Err(BusinessError::new(ErrorKind::Unauthenticated, code, detail))
 }
 
 /// `INTERNAL`: a defect (web-api.md Status mapping, any other failure).
