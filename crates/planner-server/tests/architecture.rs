@@ -16,7 +16,9 @@
 //!   applications ask the domain for no rule of the kinds of Work Items and build none of its
 //!   values, nor a refusal of the business layer, nor a right from another, their templates test no
 //!   state or kind, only the address writer holds the vocabulary of the filter, and the clients, the
-//!   CLI and `planner.js`, refuse no value and hold no list or limit of their own.
+//!   CLI and `planner.js`, refuse no value and hold no list or limit of their own;
+//! * every place where `planner.js`, a template or the code behind the templates compares, chooses,
+//!   orders or calculates was reviewed (`architecture/presentation.rs`).
 //!
 //! External-crate bans are enforced by `cargo deny check bans` (`deny.toml`); TOQ-028 confirmed
 //! that cargo-deny 0.22.0 accepts workspace members as `wrappers`.
@@ -27,6 +29,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
+
+#[path = "architecture/presentation.rs"]
+mod presentation;
 
 /// The server crates: every planner crate except the CLI and the test-only `planner-testkit`.
 const SERVER_CRATES: [&str; 9] = [

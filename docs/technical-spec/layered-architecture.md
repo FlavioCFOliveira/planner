@@ -648,9 +648,9 @@ What the crate edges cannot show (LA17, LA34 to LA36). (Coordinator, 2026-12-27;
 
 | Barrier | Protected by |
 |---------|--------------|
-| Clients use only the applications, and hold no rule | The [dependency rules](#dependency-rules), which give `planner-cli` no crate but `planner-api-types`; the checks of `planner-cli`, of `planner.js` and of the limits below; the table of the CLI's requests ([parity test](testing.md#parity-test)) |
+| Clients use only the applications, and hold no rule | The [dependency rules](#dependency-rules), which give `planner-cli` no crate but `planner-api-types`; the checks of `planner-cli`, of `planner.js`, with its [reviewed list](#reviewed-lists), and of the limits below; the table of the CLI's requests ([parity test](testing.md#parity-test)) |
 | Applications use only the business layer | The dependency rules, which give `planner-web` no data crate; for `planner-server`, which builds them, the check of `planner-server/src` below |
-| Rules only in the business layer, each written once | The checks of `planner-web` and of `planner-business` below |
+| Rules only in the business layer, each written once | The checks of `planner-web`, with its [reviewed lists](#reviewed-lists), and of `planner-business` below |
 | The data layer decides nothing | The check of the clock below, for the instant; for the rest, review |
 | The WEBSITE and the WEB API are alike | The [parity test](testing.md#parity-test), both levels |
 
@@ -676,6 +676,21 @@ In `planner-server/tests/architecture.rs`, over the sources without their unit t
 | `planner-cli/src` | Every list shown (`listed(…)`) is one of `planner_api_types::limits`. |
 | `planner-cli/src` | No number of a rule typed in a text shown: before `days`, `MiB`, `matches` or `results`, or after `first` or `most`; no special value of the filter in `schema.rs`. (P, rmp #300) |
 | `planner.js` | No kind, role, state or special value quoted alone, no `::`, no `/api/` or `/oauth/`. `open` and `active` are left out, being names of classes too. |
+| `planner.js`, the templates and `planner-web/src/templates` | Every place that compares, chooses, orders or calculates is in a [reviewed list](#reviewed-lists). (P, rmp #301) |
+
+#### Reviewed lists
+
+`planner-server/tests/architecture/`: `scan.rs` finds the places, `reviewed.rs` lists them by the reason why they hold no rule. A place that is not listed, a listed one that is gone or whose expression changed, one listed twice and a list without a reason fail the test, whose message says what to do: take the result from the business layer, or have the place reviewed. (P, rmp #301)
+
+| Aspect | Rule |
+|--------|------|
+| Key | The function of the script, or the event that an unnamed one handles; the template; the file and the function behind the templates. Then the whole expression, written from its tokens. The line and the layout do not count, a comment or the content of a string is never taken for code, and equal expressions in one place are counted. |
+| Script | A method that compares a text or that chooses, orders or places entries (`toLowerCase`, `indexOf`, `test`, `filter`, `sort`, `slice`, `find`, `some`…); arithmetic; `Math`, `Number`, `Date` and the like; `<` and `>`; an equality with a text or a number, or with a value read from the page (`dataset`, `value`, `textContent`…); `has(…)` with such a value; a text given to an element, unless it is typed in the script; a selector with the value of a `data-` attribute. |
+| Templates | In `{% %}` and `{{ }}`: `&&` and `\|\|`, every comparison, arithmetic, `len`, `count`, `filter`, `any`, `contains` and the like, and a condition inside another one when either asks for a right (`can_…`, `may_…`, `is_admin`). |
+| `planner-web/src/templates` | The same forms in the Rust code, but for one condition inside another. A total is as easily added up there as in the template. |
+| Left out, by exact form | In the script: the status of an answer, a key, a button of the mouse, `typeof`, the method `GET` or `POST`, the type or the `id` of an element, the steps `i + 1`, `i - 1` and `length - 1`, `i` or `j` against 0, `++` and `--`, the join of a text, measures in pixels, the attributes `data-bs-…`, and `[].slice.call(x)` of a whole list. In the templates: `matches!(self, …)`, the page shown in `nav_project.html`, some pixels beside a place in `gantt.html`, and, for the conditions one inside the other, a question about the page itself (`place.is_page()`, `at.is_drawer()`, `drawer`, `edit`) and a part of the condition around it asked again. |
+
+What the lists prove: no such expression enters or changes without someone writing a reason, or taking it out. They do not prove that the reason is true, which the review of the change does, nor that the page shows what the server stored.
 
 The rules that the second audit moved (`the_rules_corrected_by_the_second_audit_stay_in_their_layer`; P, rmp #301):
 
@@ -701,8 +716,9 @@ What no automatic check covers:
 
 | Gap | Covered by |
 |-----|------------|
-| A result that `planner.js` works out by itself. A search of its text shows only that it names no value of the domain and calls no address of the WEB API. A list that it filters or orders is not found either: the same calls serve the tags of a bulk edit, the operators of the filter bar and the drags, which hold no rule of the data. | A [browser check](testing.md#website-render-tests), manual: after each operation, the page equals the same page read again |
-| A count, a default or a condition in `planner-web` that uses none of the forms searched | The parity test, when it changes what is asked or answered; otherwise review |
+| A result that `planner.js` works out in a form that the [reviewed lists](#reviewed-lists) do not search: `&&` and `\|\|` of two facts, a count with `++` that is not shown as a text, an equality of two variables that hold data, a choice made by a loop with `if`, or by a selector whose value is put together | A [browser check](testing.md#website-render-tests), manual: after each operation, the page equals the same page read again; review |
+| A wrong reason in a reviewed list | Review of the change that adds it |
+| A calculation, a count, a default or a condition in `planner-web/src` outside `templates/`, that uses none of the forms searched there; in `templates/`, one `if` inside another, a `match`, `is_some()` or `is_empty()` alone | The parity test, when it changes what is asked or answered; otherwise review |
 | A decision of the data layer other than the instant | Review |
 | A value that a command of the CLI changes and that has no row in the table of its requests | Review; every command has at least one row |
 
