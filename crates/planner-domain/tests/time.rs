@@ -136,3 +136,29 @@ fn w4_whole_second_and_date_forms_round_trip() {
     assert_eq!(day.format(), "2026-02-28");
     assert!(UtcDate::parse("2026-02-30").is_none());
 }
+
+// ------------------------------------------------------------------------------------------
+// The dates accepted (FR-PLT-037)
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn fr_plt_037_the_dates_accepted_are_those_of_the_two_constants() {
+    use planner_domain::time::UtcDate;
+    assert_eq!(UtcDate::MIN.format(), "1000-01-01");
+    assert_eq!(UtcDate::MAX.format(), "9999-12-31");
+    for (text, accepted) in [
+        ("0000-01-01", false),
+        ("0026-12-01", false),
+        ("0999-12-31", false),
+        ("1000-01-01", true),
+        ("2026-12-01", true),
+        ("9999-12-31", true),
+    ] {
+        let date = UtcDate::parse(text).expect("a date");
+        assert_eq!(date.is_accepted(), accepted, "{text}");
+        for time in ["00:00:00", "23:59:59.999"] {
+            let at = UtcDateTimeMs::parse(&format!("{text}T{time}Z")).expect("a date-time");
+            assert_eq!(at.date(), date, "{text}T{time}");
+        }
+    }
+}

@@ -86,7 +86,7 @@ async fn audit<S: IServices>(
                 .project_audit(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&format!("/projects/{p}/audit"), "", entries.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/audit")?, "", entries.total) {
         return Ok(last);
     }
     let project = web.project(&p).await?;

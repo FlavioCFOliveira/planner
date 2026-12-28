@@ -21,6 +21,9 @@ macro_rules! literal_enum {
             /// Every variant, in the order declared.
             pub const ALL: [Self; [$($literal),+].len()] = [$(Self::$variant),+];
 
+            /// The literal of every variant, in the same order.
+            pub const LITERALS: &[&'static str] = &[$($literal),+];
+
             /// The literal of this variant.
             #[must_use]
             pub const fn as_str(self) -> &'static str {
@@ -122,6 +125,12 @@ impl WorkItemKind {
             i += 1;
         }
         longest
+    }
+
+    /// Whether a Work Item of this kind may block others: an Issue (FR-WI-009).
+    #[must_use]
+    pub const fn may_block(self) -> bool {
+        matches!(self, Self::Issue)
     }
 
     /// Whether a Work Item of this kind may be assigned to a Sprint (FR-SPR-011): every kind

@@ -19,6 +19,7 @@ use std::error::Error;
 use std::fmt;
 
 use planner_domain::enums::{Role, WorkItemKind};
+use planner_domain::time::UtcDate;
 
 use crate::dto::BoardColumnSummary;
 
@@ -283,7 +284,8 @@ pub enum FieldCode {
     /// date-time format).
     Malformed,
     /// A number or position outside the allowed range, including a `limit` outside 1–200 and a
-    /// negative `offset` (FR-PLT-024).
+    /// negative `offset` (FR-PLT-024); a date outside those accepted, with `accepted`
+    /// (FR-PLT-037).
     OutOfRange,
     /// An end date earlier than its start date (FR-SPR-017).
     EndBeforeStart,
@@ -379,6 +381,26 @@ pub struct FieldError {
     /// The limit a `LIMIT_EXCEEDED` entry of the filter exceeds: 20 tokens or 50 values
     /// (FR-VIEW-044; web-api.md Errors, `limit`).
     pub limit: Option<u32>,
+    /// The dates accepted, on an `OUT_OF_RANGE` entry of a date or a date-time (FR-PLT-037;
+    /// web-api.md Errors, `accepted`).
+    pub accepted: Option<DateRange>,
+}
+
+/// The dates that a field accepts, both ends included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DateRange {
+    /// The first one.
+    pub from: UtcDate,
+    /// The last one.
+    pub to: UtcDate,
+}
+
+impl DateRange {
+    /// Those of every field that takes a date or a date-time (FR-PLT-037).
+    pub const ACCEPTED: Self = Self {
+        from: UtcDate::MIN,
+        to: UtcDate::MAX,
+    };
 }
 
 impl FieldError {
@@ -397,6 +419,7 @@ impl FieldError {
             work_items: None,
             duplicates: None,
             limit: None,
+            accepted: None,
         }
     }
 
@@ -419,6 +442,13 @@ impl FieldError {
     #[must_use]
     pub const fn with_limit(mut self, limit: u32) -> Self {
         self.limit = Some(limit);
+        self
+    }
+
+    /// The same error stating the dates `accepted` (`accepted`, FR-PLT-037).
+    #[must_use]
+    pub const fn with_accepted(mut self, accepted: DateRange) -> Self {
+        self.accepted = Some(accepted);
         self
     }
 

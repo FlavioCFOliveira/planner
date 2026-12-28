@@ -11,11 +11,11 @@
 use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, AssigneeOptions, AuditEntryView, BoardCardView, BoardView,
     CallerContext, CommentView, FilterOptions, GanttRow, GanttView, ProjectContext,
-    ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage, SprintOption, TagOptions,
-    WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView, WorkItemRowView,
-    WorkItemRowsView, WorkItemTree,
+    ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage, SprintOption,
+    TagOptions, WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView,
+    WorkItemRowView, WorkItemRowsView, WorkItemTree,
 };
-use planner_domain::entities::{Board, ProjectSettings, Tag, WorkItem};
+use planner_domain::entities::{Board, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::values::DeviceId;
@@ -55,7 +55,7 @@ pub struct Volume {
     /// 500 projects.
     pub projects: ResultPage<ReadableProject>,
     /// The Overview description.
-    pub settings: ProjectSettings,
+    pub settings: ProjectSettingsView,
     /// 10,000 open Work Items.
     pub tree: WorkItemTree,
 }
@@ -202,7 +202,8 @@ impl Volume {
                 })
             },
             children: whole((2..=11).map(|i| crate::common::row(work_item(i))).collect()),
-            settings: ProjectSettings {
+            settings: ProjectSettingsView {
+                name: project_name("demo"),
                 desc: Some(
                     planner_domain::values::LongText::new(
                         "The planner project: planning to release.",

@@ -107,7 +107,7 @@ async fn tags<S: IServices>(
                 .list_tags(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&format!("/projects/{p}/tags"), "", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/tags")?, "", list.total) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -233,7 +233,7 @@ async fn delete_tag<S: IServices>(
     Ok(deleted_from(
         &state.site.public_origin,
         &headers,
-        &format!("/projects/{p}/tags"),
+        &web.in_project(&p, "/tags")?,
     ))
 }
 
@@ -276,7 +276,7 @@ async fn sprints<S: IServices>(
                 .list_sprints(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&format!("/projects/{p}/sprints"), "", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/sprints")?, "", list.total) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -405,7 +405,7 @@ async fn delete_sprint<S: IServices>(
     Ok(deleted_from(
         &state.site.public_origin,
         &headers,
-        &format!("/projects/{p}/sprints"),
+        &web.in_project(&p, "/sprints")?,
     ))
 }
 
@@ -470,7 +470,7 @@ async fn releases<S: IServices>(
                 .list_releases(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&format!("/projects/{p}/releases"), "", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/releases")?, "", list.total) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -600,7 +600,7 @@ async fn delete_release<S: IServices>(
     Ok(deleted_from(
         &state.site.public_origin,
         &headers,
-        &format!("/projects/{p}/releases"),
+        &web.in_project(&p, "/releases")?,
     ))
 }
 

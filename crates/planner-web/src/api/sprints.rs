@@ -74,10 +74,11 @@ async fn create_sprint<S: IServices>(
         .create_sprint(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/sprints/{}", sprint.sprint.id.get()),
+    api.created(
+        &project,
+        format_args!("/sprints/{}", sprint.sprint.id.get()),
         convert::sprint(&sprint),
-    ))
+    )
 }
 
 /// `GET /projects/{p}/sprints/{id}`.

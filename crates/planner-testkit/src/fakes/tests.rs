@@ -17,7 +17,7 @@ use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
     IAuthCodeRepository, IBlockingRepository, IBoardCardRepository, IProjectRoleRepository,
     IRefreshCredentialRepository, ITokenRepository, IUserRepository, IWorkItemRepository,
-    IWorkItemTagRepository, ProjectFilter, UserSearch,
+    IWorkItemTagRepository, ProjectFilter, UserFound, UserSearch,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
@@ -513,8 +513,16 @@ async fn user_search_and_admin_lock() {
     assert_eq!(
         hits,
         [
-            (a, Some("alberto".to_owned())),
-            (b, Some("Bruno".to_owned()))
+            UserFound {
+                id: a,
+                name: Some("alberto".to_owned()),
+                displayname: None,
+            },
+            UserFound {
+                id: b,
+                name: Some("Bruno".to_owned()),
+                displayname: None,
+            },
         ]
     );
     let mut tx = source.begin().await.expect("begin");

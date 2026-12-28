@@ -15,12 +15,12 @@ use planner_api_types::dto::{
 };
 use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{
-    MemberPatch, NewMemberInput, ProjectMember, ProjectSettingsPatch, ReadableProject, UserInput,
+    MemberPatch, NewMemberInput, ProjectMember, ProjectSettingsPatch, ProjectSettingsView,
+    ReadableProject, UserInput,
 };
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
-use planner_domain::entities::ProjectSettings;
 
 use super::convert;
 use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
@@ -51,10 +51,10 @@ fn project_item(project: &ReadableProject) -> ProjectItem {
     }
 }
 
-fn project_response(name: String, settings: ProjectSettings) -> ProjectResponse {
+fn project_response(settings: &ProjectSettingsView) -> ProjectResponse {
     ProjectResponse {
-        name,
-        desc: settings.desc.map(|desc| desc.as_str().to_owned()),
+        name: settings.name.as_str().to_owned(),
+        desc: settings.desc.as_ref().map(|desc| desc.as_str().to_owned()),
     }
 }
 
@@ -95,7 +95,7 @@ async fn get_project<S: IServices>(
         .get_settings(&api.caller, &project)
         .await
         .map_err(api.refused())?;
-    Ok(Json(project_response(project, settings)))
+    Ok(Json(project_response(&settings)))
 }
 
 /// `PATCH /projects/{p}` (`desc`) (FR-PRJ-010).
@@ -111,7 +111,7 @@ async fn update_project<S: IServices>(
         .update_settings(&api.caller, &project, &patch)
         .await
         .map_err(api.refused())?;
-    Ok(Json(project_response(project, settings)))
+    Ok(Json(project_response(&settings)))
 }
 
 /// `GET /projects/{p}/members` (FR-ACC-001).
@@ -161,10 +161,11 @@ async fn add_member<S: IServices>(
         .add_member(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/members/{}", added.user.id.get()),
+    api.created(
+        &project,
+        format_args!("/members/{}", added.user.id.get()),
         member(added),
-    ))
+    )
 }
 
 /// `PATCH /projects/{p}/members/{user}` (`role`; `{user}` id or `email`) (FR-ACC-009,

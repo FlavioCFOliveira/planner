@@ -5,7 +5,7 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{IUserRepository, UserFilter, UserSearch};
+use planner_data::repositories::{IUserRepository, UserFilter, UserFound, UserSearch};
 use planner_domain::entities::{NewUser, User};
 use planner_domain::ids::UserId;
 use planner_domain::values::{IdpSubject, Name200, PhotoKey};
@@ -248,15 +248,15 @@ impl IUserRepository<MariaDb> for UserRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         search: &UserSearch<'_>,
-    ) -> Result<Vec<(UserId, Option<String>)>, DataError> {
+    ) -> Result<Vec<UserFound>, DataError> {
         validation::check_limit(&USERS, search.limit)?;
         let pattern = like_pattern(search.term);
         // The SQL of web-api.md User search; who may be found, the LIMIT and the text that orders
-        // a user with neither `displayname` nor `name` are the caller's, and such a user keeps
-        // `display` NULL (FR-ACC-020, FR-IDN-030, FR-IDN-031; [S89]). `idp_subject`, `name` and
+        // a user with neither `displayname` nor `name` are the caller's, and so is the choice of
+        // the name to display: both come as stored (FR-IDN-021; [S89]). `idp_subject` and
         // `email` are never selected (FR-IDN-027).
         let query = sqlx::query!(
-            "SELECT id AS `id: u32`, COALESCE(displayname, name) AS display \
+            "SELECT id AS `id: u32`, name, displayname \
              FROM `planner`.`users` \
              WHERE (is_deactivated = 0 OR NOT ?) \
                AND (   name        COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
@@ -273,7 +273,13 @@ impl IUserRepository<MariaDb> for UserRepository {
         );
         run!(query, tx, self.pool, fetch_all)?
             .into_iter()
-            .map(|row| Ok((user_id(row.id)?, row.display)))
+            .map(|row| {
+                Ok(UserFound {
+                    id: user_id(row.id)?,
+                    name: row.name,
+                    displayname: row.displayname,
+                })
+            })
             .collect()
     }
 

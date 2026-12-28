@@ -170,14 +170,14 @@ pub const META: &[Meta] = &[
         output: "Release",
         sends: Sends::WriteBody,
         codes: &["REL_NAME_TAKEN", "ID_SPACE_EXHAUSTED", "VALIDATION_FAILED"],
-        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED", "OUT_OF_RANGE"],
     },
     Meta {
         verb: "update",
         output: "Release",
         sends: Sends::WriteBody,
         codes: &["REL_NAME_TAKEN", "REL_FROZEN", "VALIDATION_FAILED"],
-        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED", "OUT_OF_RANGE"],
     },
     Meta {
         verb: "delete",
@@ -196,7 +196,7 @@ pub const META: &[Meta] = &[
             "REL_FROZEN",
             "VALIDATION_FAILED",
         ],
-        field_codes: &["REQUIRED", "MALFORMED"],
+        field_codes: &["REQUIRED", "MALFORMED", "OUT_OF_RANGE"],
     },
     Meta {
         verb: "assign",

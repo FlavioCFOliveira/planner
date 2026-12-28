@@ -196,6 +196,15 @@ See also [Removed](#removed).
 
 ### Fixed
 
+- WEBSITE, WEB API and CLI: a date before 1000-01-01, such as `0026-12-01` for a year typed as 26, or
+  after 9999-12-31 is refused in every field that takes a date, with `VALIDATION_FAILED` and
+  `OUT_OF_RANGE`, instead of an internal error. The refusal names the field and states the dates
+  accepted, in the new member `accepted` on the WEB API and the CLI (FR-PLT-037).
+- WEBSITE: the values suggested for `parent` in the filter bar are the Work Items that the same text
+  finds in the list: `#abc` and `#+5` are searched in the titles, and only `#` and digits is an id
+  (FR-VIEW-041).
+- WEB API: the project read or changed has its own name in the answer, also when the address has spaces
+  around it, and so do the addresses given in `Location`; on the WEBSITE, those it sends the browser to.
 - WEBSITE: a column dragged beside one that someone else had removed, and a card moved while someone
   else changed the order of the cards, stayed where they were dropped until the page was loaded again;
   the board now takes the order that the server gives (FR-KBN-043, FR-KBN-070).

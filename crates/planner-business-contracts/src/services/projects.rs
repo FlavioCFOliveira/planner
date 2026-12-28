@@ -3,12 +3,12 @@
 //! functional-spec/multi-project.md: create, delete, settings; the readable projects by name,
 //! the project switcher and `ProjectContext` (business-outputs.md, Caller and projects).
 
-use planner_domain::entities::ProjectSettings;
+use planner_domain::values::ProjectName;
 
 use crate::caller::Caller;
 use crate::dto::{
-    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSwitcher,
-    ReadableProject, ResultPage,
+    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSettingsView,
+    ProjectSwitcher, ReadableProject, ResultPage,
 };
 use crate::error::BusinessError;
 
@@ -69,12 +69,18 @@ pub trait IProjectService: Send + Sync {
         project: &str,
     ) -> impl Future<Output = Result<ProjectContext, BusinessError>> + Send;
 
-    /// The project settings: its description (FR-PRJ-010). `GET /projects/{p}`.
+    /// The name of the project that `project`, the text of an address, names (FR-PRJ-005): what an
+    /// application writes in the addresses of its answers. It reads nothing and says nothing of
+    /// the project's existence; a text that is no name is refused with `NOT_FOUND`, as by every
+    /// operation.
+    fn project_name(&self, project: &str) -> Result<ProjectName, BusinessError>;
+
+    /// The project name and settings: its description (FR-PRJ-010). `GET /projects/{p}`.
     fn get_settings(
         &self,
         caller: &Caller,
         project: &str,
-    ) -> impl Future<Output = Result<ProjectSettings, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<ProjectSettingsView, BusinessError>> + Send;
 
     /// Edits the project description; `owner` or administrator; audited in the project log
     /// only (FR-PRJ-010, FR-ACC-008, FR-AUD-015). `PATCH /projects/{p}`.
@@ -83,7 +89,7 @@ pub trait IProjectService: Send + Sync {
         caller: &Caller,
         project: &str,
         patch: &ProjectSettingsPatch,
-    ) -> impl Future<Output = Result<ProjectSettings, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<ProjectSettingsView, BusinessError>> + Send;
 
     /// Refused unless the caller is an administrator with a session (FR-PRJ-008, FR-ACC-010,
     /// FR-AUTH-047). Serves the project create form, `GET /admin/projects/new`.

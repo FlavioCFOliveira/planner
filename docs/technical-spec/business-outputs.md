@@ -12,7 +12,7 @@ related: [layered-architecture.md, domain-model.md, database-schema.md, architec
 The output types of `planner-business-contracts` that the WEBSITE renders ([layered-architecture.md](layered-architecture.md#decisions) LA28, LA29). Decisions: the user, 2026-12-01 (**U**).
 
 - Plain data: no trait, no logic, no serialisation, no template code. Fields hold the domain types of [domain-model.md](domain-model.md) or primitives; the crate depends on `planner-domain` only ([layered-architecture.md](layered-architecture.md#dependency-rules)).
-- Where an operation returns a domain entity alone (`Tag`, `ProjectSettings`), no output type wraps it. A board's configuration is returned as `BoardSummary`, which adds the tags ([below](#board-read)).
+- Where an operation returns a domain entity alone (`Tag`), no output type wraps it. The settings of a project are returned as `ProjectSettingsView`, its name and its `desc`, so that no application repeats the name written in the address (P, rmp #301). A board's configuration is returned as `BoardSummary`, which adds the tags ([below](#board-read)).
 - Every field cites the requirement or decision it serves. A need that no requirement grounds is an open question ([open-questions.md](open-questions.md)), not a field.
 - No output carries the IdP subject (FR-IDN-027): a user appears as `UserRef`.
 - A value whose computation needs the clock or a rule (name to display, token expiry, Gantt positions and axis, rights and state flags) is computed by the business layer.

@@ -64,10 +64,11 @@ async fn create_tag<S: IServices>(
         .create_tag(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/tags/{}", tag.id.get()),
+    api.created(
+        &project,
+        format_args!("/tags/{}", tag.id.get()),
         convert::tag(&tag),
-    ))
+    )
 }
 
 /// `GET /projects/{p}/tags/{id}`: `{id}` is the id of the tag or its written form (FR-TAG-021),

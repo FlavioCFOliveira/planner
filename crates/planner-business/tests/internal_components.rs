@@ -1324,6 +1324,121 @@ fn la22_fields_gather_every_refused_field_in_one_validation_failed() {
     );
 }
 
+/// FR-PLT-037: every kind of date input accepts the dates of the constants, both included in full,
+/// and refuses any other as `OUT_OF_RANGE`, stating them; an offset stays refused as before.
+#[test]
+fn fr_plt_037_every_date_input_accepts_the_same_dates() {
+    use planner_business_contracts::error::{DateRange, FieldError};
+
+    type Read = fn(&mut Fields, &str) -> bool;
+    let dates: [(&str, Read); 3] = [
+        ("date", |f, t| f.date("x", Some(t), "FR-X-001").is_some()),
+        ("required_date", |f, t| {
+            f.required_date("x", Some(t), "FR-X-001", "FR-X-001")
+                .is_some()
+        }),
+        ("patch_date", |f, t| {
+            f.patch_date("x", Some(&Some(t.to_owned())), "FR-X-001")
+                .is_some()
+        }),
+    ];
+    let date_times: [(&str, Read); 4] = [
+        ("date_time", |f, t| {
+            f.date_time("x", Some(t), "FR-X-001").is_some()
+        }),
+        ("patch_date_time", |f, t| {
+            f.patch_date_time("x", Some(&Some(t.to_owned())), "FR-X-001")
+                .is_some()
+        }),
+        ("date_time_ms", |f, t| {
+            f.date_time_ms("x", Some(t), "FR-X-001").is_some()
+        }),
+        ("patch_date_time_ms", |f, t| {
+            f.patch_date_time_ms("x", Some(&Some(t.to_owned())), "FR-X-001")
+                .is_some()
+        }),
+    ];
+    let outside = || {
+        vec![
+            FieldError::new("x", FieldCode::OutOfRange, "FR-PLT-037")
+                .with_accepted(DateRange::ACCEPTED),
+        ]
+    };
+    let malformed = |requirement| vec![FieldError::new("x", FieldCode::Malformed, requirement)];
+    let check = |(kind, read): (&str, Read), text: &str, want: Vec<FieldError>| {
+        let mut fields = Fields::new();
+        assert_eq!(read(&mut fields, text), want.is_empty(), "{kind} {text}");
+        let got = fields
+            .finish()
+            .map_or_else(|e| e.errors().to_vec(), |()| Vec::new());
+        assert_eq!(got, want, "{kind} {text}");
+    };
+    for (date, want) in [
+        ("0000-01-01", outside()),
+        ("0026-12-01", outside()),
+        ("0999-12-31", outside()),
+        ("1000-01-01", Vec::new()),
+        ("9999-12-31", Vec::new()),
+        // What a date control of a browser sends for a year of more digits.
+        ("10000-01-01", outside()),
+        ("275760-09-13", outside()),
+        ("10000-02-29", outside()),
+        ("10000-02-30", malformed("FR-X-001")),
+        ("02026-12-01", malformed("FR-X-001")),
+        ("-0001-12-01", malformed("FR-X-001")),
+    ] {
+        for one in dates {
+            check(one, date, want.clone());
+        }
+        for one in date_times {
+            for time in ["T00:00:00Z", "T23:59:59"] {
+                check(one, &format!("{date}{time}"), want.clone());
+            }
+        }
+        for one in &date_times[2..] {
+            check(*one, &format!("{date}T23:59:59.999Z"), want.clone());
+        }
+    }
+    for one in &date_times[2..] {
+        for text in ["1000-01-01T00:30:00+01:00", "9999-12-31T23:30:00-01:00"] {
+            check(*one, text, malformed("FR-WI-026"));
+        }
+    }
+}
+
+/// FR-KBN-024: the refusal states the limit of the domain.
+#[test]
+fn fr_kbn_024_the_refusal_states_the_limit_applied() {
+    use planner_domain::entities::{EntityError, MAX_TAG_COLUMNS};
+    let refusal =
+        planner_business::internal::refusal::entity_refusal(EntityError::BoardTooManyTagColumns);
+    assert_eq!(refusal.code(), Code::KbnTooManyColumns);
+    assert_eq!(
+        refusal.detail(),
+        format!("A board has at most {MAX_TAG_COLUMNS} tag columns.")
+    );
+}
+
+/// FR-ACC-012, DM1: the subject of the first administrator is checked here, with the text that the
+/// operator reads.
+#[test]
+fn fr_acc_012_the_first_administrator_is_checked_by_the_business_layer() {
+    use planner_business::identity::first_admin_subject;
+    const REASON: &str = "is not an OIDC subject (1-255 printable ASCII characters, no space at \
+                          either end; DM1)";
+    assert_eq!(
+        first_admin_subject("0b9f6c1e").map(|s| s.as_str().to_owned()),
+        Ok("0b9f6c1e".to_owned())
+    );
+    for text in ["", " a", "a ", "\u{e9}", &"x".repeat(256)] {
+        assert_eq!(
+            first_admin_subject(text).map_err(|reason| reason == REASON),
+            Err(true),
+            "{text:?}"
+        );
+    }
+}
+
 #[test]
 fn status_mapping_invalid_path_names_are_not_found() {
     assert_code(project_path("Not A Name!"), Code::NotFound);

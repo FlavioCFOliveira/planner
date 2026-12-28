@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSwitcher,
-    ReadableProject, ResultPage,
+    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSettingsView,
+    ProjectSwitcher, ReadableProject, ResultPage,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::projects::IProjectService;
@@ -44,6 +44,14 @@ use crate::internal::refusal::{
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::{TxRunner, map_data_error};
 use crate::internal::unit::result_page;
+
+/// The output of `settings`, those of the project `name` (FR-PRJ-010).
+fn settings_view(name: &ProjectName, settings: ProjectSettings) -> ProjectSettingsView {
+    ProjectSettingsView {
+        name: name.clone(),
+        desc: settings.desc,
+    }
+}
 
 /// The Projects unit (LA2 naming: `IProjectService` / `ProjectService`), over the data source
 /// `D`, the clock `C`, the central repositories `R`, the project settings `S`, the project
@@ -575,16 +583,22 @@ where
         self.context(caller, project, Need::OwnerWrite).await
     }
 
+    fn project_name(&self, project: &str) -> Result<ProjectName, BusinessError> {
+        project_path(project)
+    }
+
     async fn get_settings(
         &self,
         caller: &Caller,
         project: &str,
-    ) -> Result<ProjectSettings, BusinessError> {
+    ) -> Result<ProjectSettingsView, BusinessError> {
         let grant = self.check_read(caller, project, Need::Read).await?;
-        project_settings::get::<B, S>(&*self.settings, None, grant.project.name(), &())
+        let name = grant.project.name();
+        let settings = project_settings::get::<B, S>(&*self.settings, None, name, &())
             .await
             .map_err(from_op)?
-            .ok_or_else(|| internal("an active project has no project_settings row"))
+            .ok_or_else(|| internal("an active project has no project_settings row"))?;
+        Ok(settings_view(name, settings))
     }
 
     async fn update_settings(
@@ -592,7 +606,7 @@ where
         caller: &Caller,
         project: &str,
         patch: &ProjectSettingsPatch,
-    ) -> Result<ProjectSettings, BusinessError> {
+    ) -> Result<ProjectSettingsView, BusinessError> {
         let name = project_path(project)?;
         let desc = new_desc(patch)?;
         let central = &*self.central;
@@ -642,7 +656,7 @@ where
                             .write_project::<B, A>(&mut tx, audit_log, name)
                             .await?;
                     }
-                    Ok(current)
+                    Ok(settings_view(name, current))
                 }
                 .await;
                 (tx, result)

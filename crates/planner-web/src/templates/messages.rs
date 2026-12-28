@@ -15,6 +15,7 @@ use planner_business_contracts::dto::{
     MAX_BULK_ITEMS, MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS,
 };
 use planner_domain::entities::MAX_TAG_COLUMNS;
+use planner_domain::time::UtcDate;
 use planner_domain::values::{
     CliDeviceId, Email, LONG_TEXT_MAX_BYTES, Name64, Name200, ProjectName, TagName, TagValue,
     Title, WipLimit,
@@ -117,6 +118,11 @@ fn field_messages() -> Vec<FieldMessage> {
         "Use 1 to {} characters: lower-case letters, digits, _ or -.",
         TagName::MAX
     );
+    let dates = format!(
+        "Enter a date from {} to {}.",
+        UtcDate::MIN.format(),
+        UtcDate::MAX.format()
+    );
     vec![
         generic("REQUIRED", "Enter a value."),
         on("REQUIRED", "kind", "Choose a kind."),
@@ -209,6 +215,13 @@ fn field_messages() -> Vec<FieldMessage> {
             "tags",
             "A column position is outside the board.",
         ),
+        on("OUT_OF_RANGE", "planstart", dates.clone()),
+        on("OUT_OF_RANGE", "planend", dates.clone()),
+        on("OUT_OF_RANGE", "starteddt", dates.clone()),
+        on("OUT_OF_RANGE", "startdt", dates.clone()),
+        on("OUT_OF_RANGE", "enddt", dates.clone()),
+        on("OUT_OF_RANGE", "plandt", dates.clone()),
+        on("OUT_OF_RANGE", "releaseddt", dates),
         generic(
             "END_BEFORE_START",
             "The end date must be on or after the start date.",
@@ -1097,6 +1110,48 @@ mod tests {
             "The text is too long: the limit is 16,777,215 bytes.",
         ),
         ("TOO_LONG", "zz", None, "The value is too long."),
+        (
+            "OUT_OF_RANGE",
+            "planstart",
+            Some("FR-PLT-037"),
+            "Enter a date from 1000-01-01 to 9999-12-31.",
+        ),
+        (
+            "OUT_OF_RANGE",
+            "planend",
+            Some("FR-PLT-037"),
+            "Enter a date from 1000-01-01 to 9999-12-31.",
+        ),
+        (
+            "OUT_OF_RANGE",
+            "starteddt",
+            Some("FR-PLT-037"),
+            "Enter a date from 1000-01-01 to 9999-12-31.",
+        ),
+        (
+            "OUT_OF_RANGE",
+            "startdt",
+            Some("FR-PLT-037"),
+            "Enter a date from 1000-01-01 to 9999-12-31.",
+        ),
+        (
+            "OUT_OF_RANGE",
+            "enddt",
+            Some("FR-PLT-037"),
+            "Enter a date from 1000-01-01 to 9999-12-31.",
+        ),
+        (
+            "OUT_OF_RANGE",
+            "plandt",
+            Some("FR-PLT-037"),
+            "Enter a date from 1000-01-01 to 9999-12-31.",
+        ),
+        (
+            "OUT_OF_RANGE",
+            "releaseddt",
+            Some("FR-PLT-037"),
+            "Enter a date from 1000-01-01 to 9999-12-31.",
+        ),
         (
             "TOO_LONG",
             "title",

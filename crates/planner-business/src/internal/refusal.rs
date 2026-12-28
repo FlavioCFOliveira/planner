@@ -6,7 +6,7 @@ use planner_business_contracts::error::{
     BusinessError, Code, ErrorExtension, ErrorKind, FieldCode,
 };
 use planner_data::error::DataError;
-use planner_domain::entities::EntityError;
+use planner_domain::entities::{EntityError, MAX_TAG_COLUMNS};
 
 use crate::internal::assignment::{Plan, Refused};
 use crate::internal::constraints::Table;
@@ -108,6 +108,7 @@ pub fn reference_not_found(detail: &str) -> BusinessError {
 /// only system code paths raise is a defect, `INTERNAL` (web-api.md Field-error codes).
 #[must_use]
 pub fn entity_refusal(error: EntityError) -> BusinessError {
+    let too_many_columns = format!("A board has at most {MAX_TAG_COLUMNS} tag columns.");
     let (code, detail) = match error {
         EntityError::UserAlreadyDeactivated => (
             Code::IdnAlreadyDeactivated,
@@ -144,10 +145,7 @@ pub fn entity_refusal(error: EntityError) -> BusinessError {
             Code::KbnDuplicateColumn,
             "The board already has a column for that tag.",
         ),
-        EntityError::BoardTooManyTagColumns => (
-            Code::KbnTooManyColumns,
-            "A board has at most 50 tag columns.",
-        ),
+        EntityError::BoardTooManyTagColumns => (Code::KbnTooManyColumns, too_many_columns.as_str()),
         EntityError::SprintEndBeforeStart => {
             return invalid_field("enddt", FieldCode::EndBeforeStart, "FR-SPR-017");
         }

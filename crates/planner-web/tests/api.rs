@@ -2682,3 +2682,43 @@ async fn every_route_refuses_a_parameter_it_does_not_have() {
     }
     assert!(checked > 50, "{checked}");
 }
+
+/// LA28: the name of a project in an answer, its addresses included, is the one that the business
+/// layer gives, not the text of the request's address.
+#[tokio::test]
+async fn an_answer_has_the_name_of_the_project_and_not_the_text_of_the_address() {
+    for (method, body) in [
+        (Method::GET, None),
+        (Method::PATCH, Some(r#"{"desc": "x"}"#)),
+    ] {
+        let app = App::scripted();
+        let mut request = Req::new(method.clone(), "/api/v1/projects/%20demo%0A").bearer();
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = app.send(request).await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+        assert_eq!(response.json()["name"], "demo", "{method}");
+    }
+    for (path, body) in [
+        ("members", r#"{"user": 3, "role": "member"}"#),
+        ("tags", r#"{"name": "bug"}"#),
+        ("sprints", r#"{"name": "S"}"#),
+        ("releases", r#"{"name": "R"}"#),
+        ("boards", r#"{"name": "B"}"#),
+        ("workitems", r#"{"kind": "task"}"#),
+        ("workitems/10/comments", r#"{"text": "x"}"#),
+    ] {
+        let app = App::scripted();
+        let address = format!("/api/v1/projects/%20demo%0A/{path}");
+        let request = Req::new(Method::POST, &address).bearer().json(body);
+        let response = app.send(request).await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+        let last = path.rsplit('/').next().expect("a segment");
+        let location = response.header("location").expect("a Location");
+        assert!(
+            location.starts_with(&format!("/api/v1/projects/demo/{last}/")),
+            "{location}"
+        );
+    }
+}

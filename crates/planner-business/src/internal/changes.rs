@@ -82,7 +82,8 @@ fn ids<T: Copy, I: IntoIterator<Item = T>>(set: I, raw: impl Fn(T) -> u32) -> Au
 }
 
 /// Sorts `changes` in the order of `fields` (web-api.md Audit entries).
-fn in_field_order(fields: &[AuditField], mut changes: Vec<AuditChange>) -> Vec<AuditChange> {
+#[must_use]
+pub fn in_field_order(fields: &[AuditField], mut changes: Vec<AuditChange>) -> Vec<AuditChange> {
     changes.sort_by_key(|c| {
         fields
             .iter()

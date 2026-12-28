@@ -335,6 +335,7 @@ impl Clients {
             projects.refresh().await;
         }
         let mut response = self.send(application, case.who, request).await;
+        let mut wrong = wrong_addresses(&response, application.project());
         // A list whose address is not written in its standard form sends to the one that is, and
         // a page beyond the last to the last (FR-PLT-032).
         if request.method == "GET" && response.status().is_redirection() {
@@ -345,10 +346,13 @@ impl Clients {
             response = followed.send().await.expect("an answer");
         }
         let status = response.status();
+        let mut outcome = Outcome {
+            defects: std::mem::take(&mut wrong),
+            ..Outcome::default()
+        };
         let bytes = response.bytes().await.expect("a body");
         let text = String::from_utf8_lossy(&bytes);
 
-        let mut outcome = Outcome::default();
         if status.is_success() || status.is_redirection() {
             outcome.result = match case.shown {
                 None => {
@@ -421,6 +425,21 @@ impl Clients {
         }
         outcome
     }
+}
+
+/// The addresses in the headers of `response` that do not name `project` by its name: an answer never
+/// repeats the text of the request's address (layered-architecture.md LA28).
+fn wrong_addresses(response: &Response, project: &str) -> Vec<String> {
+    ["location", "hx-redirect", "hx-replace-url", "hx-push-url"]
+        .iter()
+        .filter_map(|header| Some((header, response.headers().get(*header)?)))
+        .filter_map(|(header, value)| {
+            let address = String::from_utf8_lossy(value.as_bytes()).into_owned();
+            let (_, rest) = address.split_once("/projects/")?;
+            let name = rest.split(['/', '?']).next();
+            (name != Some(project)).then(|| format!("{header} gives the address `{address}`"))
+        })
+        .collect()
 }
 
 /// One refusal, written the same way for both applications.
@@ -496,7 +515,7 @@ impl Outcome {
             }
         }
         for error in &errors {
-            for member in ["value", "work_items", "duplicates", "limit"] {
+            for member in ["value", "work_items", "duplicates", "limit", "accepted"] {
                 data(member, &error[member], &mut named);
             }
         }

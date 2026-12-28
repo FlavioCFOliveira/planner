@@ -57,6 +57,12 @@ pub const PAGE_LIMIT_DEFAULT: u16 = 50;
 /// The largest `limit` (FR-PLT-024).
 pub const PAGE_LIMIT_MAX: u16 = 200;
 
+/// The first date that a field accepts, in UTC (FR-PLT-037).
+pub const DATE_FIRST: &str = "1000-01-01";
+
+/// The last date that a field accepts, in UTC (FR-PLT-037).
+pub const DATE_LAST: &str = "9999-12-31";
+
 /// The largest WIP limit; the smallest is 1 (FR-KBN-036).
 pub const WIP_LIMIT_MAX: u16 = 65_535;
 

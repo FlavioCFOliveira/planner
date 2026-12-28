@@ -424,7 +424,7 @@ pub const META: &[Meta] = &[
             "TAG_NAME_CONFLICT",
             "VALIDATION_FAILED",
         ],
-        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED", "OUT_OF_RANGE"],
     },
     Meta {
         verb: "update",
@@ -441,7 +441,7 @@ pub const META: &[Meta] = &[
             POSITION,
             "VALIDATION_FAILED",
         ],
-        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED", "OUT_OF_RANGE"],
     },
     Meta {
         verb: "bulk-edit",

@@ -2935,3 +2935,51 @@ async fn logout_deletes_the_session_without_an_entry() {
     assert_eq!(sessions_of(&p.w, p.member).await, 0);
     assert_empty(&p.w.central_log().await);
 }
+
+/// FR-IDN-021, FR-IDN-031: the business layer chooses the name that a search shows, as everywhere:
+/// `displayname`, else `name`, else none.
+#[tokio::test]
+async fn fr_idn_021_a_search_shows_the_name_of_the_profile() {
+    let p = Proj::new().await;
+    let set = async |user: planner_domain::ids::UserId, displayname: &str| {
+        let patch = ProfilePatch {
+            displayname: Some(Some(displayname.to_owned())),
+            ..ProfilePatch::default()
+        };
+        p.w.identity()
+            .update_own_profile(&session(user), &patch)
+            .await
+            .expect("profile")
+    };
+    let shown = async || {
+        let access = p.w.access();
+        let found = access.search_users(&p.admin_c(), "owner").await;
+        let items = found.expect("search").items;
+        items
+            .into_iter()
+            .find(|user| user.id == p.owner)
+            .expect("the owner")
+    };
+    let name = shown().await.display.expect("a name");
+    let changed = set(p.owner, "Chosen").await;
+    assert_eq!(changed.user.display.as_deref(), Some("Chosen"));
+    assert_ne!(name, "Chosen");
+    assert_eq!(shown().await, changed.user);
+}
+
+/// security.md, Pre-login cookie: the lifetime given for the cookie is that of its content.
+#[tokio::test]
+async fn security_pre_login_cookie_lives_as_long_as_its_content() {
+    let w = World::new();
+    let identity = w.identity();
+    let started = identity.login_start(None).await.expect("start");
+    let state = state_of(&started.prelogin);
+    let input = callback(&started.prelogin, Some(&state), Some("code"));
+    w.clock
+        .advance(Duration::from_secs(u64::from(started.max_age)));
+    assert_code(
+        identity.login_callback(&input).await,
+        Code::AuthLoginInvalid,
+    );
+    assert_eq!(started.max_age, 600);
+}
