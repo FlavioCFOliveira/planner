@@ -10,12 +10,14 @@
 //! | `parity/cases.rs` | the starting state and the table of cases: **add a new one here** |
 //! | `parity/differences.rs` | the differences accepted: by requirement, or to be corrected |
 //! | `parity/outcome.rs` | how a request is sent, and what it did |
+//! | `parity/shown.rs` | what an accepted read shows: the records, the total and each field |
 //! | `parity/projects.rs` | the two projects: their rows, compared and put back after each case |
 //!
 //! Level 1 (`planner-web/tests/parity.rs`) has every operation and every form of each field, over
 //! fake services. This level has every shared write once, and what only the business layer decides:
 //! the order of the refusals, the permissions, the states and the kinds. A write that both
-//! applications offer and that no case makes with success fails the test.
+//! applications offer and that no case makes with success fails the test, and so does a read. Of an
+//! accepted read, the value of every field that both applications show is compared.
 
 #[path = "../src/config.rs"]
 #[allow(dead_code)]
@@ -37,6 +39,8 @@ mod differences;
 mod outcome;
 #[path = "parity/projects.rs"]
 mod projects;
+#[path = "parity/shown.rs"]
+mod shown;
 // The reader of the routes of level 1: a source file, no dependency between the crates.
 #[path = "../../planner-web/tests/parity/routes.rs"]
 mod routes;
@@ -90,11 +94,23 @@ impl Compared {
                 String::new()
             },
             self.case.website,
-            self.website.of(aspect),
+            told_beside(self.website.of(aspect), self.web_api.of(aspect)),
             self.case.web_api,
-            self.web_api.of(aspect),
+            told_beside(self.web_api.of(aspect), self.website.of(aspect)),
         )
     }
+}
+
+/// `result`; of a long one, the first line and those that `other` does not have.
+fn told_beside(result: &str, other: &str) -> String {
+    const LONG: usize = 20;
+    if result.lines().count() <= LONG {
+        return result.to_owned();
+    }
+    let others: BTreeSet<&str> = other.lines().collect();
+    let mut lines: Vec<&str> = result.lines().take(1).collect();
+    lines.extend(result.lines().skip(1).filter(|line| !others.contains(line)));
+    lines.join("\n")
 }
 
 /// Makes every case through both applications, each from the same starting state.
@@ -188,8 +204,9 @@ fn problem(one: &Compared, aspect: Aspect, entries: &[&'static Difference]) -> O
 
 /// Whether `request`, of a case, goes to `route`.
 fn goes_to(request: &cases::Request, route: &Route) -> bool {
-    let address = format!("/projects/p{}", request.path.trim_end_matches('/'));
-    let mut segments = address.split('/');
+    let address = request.address("p");
+    let path = address.split('?').next().unwrap_or(&address);
+    let mut segments = path.split('/');
     let mut parts = route.path.split('/');
     request.method == route.method
         && parts
@@ -222,6 +239,24 @@ fn every_shared_write_has_an_accepted_case() {
         "no accepted case for:\n  {}\nAdd one with `CHANGES` to tests/parity/cases.rs.",
         without.join("\n  ")
     );
+}
+
+/// The reads that both applications offer and that no case of `compared` makes with success.
+fn reads_without_a_case(compared: &[Compared]) -> Vec<String> {
+    let web_api = routes::web_api();
+    routes::website()
+        .into_iter()
+        .filter(|route| route.method == "GET" && web_api.contains(route))
+        .filter(|route| {
+            !compared.iter().any(|one| {
+                one.case.shown.is_some()
+                    && one.website.code.is_empty()
+                    && one.web_api.code.is_empty()
+                    && goes_to(&one.case.web_api, route)
+            })
+        })
+        .map(|route| format!("no accepted case for {route}: add one to tests/parity/cases.rs"))
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -261,6 +296,8 @@ async fn the_website_and_the_web_api_give_the_same_result_and_the_same_refusal()
             *differing.entry(entry.id).or_default() += 1;
         }
     }
+
+    problems.extend(reads_without_a_case(&compared));
 
     let names: BTreeSet<&str> = compared.iter().map(|one| one.case.name).collect();
     assert_eq!(names.len(), compared.len(), "each case has its own name");
