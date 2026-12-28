@@ -1,0 +1,1084 @@
+//! The starting state of both projects and the table of cases.
+//!
+//! **To add a case**: one line in one of the functions below, with who asks, the request, its JSON
+//! body (the form is made from it) and a part of the expected result. The request goes to
+//! `/projects/<project>` followed by its path, on the WEB API after `/api/v1`. Each case starts
+//! from the starting state, whatever the cases before it did.
+
+use serde_json::{Value, json};
+
+use crate::outcome::{Application, Clients};
+
+/// The ids of the starting state, which [`starting_state`] checks.
+pub mod ids {
+    /// The only owner; the user 1 is the administrator.
+    pub const OWNER: u32 = 2;
+    pub const MEMBER: u32 = 3;
+    pub const VIEWER: u32 = 4;
+    /// A user without a role.
+    pub const OUTSIDER: u32 = 5;
+    /// A deactivated user.
+    pub const FORMER: u32 = 6;
+
+    pub const EPIC: u32 = 1;
+    /// Child of [`EPIC`].
+    pub const FEATURE: u32 = 2;
+    /// Child of [`FEATURE`], with [`TASK`] open and [`DONE`] closed.
+    pub const STORY: u32 = 3;
+    /// Of [`MEMBER`], in [`NEXT`] and [`PLANNED`], blocked by [`ISSUE`], with the tags [`DOING`]
+    /// and [`HIGH`] and both comments.
+    pub const TASK: u32 = 4;
+    pub const DONE: u32 = 5;
+    /// Blocks [`TASK`] and [`FREE_ISSUE`].
+    pub const ISSUE: u32 = 6;
+    /// Closed, with [`OLD_TASK`], closed too.
+    pub const OLD_STORY: u32 = 7;
+    pub const OLD_TASK: u32 = 8;
+    /// Closed, in [`CLOSED_SPRINT`].
+    pub const IN_CLOSED_SPRINT: u32 = 9;
+    /// Closed, in [`RELEASED`].
+    pub const IN_RELEASED: u32 = 10;
+    /// Open, without a relation, with the tags [`DOING`] and [`BUG`].
+    pub const FREE: u32 = 11;
+    /// Open, with the tag [`REVIEW`].
+    pub const REVIEWED: u32 = 12;
+    pub const FREE_ISSUE: u32 = 13;
+    /// Open, without a tag; the first of those that fill the second page of the lists.
+    pub const PLAIN: u32 = 14;
+    /// The last Work Item.
+    pub const LAST: u32 = 70;
+
+    pub const CLOSED_SPRINT: u32 = 1;
+    /// The active Sprint, empty.
+    pub const ACTIVE: u32 = 2;
+    /// Planned, with [`TASK`].
+    pub const NEXT: u32 = 3;
+    /// Planned, empty.
+    pub const EMPTY_SPRINT: u32 = 4;
+
+    pub const RELEASED: u32 = 1;
+    /// With [`TASK`].
+    pub const PLANNED: u32 = 2;
+    pub const EMPTY_RELEASE: u32 = 3;
+
+    /// `doing`
+    pub const DOING: u32 = 1;
+    /// `review`
+    pub const REVIEW: u32 = 2;
+    /// `priority::high`
+    pub const HIGH: u32 = 3;
+    /// `priority::low`
+    pub const LOW: u32 = 4;
+    /// `bug`
+    pub const BUG: u32 = 5;
+    /// `spare`, on no Work Item and no board.
+    pub const SPARE: u32 = 6;
+
+    /// With the columns [`DOING`] and [`REVIEW`].
+    pub const BOARD: u32 = 1;
+    /// Without a tag column.
+    pub const PLAIN_BOARD: u32 = 2;
+    /// The columns of [`BOARD`], in their order.
+    pub const C_OPEN: u32 = 1;
+    pub const C_DOING: u32 = 2;
+    pub const C_REVIEW: u32 = 3;
+    pub const C_CLOSED: u32 = 4;
+    /// The column `open` of [`PLAIN_BOARD`].
+    pub const C_PLAIN_OPEN: u32 = 5;
+
+    /// By [`MEMBER`], on [`TASK`].
+    pub const COMMENT: u32 = 1;
+    /// By [`OWNER`], on [`TASK`].
+    pub const OWNERS_COMMENT: u32 = 2;
+
+    /// No row has this id.
+    pub const NOBODY: u32 = 9999;
+}
+#[allow(clippy::wildcard_imports, reason = "the names of the table")]
+use ids::*;
+
+/// The milliseconds of `starteddt` of [`TASK`].
+const STARTED: &str = "2026-01-05T10:11:12.250Z";
+
+/// Who makes a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    Owner,
+    Member,
+    Viewer,
+    /// A user without a role in the project.
+    Outsider,
+    /// A platform administrator without a role in the project.
+    Admin,
+}
+use Who::{Admin, Member, Outsider, Owner, Viewer};
+
+/// What a request carries.
+#[derive(Debug, Clone)]
+pub enum Body {
+    None,
+    /// The JSON body, from which the form is made.
+    Json(Value),
+    /// What only one of the formats can say, or a user or a tag that each names in its own way.
+    Raw {
+        form: &'static str,
+        json: &'static str,
+    },
+}
+
+impl From<Value> for Body {
+    fn from(json: Value) -> Self {
+        if json.is_null() {
+            Self::None
+        } else {
+            Self::Json(json)
+        }
+    }
+}
+
+impl From<(&'static str, &'static str)> for Body {
+    fn from((form, json): (&'static str, &'static str)) -> Self {
+        Self::Raw { form, json }
+    }
+}
+
+/// A request to one application.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub method: String,
+    /// After `/projects/<project>`; or `/projects` itself.
+    pub path: String,
+    pub body: Body,
+}
+
+impl Request {
+    fn new(line: &str, body: Body) -> Self {
+        let (method, path) = line.split_once(' ').expect("a method and a path");
+        Self {
+            method: method.to_owned(),
+            path: path.to_owned(),
+            body,
+        }
+    }
+}
+
+/// What an accepted read shows, and is compared.
+#[derive(Debug, Clone, Copy)]
+pub enum Shown {
+    WorkItems,
+    Tags,
+    Sprints,
+    Releases,
+    Boards,
+    Members,
+    Comments,
+    Audit,
+    Projects,
+    Users,
+    Gantt,
+    /// The cards of one column.
+    Cards,
+    /// The columns of a board, with their cards.
+    Board,
+    /// This text, which the WEB API has at this pointer.
+    Text(&'static str, &'static str),
+}
+
+/// One request, made through both applications.
+#[derive(Debug)]
+pub struct Case {
+    /// Its name in the failure messages and in `differences.rs`.
+    pub name: &'static str,
+    pub who: Who,
+    /// Requests that must succeed in both projects before it, by the WEB API.
+    pub first: Vec<(Who, String, Value)>,
+    pub website: Request,
+    pub web_api: Request,
+    /// What is compared of an accepted read; `None` for a write.
+    pub shown: Option<Shown>,
+    /// A part of the result, in both.
+    pub expect: &'static str,
+}
+
+/// The results of the writes that are accepted.
+const CHANGES: &str = "accepted, changes rows";
+const NO_CHANGE: &str = "accepted, changes nothing";
+
+/// A write.
+fn write(
+    name: &'static str,
+    who: Who,
+    request: impl AsRef<str>,
+    body: impl Into<Body>,
+    expect: &'static str,
+) -> Case {
+    let request = Request::new(request.as_ref(), body.into());
+    Case {
+        name,
+        who,
+        first: Vec::new(),
+        website: request.clone(),
+        web_api: request,
+        shown: None,
+        expect,
+    }
+}
+
+/// A read of `path`, with the query strings `website` and `web_api`.
+fn read(
+    name: &'static str,
+    who: Who,
+    shown: Shown,
+    path: impl AsRef<str>,
+    (website, web_api): (&str, &str),
+    expect: &'static str,
+) -> Case {
+    let request = |query: &str| {
+        let mark = if query.is_empty() { "" } else { "?" };
+        Request::new(&format!("GET {}{mark}{query}", path.as_ref()), Body::None)
+    };
+    Case {
+        name,
+        who,
+        first: Vec::new(),
+        website: request(website),
+        web_api: request(web_api),
+        shown: Some(shown),
+        expect,
+    }
+}
+
+impl Case {
+    /// After this request, made in both projects.
+    fn after(mut self, who: Who, request: impl Into<String>, body: Value) -> Self {
+        self.first.push((who, request.into(), body));
+        self
+    }
+
+    /// Whether both requests name the same things in the same way: else a refusal of each names
+    /// what that request gave, and the data is not compared.
+    pub fn is_said_once(&self) -> bool {
+        self.website.path == self.web_api.path && !matches!(self.website.body, Body::Raw { .. })
+    }
+
+    /// With another address on the WEB API.
+    fn web_api_at(mut self, path: impl Into<String>) -> Self {
+        self.web_api.path = path.into();
+        self
+    }
+}
+
+/// Builds the project of the WEBSITE, which `Projects` then copies.
+#[allow(clippy::too_many_lines, reason = "one list of requests")]
+pub async fn starting_state(clients: &Clients) {
+    let make = async |who: Who, request: String, body: Value| {
+        clients
+            .prepare(Application::Website, who, &request, &body)
+            .await
+    };
+    let create = async |who: Who, what: &str, body: Value, id: u32| {
+        let answer = make(who, format!("POST /{what}"), body).await;
+        assert_eq!(answer["id"], id, "{answer}");
+    };
+    for (id, name, value) in [
+        (DOING, "doing", None),
+        (REVIEW, "review", None),
+        (HIGH, "priority", Some("high")),
+        (LOW, "priority", Some("low")),
+        (BUG, "bug", None),
+        (SPARE, "spare", None),
+    ] {
+        create(Member, "tags", json!({"name": name, "value": value}), id).await;
+    }
+    for (id, name) in [
+        (CLOSED_SPRINT, "Closed"),
+        (ACTIVE, "Active"),
+        (NEXT, "Next"),
+        (EMPTY_SPRINT, "Empty"),
+    ] {
+        let body = json!({"name": name, "startdt": "2026-01-05", "enddt": "2026-01-16"});
+        create(Member, "sprints", body, id).await;
+    }
+    for (id, name) in [(RELEASED, "1.0"), (PLANNED, "2.0"), (EMPTY_RELEASE, "3.0")] {
+        let body = json!({"name": name, "plandt": "2026-02-01"});
+        create(Member, "releases", body, id).await;
+    }
+    let body = json!({"name": "Delivery", "tags": [DOING, REVIEW]});
+    create(Owner, "boards", body, BOARD).await;
+    create(Owner, "boards", json!({"name": "Plain"}), PLAIN_BOARD).await;
+    let board = make(Member, format!("GET /boards/{BOARD}"), Value::Null).await;
+    for (at, id) in [C_OPEN, C_DOING, C_REVIEW, C_CLOSED]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(board["columns"][at]["id"], id, "{board}");
+    }
+    let board = make(Member, format!("GET /boards/{PLAIN_BOARD}"), Value::Null).await;
+    assert_eq!(board["columns"][0]["id"], C_PLAIN_OPEN, "{board}");
+
+    for (id, kind, more) in [
+        (EPIC, "epic", json!({})),
+        (FEATURE, "feature", json!({"parent": EPIC})),
+        (STORY, "userstory", json!({"parent": FEATURE})),
+        (
+            TASK,
+            "task",
+            json!({"parent": STORY, "sprint": NEXT, "release": PLANNED, "assignee": MEMBER,
+                "tags": [DOING, HIGH], "planstart": "2026-01-06", "planend": "2026-01-08",
+                "starteddt": STARTED}),
+        ),
+        (DONE, "task", json!({"parent": STORY})),
+        (ISSUE, "issue", json!({})),
+        (OLD_STORY, "userstory", json!({})),
+        (OLD_TASK, "task", json!({"parent": OLD_STORY})),
+        (IN_CLOSED_SPRINT, "task", json!({"sprint": CLOSED_SPRINT})),
+        (IN_RELEASED, "task", json!({"release": RELEASED})),
+        (FREE, "task", json!({"tags": [DOING, BUG]})),
+        (REVIEWED, "task", json!({"tags": [REVIEW]})),
+        (FREE_ISSUE, "issue", json!({})),
+    ] {
+        let mut body = json!({"kind": kind, "title": format!("A {kind}"), "desc": "As agreed."});
+        let members = body.as_object_mut().expect("an object");
+        members.extend(more.as_object().expect("an object").clone());
+        create(Member, "workitems", body, id).await;
+    }
+    for id in PLAIN..=LAST {
+        let body = json!({"kind": "task", "title": format!("Plain {id}"), "desc": "To fill."});
+        create(Member, "workitems", body, id).await;
+    }
+    for request in [
+        format!("PUT /workitems/{ISSUE}/blocks/{TASK}"),
+        format!("PUT /workitems/{ISSUE}/blocks/{FREE_ISSUE}"),
+        format!("POST /sprints/{CLOSED_SPRINT}/activate"),
+        format!("POST /workitems/{DONE}/close"),
+        format!("POST /workitems/{OLD_TASK}/close"),
+        format!("POST /workitems/{OLD_STORY}/close"),
+        format!("POST /workitems/{IN_CLOSED_SPRINT}/close"),
+        format!("POST /workitems/{IN_RELEASED}/close"),
+        format!("POST /sprints/{CLOSED_SPRINT}/close"),
+        format!("POST /sprints/{ACTIVE}/activate"),
+    ] {
+        make(Member, request, Value::Null).await;
+    }
+    let body = json!({"releaseddt": "2026-02-02"});
+    make(Member, format!("POST /releases/{RELEASED}/release"), body).await;
+    for (who, id) in [(Member, COMMENT), (Owner, OWNERS_COMMENT)] {
+        let what = format!("workitems/{TASK}/comments");
+        create(who, &what, json!({"kind": "NOTE", "text": "Seen."}), id).await;
+    }
+}
+
+/// Every case.
+pub fn cases() -> Vec<Case> {
+    [
+        projects_and_members(),
+        new_work_items(),
+        changes_of_work_items(),
+        closing_and_links(),
+        tags_and_comments(),
+        sprints(),
+        releases(),
+        boards(),
+        cards(),
+        requests_not_read(),
+        reads(),
+        filters(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+#[rustfmt::skip]
+fn projects_and_members() -> Vec<Case> {
+    let owner = format!("/members/{OWNER}");
+    let viewer = format!("/members/{VIEWER}");
+    vec![
+        write("project: edit", Owner, "PATCH /", json!({"desc": "New."}), CHANGES),
+        write("project: edit as a member", Member, "PATCH /", json!({"desc": "New."}), "FORBIDDEN"),
+        write("project: edit without a role", Outsider, "PATCH /", json!({"desc": "N"}), "FORBIDDEN"),
+        write("project: edit nothing", Owner, "PATCH /", json!({}), NO_CHANGE),
+        write("member: add", Owner, "POST /members", json!({"user": OUTSIDER, "role": "viewer"}), CHANGES),
+        write("member: add by e-mail address", Owner, "POST /members", ("user=5&role=viewer",
+            r#"{"user":"Outsider-1@example.test","role":"viewer"}"#), CHANGES),
+        write("member: add one who is", Owner, "POST /members", json!({"user": VIEWER, "role": "owner"}),
+            "ACC_ALREADY_MEMBER"),
+        write("member: add without a field", Owner, "POST /members", json!({}),
+            "[user REQUIRED FR-ACC-009, role REQUIRED FR-ACC-002]"),
+        write("member: add with a wrong role as a member", Member, "POST /members",
+            json!({"user": OUTSIDER, "role": "chief"}), "VALIDATION_FAILED"),
+        write("member: add as a member", Member, "POST /members", json!({"user": OUTSIDER,
+            "role": "viewer"}), "FORBIDDEN"),
+        write("member: add nobody as a member", Member, "POST /members", ("user=9999&role=viewer",
+            r#"{"user":"nobody@example.test","role":"viewer"}"#), "FORBIDDEN"),
+        write("member: add nobody with a wrong role", Owner, "POST /members", ("user=9999&role=chief",
+            r#"{"user":"nobody@example.test","role":"chief"}"#), "VALIDATION_FAILED"),
+        write("member: add one who is no user", Owner, "POST /members", json!({"user": NOBODY,
+            "role": "viewer"}), "NOT_FOUND"),
+        write("member: add a deactivated user", Owner, "POST /members", json!({"user": FORMER,
+            "role": "viewer"}), "ACC_USER_DEACTIVATED"),
+        write("member: change the role", Owner, format!("PATCH {viewer}"), json!({"role": "member"}),
+            CHANGES),
+        write("member: the same role", Owner, format!("PATCH {viewer}"), json!({"role": "viewer"}),
+            NO_CHANGE),
+        write("member: another role for the last owner", Owner, format!("PATCH {owner}"),
+            json!({"role": "member"}), "ACC_LAST_OWNER"),
+        write("member: a wrong role for the last owner", Owner, format!("PATCH {owner}"),
+            json!({"role": "Owner"}), "VALIDATION_FAILED"),
+        write("member: another role for one of two owners", Owner, format!("PATCH {owner}"),
+            json!({"role": "member"}), CHANGES).after(Owner, format!("PATCH {viewer}"),
+            json!({"role": "owner"})),
+        write("member: a role for one who is none", Owner, format!("PATCH /members/{OUTSIDER}"),
+            json!({"role": "member"}), "NOT_FOUND"),
+        write("member: a role as a viewer", Viewer, format!("PATCH {viewer}"), json!({"role": "owner"}),
+            "FORBIDDEN"),
+        write("member: remove", Owner, format!("DELETE {viewer}"), Value::Null, CHANGES),
+        write("member: remove by e-mail address", Owner, format!("DELETE {viewer}"), Value::Null, CHANGES)
+            .web_api_at("/members/viewer-1@example.test"),
+        write("member: remove the last owner", Owner, format!("DELETE {owner}"), Value::Null,
+            "ACC_LAST_OWNER"),
+        write("member: remove one who is none", Owner, format!("DELETE /members/{OUTSIDER}"), Value::Null,
+            "NOT_FOUND"),
+        write("member: remove as a member", Member, format!("DELETE {viewer}"), Value::Null, "FORBIDDEN"),
+        write("member: remove the last owner as a member", Member, format!("DELETE {owner}"), Value::Null,
+            "FORBIDDEN"),
+    ]
+}
+
+/// A new Work Item of `kind` with `more`.
+fn item(kind: &str, more: &Value) -> Value {
+    let mut body = json!({"kind": kind, "title": "New", "desc": "As agreed."});
+    let members = body.as_object_mut().expect("an object");
+    members.extend(more.as_object().expect("an object").clone());
+    body
+}
+
+#[rustfmt::skip]
+fn new_work_items() -> Vec<Case> {
+    let new = |name, who, body: Value, expect| write(name, who, "POST /workitems", body, expect);
+    vec![
+        new("new item: every field", Member, item("task", &json!({"parent": STORY, "sprint": ACTIVE,
+            "release": PLANNED, "assignee": MEMBER, "tags": [DOING, BUG], "planstart": "2026-01-06",
+            "planend": "2026-01-07", "starteddt": "2026-01-06T08:00:00"})), CHANGES),
+        new("new item: only what is required", Member, item("epic", &json!({})), CHANGES),
+        new("new item: nothing", Member, json!({}), "VALIDATION_FAILED"),
+        new("new item: wrong fields and references", Member, json!({"kind": "bug", "title": " ",
+            "desc": "", "parent": NOBODY, "sprint": NOBODY, "planstart": "2026-02-30",
+            "starteddt": "soon"}), "VALIDATION_FAILED"),
+        new("new item: a wrong field as a viewer", Viewer, item("task", &json!({"title": ""})),
+            "VALIDATION_FAILED"),
+        new("new item: a wrong field without a role", Outsider, item("task", &json!({"title": ""})),
+            "[title REQUIRED"),
+        new("new item: as a viewer", Viewer, item("task", &json!({})), "FORBIDDEN"),
+        new("new item: references that are not there as a viewer", Viewer, item("task",
+            &json!({"parent": NOBODY, "tags": [NOBODY]})), "FORBIDDEN"),
+        new("new item: without a role", Outsider, item("task", &json!({})), "FORBIDDEN"),
+        new("new item: end before start", Member, item("task", &json!({"planstart": "2026-01-07",
+            "planend": "2026-01-06"})), CHANGES),
+        new("new item: a parent that is not there", Member, item("task", &json!({"parent": NOBODY})),
+            "REFERENCE_NOT_FOUND"),
+        new("new item: a Sprint that is not there", Member, item("task", &json!({"sprint": NOBODY})),
+            "REFERENCE_NOT_FOUND"),
+        new("new item: a Release that is not there", Member, item("task", &json!({"release": NOBODY})),
+            "REFERENCE_NOT_FOUND"),
+        new("new item: a tag that is not there", Member, item("task", &json!({"tags": [BUG, NOBODY]})),
+            "NOT_FOUND"),
+        new("new item: a parent of a wrong kind", Member, item("epic", &json!({"parent": STORY})),
+            "WI_PARENT_NOT_ALLOWED"),
+        new("new item: a closed parent", Member, item("task", &json!({"parent": OLD_STORY})),
+            "CLS_PARENT_CLOSED"),
+        new("new item: a closed parent of a wrong kind", Member, item("epic",
+            &json!({"parent": OLD_STORY})), "CLS_PARENT_CLOSED"),
+        new("new item: a closed Sprint", Member, item("task", &json!({"sprint": CLOSED_SPRINT})),
+            "SPR_ASSIGNMENT_FROZEN"),
+        new("new item: an Epic in a Sprint", Member, item("epic", &json!({"sprint": ACTIVE})),
+            "SPR_KIND_NOT_ALLOWED"),
+        new("new item: an Epic in a closed Sprint", Member, item("epic",
+            &json!({"sprint": CLOSED_SPRINT})), "SPR_KIND_NOT_ALLOWED"),
+        new("new item: in a released Release", Member, item("task", &json!({"release": RELEASED})),
+            "REL_ASSIGNMENT_FROZEN"),
+        new("new item: an Issue in a released Release", Member, item("issue",
+            &json!({"release": RELEASED})), "REL_KIND_NOT_ALLOWED"),
+        new("new item: a closed parent, Sprint and Release at once", Member, item("task",
+            &json!({"parent": OLD_STORY, "sprint": CLOSED_SPRINT, "release": RELEASED,
+            "assignee": OUTSIDER, "tags": [HIGH, LOW]})), "WI_ASSIGNEE_INELIGIBLE"),
+        new("new item: two tags of one name", Member, item("task", &json!({"tags": [HIGH, LOW]})),
+            "TAG_NAME_CONFLICT"),
+        new("new item: a tag given twice", Member, item("task", &json!({"tags": [BUG, BUG]})), CHANGES),
+        new("new item: a user without a role", Member, item("task", &json!({"assignee": OUTSIDER})),
+            "WI_ASSIGNEE_INELIGIBLE"),
+        new("new item: a deactivated user", Member, item("task", &json!({"assignee": FORMER})),
+            "WI_ASSIGNEE_INELIGIBLE"),
+        new("new item: a viewer", Member, item("task", &json!({"assignee": VIEWER})),
+            "WI_ASSIGNEE_INELIGIBLE"),
+        new("new item: nobody", Member, item("task", &json!({"assignee": NOBODY})), "NOT_FOUND"),
+        // The same user, named by id on the WEBSITE and by e-mail address on the WEB API.
+        write("new item: a user by e-mail address", Member, "POST /workitems",
+            ("kind=task&title=New&desc=D&assignee=3",
+            r#"{"kind":"task","title":"New","desc":"D","assignee":"member-1@example.test"}"#), CHANGES),
+        write("new item: no title, and nobody by e-mail address", Member, "POST /workitems",
+            ("kind=task&title=&desc=D&assignee=9999",
+            r#"{"kind":"task","title":"","desc":"D","assignee":"nobody@example.test"}"#),
+            "VALIDATION_FAILED"),
+        write("new item: nobody by e-mail address as a viewer", Viewer, "POST /workitems",
+            ("kind=task&title=New&desc=D&assignee=9999",
+            r#"{"kind":"task","title":"New","desc":"D","assignee":"nobody@example.test"}"#), "FORBIDDEN"),
+        write("new item: no title, by e-mail address as a viewer", Viewer, "POST /workitems",
+            ("kind=task&title=&desc=D&assignee=3",
+            r#"{"kind":"task","title":"","desc":"D","assignee":"member-1@example.test"}"#),
+            "VALIDATION_FAILED"),
+        // FR-TAG-021: the same tag, by its id and by its written form.
+        write("new item: tags by their written form", Member, "POST /workitems",
+            ("kind=task&title=New&desc=D&tag=1&tag=3",
+            r#"{"kind":"task","title":"New","desc":"D","tags":["doing","priority::high"]}"#), CHANGES),
+        write("new item: no title, and an unknown tag by its written form", Member, "POST /workitems",
+            ("kind=task&title=&desc=D&tag=9999",
+            r#"{"kind":"task","title":"","desc":"D","tags":["nope"]}"#), "VALIDATION_FAILED"),
+    ]
+}
+
+#[rustfmt::skip]
+fn changes_of_work_items() -> Vec<Case> {
+    let edit = |name, who, id: u32, body: Value, expect| {
+        write(name, who, format!("PATCH /workitems/{id}"), body, expect)
+    };
+    vec![
+        edit("edit item: several fields", Member, FREE, json!({"title": "Other", "desc": "Other.",
+            "parent": STORY, "sprint": ACTIVE, "release": PLANNED, "assignee": OWNER,
+            "planstart": "2026-01-06", "planend": "2026-01-07"}), CHANGES),
+        edit("edit item: clear every field", Member, TASK, json!({"parent": null, "sprint": null,
+            "release": null, "assignee": null, "planstart": null, "planend": null, "starteddt": null}),
+            CHANGES),
+        edit("edit item: nothing", Member, FREE, json!({}), NO_CHANGE),
+        edit("edit item: the values it has", Member, TASK, json!({"title": "A task", "sprint": NEXT,
+            "assignee": MEMBER}), NO_CHANGE),
+        edit("edit item: no title", Member, FREE, json!({"title": ""}), "VALIDATION_FAILED"),
+        edit("edit item: no title as a viewer", Viewer, FREE, json!({"title": ""}), "VALIDATION_FAILED"),
+        edit("edit item: no title of one that is not there", Member, NOBODY, json!({"title": ""}),
+            "VALIDATION_FAILED"),
+        edit("edit item: as a viewer", Viewer, FREE, json!({"title": "Other"}), "FORBIDDEN"),
+        edit("edit item: one that is not there as a viewer", Viewer, NOBODY, json!({"title": "Other"}),
+            "FORBIDDEN"),
+        edit("edit item: without a role", Outsider, FREE, json!({"title": "Other"}), "FORBIDDEN"),
+        edit("edit item: one that is not there", Member, NOBODY, json!({"title": "Other"}), "NOT_FOUND"),
+        edit("edit item: another kind", Member, FREE, json!({"kind": "defect"}), "WI_KIND_IMMUTABLE"),
+        edit("edit item: the same kind", Member, FREE, json!({"kind": "task"}), NO_CHANGE),
+        edit("edit item: itself as parent", Member, STORY, json!({"parent": STORY}),
+            "WI_PARENT_NOT_ALLOWED"),
+        edit("edit item: a parent of a wrong kind", Member, FREE, json!({"parent": TASK}),
+            "WI_PARENT_NOT_ALLOWED"),
+        edit("edit item: a closed parent", Member, FREE, json!({"parent": OLD_STORY}),
+            "CLS_NEW_PARENT_CLOSED"),
+        edit("edit item: into a closed Sprint", Member, FREE, json!({"sprint": CLOSED_SPRINT}),
+            "SPR_ASSIGNMENT_FROZEN"),
+        edit("edit item: an Epic into a closed Sprint", Member, EPIC, json!({"sprint": CLOSED_SPRINT}),
+            "SPR_KIND_NOT_ALLOWED"),
+        edit("edit item: out of a closed Sprint", Member, IN_CLOSED_SPRINT, json!({"sprint": null}),
+            "SPR_ASSIGNMENT_FROZEN"),
+        edit("edit item: into a released Release", Member, FREE, json!({"release": RELEASED}),
+            "REL_ASSIGNMENT_FROZEN"),
+        edit("edit item: an Issue into a released Release", Member, FREE_ISSUE,
+            json!({"release": RELEASED}), "REL_KIND_NOT_ALLOWED"),
+        edit("edit item: out of a released Release", Member, IN_RELEASED, json!({"release": null}),
+            "REL_ASSIGNMENT_FROZEN"),
+        edit("edit item: a closed Sprint and a released Release", Member, FREE,
+            json!({"sprint": CLOSED_SPRINT, "release": RELEASED, "parent": OLD_STORY}),
+            "CLS_NEW_PARENT_CLOSED"),
+        edit("edit item: a closed one", Member, DONE, json!({"title": "Other"}), CHANGES),
+        edit("edit item: a user without a role", Member, FREE, json!({"assignee": OUTSIDER}),
+            "WI_ASSIGNEE_INELIGIBLE"),
+        edit("edit item: end before the start it has", Member, TASK, json!({"planend": "2026-01-01"}),
+            CHANGES),
+        // FR-PLT-006, FR-WI-026: the forms of a date-time, all but the one with four digits accepted.
+        edit("edit item: a start without `Z`", Member, FREE, json!({"starteddt": "2026-01-06T08:00:00"}),
+            CHANGES),
+        edit("edit item: a start without seconds", Member, FREE, json!({"starteddt": "2026-01-06T08:00"}),
+            CHANGES),
+        edit("edit item: a start with milliseconds", Member, FREE,
+            json!({"starteddt": "2026-01-06T08:00:00.125Z"}), CHANGES),
+        edit("edit item: a start with four digits", Member, FREE,
+            json!({"starteddt": "2026-01-06T08:00:00.1250Z"}), "VALIDATION_FAILED"),
+        edit("edit item: the start shown, without its milliseconds", Member, TASK,
+            json!({"starteddt": "2026-01-05T10:11:12", "starteddt_stored": STARTED}), NO_CHANGE),
+        write("edit item: a user by e-mail address", Member, format!("PATCH /workitems/{FREE}"),
+            ("assignee=2", r#"{"assignee":"owner-1@example.test"}"#), CHANGES),
+        write("edit item: no title, and nobody by e-mail address", Member,
+            format!("PATCH /workitems/{FREE}"), ("title=&assignee=9999",
+            r#"{"title":"","assignee":"nobody@example.test"}"#), "VALIDATION_FAILED"),
+    ]
+}
+
+#[rustfmt::skip]
+fn closing_and_links() -> Vec<Case> {
+    let act = |name, who, request: String, expect| write(name, who, request, Value::Null, expect);
+    let close = |name, who, id: u32, expect| act(name, who, format!("POST /workitems/{id}/close"), expect);
+    let reopen = |name, who, id: u32, expect| act(name, who, format!("POST /workitems/{id}/reopen"), expect);
+    let delete = |name, who, id: u32, expect| act(name, who, format!("DELETE /workitems/{id}"), expect);
+    let block = |name, who, (id, blocked): (u32, u32), expect| {
+        act(name, who, format!("PUT /workitems/{id}/blocks/{blocked}"), expect)
+    };
+    let unblock = |name, who, (id, blocked): (u32, u32), expect| {
+        act(name, who, format!("DELETE /workitems/{id}/blocks/{blocked}"), expect)
+    };
+    vec![
+        close("close", Member, FREE, CHANGES),
+        close("close: with an open child", Member, STORY, "CLS_OPEN_CHILDREN"),
+        close("close: blocked", Member, TASK, "CLS_BLOCKED_BY_OPEN_ISSUE"),
+        close("close: a closed one", Member, DONE, "CLS_ALREADY_CLOSED"),
+        close("close: as a viewer, with an open child", Viewer, STORY, "FORBIDDEN"),
+        close("close: without a role", Outsider, FREE, "FORBIDDEN"),
+        close("close: one that is not there", Member, NOBODY, "NOT_FOUND"),
+        reopen("reopen", Member, DONE, CHANGES),
+        reopen("reopen: with a closed parent", Member, OLD_TASK, "CLS_PARENT_CLOSED"),
+        reopen("reopen: in a closed Sprint", Member, IN_CLOSED_SPRINT, "CLS_REOPEN_FROZEN"),
+        reopen("reopen: in a released Release", Member, IN_RELEASED, "CLS_REOPEN_FROZEN"),
+        reopen("reopen: an open one", Member, FREE, "CLS_NOT_CLOSED"),
+        reopen("reopen: as a viewer", Viewer, DONE, "FORBIDDEN"),
+        delete("delete item", Member, FREE, CHANGES),
+        delete("delete item: with children", Member, STORY, CHANGES),
+        delete("delete item: with links, tags and comments", Member, TASK, CHANGES),
+        delete("delete item: in a closed Sprint", Member, IN_CLOSED_SPRINT, "WI_DELETE_FROZEN"),
+        delete("delete item: in a released Release", Member, IN_RELEASED, "WI_DELETE_FROZEN"),
+        delete("delete item: in a closed Sprint as a viewer", Viewer, IN_CLOSED_SPRINT, "FORBIDDEN"),
+        delete("delete item: one that is not there", Member, NOBODY, "NOT_FOUND"),
+        block("block", Member, (FREE_ISSUE, FREE), CHANGES),
+        block("block: itself", Member, (ISSUE, ISSUE), "WI_SELF_BLOCK"),
+        block("block: itself, by a Task", Member, (TASK, TASK), "WI_BLOCKER_NOT_ISSUE"),
+        block("block: by a Task", Member, (TASK, FREE), "WI_BLOCKER_NOT_ISSUE"),
+        block("block: a link that is there", Member, (ISSUE, TASK), "WI_LINK_EXISTS"),
+        block("block: a closed one", Member, (ISSUE, DONE), "CLS_LINK_TO_CLOSED_ITEM"),
+        block("block: in a circle", Member, (FREE_ISSUE, ISSUE), "WI_BLOCKING_CYCLE"),
+        block("block: one that is not there", Member, (ISSUE, NOBODY), "NOT_FOUND"),
+        block("block: itself as a viewer", Viewer, (ISSUE, ISSUE), "FORBIDDEN"),
+        unblock("unblock", Member, (ISSUE, TASK), CHANGES),
+        unblock("unblock: a link that is not there", Member, (ISSUE, FREE), "NOT_FOUND"),
+        unblock("unblock: as a viewer", Viewer, (ISSUE, TASK), "FORBIDDEN"),
+    ]
+}
+
+#[rustfmt::skip]
+fn tags_and_comments() -> Vec<Case> {
+    let apply = |name, who, (id, tag): (u32, u32), expect| {
+        write(name, who, format!("PUT /workitems/{id}/tags/{tag}"), Value::Null, expect)
+    };
+    let remove = |name, who, (id, tag): (u32, u32), expect| {
+        write(name, who, format!("DELETE /workitems/{id}/tags/{tag}"), Value::Null, expect)
+    };
+    let written = |id: u32, tag: &str| format!("/workitems/{id}/tags/{tag}");
+    let comments = format!("/workitems/{TASK}/comments");
+    let note = json!({"kind": "NOTE", "text": "Done."});
+    vec![
+        apply("apply a tag", Member, (FREE, SPARE), CHANGES),
+        apply("apply a tag: another of its name", Member, (TASK, LOW), CHANGES),
+        apply("apply a tag: one that it has", Member, (TASK, HIGH), "TAG_ALREADY_APPLIED"),
+        apply("apply a tag: one that is not there", Member, (TASK, NOBODY), "NOT_FOUND"),
+        apply("apply a tag: one that is not there as a viewer", Viewer, (TASK, NOBODY), "FORBIDDEN"),
+        apply("apply a tag: to a closed Work Item", Member, (DONE, BUG), CHANGES),
+        apply("apply a tag: by its written form", Member, (TASK, LOW), CHANGES).web_api_at(written(TASK,
+            "priority::low")),
+        apply("apply a tag: an unknown written form as a viewer", Viewer, (TASK, NOBODY), "FORBIDDEN")
+            .web_api_at(written(TASK, "nope")),
+        apply("apply a tag: an unknown written form", Member, (TASK, NOBODY), "NOT_FOUND")
+            .web_api_at(written(TASK, "nope")),
+        remove("remove a tag", Member, (TASK, DOING), CHANGES),
+        remove("remove a tag: one that it has not", Member, (TASK, SPARE), "NOT_FOUND"),
+        remove("remove a tag: as a viewer", Viewer, (TASK, DOING), "FORBIDDEN"),
+        write("new tag", Member, "POST /tags", json!({"name": "area", "value": "web", "color": "#1122aa",
+            "desc": "The site."}), CHANGES),
+        write("new tag: one that is there", Member, "POST /tags", json!({"name": "priority",
+            "value": "high"}), "TAG_DUPLICATE"),
+        write("new tag: wrong fields", Member, "POST /tags", json!({"name": "Bug", "value": "a b",
+            "color": "red"}), "VALIDATION_FAILED"),
+        write("new tag: wrong fields as a viewer", Viewer, "POST /tags", json!({"name": "Bug"}),
+            "VALIDATION_FAILED"),
+        write("new tag: one that is there as a viewer", Viewer, "POST /tags", json!({"name": "bug"}),
+            "FORBIDDEN"),
+        write("edit tag", Member, format!("PATCH /tags/{BUG}"), json!({"name": "defect",
+            "desc": "Wrong."}), CHANGES),
+        write("edit tag: clear its value", Member, format!("PATCH /tags/{LOW}"), json!({"value": null}),
+            CHANGES),
+        write("edit tag: the name of another", Member, format!("PATCH /tags/{BUG}"),
+            json!({"name": "spare"}), "TAG_DUPLICATE"),
+        write("edit tag: a second of one name on a Work Item", Member, format!("PATCH /tags/{BUG}"),
+            json!({"name": "doing", "value": "late"}), "TAG_NAME_CONFLICT"),
+        write("edit tag: one that is not there", Member, format!("PATCH /tags/{NOBODY}"),
+            json!({"name": "other"}), "NOT_FOUND"),
+        write("delete tag: with its column", Member, format!("DELETE /tags/{DOING}"), Value::Null, CHANGES),
+        write("delete tag: as a viewer", Viewer, format!("DELETE /tags/{SPARE}"), Value::Null, "FORBIDDEN"),
+        write("new comment", Member, format!("POST {comments}"), note.clone(), CHANGES),
+        write("new comment: wrong fields", Member, format!("POST {comments}"), json!({"kind": "note",
+            "text": " "}), "VALIDATION_FAILED"),
+        write("new comment: wrong fields as a viewer", Viewer, format!("POST {comments}"),
+            json!({"kind": "note", "text": ""}), "VALIDATION_FAILED"),
+        write("new comment: as a viewer", Viewer, format!("POST {comments}"), note.clone(), "FORBIDDEN"),
+        write("new comment: on nothing", Member, format!("POST /workitems/{NOBODY}/comments"), note,
+            "NOT_FOUND"),
+        write("edit comment", Member, format!("PATCH /comments/{COMMENT}"), json!({"text": "Else."}),
+            CHANGES),
+        write("edit comment: of another user", Member, format!("PATCH /comments/{OWNERS_COMMENT}"),
+            json!({"text": "Else."}), "FORBIDDEN"),
+        write("edit comment: of a member, as the owner", Owner, format!("PATCH /comments/{COMMENT}"),
+            json!({"text": "Else."}), CHANGES),
+        write("edit comment: no text, of another user", Member,
+            format!("PATCH /comments/{OWNERS_COMMENT}"), json!({"text": ""}), "VALIDATION_FAILED"),
+        write("delete comment", Member, format!("DELETE /comments/{COMMENT}"), Value::Null, CHANGES),
+        write("delete comment: of another user", Member, format!("DELETE /comments/{OWNERS_COMMENT}"),
+            Value::Null, "FORBIDDEN"),
+        write("delete comment: of a member, as the owner", Owner, format!("DELETE /comments/{COMMENT}"),
+            Value::Null, CHANGES),
+        write("delete comment: as a viewer", Viewer, format!("DELETE /comments/{COMMENT}"), Value::Null,
+            "FORBIDDEN"),
+        write("delete comment: one that is not there", Member, format!("DELETE /comments/{NOBODY}"),
+            Value::Null, "NOT_FOUND"),
+    ]
+}
+
+#[rustfmt::skip]
+fn sprints() -> Vec<Case> {
+    let act = |name, who, request: String, expect| write(name, who, request, Value::Null, expect);
+    let dates = |name: &str| json!({"name": name, "startdt": "2026-03-02", "enddt": "2026-03-13"});
+    vec![
+        write("new Sprint", Member, "POST /sprints", dates("March"), CHANGES),
+        write("new Sprint: a name that is taken", Member, "POST /sprints", dates("Next"), "SPR_NAME_TAKEN"),
+        write("new Sprint: wrong fields", Member, "POST /sprints", json!({"name": "",
+            "startdt": "2026-03-13", "enddt": "2026-03-02"}), "VALIDATION_FAILED"),
+        write("new Sprint: a name that is taken as a viewer", Viewer, "POST /sprints", dates("Next"),
+            "FORBIDDEN"),
+        write("edit Sprint", Member, format!("PATCH /sprints/{NEXT}"), json!({"name": "Later",
+            "goal": "Parity.", "enddt": "2026-01-20"}), CHANGES),
+        write("edit Sprint: end before the start it has", Member, format!("PATCH /sprints/{NEXT}"),
+            json!({"enddt": "2026-01-01"}), "END_BEFORE_START"),
+        write("edit Sprint: a closed one", Member, format!("PATCH /sprints/{CLOSED_SPRINT}"),
+            json!({"goal": "Else."}), "SPR_FROZEN"),
+        write("edit Sprint: a closed one, a name that is taken", Member,
+            format!("PATCH /sprints/{CLOSED_SPRINT}"), json!({"name": "Next"}), "SPR_FROZEN"),
+        act("delete Sprint", Member, format!("DELETE /sprints/{EMPTY_SPRINT}"), CHANGES),
+        act("delete Sprint: with Work Items", Member, format!("DELETE /sprints/{NEXT}"), "SPR_HAS_ITEMS"),
+        act("delete Sprint: a closed one, with Work Items", Member,
+            format!("DELETE /sprints/{CLOSED_SPRINT}"), "SPR_DELETE_CLOSED"),
+        act("delete Sprint: with Work Items as a viewer", Viewer, format!("DELETE /sprints/{NEXT}"),
+            "FORBIDDEN"),
+        act("activate Sprint", Member, format!("POST /sprints/{EMPTY_SPRINT}/activate"), CHANGES)
+            .after(Member, format!("POST /sprints/{ACTIVE}/close"), Value::Null),
+        act("activate Sprint: with another active", Member, format!("POST /sprints/{NEXT}/activate"),
+            "SPR_ALREADY_ACTIVE"),
+        act("activate Sprint: a closed one, with another active", Member,
+            format!("POST /sprints/{CLOSED_SPRINT}/activate"), "SPR_INVALID_TRANSITION"),
+        act("close Sprint", Member, format!("POST /sprints/{ACTIVE}/close"), CHANGES),
+        act("close Sprint: with an open Work Item", Member, format!("POST /sprints/{ACTIVE}/close"),
+            "SPR_OPEN_ITEMS").after(Member, format!("PATCH /workitems/{FREE}"), json!({"sprint": ACTIVE})),
+        act("close Sprint: a planned one, with an open Work Item", Member,
+            format!("POST /sprints/{NEXT}/close"), "SPR_INVALID_TRANSITION"),
+        act("close Sprint: as a viewer", Viewer, format!("POST /sprints/{ACTIVE}/close"), "FORBIDDEN"),
+    ]
+}
+
+#[rustfmt::skip]
+fn releases() -> Vec<Case> {
+    let release = |name, who, id: u32, body: Value, expect| {
+        write(name, who, format!("POST /releases/{id}/release"), body, expect)
+    };
+    let edit =
+        |name, id: u32, body: Value, expect| write(name, Member, format!("PATCH /releases/{id}"), body, expect);
+    let delete =
+        |name, id: u32, expect| write(name, Member, format!("DELETE /releases/{id}"), Value::Null, expect);
+    let day = || json!({"releaseddt": "2026-02-03"});
+    vec![
+        write("new Release", Member, "POST /releases", json!({"name": "4.0", "desc": "The fourth.",
+            "plandt": "2026-04-01"}), CHANGES),
+        write("new Release: with an empty release date", Member, "POST /releases", json!({"name": "4.0",
+            "releaseddt": null}), CHANGES),
+        write("new Release: with a release date", Member, "POST /releases", json!({"name": "4.0",
+            "releaseddt": "2026-02-03"}), "NOT_SETTABLE"),
+        write("new Release: a name that is taken", Member, "POST /releases", json!({"name": "2.0"}),
+            "REL_NAME_TAKEN"),
+        write("new Release: no name as a viewer", Viewer, "POST /releases", json!({"name": ""}),
+            "VALIDATION_FAILED"),
+        edit("edit Release", PLANNED, json!({"name": "2.1", "plandt": null}), CHANGES),
+        edit("edit Release: a released one", RELEASED, json!({"desc": "Else."}), "REL_FROZEN"),
+        edit("edit Release: take the release back", RELEASED, json!({"releaseddt": null}), "REL_UNRELEASE"),
+        edit("edit Release: a release date", PLANNED, day(), "[releaseddt NOT_SETTABLE"),
+        delete("delete Release", EMPTY_RELEASE, CHANGES),
+        delete("delete Release: with Work Items", PLANNED, "REL_HAS_ITEMS"),
+        delete("delete Release: a released one", RELEASED, "REL_DELETE_RELEASED"),
+        release("release", Member, EMPTY_RELEASE, day(), CHANGES),
+        release("release: without a date", Member, EMPTY_RELEASE, json!({}), "[releaseddt REQUIRED"),
+        release("release: in the future", Member, EMPTY_RELEASE, json!({"releaseddt": "2099-01-01"}),
+            "REL_DATE_IN_FUTURE"),
+        release("release: with an open Work Item", Member, PLANNED, day(), "REL_OPEN_ITEMS"),
+        release("release: in the future, with an open Work Item", Member, PLANNED,
+            json!({"releaseddt": "2099-01-01"}), "REL_DATE_IN_FUTURE"),
+        release("release: a released one", Member, RELEASED, day(), "REL_FROZEN"),
+        release("release: a wrong date as a viewer", Viewer, PLANNED, json!({"releaseddt": "soon"}),
+            "VALIDATION_FAILED"),
+        release("release: as a viewer", Viewer, EMPTY_RELEASE, day(), "FORBIDDEN"),
+    ]
+}
+
+#[rustfmt::skip]
+fn boards() -> Vec<Case> {
+    let board = format!("/boards/{BOARD}");
+    let limit = |name, who, column: u32, body: Value, expect| {
+        write(name, who, format!("PATCH /boards/{BOARD}/columns/{column}"), body, expect)
+    };
+    vec![
+        write("new board", Owner, "POST /boards", json!({"name": "New", "tags": [BUG, REVIEW]}), CHANGES),
+        write("new board: a name that is taken", Owner, "POST /boards", json!({"name": "Plain"}),
+            "KBN_NAME_TAKEN"),
+        write("new board: a tag given twice", Owner, "POST /boards", json!({"name": "New", "tags": [BUG,
+            BUG]}), "KBN_DUPLICATE_COLUMN"),
+        write("new board: a tag that is not there", Owner, "POST /boards", json!({"name": "New",
+            "tags": [NOBODY]}), "404 NOT_FOUND (FR-TAG-021)"),
+        write("new board: no name as a member", Member, "POST /boards", json!({"name": ""}),
+            "VALIDATION_FAILED"),
+        write("new board: as a member", Member, "POST /boards", json!({"name": "New"}), "FORBIDDEN"),
+        write("new board: tags by their written form", Owner, "POST /boards", ("name=New&tag=5&tag=2",
+            r#"{"name":"New","tags":["bug","review"]}"#), CHANGES),
+        write("edit board: its name", Owner, format!("PATCH {board}"), json!({"name": "Other"}), CHANGES),
+        write("edit board: the order of its columns", Owner, format!("PATCH {board}"),
+            json!({"tags": [REVIEW, DOING]}), CHANGES),
+        write("edit board: without a column", Owner, format!("PATCH {board}"), json!({"tags": []}),
+            CHANGES),
+        write("edit board: a tag given twice", Owner, format!("PATCH {board}"), json!({"tags": [DOING,
+            DOING]}), "KBN_DUPLICATE_COLUMN"),
+        write("edit board: the name of another", Owner, format!("PATCH {board}"), json!({"name": "Plain"}),
+            "KBN_NAME_TAKEN"),
+        write("edit board: as a member", Member, format!("PATCH {board}"), json!({"name": "Other"}),
+            "FORBIDDEN"),
+        write("delete board", Owner, format!("DELETE {board}"), Value::Null, CHANGES),
+        write("delete board: as a member", Member, format!("DELETE {board}"), Value::Null, "FORBIDDEN"),
+        write("delete board: one that is not there", Owner, format!("DELETE /boards/{NOBODY}"),
+            Value::Null, "NOT_FOUND"),
+        limit("WIP limit", Owner, C_DOING, json!({"wip_limit": 1}), CHANGES),
+        limit("WIP limit: none", Owner, C_DOING, json!({"wip_limit": null}), CHANGES).after(Owner,
+            format!("PATCH /boards/{BOARD}/columns/{C_DOING}"), json!({"wip_limit": 3})),
+        limit("WIP limit: zero", Owner, C_DOING, json!({"wip_limit": 0}), "VALIDATION_FAILED"),
+        limit("WIP limit: of the column `open`", Owner, C_OPEN, json!({"wip_limit": 3}), "NOT_SETTABLE"),
+        limit("WIP limit: zero as a member", Member, C_DOING, json!({"wip_limit": 0}), "VALIDATION_FAILED"),
+        limit("WIP limit: as a member", Member, C_DOING, json!({"wip_limit": 3}), "FORBIDDEN"),
+        limit("WIP limit: of the column of another board", Owner, C_PLAIN_OPEN, json!({"wip_limit": 3}),
+            "NOT_FOUND"),
+    ]
+}
+
+#[rustfmt::skip]
+fn cards() -> Vec<Case> {
+    let a_move = |name, who, (wiid, from, to): (u32, u32, u32), expect| {
+        write(
+            name,
+            who,
+            format!("POST /boards/{BOARD}/moves"),
+            json!({"wiid": wiid, "from": from, "to": to}),
+            expect,
+        )
+    };
+    let order = format!("PUT /boards/{BOARD}/columns/{C_DOING}/order");
+    let reorder = |name, who, body: Body, expect| write(name, who, &order, body, expect);
+    vec![
+        a_move("move a card: from open", Member, (PLAIN, C_OPEN, C_DOING), CHANGES),
+        a_move("move a card: to another tag", Member, (FREE, C_DOING, C_REVIEW), CHANGES),
+        a_move("move a card: to open", Member, (FREE, C_DOING, C_OPEN), CHANGES),
+        a_move("move a card: to closed", Member, (FREE, C_DOING, C_CLOSED), CHANGES),
+        a_move("move a card: a blocked one to closed", Member, (TASK, C_DOING, C_CLOSED),
+            "CLS_BLOCKED_BY_OPEN_ISSUE"),
+        a_move("move a card: out of closed", Member, (DONE, C_CLOSED, C_REVIEW), CHANGES),
+        a_move("move a card: out of closed, in a closed Sprint", Member, (IN_CLOSED_SPRINT, C_CLOSED,
+            C_REVIEW), "CLS_REOPEN_FROZEN"),
+        a_move("move a card: not in that column", Member, (FREE, C_REVIEW, C_DOING), "[from NOT_IN_COLUMN"),
+        a_move("move a card: to the column of another board", Member, (FREE, C_DOING, C_PLAIN_OPEN),
+            "NOT_FOUND"),
+        a_move("move a card: as a viewer", Viewer, (FREE, C_DOING, C_REVIEW), "FORBIDDEN"),
+        write("move a card: nothing said, as a viewer", Viewer, format!("POST /boards/{BOARD}/moves"),
+            json!({}), "VALIDATION_FAILED"),
+        write("move a card: beside another", Member, format!("POST /boards/{BOARD}/moves"),
+            json!({"wiid": PLAIN, "from": C_OPEN, "to": C_DOING, "anchor": FREE, "place": "before"}),
+            CHANGES),
+        write("move a card: beside another without a side", Member, format!("POST /boards/{BOARD}/moves"),
+            json!({"wiid": PLAIN, "from": C_OPEN, "to": C_DOING, "anchor": FREE}), "VALIDATION_FAILED"),
+        reorder("reorder", Member, json!({"wiids": [FREE, TASK]}).into(), CHANGES),
+        reorder("reorder: the order it has", Member, json!({"wiids": [TASK, FREE]}).into(), CHANGES),
+        reorder("reorder: a card given twice", Member, json!({"wiids": [FREE, FREE]}).into(), "REPEATED"),
+        reorder("reorder: a card of another column", Member, json!({"wiids": [REVIEWED]}).into(),
+            "NOT_IN_COLUMN"),
+        reorder("reorder: no card", Member, json!({}).into(), NO_CHANGE),
+        reorder("reorder: one card to the start", Member, json!({"wiid": FREE, "place": "start"}).into(),
+            CHANGES),
+        reorder("reorder: the first card to the start", Member, json!({"wiid": TASK,
+            "place": "start"}).into(), NO_CHANGE),
+        reorder("reorder: a card of another column to the end", Member, json!({"wiid": REVIEWED,
+            "place": "end"}).into(), "NOT_IN_COLUMN"),
+        reorder("reorder: a wrong side", Member, json!({"wiid": FREE, "place": "START"}).into(),
+            "VALIDATION_FAILED"),
+        reorder("reorder: a side without a card", Member, json!({"place": "start"}).into(),
+            "VALIDATION_FAILED"),
+        // FR-KBN-043: both forms at once.
+        reorder("reorder: several cards to the start", Member, json!({"wiids": [FREE, TASK],
+            "place": "start"}).into(), "VALIDATION_FAILED"),
+        reorder("reorder: several cards to the start as a viewer", Viewer, json!({"wiids": [FREE, TASK],
+            "place": "start"}).into(), "VALIDATION_FAILED"),
+        reorder("reorder: as a viewer", Viewer, json!({"wiids": [FREE, TASK]}).into(), "FORBIDDEN"),
+    ]
+}
+
+/// Requests that one application, or both, cannot read as they are written (FR-PLT-034,
+/// FR-PLT-036): nothing given is dropped or changed.
+#[rustfmt::skip]
+fn requests_not_read() -> Vec<Case> {
+    let new = |name, who, form, json, expect| write(name, who, "POST /workitems", (form, json), expect);
+    let free = format!("PATCH /workitems/{FREE}");
+    vec![
+        new("a field given twice", Member, "kind=task&title=A&title=B&desc=D",
+            r#"{"kind":"task","title":"A","title":"B","desc":"D"}"#, "INVALID_REQUEST"),
+        new("a field that does not exist", Member, "kind=task&title=A&desc=D&closeddt=2026-01-01",
+            r#"{"kind":"task","title":"A","desc":"D","closeddt":"2026-01-01"}"#, "INVALID_REQUEST"),
+        write("a field that does not exist, in a board", Owner, format!("PATCH /boards/{BOARD}"),
+            ("name=Other&colour=red", r#"{"name":"Other","colour":"red"}"#), "INVALID_REQUEST"),
+        write("a number that is a fraction", Member, &free, json!({"parent": 1.5}),
+            "VALIDATION_FAILED () [parent MALFORMED FR-WI-015]"),
+        write("a number out of range", Member, &free, json!({"sprint": 70_000}), "VALIDATION_FAILED"),
+        write("a number that is negative, and no title", Member, &free, json!({"title": "", "parent": -1}),
+            "VALIDATION_FAILED"),
+        write("a number that is a text", Member, &free, json!({"parent": "abc"}),
+            "VALIDATION_FAILED () [parent MALFORMED FR-WI-015]"),
+        write("a wrong number as a viewer", Viewer, &free, json!({"release": 1.5}), "VALIDATION_FAILED"),
+        write("a tag that is a fraction", Member, "POST /workitems", item("task", &json!({"tags": [BUG,
+            1.5]})), "404 NOT_FOUND"),
+        write("a wrong number in a move", Member, format!("POST /boards/{BOARD}/moves"),
+            json!({"wiid": 1.5, "from": C_OPEN, "to": C_DOING}), "VALIDATION_FAILED"),
+        write("a wrong number for a user", Owner, "POST /members", json!({"user": 1.5, "role": "viewer"}),
+            "VALIDATION_FAILED"),
+        write("a WIP limit that is a text", Owner, format!("PATCH /boards/{BOARD}/columns/{C_DOING}"),
+            json!({"wip_limit": "abc"}), "VALIDATION_FAILED"),
+        write("an id that is no number", Member, "POST /workitems/abc/close", Value::Null,
+            "INVALID_REQUEST"),
+    ]
+}
+
+/// The first page and the second one, as each application asks for it.
+const FIRST: (&str, &str) = ("", "");
+const SECOND: (&str, &str) = ("page=2", "limit=50&offset=50");
+
+#[rustfmt::skip]
+fn reads() -> Vec<Case> {
+    let same = |query: &'static str| (query, query);
+    let comments = format!("/workitems/{TASK}/comments");
+    let open_cards = format!("/boards/{PLAIN_BOARD}/columns/{C_PLAIN_OPEN}/cards");
+    vec![
+        read("list projects", Member, Shown::Projects, "/projects", FIRST, r#"["p", "q"]"#),
+        read("list projects without a role", Outsider, Shown::Projects, "/projects", FIRST, "[]"),
+        read("read a project", Viewer, Shown::Text("Parity.", "/desc"), "/", FIRST, "shows Parity.")
+            .after(Owner, "PATCH /", json!({"desc": "Parity."})),
+        read("read a project without a role", Outsider, Shown::Text("", "/desc"), "/", FIRST, "FORBIDDEN"),
+        read("read a Work Item", Viewer, Shown::Text("A userstory", "/title"),
+            format!("/workitems/{STORY}"), FIRST, "shows A userstory"),
+        read("read a Work Item that is not there", Viewer, Shown::Text("", "/title"),
+            format!("/workitems/{NOBODY}"), FIRST, "NOT_FOUND"),
+        read("read a Work Item as an administrator without a role", Admin, Shown::Text("A userstory",
+            "/title"), format!("/workitems/{STORY}"), FIRST, "shows A userstory"),
+        read("list Work Items", Viewer, Shown::WorkItems, "/workitems", FIRST, "of 70"),
+        read("list Work Items: newest first", Viewer, Shown::WorkItems, "/workitems", same("order=desc"),
+            r#"["70", "69""#),
+        read("list Work Items: a wrong order", Viewer, Shown::WorkItems, "/workitems",
+            same("order=newest"), "[order MALFORMED"),
+        read("list Work Items: second page", Viewer, Shown::WorkItems, "/workitems", SECOND,
+            r#"["51", "52""#),
+        read("list Work Items: beyond the last page", Viewer, Shown::WorkItems, "/workitems", ("page=9",
+            "limit=50&offset=400"), "of 70"),
+        read("list Work Items without a role", Outsider, Shown::WorkItems, "/workitems", FIRST,
+            "FORBIDDEN"),
+        read("list tags", Member, Shown::Tags, "/tags", FIRST, "of 6"),
+        read("list Sprints", Viewer, Shown::Sprints, "/sprints", same("order=desc"), "of 4"),
+        read("list Releases", Viewer, Shown::Releases, "/releases", FIRST, "of 3"),
+        read("list boards", Viewer, Shown::Boards, "/boards", ("all=1", ""), "of 2"),
+        read("list members", Owner, Shown::Members, "/members", FIRST, "of 3"),
+        read("list comments", Viewer, Shown::Comments, &comments, FIRST, r#"["1", "2"] of 2"#),
+        read("list comments: newest first", Viewer, Shown::Comments, &comments, same("order=desc"),
+            r#"["2", "1"] of 2"#),
+        read("list comments of nothing", Viewer, Shown::Comments, format!("/workitems/{NOBODY}/comments"),
+            FIRST, "NOT_FOUND"),
+        read("audit log", Owner, Shown::Audit, "/audit", same("order=desc"), r#"shows ["2"#),
+        read("audit log: second page", Owner, Shown::Audit, "/audit", SECOND, r#"shows ["2"#),
+        read("audit log as a viewer", Viewer, Shown::Audit, "/audit", FIRST, r#"shows ["2"#),
+        read("audit log without a role", Outsider, Shown::Audit, "/audit", FIRST, "FORBIDDEN"),
+        read("search users", Owner, Shown::Users, "/user-search", same("q=er-1"),
+            r#"["3", "2", "5", "4"]"#),
+        read("search users: one character", Owner, Shown::Users, "/user-search", same("q=o"), "TOO_SHORT"),
+        read("search users as a member", Member, Shown::Users, "/user-search", same("q=er-1"), "FORBIDDEN"),
+        read("search users: one character without a role", Outsider, Shown::Users, "/user-search",
+            same("q=o"), "FORBIDDEN"),
+        read("Gantt chart", Viewer, Shown::Gantt, "/gantt", FIRST, r#"["4", "5", "7", "8", "9", "10"]"#),
+        read("Gantt chart: of a Sprint", Viewer, Shown::Gantt, "/gantt", same("sprint=3"), r#"["4"]"#),
+        read("Gantt chart: of a Sprint that is not there", Viewer, Shown::Gantt, "/gantt",
+            same("sprint=9999"), "shows []"),
+        read("Gantt chart: a field given twice", Viewer, Shown::Gantt, "/gantt", same("sprint=1&sprint=3"),
+            "INVALID_REQUEST"),
+        read("Gantt chart: a field that does not exist", Viewer, Shown::Gantt, "/gantt",
+            same("assignee=3"), "INVALID_REQUEST"),
+        read("cards of a column", Viewer, Shown::Cards, &open_cards, FIRST, r#"shows ["1", "2""#),
+        read("cards of a column: the next ones", Viewer, Shown::Cards, &open_cards, same("offset=50"),
+            r#"shows ["56", "57""#),
+        read("cards of a column: a wrong offset", Viewer, Shown::Cards, &open_cards, same("offset=-1"),
+            "[offset OUT_OF_RANGE"),
+        read("cards of a column of another board", Viewer, Shown::Cards,
+            format!("/boards/{BOARD}/columns/{C_PLAIN_OPEN}/cards"), FIRST, "NOT_FOUND"),
+        read("board", Viewer, Shown::Board, format!("/boards/{BOARD}"), FIRST, "shows 1: ["),
+        read("board that is not there", Viewer, Shown::Board, format!("/boards/{NOBODY}"), FIRST,
+            "NOT_FOUND"),
+        read("board: of one tag", Viewer, Shown::Board, format!("/boards/{BOARD}"), same("tag=bug"),
+            r#"2: ["11"] of 1"#),
+        read("board: a state", Viewer, Shown::Board, format!("/boards/{BOARD}"), same("state=open"),
+            "UNKNOWN_FIELD"),
+    ]
+}
+
+#[rustfmt::skip]
+fn filters() -> Vec<Case> {
+    let list = |name, query: &'static str, expect| {
+        read(name, Member, Shown::WorkItems, "/workitems", (query, query), expect)
+    };
+    let two = |name, website: &'static str, web_api: &'static str, expect| {
+        read(name, Member, Shown::WorkItems, "/workitems", (website, web_api), expect)
+    };
+    vec![
+        list("filter: mine", "assignee=Me", r#"["4"] of 1"#),
+        list("filter: of nobody", "assignee=None", "of 69"),
+        list("filter: of anybody", "assignee=Any", "of 1"),
+        list("filter: of nobody, as it was written once", "assignee=none", "of 69"),
+        list("filter: not mine", "not%5Bassignee%5D=Me", "of 69"),
+        list("filter: the active Sprint", "sprint=Current", "of 0"),
+        list("filter: no Sprint", "sprint=None", "of 68"),
+        list("filter: unreleased", "release=Unreleased", r#"["4"] of 1"#),
+        list("filter: released", "release=Released", r#"["10"] of 1"#),
+        list("filter: without a tag", "tag=None", "of 67"),
+        list("filter: two tags", "tag=doing&tag=bug", r#"["11"] of 1"#),
+        list("filter: one of two tags", "or%5Btag%5D=bug&or%5Btag%5D=review", r#"["11", "12"] of 2"#),
+        list("filter: not a tag", "not%5Btag%5D=doing&tag=Any", r#"["12"] of 1"#),
+        list("filter: kinds", "or%5Bkind%5D=epic&or%5Bkind%5D=issue", r#"["1", "6", "13"] of 3"#),
+        list("filter: children", "parent=3", r#"["4", "5"] of 2"#),
+        list("filter: without a parent", "parent=None&kind=userstory", r#"["7"] of 1"#),
+        list("filter: closed", "state=closed", "of 5"),
+        list("filter: a text", "search=userstory", r#"["3", "7"] of 2"#),
+        list("filter: an id", "search=%2311", r#"["11"] of 1"#),
+        list("filter: several fields", "kind=task&state=open&tag=doing&search=task", r#"["4", "11"] of 2"#),
+        list("filter: a field that does not exist", "colour=red", "UNKNOWN_FIELD"),
+        list("filter: an operator that does not exist", "or%5Bsprint%5D=1", "OPERATOR_NOT_ALLOWED"),
+        list("filter: two values for one", "sprint=1&sprint=2", "SINGLE_VALUE"),
+        list("filter: a value beside `None`", "tag=None&tag=bug", "[tag OPERATOR_NOT_ALLOWED"),
+        list("filter: a special value of another field", "sprint=Released", "[sprint MALFORMED"),
+        list("filter: a special value in small letters", "sprint=current", "[sprint MALFORMED"),
+        list("filter: a tag that is not there", "tag=nope", "NOT_FOUND"),
+        list("filter: a tag by its id", "tag=5", "NOT_FOUND"),
+        list("filter: a kind that is none", "kind=bug", "[kind MALFORMED"),
+        list("filter: a user that is not there", "assignee=9999", "NOT_FOUND"),
+        list("filter: a wrong value and a wrong page", "kind=bug&order=newest", "[order MALFORMED"),
+        read("filter: a field that does not exist, without a role", Outsider, Shown::WorkItems,
+            "/workitems", ("colour=red", "colour=red"), "FORBIDDEN"),
+        // The same user, by id on the WEBSITE and by e-mail address on the WEB API.
+        two("filter: a user by e-mail address", "assignee=3", "assignee=member-1%40example.test",
+            r#"["4"] of 1"#),
+        two("filter: nobody by e-mail address, and a field that does not exist",
+            "assignee=9999&colour=red", "assignee=nobody%40example.test&colour=red", "UNKNOWN_FIELD"),
+        two("filter: nobody by e-mail address, and a wrong kind", "assignee=9999&kind=bug",
+            "assignee=nobody%40example.test&kind=bug", "[kind MALFORMED"),
+    ]
+}
