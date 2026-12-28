@@ -154,15 +154,6 @@ pub const PENDING_MERGE: &[Difference] = &[
     },
     Difference {
         id: "D25",
-        why: "the WEBSITE does not say which tag is not there (FR-PLT-010)",
-        aspect: Aspect::DataNamed,
-        cases: &["new item: a tag that is not there"],
-        codes: &[],
-        website: "names []",
-        web_api: "names [#9999]",
-    },
-    Difference {
-        id: "D25",
         why: "a tag that is not there: another code, by the constraint or by the form of the number \
               (FR-TAG-021)",
         aspect: Aspect::Expected,
@@ -217,46 +208,6 @@ pub const PENDING_MERGE: &[Difference] = &[
         website: "[releaseddt NOT_SETTABLE",
         web_api: "accepted, changes rows",
     },
-];
-
-/// The deviations that this test found and that are still to correct.
-pub const KNOWN: &[Difference] = &[
-    Difference {
-        id: "L1",
-        why: "the alert of the WEBSITE states the rule and not the data: which children are open, \
-              which Sprint is active, which role is needed (FR-PLT-010, FR-PLT-034)",
-        aspect: Aspect::DataNamed,
-        cases: &[
-            "member: add one who is no user",
-            "new item: nobody",
-            "filter: a tag that is not there",
-            "filter: a tag by its id",
-            "filter: a user that is not there",
-        ],
-        codes: &[
-            "FORBIDDEN",
-            "ACC_ALREADY_MEMBER",
-            "WI_PARENT_NOT_ALLOWED",
-            "WI_ASSIGNEE_INELIGIBLE",
-            "WI_DELETE_FROZEN",
-            "CLS_OPEN_CHILDREN",
-            "CLS_BLOCKED_BY_OPEN_ISSUE",
-            "CLS_PARENT_CLOSED",
-            "CLS_NEW_PARENT_CLOSED",
-            "CLS_REOPEN_FROZEN",
-            "SPR_ALREADY_ACTIVE",
-            "SPR_ASSIGNMENT_FROZEN",
-            "SPR_HAS_ITEMS",
-            "SPR_OPEN_ITEMS",
-            "REL_ASSIGNMENT_FROZEN",
-            "REL_HAS_ITEMS",
-            "REL_OPEN_ITEMS",
-            // Which card is given twice, or is not in the column.
-            "VALIDATION_FAILED",
-        ],
-        website: "names [",
-        web_api: "names [",
-    },
     Difference {
         id: "L2",
         why: "a JSON text where a number is expected is a malformed request, not a refusal of the \
@@ -268,3 +219,6 @@ pub const KNOWN: &[Difference] = &[
         web_api: "refused 400 INVALID_REQUEST",
     },
 ];
+
+/// The deviations that this test found and that are still to correct.
+pub const KNOWN: &[Difference] = &[];

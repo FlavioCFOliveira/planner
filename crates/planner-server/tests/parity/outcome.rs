@@ -343,6 +343,9 @@ const OF_THE_REFUSAL: [&str; 7] = [
     "errors",
 ];
 
+/// The numbers that are no `#id` on the WEBSITE: tags by their id, and a limit.
+const PLAIN_NUMBERS: [&str; 2] = ["missing_tags", "limit"];
+
 /// Every value inside `json`, as the WEBSITE writes it: a number is the `#id` of something.
 fn leaves(json: &Value, found: &mut Vec<String>) {
     match json {
@@ -352,6 +355,18 @@ fn leaves(json: &Value, found: &mut Vec<String>) {
         Value::Array(values) => values.iter().for_each(|value| leaves(value, found)),
         Value::Object(members) => members.values().for_each(|value| leaves(value, found)),
     }
+}
+
+/// The values of the member `member`, as the WEBSITE writes them.
+fn data(member: &str, json: &Value, found: &mut Vec<String>) {
+    let mut values = Vec::new();
+    leaves(json, &mut values);
+    if PLAIN_NUMBERS.contains(&member) {
+        for value in &mut values {
+            *value = value.trim_start_matches('#').to_owned();
+        }
+    }
+    found.append(&mut values);
 }
 
 impl Outcome {
@@ -370,14 +385,15 @@ impl Outcome {
         let mut named = Vec::new();
         for (member, value) in problem.as_object().expect("an object") {
             if !OF_THE_REFUSAL.contains(&member.as_str()) {
-                leaves(value, &mut named);
+                data(member, value, &mut named);
             }
         }
         for error in &errors {
-            for member in ["work_items", "duplicates"] {
-                leaves(&error[member], &mut named);
+            for member in ["value", "work_items", "duplicates", "limit"] {
+                data(member, &error[member], &mut named);
             }
         }
+        named.retain(|value| !value.trim().is_empty());
         named.sort();
         named.dedup();
         self.data = named;

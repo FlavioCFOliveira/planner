@@ -6754,7 +6754,7 @@ fn fr_view_103_the_lines_of_the_outcome() {
             (
                 "24".to_owned(),
                 "#24 Pay by card: This Work Item is blocked by an open Issue. Close the Issue or \
-                 remove the blocking link first. Open Issues: #25, #26"
+                 remove the blocking link first. Open Issues: #25, #26."
                     .to_owned()
             ),
             (
@@ -6770,12 +6770,12 @@ fn fr_view_103_the_lines_of_the_outcome() {
     assert!(all.contains("The server failed before the end."), "{all}");
     assert!(all.contains(&format!("Request id: {REQUEST_ID}")), "{all}");
     for (at, end) in [
-        (0, "Open children: #42"),
-        (1, "Closed Work Items: #43, #44"),
-        (2, "Parent: #45"),
-        (3, "Open the Sprint"),
-        (4, "Open the Release"),
-        (5, "Open the Sprint Open the Release"),
+        (0, "Open children: #42."),
+        (1, "Closed Work Items: #43, #44."),
+        (2, "Parent: #45."),
+        (3, "Closed Sprint: #3."),
+        (4, "Released Release: #4."),
+        (5, "Closed Sprint: #3. Released Release: #4."),
         (6, "Epics and Features cannot be assigned to a Sprint."),
         (
             7,

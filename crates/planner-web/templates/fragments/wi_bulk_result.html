@@ -2,7 +2,7 @@
 {#- The outcome of a bulk edit (FR-VIEW-103). With every Work Item accepted, the message that
     `planner.js` shows once the panel is closed. Otherwise the Work Items not updated, each with
     `data-bulk-left`, by which it stays selected, and its reason: the text that the operation on one
-    Work Item shows, and the ids that its refusal names (FR-PLT-010). -#}
+    Work Item shows, and what its refusal names, with links (FR-PLT-010; `names`). -#}
 {%- let p = project.name.as_str() %}
 {%- let n = result.updated.len() %}
 {%- if self.complete() %}
@@ -19,12 +19,14 @@
 {%- endif %}
 <ul class="wi-bulk-refused">
 {%- for r in result.refused %}
-{%- let names = crate::templates::work_items::RefusalNames::of(r.error) %}
 <li data-bulk-left="{{ r.item.wiid }}">{% call item(p, r.item) %}{% endcall %}: {{+ crate::templates::work_items::refusal_text(r.error) }}
-{%- if !names.items.is_empty() +%} {{+ names.label }}:{% for id in names.items +%} <a href="/projects/{{ p }}/workitems/{{ id }}">#{{ id }}</a>{% if !loop.last %},{% endif %}{% endfor %}{% endif %}
-{%- if !names.tags.is_empty() +%} {{+ names.label }}: {{+ names.tags|join(", ") }}{% endif %}
-{%- if let Some(id) = names.sprint +%} <a href="/projects/{{ p }}/sprints/{{ id }}">Open the Sprint</a>{% endif %}
-{%- if let Some(id) = names.release +%} <a href="/projects/{{ p }}/releases/{{ id }}">Open the Release</a>{% endif -%}
+{%- for named in crate::templates::work_items::refusal_names(r.error).into_iter().flatten() +%} {{+ named.label }}:
+{%- match named.values %}
+{%- when crate::templates::names::Values::WorkItems(ids) %}{% for id in ids +%} <a href="/projects/{{ p }}/workitems/{{ id }}">#{{ id }}</a>{% if !loop.last %},{% endif %}{% endfor %}
+{%- when crate::templates::names::Values::Sprint(id) +%} <a href="/projects/{{ p }}/sprints/{{ id }}">#{{ id }}</a>
+{%- when crate::templates::names::Values::Release(id) +%} <a href="/projects/{{ p }}/releases/{{ id }}">#{{ id }}</a>
+{%- when _ +%} {{+ named.values }}
+{%- endmatch %}.{% endfor -%}
 </li>
 {%- endfor %}
 {%- if let Some(failure) = result.failure %}

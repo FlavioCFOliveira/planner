@@ -8,8 +8,6 @@
 //! closed set of web-api.md Field-error codes has a generic entry; an unknown code reads
 //! [`UNKNOWN_CODE`] (A18).
 
-use planner_business_contracts::error::ErrorExtension;
-
 /// The message of a field error whose `code` is not in the closed set (A18).
 pub const UNKNOWN_CODE: &str = "This value was refused.";
 
@@ -866,24 +864,6 @@ pub fn missing_reference(field: &'static str) -> Bound {
         },
     }
 }
-
-/// What `extension` names, as the sentence that follows the message of its refusal (FR-PLT-010):
-/// the tags of one name of FR-TAG-017 and the Work Items of FR-TAG-018. `None` for an extension
-/// that the messages do not name.
-#[must_use]
-pub fn names(extension: &ErrorExtension) -> Option<String> {
-    match extension {
-        ErrorExtension::ConflictingTags(tags) => Some(format!("{SAME_NAME}: {}.", tags.join(", "))),
-        ErrorExtension::ConflictingItems(ids) => {
-            let ids: Vec<String> = ids.iter().map(|id| format!("#{id}")).collect();
-            Some(format!("Work Items: {}.", ids.join(", ")))
-        }
-        _ => None,
-    }
-}
-
-/// What the tags that [`ErrorExtension::ConflictingTags`] names are.
-pub const SAME_NAME: &str = "Tags with the same name";
 
 /// The entry of a business-rule refusal with `code` and `requirement` on the WEBSITE route
 /// `method` `route` when the code is field-bound there (architecture.md Field-bound

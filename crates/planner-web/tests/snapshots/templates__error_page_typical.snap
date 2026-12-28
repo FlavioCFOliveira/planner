@@ -19,7 +19,7 @@ expression: "html::normalise(&out)"
 <div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div>
 <div>
 <h3 class="alert-heading">Could not make this change</h3>
-<div class="alert-description">
+<div class="alert-description text-break">
 <p>Another Sprint of this project is already active. Close it first.</p><p class="text-secondary mb-0">Request id: <code class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</code></p>
 </div>
 </div></div></div>

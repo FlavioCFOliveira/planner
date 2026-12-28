@@ -60,6 +60,7 @@ use crate::templates::layout::{
     ErrorFragment, ErrorPage, FieldError, Login, PageCaller, SwitcherView,
 };
 use crate::templates::messages;
+use crate::templates::names;
 use crate::templates::pagination::{self, ListAddress, ListAt, ListOrder};
 
 /// `HX-Request` (htmx request header, S86).
@@ -236,10 +237,29 @@ impl WebError {
     }
 }
 
+/// The message of each field that `error` refuses, followed by what it names.
+fn field_texts(error: &BusinessError) -> Vec<String> {
+    error
+        .errors()
+        .iter()
+        .map(|field| {
+            let message =
+                messages::field_message(field.code.as_str(), &field.field, Some(field.requirement));
+            names::sentence(message, names::of_field(field, message))
+        })
+        .collect()
+}
+
 impl IntoResponse for WebError {
     fn into_response(self) -> Response {
         let status = self.status();
         let request_id = self.request_id.as_str();
+        // FR-PLT-010: what a refusal names follows its message, in the entry or in the alert.
+        let business = match &self.source {
+            Source::Business(error) => Some(error),
+            Source::Presentation(_) => None,
+        };
+        let field_texts = business.map_or_else(Vec::new, field_texts);
         let (code, requirement, retry_after, mut fields): (&str, Option<&str>, _, Vec<_>) =
             match &self.source {
                 Source::Business(error) => (
@@ -249,12 +269,12 @@ impl IntoResponse for WebError {
                     error
                         .errors()
                         .iter()
-                        .map(|field| {
-                            FieldError::new(
-                                &field.field,
-                                field.code.as_str(),
-                                Some(field.requirement),
-                            )
+                        .zip(&field_texts)
+                        .map(|(field, message)| FieldError {
+                            field: &field.field,
+                            code: field.code.as_str(),
+                            requirement: Some(field.requirement),
+                            message,
                         })
                         .collect(),
                 ),
@@ -264,11 +284,6 @@ impl IntoResponse for WebError {
             };
         let heading = messages::error_heading(code, status.as_u16());
         let message = messages::error_message(code, requirement, status.as_u16());
-        // FR-PLT-010: what the refusal names follows its message, in the entry or in the alert.
-        let names = match &self.source {
-            Source::Business(error) => error.extension().and_then(messages::names),
-            Source::Presentation(_) => None,
-        };
         // architecture.md Field-bound refusals: one entry, the VALIDATION_FAILED message;
         // status and `data-code` unchanged.
         let bound = match (&self.source, &self.route) {
@@ -288,8 +303,9 @@ impl IntoResponse for WebError {
             _ => None,
         };
         let text = bound.map_or(message, |bound| bound.message);
-        let shown = names.map_or(Cow::Borrowed(text), |names| {
-            Cow::Owned(format!("{text} {names}"))
+        let extension = business.and_then(BusinessError::extension);
+        let shown = extension.map_or(Cow::Borrowed(text), |extension| {
+            Cow::Owned(names::sentence(text, names::of_extension(extension)))
         });
         let mut message: &str = &shown;
         if let Some(bound) = bound {
