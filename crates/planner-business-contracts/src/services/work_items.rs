@@ -6,9 +6,10 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, TagApplication,
-    WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
-    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
+    ActivityInput, BulkEditFields, BulkEditInput, BulkEditResult, LinkRole, ListOrder,
+    NewWorkItemInput, TagApplication, WorkItemActivityView, WorkItemCandidates, WorkItemDetail,
+    WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch,
+    WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use crate::error::BusinessError;
 
@@ -55,6 +56,11 @@ pub trait IWorkItemService: Send + Sync {
         project: &str,
         input: &WorkItemListInput,
     ) -> impl Future<Output = Result<WorkItemRowsView, BusinessError>> + Send;
+
+    /// The order that a list reads in `order`, the text of the parameter in the address of a list
+    /// already shown (web-api.md Pagination): what the links drawn again into that list carry. It
+    /// reads no data. `None` without a text, or for one that a list refuses.
+    fn list_order(&self, order: Option<&str>) -> Option<ListOrder>;
 
     /// One row of the WEBSITE's Work Item list, whatever filter the list has (FR-VIEW-049).
     /// Refusals as [`IWorkItemService::get_work_item`].
@@ -115,13 +121,13 @@ pub trait IWorkItemService: Send + Sync {
     /// Makes the same changes to each of several Work Items (FR-VIEW-098…103). Each is updated on
     /// its own, all its changes or none, under the rules of the operations on one Work Item; one
     /// that is refused does not prevent the others, and the order of the ids does not matter. A
-    /// change that sets what is already so is accepted and changes nothing. WEBSITE only:
+    /// change that sets what is already so is accepted and changes nothing.
     /// `POST /projects/{p}/workitems/bulk`.
     ///
     /// Refused as a whole, with nothing changed: no Work Item, more than 100 or a repeated one,
     /// no change, an unknown state, a caller who may not write, an assignee who cannot be
     /// assigned, a tag, Sprint, Release or parent that does not exist
-    /// (`ErrorExtension::MissingReference`), two tags of one name among those to add and not to
+    /// (`ErrorExtension::MissingReference`, with `NOT_FOUND` for a tag), two tags of one name among those to add and not to
     /// remove (`TAG_NAME_CONFLICT`, FR-TAG-017). A failure before the first accepted Work Item is
     /// returned as the error, a later one in `BulkEditResult::failure`.
     fn bulk_update_work_items(
@@ -130,6 +136,41 @@ pub trait IWorkItemService: Send + Sync {
         project: &str,
         input: &BulkEditInput,
     ) -> impl Future<Output = Result<BulkEditResult, BusinessError>> + Send;
+
+    /// What a bulk edit admits for Work Items of the kinds `kinds`, the literals of FR-WI-001 in any
+    /// order, and why not (FR-VIEW-096), with the level of the bulk edit. No kind, or a text that
+    /// is none, is refused.
+    fn bulk_edit_fields(
+        &self,
+        caller: &Caller,
+        project: &str,
+        kinds: &[String],
+    ) -> impl Future<Output = Result<BulkEditFields, BusinessError>> + Send;
+
+    /// The open Work Items that `q` finds, by `title` or by `#<id>` (FR-VIEW-041), whose kind is
+    /// allowed as the parent of every one of `kinds` (FR-VIEW-095, BR-WI-014); `None` without a
+    /// text. Level and refusals as [`IWorkItemService::bulk_edit_fields`].
+    fn parent_candidates(
+        &self,
+        caller: &Caller,
+        project: &str,
+        kinds: &[String],
+        q: &str,
+    ) -> impl Future<Output = Result<Option<WorkItemCandidates>, BusinessError>> + Send;
+
+    /// The Work Items that `q` finds, by `title` or by `#<id>` (FR-VIEW-041), and that a new
+    /// blocking link of `id` may name: only Issues for [`LinkRole::BlockedBy`], and neither `id`
+    /// itself nor one already linked to it in that direction (FR-VIEW-078); `None` without a text.
+    /// Needs the level of [`IWorkItemService::add_blocking`]. [`LinkRole::Blocks`] on a Work Item
+    /// that is no Issue is `WI_BLOCKER_NOT_ISSUE` (FR-WI-009).
+    fn link_candidates(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        role: LinkRole,
+        q: &str,
+    ) -> impl Future<Output = Result<Option<WorkItemCandidates>, BusinessError>> + Send;
 
     /// Deletes a Work Item with its comments, links and tag assignments, clearing its
     /// children's parent (FR-WI-020, FR-WI-021, FR-WI-024, FR-AUD-014).
@@ -159,7 +200,7 @@ pub trait IWorkItemService: Send + Sync {
         id: u32,
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
 
-    /// Applies a tag to a Work Item (FR-TAG-005, FR-TAG-006, FR-TAG-011, FR-KBN-021), in the
+    /// Applies a tag, given by its id or its written form (FR-TAG-021), to a Work Item (FR-TAG-005, FR-TAG-006, FR-TAG-011, FR-KBN-021), in the
     /// place of the tags of the same name that it has (FR-TAG-016), which the outcome gives.
     /// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}`.
     fn apply_tag(
@@ -167,7 +208,7 @@ pub trait IWorkItemService: Send + Sync {
         caller: &Caller,
         project: &str,
         id: u32,
-        tag_id: u16,
+        tag: &str,
     ) -> impl Future<Output = Result<TagApplication, BusinessError>> + Send;
 
     /// Removes a tag from a Work Item (FR-TAG-005, FR-TAG-011, FR-KBN-021).
@@ -177,7 +218,7 @@ pub trait IWorkItemService: Send + Sync {
         caller: &Caller,
         project: &str,
         id: u32,
-        tag_id: u16,
+        tag: &str,
     ) -> impl Future<Output = Result<WorkItemDetail, BusinessError>> + Send;
 
     /// Adds the link by which the Issue `id` blocks `blocked_id` (FR-WI-009, FR-WI-017,

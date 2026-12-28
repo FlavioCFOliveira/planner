@@ -65,9 +65,9 @@ impl PublicOrigin {
 }
 
 /// Splits an absolute `http(s)` URL into its serialised origin and the rest (path, query and
-/// fragment), or `None` when it is not one: the one normalisation of planner-domain.
+/// fragment), or `None` when it is not one: the one normalisation of the business layer.
 fn split_origin(url: &str) -> Option<(String, &str)> {
-    planner_domain::values::split_http_origin(url)
+    planner_business_contracts::url::split_http_origin(url)
 }
 
 /// True for the methods that change state and pass the CSRF checks (security.md, CSRF).

@@ -180,6 +180,63 @@ async fn read_create_update_and_specific_methods() {
     assert_eq!(ids(&all.items), [t1, t3]);
 }
 
+/// FR-AUTH-041: the page of the active tokens and its total need the condition in SQL, which
+/// repeats `Token::is_active`. Both statements select exactly the tokens it calls active, at the
+/// second before the expiry, at it and after it, revoked or not.
+#[tokio::test]
+async fn the_active_tokens_of_the_queries_are_those_of_the_domain() {
+    let env = Env::central().await;
+    let repo = TokenRepository::new(env.pool.clone());
+    let user = create_user(&env, "u").await;
+    let mut n = 0;
+    for day in [1, 2, 3] {
+        for revoked in [false, true] {
+            n += 1;
+            let id = repo
+                .create(None, &S, &login(user, n, dt(2026, 11, day, 10, 0, 0)))
+                .await
+                .expect("create");
+            if revoked {
+                let mut token = repo.get(None, &S, &id).await.expect("get").expect("exists");
+                token.revoke().expect("revoke");
+                assert!(repo.update(None, &S, &token).await.expect("update"));
+            }
+        }
+    }
+    let all = repo
+        .list_all(None, &S, &TokenFilter { user: Some(user) })
+        .await
+        .expect("all");
+    assert_eq!(all.len(), 6);
+    // A token of 2026-11-02 10:00:00 expires on 2026-12-02 at that time.
+    for (second, active) in [(59, 2), (0, 1), (1, 1)] {
+        let now = if second == 59 {
+            dt(2026, 12, 2, 9, 59, 59)
+        } else {
+            dt(2026, 12, 2, 10, 0, second)
+        };
+        let of_domain: Vec<TokenId> = all
+            .iter()
+            .filter(|t| t.is_active(now))
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(of_domain.len(), active, "{now:?}");
+        let listed = repo
+            .list_active_of_user(None, user, now, &page(0, 10, Order::Asc))
+            .await
+            .expect("list");
+        assert_eq!(ids(&listed.items), of_domain, "{now:?}");
+        assert_eq!(usize::try_from(listed.total), Ok(active), "{now:?}");
+        let mut tx = env.begin().await;
+        let locked = repo
+            .lock_active_logins_on_device(&mut tx, user, &device(), now)
+            .await
+            .expect("lock");
+        assert_eq!(ids(&locked), of_domain, "{now:?}");
+        env.rollback(tx).await;
+    }
+}
+
 #[tokio::test]
 async fn locking_reads_and_revoke_all_of_user() {
     let env = Env::central().await;

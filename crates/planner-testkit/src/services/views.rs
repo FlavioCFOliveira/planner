@@ -2,9 +2,9 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AppliedFilter, AssigneeOptions, BulkEditOptions, FilterInput, FilterMode, FilterOptions,
-    FilterSuggestions, FilterView, GanttFilterInput, GanttView, PlanningItems, PlanningTarget,
-    TagOptions, WorkItemTree,
+    AppliedFilter, AssigneeOptions, BulkEditOptions, CreationOptions, FilterInput, FilterMode,
+    FilterOptions, FilterSuggestions, FilterView, GanttFilterInput, GanttView, PlanningItems,
+    PlanningTarget, TagOptions, WorkItemTree,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::views::IViewService;
@@ -24,7 +24,17 @@ fake_service! {
             caller: &Caller => Caller,
             project: &str => String,
         ) -> AssigneeOptions;
+        fn creation_options(
+            caller: &Caller => Caller,
+            project: &str => String,
+            parent: Option<&str> => Option<String>,
+        ) -> CreationOptions;
         fn tag_options(caller: &Caller => Caller, project: &str => String) -> TagOptions;
+        fn search_tags(
+            caller: &Caller => Caller,
+            project: &str => String,
+            q: Option<&str> => Option<String>,
+        ) -> TagOptions;
         fn bulk_edit_options(
             caller: &Caller => Caller,
             project: &str => String,

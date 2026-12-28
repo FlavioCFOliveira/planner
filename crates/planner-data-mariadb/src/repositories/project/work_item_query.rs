@@ -66,9 +66,10 @@ macro_rules! bind_all {
 }
 pub(crate) use bind_all;
 
-/// The column rules of `work_items` and `work_item_tags`, against which values are checked.
+/// The column rules of `work_items`, `work_item_tags` and `blockings`, against which values are checked.
 static WORK_ITEMS: &TableRules = &validation::project::WORK_ITEMS;
 static WORK_ITEM_TAGS: &TableRules = &validation::project::WORK_ITEM_TAGS;
+static BLOCKINGS: &TableRules = &validation::project::BLOCKINGS;
 
 /// Accumulates the conditions of one rendering.
 struct Builder<'d> {
@@ -159,7 +160,7 @@ impl Builder<'_> {
         let not = if negated { "NOT " } else { "" };
         self.condition(&format!("w.`kind` {not}IN ({marks})"));
         for kind in kinds {
-            self.rendered.binds.push(Bind::Literal(kind.as_db_str()));
+            self.rendered.binds.push(Bind::Literal(kind.as_str()));
         }
         Ok(())
     }
@@ -177,6 +178,21 @@ impl Builder<'_> {
             "{not}EXISTS (SELECT 1 FROM {db}.`releases` AS r \
              WHERE r.`id` = w.`release_id` AND r.`releaseddt` {is})"
         ));
+    }
+
+    /// No link of `blockings` with the Work Item of the row in `own` and `other` in `end`.
+    fn not_linked(
+        &mut self,
+        own: &'static str,
+        end: &'static str,
+        other: WorkItemId,
+    ) -> Result<(), DataError> {
+        let db = self.db;
+        self.condition(&format!(
+            "NOT EXISTS (SELECT 1 FROM {db}.`blockings` AS b \
+             WHERE b.`{own}` = w.`id` AND b.`{end}` = ?)"
+        ));
+        self.u32(BLOCKINGS, end, other.get())
     }
 
     fn add(&mut self, condition: &Condition) -> Result<(), DataError> {
@@ -248,6 +264,16 @@ impl Builder<'_> {
             }
             Condition::ParentNone => self.condition("w.`parent_id` IS NULL"),
             Condition::ParentAny => self.condition("w.`parent_id` IS NOT NULL"),
+            Condition::IdNot(id) => {
+                self.condition("w.`id` <> ?");
+                self.u32(WORK_ITEMS, "id", id.get())?;
+            }
+            Condition::NotBlocking(blocked) => {
+                self.not_linked("blocker_id", "blocked_id", *blocked)?;
+            }
+            Condition::NotBlockedBy(blocker) => {
+                self.not_linked("blocked_id", "blocker_id", *blocker)?;
+            }
             Condition::Open => self.condition("w.`closeddt` IS NULL"),
             Condition::Closed => self.condition("w.`closeddt` IS NOT NULL"),
             Condition::Never => self.condition("FALSE"),

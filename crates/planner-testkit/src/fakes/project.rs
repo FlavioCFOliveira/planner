@@ -16,7 +16,7 @@ use planner_data::repositories::{
     BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress, CommentFilter,
     IBlockingRepository, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
     ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository, IReleaseRepository,
-    ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository,
+    ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository, OutlineScope,
     ProjectAuditLogFilter, ProjectSettingsFilter, ReleaseFilter, SprintFilter, TagFilter,
     WorkItemEnds, WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
 };
@@ -25,9 +25,7 @@ use planner_domain::entities::{
     NewAuditEntry, NewBoard, NewBoardColumn, NewComment, NewRelease, NewSprint, NewTag,
     NewWorkItem, ProjectSettings, Release, Sprint, Tag, WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{
-    AuditAction, BoardColumnKind, ProjectAuditEntity, SprintState, WorkItemKind,
-};
+use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, SprintState};
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId,
 };
@@ -477,6 +475,7 @@ fn query_matches(db: &ProjectDb, item: &WorkItem, query: &WorkItemQuery) -> bool
             .is_some_and(|r| r.releaseddt().is_some() == (state == ReleaseState::Released))
     };
     let parent = item.parent().map(|p| p.id);
+    let linked = |blocker, blocked| db.blockings.rows.contains_key(&(blocker, blocked));
     let condition = |c: &Condition| match c {
         Condition::AssigneeIs(u) => item.assignee() == Some(*u),
         Condition::AssigneeNotIn(us) => item.assignee().is_none_or(|a| !us.contains(&a)),
@@ -504,6 +503,9 @@ fn query_matches(db: &ProjectDb, item: &WorkItem, query: &WorkItemQuery) -> bool
         Condition::ParentNot(p) => parent != Some(*p),
         Condition::ParentNone => parent.is_none(),
         Condition::ParentAny => parent.is_some(),
+        Condition::IdNot(id) => item.id != *id,
+        Condition::NotBlocking(blocked) => !linked(item.id, *blocked),
+        Condition::NotBlockedBy(blocker) => !linked(*blocker, item.id),
         Condition::Open => item.closeddt().is_none(),
         Condition::Closed => item.closeddt().is_some(),
         Condition::Never => false,
@@ -684,6 +686,7 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
+        scope: OutlineScope<'_>,
     ) -> Result<Vec<WorkItemOutline>, DataError> {
         self.faults.check()?;
         self.data.read(tx, |state| {
@@ -692,7 +695,7 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                 .work_items
                 .rows
                 .values()
-                .filter(|w| w.kind() != WorkItemKind::Issue)
+                .filter(|w| !scope.without.contains(&w.kind()))
                 .map(|w| {
                     let closed = w.closeddt().is_some();
                     WorkItemOutline {
@@ -700,7 +703,7 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                         kind: w.kind(),
                         parent: w.parent().map(|p| p.id),
                         closed,
-                        title: (!closed).then(|| w.title.clone()),
+                        title: (!closed || scope.closed_titles).then(|| w.title.clone()),
                     }
                 })
                 .collect())
@@ -2009,6 +2012,39 @@ impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
                 .collect();
             cards.sort_by_key(|c| (c.position(), c.wiid()));
             Ok(interval(cards, offset, limit)
+                .into_iter()
+                .filter_map(|c| db.work_items.rows.get(&c.wiid()).map(|w| (c, w.clone())))
+                .collect())
+        })
+    }
+
+    async fn page_up_to(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        card: &BoardCard,
+        query: &WorkItemQuery,
+        limit: u16,
+    ) -> Result<Vec<(BoardCard, WorkItem)>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, limit)?;
+        check_query(query)?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            let place = (card.position(), card.wiid());
+            let mut cards: Vec<BoardCard> = db
+                .board_cards
+                .rows
+                .values()
+                .filter(|c| {
+                    c.column() == card.column()
+                        && (c.position(), c.wiid()) <= place
+                        && card_query_matches(db, c, query)
+                })
+                .copied()
+                .collect();
+            cards.sort_by_key(|c| std::cmp::Reverse((c.position(), c.wiid())));
+            Ok(interval(cards, 0, limit)
                 .into_iter()
                 .filter_map(|c| db.work_items.rows.get(&c.wiid()).map(|w| (c, w.clone())))
                 .collect())

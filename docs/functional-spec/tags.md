@@ -1,7 +1,7 @@
 ---
 title: Tags
 status: draft
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-28
 related: [work-items.md, kanban-boards.md, actors-and-roles.md, overview.md, project-views.md, cli.md, audit-log.md]
 ---
 
@@ -18,7 +18,7 @@ Tags classify Work Items. The model follows GitLab labels: simple tags and scope
 - FR-TAG-003: The system SHALL support simple tags, which have only a name and no categorisation (for example `frontend`, `backend`, `design`, `qa`).
 - FR-TAG-004: The system SHALL support scoped tags, which have a name and a sub-value and are written `name::value` (for example `prioridade::1-critica`, `prioridade::2-alta`, `prioridade::3-baixa`).
 - FR-TAG-005: The system SHALL allow a Work Item to have several tags, each with a different `name`. A Work Item, open or closed, SHALL NOT have two tags with the same `name`, whatever their values: neither two scoped tags (for example `prioridade::1-critica` and `prioridade::2-alta`) nor a simple tag and a scoped tag (for example `prioridade` and `prioridade::1-critica`). FR-TAG-016 to FR-TAG-020 state how each operation keeps this rule. Directed by the user on 2026-12-27 (OQ-225); it previously allowed several scoped tags with the same name on a Work Item.
-- FR-TAG-006: IF a tag is applied to a Work Item that already has it, THEN the system SHALL refuse the request, except in a bulk edit on the WEBSITE, where it SHALL be accepted and SHALL change nothing ([project-views.md](project-views.md#bulk-edit), FR-VIEW-100).
+- FR-TAG-006: IF a tag is applied to a Work Item that already has it, THEN the system SHALL refuse the request, except in a bulk edit, on every interface, where it SHALL be accepted and SHALL change nothing ([project-views.md](project-views.md#bulk-edit), FR-VIEW-100).
 - FR-TAG-007: IF a tag is created or edited so that its `name` and `value` equal those of another tag in the same project, THEN the system SHALL refuse the request.
 - FR-TAG-012: A tag's `name` and `value` SHALL consist only of lowercase ASCII letters `a`–`z`, digits `0`–`9`, hyphen (`-`) and underscore (`_`). As a consequence, neither can contain `::`.
 - FR-TAG-013: A tag's `color`, when set, SHALL have the form `#RRGGBB`, where each of `RR`, `GG` and `BB` is two hexadecimal digits.
@@ -28,6 +28,10 @@ Tags classify Work Items. The model follows GitLab labels: simple tags and scope
 - FR-TAG-009: The system SHALL allow every field of a tag to be edited. An edited tag remains applied to the same Work Items and keeps defining the same board columns. The only exception is the edit that FR-TAG-018 refuses.
 - FR-TAG-010: WHEN a tag is deleted, the system SHALL remove it from every Work Item and SHALL remove every Kanban board column it defines.
 - FR-TAG-011: Users with the `owner` or `member` role SHALL be able to create, edit, delete and apply tags. Users with the `viewer` role SHALL NOT. Tag management is not a project setting.
+
+### Designating a tag
+
+- FR-TAG-021: Every request through the WEB API or the CLI that designates a tag SHALL accept either the tag's `id` or its written form, with the meaning that FR-CLI-014 gives them. IF the value designates no tag of the project, THEN the system SHALL refuse the request as not found, and the refusal SHALL name the value given (FR-PLT-010). A tag designated by its written form SHALL be subject to the same rules, and to the same order of refusals, as a tag designated by its `id` and as any other field: in particular, a user who lacks the permission is refused for that reason, whether or not the tag exists. The `tag` token of the filter follows FR-VIEW-040 instead. Coordinator default (OQ-236).
 
 ### One tag of each name on a Work Item
 
@@ -48,6 +52,7 @@ The rule of FR-TAG-005 is a directive of the user of 2026-12-27 (OQ-225). FR-TAG
 ## Acceptance Criteria
 
 - Given a Work Item tagged `frontend`, when a user applies `frontend` to it again, then the request is refused.
+- Given a project with the scoped tag `prioridade::1-critica` of `id` 12, when a `member` applies it to a Work Item through the WEB API as `12` or as `prioridade::1-critica`, then the result is the same; when the `member` gives `prioridade::9-x`, which no tag has, then the request is refused as not found and names `prioridade::9-x`; when a `viewer` gives any of the three, then the request is refused for lack of permission (FR-TAG-021).
 - Given a tag `prioridade::1-critica`, when a user creates another `prioridade::1-critica` in the same project, then the request is refused.
 - Given a scoped tag `prioridade::1-critica`, when a user creates the simple tag `prioridade`, then it is accepted.
 - Given a tag applied to two Work Items and defining a board column, when a user renames it, then both Work Items keep it and the column remains.

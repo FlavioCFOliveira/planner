@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSwitcher,
-    ReadableProject, ResultPage,
+    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSettingsView,
+    ProjectSwitcher, ReadableProject, ResultPage,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::projects::IProjectService;
 use planner_data::backend::IDataBackend;
-use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::page::{LockMode, Order, Page};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{
     IProjectAuditLogRepository, IProjectSettingsRepository, ProjectRoleFilter,
@@ -32,18 +32,26 @@ use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
-use crate::internal::input::{Fields, page_request, project_path};
+use crate::internal::input::{Fields, PageAsked, page_request, project_path};
 use crate::internal::permission::{
     CallerKind, LockModes, Need, PermissionGrant, effective_permission,
 };
 use crate::internal::plumbing::central::{project_roles, projects, users};
 use crate::internal::plumbing::project::project_settings;
 use crate::internal::refusal::{
-    conflict, from_check, from_op, internal, project_not_found, require_session,
+    conflict, from_check, from_op, internal, project_not_found, require_session, user_deactivated,
 };
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::{TxRunner, map_data_error};
 use crate::internal::unit::result_page;
+
+/// The output of `settings`, those of the project `name` (FR-PRJ-010).
+fn settings_view(name: &ProjectName, settings: ProjectSettings) -> ProjectSettingsView {
+    ProjectSettingsView {
+        name: name.clone(),
+        desc: settings.desc,
+    }
+}
 
 /// The Projects unit (LA2 naming: `IProjectService` / `ProjectService`), over the data source
 /// `D`, the clock `C`, the central repositories `R`, the project settings `S`, the project
@@ -421,7 +429,7 @@ pub(crate) fn sort_by_name(projects: &mut [ReadableProject]) {
 /// Project listing).
 pub(crate) fn listing_page(
     mut projects: Vec<ReadableProject>,
-    request: &PageRequest,
+    request: &PageAsked,
 ) -> ResultPage<ReadableProject> {
     if request.order == Order::Desc {
         projects.reverse();
@@ -459,7 +467,7 @@ fn owner_refusal(user: Option<&User>) -> Result<(), BusinessError> {
             "FR-ACC-018",
             "A named owner has no profile.",
         )),
-        Some(user) if user.is_deactivated() => Err(crate::access::user_deactivated()),
+        Some(user) if user.is_deactivated() => Err(user_deactivated()),
         Some(_) => Ok(()),
     }
 }
@@ -474,8 +482,8 @@ fn new_project(input: &NewProjectInput) -> Result<(ProjectName, Vec<UserId>), Bu
     let mut owners = BTreeSet::new();
     let mut repeated = false;
     let mut out_of_range = false;
-    for id in &input.owners {
-        match UserId::new(*id) {
+    for id in fields.numbers("owners", &input.owners, "FR-ACC-015") {
+        match UserId::new(id) {
             Ok(id) => repeated |= !owners.insert(id),
             // An id beyond the `users` id range names no profile (FR-ACC-018).
             Err(_) => out_of_range = true,
@@ -575,16 +583,22 @@ where
         self.context(caller, project, Need::OwnerWrite).await
     }
 
+    fn project_name(&self, project: &str) -> Result<ProjectName, BusinessError> {
+        project_path(project)
+    }
+
     async fn get_settings(
         &self,
         caller: &Caller,
         project: &str,
-    ) -> Result<ProjectSettings, BusinessError> {
+    ) -> Result<ProjectSettingsView, BusinessError> {
         let grant = self.check_read(caller, project, Need::Read).await?;
-        project_settings::get::<B, S>(&*self.settings, None, grant.project.name(), &())
+        let name = grant.project.name();
+        let settings = project_settings::get::<B, S>(&*self.settings, None, name, &())
             .await
             .map_err(from_op)?
-            .ok_or_else(|| internal("an active project has no project_settings row"))
+            .ok_or_else(|| internal("an active project has no project_settings row"))?;
+        Ok(settings_view(name, settings))
     }
 
     async fn update_settings(
@@ -592,7 +606,7 @@ where
         caller: &Caller,
         project: &str,
         patch: &ProjectSettingsPatch,
-    ) -> Result<ProjectSettings, BusinessError> {
+    ) -> Result<ProjectSettingsView, BusinessError> {
         let name = project_path(project)?;
         let desc = new_desc(patch)?;
         let central = &*self.central;
@@ -642,7 +656,7 @@ where
                             .write_project::<B, A>(&mut tx, audit_log, name)
                             .await?;
                     }
-                    Ok(current)
+                    Ok(settings_view(name, current))
                 }
                 .await;
                 (tx, result)

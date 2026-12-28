@@ -8,6 +8,8 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::authentication::IAuthenticationService;
 
+use planner_domain::values::CliDeviceId;
+
 use super::fake_service;
 
 fake_service! {
@@ -24,6 +26,7 @@ fake_service! {
             bearer: Option<&str> => Option<String>,
             device_id: Option<&str> => Option<String>,
         ) -> Caller;
+        fn login_result_device(device_id: Option<&str> => Option<String>) -> CliDeviceId;
         fn logout(caller: &Caller => Caller) -> ();
         fn list_tokens(
             caller: &Caller => Caller,

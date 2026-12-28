@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, BulkAssignmentResult, NewReleaseInput, PageInput, ReleaseInput,
-    ReleasePatch, ReleaseView, ResultPage,
+    BulkAssignmentInput, BulkEditResult, NewReleaseInput, PageInput, ReleaseInput, ReleasePatch,
+    ReleaseView, ResultPage,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::releases::IReleaseService;
@@ -13,14 +13,14 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
 use planner_data::repositories::{ReleaseFilter, WorkItemFilter};
 use planner_data::source::IDataSource;
-use planner_domain::entities::{NewRelease, Release};
+use planner_domain::entities::{EntityError, NewRelease, Release};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity};
 use planner_domain::ids::ReleaseId;
 use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200, ProjectName};
 
-use crate::bulk::{self, Direction, Target};
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::bulk_edit::{self, Direction, Target};
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
@@ -58,12 +58,11 @@ fn release_not_found() -> BusinessError {
 /// The Release view of `release` with its flags for a caller who may write or not
 /// (business-outputs.md, Rights and state flags; LA29).
 fn view(release: Release, can_write: bool) -> ReleaseView {
-    let unreleased = can_write && release.releaseddt().is_none();
     ReleaseView {
+        can_edit: can_write && release.can_edit(),
+        can_release: can_write && release.can_release(),
+        can_delete: can_write && release.can_delete(),
         release,
-        can_edit: unreleased,
-        can_release: unreleased,
-        can_delete: unreleased,
     }
 }
 
@@ -93,9 +92,8 @@ impl ReleaseEdit {
     /// Parses `patch`.
     fn parse(patch: &ReleasePatch) -> Result<Self, BusinessError> {
         let mut fields = Fields::new();
-        let name = patch
-            .name
-            .as_deref()
+        let name = fields
+            .not_cleared("name", patch.name.as_ref())
             .and_then(|n| fields.check("name", Name200::new(n), "FR-REL-021"));
         let desc = fields.patch("desc", patch.desc.as_ref(), LongText::new, "FR-REL-021");
         let plandt = fields.patch_date("plandt", patch.plandt.as_ref(), "FR-REL-017");
@@ -139,11 +137,7 @@ impl ReleaseEdit {
                 ));
             }
             (Some(ReleaseDate::Set(date)), Some(current)) if date != current => {
-                return Err(conflict(
-                    Code::RelFrozen,
-                    "FR-REL-019",
-                    "The Release is released.",
-                ));
+                return Err(entity_refusal(EntityError::ReleaseAlreadyReleased));
             }
             // Omitted, a cleared date while unreleased, or the same date: no change.
             _ => {}
@@ -238,7 +232,7 @@ where
             }
         }
         Change::Delete => {
-            if release.releaseddt().is_some() {
+            if !release.can_delete() {
                 return Err(conflict(
                     Code::RelDeleteReleased,
                     "FR-REL-020",
@@ -297,38 +291,6 @@ where
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
-    /// Runs a bulk assignment or unassignment of the Release `id` in its transaction
-    /// (web-api.md Bulk assignment).
-    async fn bulk(
-        &self,
-        caller: &Caller,
-        project: &str,
-        id: u16,
-        (input, direction): (&BulkAssignmentInput, Direction),
-    ) -> Result<BulkAssignmentResult, BusinessError> {
-        let name = project_path(project)?;
-        let target = Target::Release(id);
-        let wiids = bulk::named(input, target)?;
-        let (central, clock, repositories) =
-            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
-        let (name, wiids) = (&name, wiids.as_slice());
-        self.deps
-            .runner()
-            .run(|mut tx| async move {
-                let result = bulk::bulk_in_tx::<B, C, R, P>(
-                    &mut tx,
-                    (central, clock, repositories),
-                    caller,
-                    name,
-                    (target, direction),
-                    wiids,
-                )
-                .await;
-                (tx, result)
-            })
-            .await
-    }
-
     /// Runs a change of the Release `id` in its transaction.
     async fn change(
         &self,
@@ -421,7 +383,7 @@ where
         );
         let desc = fields.optional("desc", input.desc.as_deref(), LongText::new, "FR-REL-021");
         let plandt = fields.date("plandt", input.plandt.as_deref(), "FR-REL-017");
-        if input.releaseddt.is_some() {
+        if trimmed(input.releaseddt.as_deref()).is_some() {
             // DM6: a Release is always created unreleased (web-api.md Resource map, Releases).
             fields.refuse("releaseddt", FieldCode::NotSettable, "DM6");
         }
@@ -536,9 +498,9 @@ where
         project: &str,
         id: u16,
         input: &BulkAssignmentInput,
-    ) -> Result<BulkAssignmentResult, BusinessError> {
-        self.bulk(caller, project, id, (input, Direction::Assign))
-            .await
+    ) -> Result<BulkEditResult, BusinessError> {
+        let place = (Target::Release(id), Direction::Assign);
+        bulk_edit::bulk_assignment(&self.deps, caller, project, place, input).await
     }
 
     async fn unassign(
@@ -547,8 +509,8 @@ where
         project: &str,
         id: u16,
         input: &BulkAssignmentInput,
-    ) -> Result<BulkAssignmentResult, BusinessError> {
-        self.bulk(caller, project, id, (input, Direction::Unassign))
-            .await
+    ) -> Result<BulkEditResult, BusinessError> {
+        let place = (Target::Release(id), Direction::Unassign);
+        bulk_edit::bulk_assignment(&self.deps, caller, project, place, input).await
     }
 }

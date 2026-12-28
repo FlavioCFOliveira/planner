@@ -44,7 +44,7 @@ mod race_support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
-    BoardPatch, ColumnOrderInput, NewBoardInput, NewTagInput, NewWorkItemInput, TagPatch,
+    BoardBase, BoardPatch, ColumnOrderInput, NewBoardInput, NewTagInput, NewWorkItemInput, TagPatch,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
@@ -130,7 +130,7 @@ impl World {
     async fn board(&self, name: &str, tags: &[u16]) -> BoardSummary {
         let input = NewBoardInput {
             name: Some(name.to_owned()),
-            tags: tags.to_vec(),
+            tags: tags.iter().map(ToString::to_string).collect(),
         };
         self.server
             .services()
@@ -140,11 +140,23 @@ impl World {
             .unwrap_or_else(|e| panic!("create board {name}: {}", e.detail()))
     }
 
+    /// The configuration of `board` as it is (FR-KBN-083).
+    async fn base(&self, board: u16) -> BoardBase {
+        self.server
+            .services()
+            .boards()
+            .board_configuration(&self.owner, P, board)
+            .await
+            .unwrap_or_else(|e| panic!("read board {board}: {}", e.detail()))
+            .board
+            .base()
+    }
+
     async fn set_columns(&self, board: u16, tags: &[u16]) {
         let patch = BoardPatch {
             name: None,
-            tags: Some(tags.to_vec()),
-            base: None,
+            tags: Some(tags.iter().map(ToString::to_string).collect()),
+            base: Some(Some(self.base(board).await)),
         };
         self.server
             .services()
@@ -158,7 +170,7 @@ impl World {
         self.server
             .services()
             .work_items()
-            .apply_tag(&self.owner, P, wiid, tag)
+            .apply_tag(&self.owner, P, wiid, &tag.to_string())
             .await
             .unwrap_or_else(|e| panic!("apply tag {tag} to {wiid}: {}", e.detail()));
     }
@@ -219,8 +231,8 @@ async fn board_update_vs_close() {
         let columns = if i % 2 == 0 { vec![t] } else { Vec::new() };
         let patch = BoardPatch {
             name: None,
-            tags: Some(columns),
-            base: None,
+            tags: Some(columns.iter().map(ToString::to_string).collect()),
+            base: Some(Some(world.base(board).await)),
         };
         let (a, b) = race(
             i,
@@ -290,11 +302,11 @@ async fn two_reorders_of_one_board() {
     let mut tally = Tally::default();
     for i in 0..N {
         let first = ColumnOrderInput {
-            wiids: reversed.clone(),
+            wiids: reversed.clone().iter().map(ToString::to_string).collect(),
             ..ColumnOrderInput::default()
         };
         let second = ColumnOrderInput {
-            wiids: swapped.clone(),
+            wiids: swapped.clone().iter().map(ToString::to_string).collect(),
             ..ColumnOrderInput::default()
         };
         let (a, b) = race(
@@ -337,8 +349,10 @@ async fn tag_apply_vs_tag_delete() {
             i,
             services
                 .work_items()
-                .apply_tag(&world.owner, P, wiid, applied),
-            services.tags().delete_tag(&world.owner, P, deleted),
+                .apply_tag(&world.owner, P, wiid, &applied.to_string()),
+            services
+                .tags()
+                .delete_tag(&world.owner, P, &deleted.to_string()),
         )
         .await;
         assert_both_ok("tag apply vs tag delete", i, &a, &b, &mut tally);
@@ -368,7 +382,7 @@ async fn tag_apply_vs_rename_into_and_out_of_its_name() {
         let wiid = world.task(&format!("renamed{i}")).await;
         // Even repetitions rename it into the name, odd ones out of it.
         let patch = TagPatch {
-            name: Some(if i % 2 == 0 { "prio" } else { "free" }.to_owned()),
+            name: Some(Some(if i % 2 == 0 { "prio" } else { "free" }.to_owned())),
             value: Some(Some(format!("v{i}"))),
             ..TagPatch::default()
         };
@@ -376,8 +390,10 @@ async fn tag_apply_vs_rename_into_and_out_of_its_name() {
             i,
             services
                 .work_items()
-                .apply_tag(&world.owner, P, wiid, applied),
-            services.tags().update_tag(&world.owner, P, renamed, &patch),
+                .apply_tag(&world.owner, P, wiid, &applied.to_string()),
+            services
+                .tags()
+                .update_tag(&world.owner, P, &renamed.to_string(), &patch),
         )
         .await;
         assert_both_ok("tag apply vs rename", i, &a, &b, &mut tally);

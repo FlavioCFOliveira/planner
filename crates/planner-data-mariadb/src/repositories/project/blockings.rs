@@ -158,7 +158,7 @@ impl ICreateRepository<MariaDb> for BlockingRepository {
         // foreign key `fk_blockings_blocker` checks it against the blocker's row.
         let row = base::RowRef {
             blocker_id: new.blocker().get(),
-            blocker_kind: WorkItemKind::Issue.as_db_str(),
+            blocker_kind: WorkItemKind::Issue.as_str(),
             blocked_id: new.blocked().get(),
         };
         base::create(tx, &self.pool, scope, &row).await?;

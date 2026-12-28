@@ -7,6 +7,7 @@ expression: "html::normalise(&out)"
 <form novalidate class="modal-content board-form" data-dialog-step="form" data-board-reload="keep" hx-patch="/projects/demo/boards/1" hx-swap="none">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <input type="hidden" name="context" value="board">
+<input type="hidden" name="columns" value="1">
 <input type="hidden" name="base" value="1">
 <input type="hidden" name="base_name" value="Delivery"><input type="hidden" name="base_tag" value="1"><input type="hidden" name="base_tag" value="2"><div class="modal-header">
 <h2 class="modal-title" id="board-dialog-title" data-dialog-title>Configure the board</h2>

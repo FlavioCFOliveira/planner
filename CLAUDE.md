@@ -23,6 +23,26 @@ Client/server, both in **Rust**:
 
 **The CLI is COMPLETELY AI-agent-oriented.** Its entire architecture — from command structure to how the help is organised — must be designed and optimised to be operated by AI agents such as Claude Code. Treat AI agents as the primary user of the CLI in every design decision.
 
+### Layers: MANDATORY barriers
+
+The solution has four layers. Each one uses **only the layer immediately below it**, and never does another layer's work. There are no exceptions for convenience, size or urgency.
+
+| Layer | Crates | Uses | Responsibility |
+|---|---|---|---|
+| **Clients** | `planner-cli`; the script in the browser (`planner.js`) | the applications only: the CLI through the WEB API, the browser through the WEBSITE | Ask and show. They hold no business rule and take every result from the server. |
+| **Applications** | `planner-web` (WEB API and WEBSITE), `planner-api-types`, `planner-server` | the business layer only | Receive the request, hand it to the business layer, render the answer or the refusal. |
+| **Business** | `planner-domain`, `planner-business-contracts`, `planner-business` | the data layer | **Every** rule, validation, permission, default and calculation, each written once. |
+| **Data** | `planner-data`, `planner-data-mariadb`, `planner-data-fs` | the storage | Read and write. It decides nothing. |
+
+- **Only the business layer uses the data layer.** An application never reads or writes data directly. The one place that names data implementations is the dependency-injection container of `planner-server`, only to build them.
+- The types of `planner-domain` are the shared vocabulary of the server: the data and application layers read and pass them, and only the business layer builds them from input or applies their rules.
+- **The WEBSITE and the WEB API follow exactly the same business rules.** The same operation calls the same business operation, with the same meaning of its input, and gives the same result and the same refusal. It must not be possible to do an operation through one in a way that the other does not allow. An application never drops, defaults, corrects or refuses a value on its own account: it passes it on, and the business layer decides.
+- **A rule found outside the business layer is a defect.** Move it; do not copy it, and do not add another beside it.
+- **Before writing code, name the layer it belongs to.** Every change to an operation covers both the WEBSITE and the WEB API, with a test that compares them. If a task seems to need a barrier crossed, stop and ask the user.
+- Every brief given to a subagent that writes or reviews code repeats these barriers.
+
+Details, and the closed list of what an application may do by itself: `docs/technical-spec/layered-architecture.md`. Automatic checks: `crates/planner-server/tests/architecture.rs`; extend them whenever a new kind of deviation is found, and never weaken them to make a change pass.
+
 ## Development workflow (default)
 
 Carry out the planned development in iterations of three phases, **PLANNING → IMPLEMENTATION → TESTS**, converging the work efforts of each delivery:

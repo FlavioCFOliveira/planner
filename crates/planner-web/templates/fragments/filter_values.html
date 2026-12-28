@@ -2,13 +2,13 @@
 {#- The suggestions of the filter bar (FR-VIEW-047; board-dom-contract.md §3.1): the fields of the
     view, the operators of a field, or the values of a field and operator, special values
     first; each value carries the token it adds in `template[data-filter-token]`. -#}
-{%- if let Some(field) = field %}
-{%- if let Some(op) = op %}
+{%- if let Some(field) = suggestions.field %}
+{%- if let Some(op) = suggestions.op %}
 {%- let key = crate::filter::key(field, op) %}
 {%- let label = crate::templates::filter_bar::field_label(field) %}
 {%- for value in suggestions.values %}
 {%- let text = crate::filter::text(value) %}
-<button type="button" class="dropdown-item" data-filter-value="{{ text }}" data-filter-key="{{ key }}"{% if crate::templates::filter_bar::single(field, op, value) +%} data-filter-single{% endif %}><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">{{ label }}</span><span class="filter-token-op">{{ op.symbol() }}</span><span class="filter-token-value">{% call m::filter_value(value) %}{% endcall %}</span><input type="hidden" name="{{ key }}" value="{{ text }}"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter {{+ label +}} {{+ op.symbol() +}} {{+ crate::templates::filter_bar::plain(value) }}"></button></span></template>
+<button type="button" class="dropdown-item" data-filter-value="{{ text }}" data-filter-key="{{ key }}"{% if suggestions.replaces(value) +%} data-filter-single{% endif %}><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">{{ label }}</span><span class="filter-token-op">{{ op.symbol() }}</span><span class="filter-token-value">{% call m::filter_value(value) %}{% endcall %}</span><input type="hidden" name="{{ key }}" value="{{ text }}"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter {{+ label +}} {{+ op.symbol() +}} {{+ crate::templates::filter_bar::plain(value) }}"></button></span></template>
 {%- match value -%}
 {%- when planner_business_contracts::dto::FilterValue::User(u) -%}<span class="avatar avatar-xs me-2">{% call m::icon("user", "") %}{% endcall %}</span>{% call m::user(u) %}{% endcall %}
 {%- when planner_business_contracts::dto::FilterValue::Tag(t) -%}{% call m::tag(t) %}{% endcall %}

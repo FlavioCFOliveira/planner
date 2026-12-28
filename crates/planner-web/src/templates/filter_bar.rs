@@ -11,12 +11,13 @@
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    AppliedFilter, FilterField, FilterOp, FilterSuggestions, FilterValue, FilterView, SpecialValue,
+    AppliedFilter, FilterField, FilterOp, FilterSuggestions, FilterValue, FilterView,
 };
 use planner_domain::values::ProjectName;
 
 use std::fmt;
 
+use super::filters::user_name;
 use super::pagination::{ListAddress, ListOrder};
 use crate::filter::{self, Canonical, ValueText};
 
@@ -77,10 +78,7 @@ pub struct Plain<'a>(pub &'a FilterValue);
 impl fmt::Display for Plain<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            FilterValue::User(user) => match &user.display {
-                Some(display) => f.write_str(display),
-                None => write!(f, "User #{}", user.id.get()),
-            },
+            FilterValue::User(user) => user_name(user.display.as_deref(), user.id.get()).fmt(f),
             FilterValue::Sprint(sprint) => f.write_str(sprint.name.as_str()),
             FilterValue::Release(release) => f.write_str(release.name.as_str()),
             FilterValue::WorkItem(id) => write!(f, "#{}", id.get()),
@@ -93,35 +91,6 @@ impl fmt::Display for Plain<'_> {
 #[must_use]
 pub const fn plain(value: &FilterValue) -> Plain<'_> {
     Plain(value)
-}
-
-/// True when a value chosen for `field` under `op` replaces the values of the same key: the
-/// single-valued keys (FR-VIEW-038) and `None` / `Any`, the sole value of their `=` key
-/// (FR-VIEW-039).
-#[must_use]
-pub fn single(field: &FilterField, op: &FilterOp, value: &FilterValue) -> bool {
-    let (field, op) = (*field, *op);
-    let single_field = match op {
-        FilterOp::Is => matches!(
-            field,
-            FilterField::Assignee
-                | FilterField::Sprint
-                | FilterField::Release
-                | FilterField::Parent
-                | FilterField::State
-        ),
-        FilterOp::IsNot => matches!(
-            field,
-            FilterField::Sprint | FilterField::Release | FilterField::Parent
-        ),
-        FilterOp::IsOneOf => false,
-    };
-    single_field
-        || (op == FilterOp::Is
-            && matches!(
-                value,
-                FilterValue::Special(SpecialValue::None | SpecialValue::Any)
-            ))
 }
 
 /// The address of a filter bar's page without filter, as a [`fmt::Display`]:
@@ -259,11 +228,7 @@ impl<'a> FilterBar<'a> {
 #[derive(Debug, Template)]
 #[template(path = "fragments/filter_values.html")]
 pub struct FilterValues<'a> {
-    /// The field asked for, as the business layer accepted it.
-    pub field: Option<FilterField>,
-    /// The operator asked for, as the business layer accepted it.
-    pub op: Option<FilterOp>,
-    /// The suggestions.
+    /// The suggestions, with the field and the operator that they are of.
     pub suggestions: &'a FilterSuggestions,
 }
 

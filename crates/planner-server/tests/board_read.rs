@@ -28,7 +28,7 @@ mod support;
 use std::collections::BTreeSet;
 
 use planner_business_contracts::dto::{
-    BoardReadInput, BoardView, NewBoardInput, NewTagInput, NewWorkItemInput, PageInput,
+    BoardReadInput, BoardView, NewBoardInput, NewTagInput, NewWorkItemInput, PageInput, UserInput,
     WorkItemListInput, WorkItemRowsView,
 };
 use planner_business_contracts::services::boards::IBoardService;
@@ -142,20 +142,20 @@ async fn add_cards(env: &Env, (doing, label): (u16, u16)) {
             .create(
                 &env.member.caller,
                 &NewWorkItemInput {
-                    assignee: Some(assignee),
+                    assignee: Some(UserInput::from(assignee)),
                     ..new_wi("task", None)
                 },
             )
             .await
             .expect("create an assigned task");
         work_items
-            .apply_tag(&env.member.caller, PROJECT, id, label)
+            .apply_tag(&env.member.caller, PROJECT, id, &label.to_string())
             .await
             .expect("label");
         match state {
             1 => {
                 work_items
-                    .apply_tag(&env.member.caller, PROJECT, id, doing)
+                    .apply_tag(&env.member.caller, PROJECT, id, &doing.to_string())
                     .await
                     .expect("doing");
             }
@@ -180,7 +180,7 @@ async fn board(env: &Env) -> (u16, (u16, u16)) {
             PROJECT,
             &NewBoardInput {
                 name: Some("Main".to_owned()),
-                tags: vec![doing],
+                tags: vec![doing.to_string()],
             },
         )
         .await
@@ -274,9 +274,54 @@ async fn nfr_perf_003_the_board_read_costs_the_same_statements_for_1_or_50_cards
             .expect("card page")
     })
     .await;
+    let page = page.page;
     assert_eq!((page.items.len(), page.total), (25, 50));
     assert_eq!(page.items[..], view.columns[0].cards.items[25..]);
     assert_eq!(connections(&statements).len(), 1, "{statements:?}");
+    env.stop().await;
+}
+
+/// What a card move adds on the WEBSITE is one read of the card's places, whose cost depends on
+/// neither the number of cards nor of columns that do not hold the card, on one connection: a move
+/// is a simple operation (NFR-PERF-004) and does not read the board again.
+#[tokio::test]
+async fn nfr_perf_004_the_places_of_a_card_cost_the_same_statements_for_1_or_50_cards() {
+    let env = Env::start().await;
+    let (board, tags) = board(&env).await;
+    add_cards(&env, tags).await;
+    let (view, _) = read(&env, board).await;
+    let card = view.columns[1].cards.items[0].item.id.get();
+    let places = async || {
+        logged(&env, || async {
+            env.services()
+                .boards()
+                .card_places(
+                    &env.member.caller,
+                    PROJECT,
+                    board,
+                    card,
+                    &planner_business_contracts::dto::FilterInput::default(),
+                )
+                .await
+                .expect("card places")
+        })
+        .await
+    };
+    let (few, small) = places().await;
+    for _ in 1..50 {
+        add_cards(&env, tags).await;
+    }
+    let (many, large) = places().await;
+    assert_eq!(few.columns[1].count, 1);
+    assert_eq!(many.columns[1].count, 50);
+    assert_eq!(few.card, many.card);
+    assert_eq!(executes(&large), executes(&small), "{large:?}");
+    println!("card places statements: {}", executes(&large));
+    // The read permission and the board (6 at most, as the board read), the counts, the cards of
+    // the Work Item, the place in the one column that holds it, the Sprints, the Releases, the
+    // child progress, the tags, the open blockers and the assignee.
+    assert!(executes(&large) <= 6 + 1 + 1 + 1 + 2 + 3 + 1, "{large:?}");
+    assert_eq!(connections(&large).len(), 1, "{large:?}");
     env.stop().await;
 }
 
@@ -313,8 +358,8 @@ async fn nfr_perf_003_the_list_rows_cost_the_same_statements_for_3_or_50_rows() 
             env.create(
                 &env.member.caller,
                 &NewWorkItemInput {
-                    assignee: Some(env.member.id),
-                    tags: vec![u32::from(label)],
+                    assignee: Some(UserInput::from(env.member.id)),
+                    tags: vec![u32::from(label).to_string()],
                     ..new_wi("task", None)
                 },
             )

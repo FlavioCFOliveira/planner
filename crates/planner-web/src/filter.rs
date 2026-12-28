@@ -6,14 +6,12 @@
 //! remembered-board cookie. Request query strings are decoded by
 //! `axum_extra::extract::Query` [S154].
 
-use std::cmp::Ordering;
 use std::fmt::{self, Write as _};
 
 use planner_business_contracts::dto::{
     AppliedFilter, FilterField, FilterInput, FilterOp, FilterValue, WorkItemState,
 };
 use planner_domain::entities::Tag;
-use planner_domain::values::TagValue;
 
 /// The page parameters of the Work Item list on `/api/v1`: every other key of a filtered read is
 /// a filter element (web-api.md Work Item filter, Keys).
@@ -186,10 +184,10 @@ impl fmt::Display for ValueText<'_> {
         match self.0 {
             FilterValue::Special(special) => f.write_str(special.as_str()),
             FilterValue::User(user) => write!(f, "{}", user.id.get()),
-            FilterValue::Tag(tag) => Written(tag).fmt(f),
+            FilterValue::Tag(tag) => tag.written_form().fmt(f),
             FilterValue::Sprint(sprint) => write!(f, "{}", sprint.id.get()),
             FilterValue::Release(release) => write!(f, "{}", release.id.get()),
-            FilterValue::Kind(kind) => f.write_str(kind.as_db_str()),
+            FilterValue::Kind(kind) => f.write_str(kind.as_str()),
             FilterValue::WorkItem(id) => write!(f, "{}", id.get()),
             FilterValue::State(state) => f.write_str(state.as_str()),
         }
@@ -245,41 +243,6 @@ pub const fn key(field: &FilterField, op: &FilterOp) -> Key {
     }
 }
 
-/// The written form of a tag (BR-TAG-002), as a [`fmt::Display`]: `name` or `name::value`.
-#[derive(Debug, Clone, Copy)]
-struct Written<'a>(&'a Tag);
-
-impl fmt::Display for Written<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.name.as_str())?;
-        if let Some(value) = &self.0.value {
-            f.write_str("::")?;
-            f.write_str(value.as_str())?;
-        }
-        Ok(())
-    }
-}
-
-/// The bytes of the written form of `tag`, for the byte order of tags without a `String`.
-fn written_bytes(tag: &Tag) -> impl Iterator<Item = u8> + '_ {
-    let value = tag.value.as_ref().map_or("", TagValue::as_str);
-    let sep: &[u8] = if tag.value.is_some() { b"::" } else { b"" };
-    tag.name
-        .as_str()
-        .bytes()
-        .chain(sep.iter().copied())
-        .chain(value.bytes())
-}
-
-/// The order of the added tag `tag` against a value of the `tag` `=` token.
-fn tag_order(tag: &Tag, value: &FilterValue) -> Ordering {
-    match value {
-        FilterValue::Tag(other) => written_bytes(tag).cmp(written_bytes(other)),
-        // Special values come first.
-        _ => Ordering::Greater,
-    }
-}
-
 /// A change of an applied filter on its way to the address (the remove link of a pill, the
 /// link of a tag pill on a card).
 #[derive(Debug, Clone, Copy)]
@@ -314,7 +277,7 @@ impl fmt::Display for PairValue<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Value(value) => ValueText(value).fmt(f),
-            Self::Tag(tag) => Written(tag).fmt(f),
+            Self::Tag(tag) => tag.written_form().fmt(f),
             Self::State(state) => f.write_str(state.as_str()),
             Self::Search(text) => f.write_str(text),
         }
@@ -351,53 +314,31 @@ impl<'a> Canonical<'a> {
                 encoded: true,
             })
         };
-        let tag_is = (FilterField::Tag, FilterOp::Is);
-        let mut pending = match self.edit {
-            Edit::WithTag(tag) => {
-                let held = self.filter.tokens.iter().any(|t| {
-                    (t.field, t.op) == tag_is
-                        && t.values
-                            .iter()
-                            .any(|v| matches!(v, FilterValue::Tag(x) if x.id == tag.id))
-                });
-                (!held).then_some(tag)
+        // The business layer gives the place of an added tag.
+        let (added, place) = match self.edit {
+            Edit::WithTag(tag) => (Some(tag), self.filter.place_of_tag(tag)),
+            _ => (None, None),
+        };
+        let add_at = |at: (usize, usize), emit: &mut dyn FnMut(_, _) -> Result<(), E>| match added {
+            Some(tag) if place == Some(at) => {
+                emit(key(FilterField::Tag, FilterOp::Is), PairValue::Tag(tag))
             }
-            _ => None,
+            _ => Ok(()),
         };
         for (t, token) in self.filter.tokens.iter().enumerate() {
-            let at = (token.field, token.op);
             if matches!(self.edit, Edit::WithState(_)) && token.field == FilterField::State {
                 continue;
-            }
-            if let Some(tag) = pending
-                && at > tag_is
-            {
-                emit(key(FilterField::Tag, FilterOp::Is), PairValue::Tag(tag))?;
-                pending = None;
             }
             for (v, value) in token.values.iter().enumerate() {
                 if matches!(self.edit, Edit::Without(et, ev) if et == t && ev == v) {
                     continue;
                 }
-                if let Some(tag) = pending
-                    && at == tag_is
-                    && tag_order(tag, value) == Ordering::Less
-                {
-                    emit(key(FilterField::Tag, FilterOp::Is), PairValue::Tag(tag))?;
-                    pending = None;
-                }
+                add_at((t, v), &mut emit)?;
                 emit(key(token.field, token.op), PairValue::Value(value))?;
             }
-            if let Some(tag) = pending
-                && at == tag_is
-            {
-                emit(key(FilterField::Tag, FilterOp::Is), PairValue::Tag(tag))?;
-                pending = None;
-            }
+            add_at((t, token.values.len()), &mut emit)?;
         }
-        if let Some(tag) = pending {
-            emit(key(FilterField::Tag, FilterOp::Is), PairValue::Tag(tag))?;
-        }
+        add_at((self.filter.tokens.len(), 0), &mut emit)?;
         // `state` is the last field of the canonical order.
         if let Edit::WithState(Some(state)) = self.edit {
             emit(

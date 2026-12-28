@@ -8,6 +8,12 @@
 
 mod common;
 mod harness;
+#[path = "parity/routes.rs"]
+#[allow(
+    dead_code,
+    reason = "the routes of the WEB API are read by the parity tests"
+)]
+mod routes;
 
 use std::time::Duration;
 
@@ -19,8 +25,9 @@ use harness::{
     photo_len_for_total, session_caller,
 };
 use planner_business_contracts::dto::{
-    ActivityShow, LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, PageInput,
-    PlanningItems, PlanningTarget, ProjectSwitcher, TagPatch,
+    ActivityShow, ColumnCardsView, ListOrder, LoginCallbackInput, LoginRedirect, LoginSession,
+    NewTagInput, PageInput, PlanningItems, PlanningTarget, ProjectSwitcher, ResultPage, TagPatch,
+    UserInput,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
@@ -107,7 +114,13 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
         false,
     ),
     (
-        "/projects/demo/workitems/bulk/parents?child=task&q=sign",
+        "/projects/demo/workitems/bulk/fields?kind=task",
+        Shape::Fragment,
+        "data-parents=\"userstory defect refactoring spike\"",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/bulk/parents?kind=task&q=sign",
         Shape::Fragment,
         "data-bulk-parent=\"10\"",
         false,
@@ -273,6 +286,12 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
         "/projects/demo/filter-values?view=board",
         Shape::Fragment,
         "dropdown-header",
+        false,
+    ),
+    (
+        "/projects/demo/tag-search?q=bug",
+        Shape::Fragment,
+        "data-tag-id=\"1\"",
         false,
     ),
     (
@@ -448,24 +467,35 @@ const LIST_PAGES: [(&str, &str); 11] = [
     ("/admin/projects", ""),
 ];
 
-/// Scripts the list of `path` to answer once with `total` records in all.
-fn list_of(app: &App, path: &str, total: u32) {
+/// The order `desc`, as the business layer gives it back with a page asked for in it.
+fn desc_when(asked: bool) -> Option<ListOrder> {
+    asked.then_some(ListOrder::Desc)
+}
+
+/// Scripts the list of `path` to answer once with `total` records in all, in the order `order`.
+fn list_of(app: &App, path: &str, total: u32, order: Option<ListOrder>) {
     let w = common::World::new(common::Variant::Typical);
     let s = &app.services;
     macro_rules! answer {
         ($method:expr, $page:expr) => {{
             let mut page = $page;
             page.total = total;
+            page.order = order;
             $method.push_ok(page);
         }};
     }
     match path {
         "/projects/demo/workitems" => s.work_items().list_work_item_rows.push_ok(
             planner_business_contracts::dto::WorkItemRowsView {
-                page: common::paged(w.wi_rows.page.items, total, 1),
+                page: ResultPage {
+                    order,
+                    ..common::paged(w.wi_rows.page.items, total, 1)
+                },
                 filter: planner_business_contracts::dto::AppliedFilter::default(),
                 open: total,
                 closed: 0,
+                all: total,
+                empty: None,
             },
         ),
         "/projects/demo/tags" => answer!(s.tags().list_tags, w.tags),
@@ -524,7 +554,7 @@ async fn fr_plt_030_page_2_of_every_list() {
     for (path, kept) in LIST_PAGES {
         for (order, htmx) in [("", false), ("order=desc", false), ("order=desc", true)] {
             let app = App::scripted();
-            list_of(&app, path, 120);
+            list_of(&app, path, 120, desc_when(!order.is_empty()));
             let uri = with_query(path, &[kept, order, "page=2"]);
             let mut request = Req::get(&uri).session();
             if htmx {
@@ -536,7 +566,7 @@ async fn fr_plt_030_page_2_of_every_list() {
             assert_eq!(
                 list_input(&app, path),
                 PageInput {
-                    limit: Some("50".to_owned()),
+                    limit: None,
                     offset: Some("50".to_owned()),
                     order: (!order.is_empty()).then(|| "desc".to_owned()),
                 },
@@ -624,7 +654,7 @@ async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
             ("2", 0, ""),
         ] {
             let app = App::scripted();
-            list_of(&app, path, total);
+            list_of(&app, path, total, Some(ListOrder::Desc));
             let asked = format!("page={page}");
             let uri = with_query(path, &[kept, "order=desc", &asked]);
             let response = app.send(Req::get(&uri).session()).await;
@@ -645,7 +675,7 @@ async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
         }
         // The first page of an empty list is a page.
         let app = App::scripted();
-        list_of(&app, path, 0);
+        list_of(&app, path, 0, None);
         let uri = with_query(path, &[kept]);
         let response = app.send(Req::get(&uri).session()).await;
         assert_html(&response, StatusCode::OK, &uri);
@@ -659,11 +689,16 @@ async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
 #[tokio::test]
 async fn the_work_item_list_has_one_canonical_address_per_page() {
     let list = "/projects/demo/workitems";
-    let filtered = |total| planner_business_contracts::dto::WorkItemRowsView {
-        page: common::paged(Vec::new(), total, 1),
+    let filtered = |total, order| planner_business_contracts::dto::WorkItemRowsView {
+        page: ResultPage {
+            order,
+            ..common::paged(Vec::new(), total, 1)
+        },
         filter: sprint_filter(3),
         open: total,
         closed: 0,
+        all: total,
+        empty: Some(planner_business_contracts::dto::EmptyList::Filter),
     };
     for (query, location) in [
         ("sprint=3&order=desc&page=2", None),
@@ -682,7 +717,7 @@ async fn the_work_item_list_has_one_canonical_address_per_page() {
         app.services
             .work_items()
             .list_work_item_rows
-            .push_ok(filtered(120));
+            .push_ok(filtered(120, desc_when(query.contains("order=desc"))));
         let response = app
             .send(Req::get(&format!("{list}?{query}")).session())
             .await;
@@ -728,6 +763,8 @@ fn item_lists(app: &App, children: u32, activity: u32) {
             filter: planner_business_contracts::dto::AppliedFilter::default(),
             open: children,
             closed: 0,
+            all: children,
+            empty: None,
         });
     items.work_item_activity.push_ok(activity_of(activity));
 }
@@ -777,7 +814,7 @@ async fn fr_plt_030_the_item_page_pages_children_and_activity_independently() {
     assert_eq!(
         children.page,
         PageInput {
-            limit: Some("50".to_owned()),
+            limit: None,
             offset: Some("50".to_owned()),
             order: None,
         }
@@ -899,15 +936,22 @@ const PLANNING_PAGES: [(&str, PlanningTarget); 2] = [
 ];
 
 /// FR-SPR-030, FR-SPR-033, FR-REL-027: the page of a Sprint or a Release asks once for all its
-/// Work Items and shows them whole; the Work Item list, which is paged, is not read, and a page
-/// parameter means nothing.
+/// Work Items and shows them whole; the Work Item list, which is paged, is not read, and the page
+/// takes no page parameter.
 #[tokio::test]
 async fn fr_spr_033_fr_rel_027_an_item_page_shows_every_work_item() {
     for (path, target) in PLANNING_PAGES {
-        for uri in [path.to_owned(), format!("{path}?page=2")] {
+        let app = App::scripted();
+        let paged = format!("{path}?page=2");
+        let response = app.send(Req::get(&paged).session()).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, &paged);
+        assert_no_operation(&app.services, &paged);
+        {
+            let uri = path.to_owned();
             let app = App::scripted();
             app.services.views().planning_items.push_ok(PlanningItems {
                 completed: common::planning_tasks(1_000, 201),
+                progress: Some(common::progress(201, 201)),
                 ..PlanningItems::default()
             });
             let response = app.send(Req::get(&uri).session()).await;
@@ -1202,7 +1246,7 @@ async fn a_comment_write_in_the_drawer_answers_its_comments() {
     let item = "/projects/demo/workitems/10";
     let comments = |total| {
         let w = common::World::new(common::Variant::Typical);
-        common::paged(w.comments.items, total, 1)
+        common::comment_list(common::paged(w.comments.items, total, 1))
     };
     let app = App::scripted();
     app.services.comments().list_comments.push_ok(comments(51));
@@ -1259,11 +1303,9 @@ async fn the_drawer_pages_the_comments_in_place() {
     let app = App::scripted();
     let w = common::World::new(common::Variant::Typical);
     for _ in 0..2 {
-        app.services.comments().list_comments.push_ok(common::paged(
-            w.comments.items.clone(),
-            120,
-            1,
-        ));
+        let page = common::paged(w.comments.items.clone(), 120, 1);
+        let list = common::comment_list(page);
+        app.services.comments().list_comments.push_ok(list);
     }
     let response = app
         .send(
@@ -1325,7 +1367,7 @@ async fn the_drawer_pages_the_comments_in_place() {
     app.services
         .comments()
         .list_comments
-        .push_ok(common::whole(Vec::new()));
+        .push_ok(common::comment_list(common::whole(Vec::new())));
     let empty = app
         .send(
             Req::get("/projects/demo/workitems/10/comments")
@@ -1351,6 +1393,7 @@ async fn fr_plt_033_a_column_loads_by_offset() {
             total: 120,
             limit: 50,
             offset: from as u64,
+            order: None,
         }
     };
     for (offset, count, next) in [
@@ -1359,14 +1402,11 @@ async fn fr_plt_033_a_column_loads_by_offset() {
         ("120", 0, None),
     ] {
         let app = App::scripted();
-        app.services
-            .boards()
-            .column_cards
-            .push_ok(cards(offset.parse().expect("offset"), count));
-        app.services
-            .views()
-            .resolve_filter
-            .push_ok(sprint_filter(3));
+        app.services.boards().column_cards.push_ok(ColumnCardsView {
+            page: cards(offset.parse().expect("offset"), count),
+            filter: sprint_filter(3),
+            can_move: count == 20,
+        });
         let base = "/projects/demo/boards/1/columns/1/cards?sprint=3";
         let response = app
             .send(
@@ -1378,10 +1418,14 @@ async fn fr_plt_033_a_column_loads_by_offset() {
         assert_html(&response, StatusCode::OK, offset);
         let input = &app.services.boards().column_cards.calls()[0].4;
         assert_eq!(input.offset.as_deref(), Some(offset));
-        assert_eq!(input.limit.as_deref(), Some("50"));
+        assert_eq!(input.limit, None, "the page size is the business layer's");
+        assert_eq!(app.services.views().resolve_filter.call_count(), 0);
         assert_eq!(input.filter.pairs, [("sprint".to_owned(), "3".to_owned())]);
         let text = response.text();
         assert_eq!(text.matches("<li class=\"card ").count(), count, "{offset}");
+        // `Move to start` and `Move to end` by the right the read gives.
+        let moves = if count == 20 { count } else { 0 };
+        assert_eq!(text.matches("data-card-move=\"start\"").count(), moves);
         assert_eq!(block_count(text), 0, "{offset}: no pagination block");
         if let Some(next) = next {
             assert!(text.contains(next), "{offset}: {text}");
@@ -1406,7 +1450,7 @@ async fn the_audit_pages_keep_the_order_switch() {
         ("/admin/audit", "created project #1"),
     ] {
         let app = App::scripted();
-        list_of(&app, path, 120);
+        list_of(&app, path, 120, None);
         let response = app
             .send(Req::get(&format!("{path}?order=desc&page=2")).session())
             .await;
@@ -1772,7 +1816,7 @@ fn write_routes() -> Vec<Write> {
             Method::PUT,
             "/projects/demo/boards/1/columns/2/place",
             "anchor=3&place=after",
-            NoContent,
+            Fragment("data-column-order"),
             |s, e| {
                 s.boards().place_column.push_err(e);
             },
@@ -2667,16 +2711,12 @@ async fn the_csrf_token_is_handed_to_the_authentication_unit() {
                 .form("desc=x"),
             None,
         ),
-        // DELETE: the header only; a csrf_token in the query string is not read.
+        // DELETE: the header only.
         (
             Req::new(Method::DELETE, "/projects/demo/members/3")
                 .web_write()
                 .header("x-csrf-token", "HEADER"),
             Some("HEADER"),
-        ),
-        (
-            Req::new(Method::DELETE, "/projects/demo/members/3?csrf_token=QUERY").web_write(),
-            None,
         ),
         // The photo upload: the multipart field.
         (
@@ -2686,6 +2726,20 @@ async fn the_csrf_token_is_handed_to_the_authentication_unit() {
             Some("MULTIPART"),
         ),
     ];
+    // One in the query string is not read, and is a parameter that the route does not have.
+    let app = App::scripted();
+    let in_query = "/projects/demo/members/3?csrf_token=QUERY";
+    let response = app
+        .send(Req::new(Method::DELETE, in_query).web_write())
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let asked = app
+        .services
+        .authentication()
+        .authenticate_session_write
+        .calls();
+    assert_eq!(asked[0].1, None);
+    assert_no_operation(&app.services, in_query);
     for (request, token) in cases {
         let app = App::scripted();
         let response = app.send(request).await;
@@ -2854,6 +2908,7 @@ async fn login(app: &App) -> String {
     app.services.identity().login_start.push_ok(LoginRedirect {
         authorization_url: "https://idp.example/authorize?state=s1".to_owned(),
         prelogin: PRELOGIN.to_owned(),
+        max_age: 321,
     });
     let response = app.send(Req::get("/auth/login")).await;
     assert_eq!(
@@ -2876,7 +2931,8 @@ async fn login(app: &App) -> String {
         "secure",
         "samesite=lax",
         "path=/",
-        "max-age=600",
+        // As the Identity unit gives it.
+        "max-age=321",
     ] {
         assert!(
             attributes.iter().any(|a| a == attribute),
@@ -3243,28 +3299,82 @@ async fn a_number_field_that_does_not_parse_is_invalid_request() {
         assert!(response.text().contains("INVALID_REQUEST"));
         assert_no_operation(&app.services, "");
     }
-    // The page size is planner-web's: a list page takes no `limit`.
+    // A list page takes no `limit`, nor any other name (D24 of the layer audit), and gives none: the
+    // page size is the business layer's.
+    for query in ["limit=10", "bogus=1", "page=1&page=2"] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("/admin/projects?{query}")).session())
+            .await;
+        assert_html(&response, StatusCode::BAD_REQUEST, query);
+        assert!(response.text().contains("INVALID_REQUEST"), "{query}");
+        assert_no_operation(&app.services, query);
+    }
     let app = App::scripted();
-    app.send(Req::get("/admin/projects?limit=201").session())
-        .await;
+    app.send(Req::get("/admin/projects").session()).await;
     assert_eq!(
-        app.services.projects().list_projects.calls()[0]
-            .1
-            .limit
-            .as_deref(),
-        Some("50")
+        app.services.projects().list_projects.calls()[0].1.limit,
+        None
     );
-    // A write's number field.
+}
+
+/// D24 of the layer audit: a form with a field that the route does not have, or with one that takes
+/// one value given twice, is refused as the WEB API refuses the same body, with no operation; the
+/// token of the form is no field of it.
+#[tokio::test]
+async fn a_form_with_an_unknown_or_a_repeated_field_is_invalid_request() {
+    for (method, uri, form) in [
+        (
+            Method::POST,
+            "/projects/demo/workitems",
+            "kind=task&title=T&bogus=1",
+        ),
+        (
+            Method::POST,
+            "/projects/demo/workitems",
+            "kind=task&title=T&title=U",
+        ),
+        (
+            Method::PATCH,
+            "/projects/demo/workitems/10",
+            "parent=1&parent=2",
+        ),
+        (Method::PATCH, "/projects/demo", "desc=D&name=other"),
+        (
+            Method::POST,
+            "/projects/demo/members",
+            "user=3&user=4&role=member",
+        ),
+        (Method::POST, "/projects/demo/tags", "name=a&colour=red"),
+        (Method::POST, "/projects/demo/sprints", "name=S&name=T"),
+        (
+            Method::POST,
+            "/projects/demo/boards/1/moves",
+            "wiid=10&to=2&to=3",
+        ),
+        (
+            Method::PATCH,
+            "/projects/demo/boards/1/columns/2",
+            "wip_limit=5&wip_limit=6",
+        ),
+        (Method::POST, "/admin/projects", "name=a&owner=1&bogus=1"),
+    ] {
+        let app = App::scripted();
+        let response = app.send(Req::new(method, uri).web_write().form(form)).await;
+        let what = format!("{uri} {form}");
+        assert_html(&response, StatusCode::BAD_REQUEST, &what);
+        assert!(response.text().contains("INVALID_REQUEST"), "{what}");
+        assert_no_operation(&app.services, &what);
+    }
     let app = App::scripted();
     let response = app
         .send(
-            Req::new(Method::POST, "/projects/demo/boards/1/moves")
+            Req::new(Method::POST, "/projects/demo/tags")
                 .web_write()
-                .form("wiid=ten&from=1&to=2"),
+                .form(format!("csrf_token={CSRF}&name=a")),
         )
         .await;
-    assert_html(&response, StatusCode::BAD_REQUEST, "wiid=ten");
-    assert_no_operation(&app.services, "");
+    assert!(response.status.is_success(), "{}", response.text());
 }
 
 /// One field entry of an error fragment: `(data-field, data-code, data-requirement)`.
@@ -3289,134 +3399,134 @@ fn field_entries(html: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// web-api.md WEBSITE form numbers: a WEBSITE write's number field that is neither empty nor a
-/// number after trimming is 400 `VALIDATION_FAILED` with one `MALFORMED` entry per field, on
-/// the functional field name, citing the field's requirement, refused together without calling
-/// the business layer; on an htmx request, retargeted to `#errors`. The `/api/v1` refusal of
-/// the same input stays `INVALID_REQUEST` (`api.rs`, invalid requests).
+/// FR-PLT-034, FR-PLT-036 (web-api.md, Field numbers): the numbers of a form reach the business layer
+/// as given, whatever they are; its refusal is shown beside each field, retargeted to `#errors` on an
+/// htmx request.
 #[tokio::test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "one row per route of web-api.md WEBSITE form numbers"
-)]
-async fn website_form_numbers_that_do_not_parse_are_field_errors() {
-    let malformed = |field: &str, requirement: &str| {
+async fn the_numbers_of_a_form_are_the_business_layers_to_refuse() {
+    let app = App::scripted();
+    app.send(
+        Req::new(Method::POST, "/projects/demo/workitems")
+            .web_write()
+            .form("kind=task&title=T&parent=ten&sprint=%201x%20&release=-1&tag=1&tag=two&tag="),
+    )
+    .await;
+    let input = app.services.work_items().create_work_item.calls()[0]
+        .2
+        .clone();
+    assert_eq!(
         (
-            field.to_owned(),
-            "MALFORMED".to_owned(),
-            requirement.to_owned(),
-        )
-    };
-    let cases: Vec<(Method, &str, &str, Vec<Entry>)> = vec![
-        (
-            Method::POST,
-            "/projects/demo/workitems",
-            "kind=task&title=T&parent=ten&sprint=x&release=-1",
-            vec![
-                malformed("parent", "FR-WI-015"),
-                malformed("sprint", "FR-SPR-010"),
-                malformed("release", "FR-REL-006"),
-            ],
+            input.parent.as_deref(),
+            input.sprint.as_deref(),
+            input.release.as_deref()
         ),
-        (
-            Method::PATCH,
-            "/projects/demo/workitems/10",
-            "title=T&parent=%201x%20&sprint=&release=",
-            vec![malformed("parent", "FR-WI-015")],
-        ),
-        (
-            Method::POST,
-            "/projects/demo/members",
-            "user=rita&role=member",
-            vec![malformed("user", "FR-ACC-009")],
-        ),
-        (
-            Method::POST,
-            "/admin/projects",
-            "name=zzx&owner=1&owner=a&owner=b",
-            vec![malformed("owners", "FR-ACC-015")],
-        ),
-        (
-            Method::POST,
-            "/projects/demo/boards",
-            "name=B&tag=1&tag=two",
-            vec![malformed("tags", "FR-KBN-003")],
-        ),
-        (
-            Method::PATCH,
-            "/projects/demo/boards/1",
-            "name=B&tag=x",
-            vec![malformed("tags", "FR-KBN-003")],
-        ),
-        (
-            Method::PATCH,
-            "/projects/demo/boards/1",
-            "name=B&tag=1&base=1&base_name=B&base_tag=x",
-            vec![malformed("tags", "FR-KBN-068")],
-        ),
-        (
-            Method::POST,
-            "/projects/demo/boards/1/columns",
-            "tag=x",
-            vec![malformed("tags", "FR-KBN-048")],
-        ),
-        (
-            Method::PUT,
-            "/projects/demo/boards/1/columns/2/place",
-            "anchor=x&place=after",
-            vec![malformed("anchor", "FR-KBN-070")],
-        ),
-        (
-            Method::POST,
-            "/projects/demo/boards/1/moves",
-            "wiid=ten&from=one&to=2.5&anchor=x&place=before",
-            vec![
-                malformed("wiid", "UC-KBN-001"),
-                malformed("from", "UC-KBN-001"),
-                malformed("to", "UC-KBN-001"),
-                malformed("anchor", "FR-KBN-026"),
-            ],
-        ),
-        (
-            Method::PUT,
-            "/projects/demo/boards/1/columns/2/order",
-            "wiid=10&wiid=x&wiid=y",
-            vec![malformed("wiid", "FR-KBN-025")],
-        ),
+        (Some("ten"), Some(" 1x "), Some("-1"))
+    );
+    assert_eq!(input.tags, ["1", "two", ""]);
+    let app = App::scripted();
+    app.send(
+        Req::new(Method::POST, "/admin/projects")
+            .web_write()
+            .form("name=zzx&owner=1&owner=a"),
+    )
+    .await;
+    assert_eq!(
+        app.services.projects().create_project.calls()[0].1.owners,
+        ["1", "a"]
+    );
+    let app = App::scripted();
+    app.send(
+        Req::new(Method::PATCH, "/projects/demo/boards/1")
+            .web_write()
+            .form("name=B&tag=x&base=1&base_name=B&base_tag=y"),
+    )
+    .await;
+    let patch = app.services.boards().update_board.calls()[0].3.clone();
+    assert_eq!(patch.tags, Some(vec!["x".to_owned()]));
+    assert_eq!(
+        patch.base.flatten().expect("base").tags,
+        Some(vec!["y".to_owned()])
+    );
+    let app = App::scripted();
+    app.send(
+        Req::new(Method::PUT, "/projects/demo/boards/1/columns/2/place")
+            .web_write()
+            .form("anchor=x&place=after"),
+    )
+    .await;
+    assert_eq!(
+        app.services.boards().place_column.calls()[0]
+            .4
+            .anchor
+            .as_deref(),
+        Some("x")
+    );
+}
+
+/// The refusal of those numbers: one entry for each field.
+#[tokio::test]
+async fn the_refusal_of_the_numbers_of_a_form_names_each_field() {
+    let entries = [
+        ("wiid", "UC-KBN-001"),
+        ("from", "UC-KBN-001"),
+        ("to", "UC-KBN-001"),
+        ("anchor", "FR-KBN-026"),
     ];
-    for (method, uri, form, want) in cases {
-        for htmx in [false, true] {
-            let app = App::scripted();
-            let mut request = Req::new(method.clone(), uri).session().origin().form(form);
-            if htmx {
-                request = request.htmx();
-            }
-            let response = app.send(request).await;
-            let what = format!("{method} {uri} {form} htmx {htmx}");
-            assert_html(&response, StatusCode::BAD_REQUEST, &what);
-            let text = response.text();
-            assert!(
-                text.contains("data-code=\"VALIDATION_FAILED\""),
-                "{what}: {text}"
-            );
-            assert!(!text.contains("INVALID_REQUEST"), "{what}: {text}");
-            assert_eq!(field_entries(text), want, "{what}");
-            assert!(
-                text.contains("Enter a Work Item id (a whole number above 0).")
-                    || text.contains("Enter a column id (a whole number above 0).")
-                    || text.contains("Choose a value from the list."),
-                "{what}: {text}"
-            );
-            assert!(!text.contains("Enter a whole number."), "{what}: {text}");
-            assert_eq!(response.is_page(), !htmx, "{what}");
-            if htmx {
-                assert_eq!(response.header("hx-retarget"), Some("#errors"), "{what}");
-                assert_eq!(response.header("hx-reswap"), Some("innerHTML"), "{what}");
-            }
-            assert_no_operation(&app.services, &what);
+    for htmx in [false, true] {
+        let app = App::scripted();
+        app.services
+            .boards()
+            .move_card
+            .push_err(BusinessError::validation(
+                "One or more fields are invalid.",
+                entries
+                    .iter()
+                    .map(|(field, requirement)| {
+                        FieldError::new(*field, FieldCode::Malformed, requirement)
+                    })
+                    .collect(),
+            ));
+        let mut request = Req::new(Method::POST, "/projects/demo/boards/1/moves")
+            .session()
+            .origin()
+            .form("wiid=ten&from=one&to=2.5&anchor=x&place=before");
+        if htmx {
+            request = request.htmx();
+        }
+        let response = app.send(request).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, "move");
+        let input = app.services.boards().move_card.calls()[0].3.clone();
+        assert_eq!(
+            [input.wiid, input.from, input.to, input.anchor],
+            ["ten", "one", "2.5", "x"].map(|text| Some(text.to_owned()))
+        );
+        let text = response.text();
+        assert_eq!(
+            field_entries(text),
+            entries.map(|(field, requirement)| (
+                field.to_owned(),
+                "MALFORMED".to_owned(),
+                requirement.to_owned()
+            ))
+        );
+        for message in [
+            "Enter a Work Item id (a whole number above 0).",
+            "Enter a column id (a whole number above 0).",
+        ] {
+            assert!(text.contains(message), "{message}: {text}");
+        }
+        assert_eq!(response.is_page(), !htmx);
+        if htmx {
+            assert_eq!(response.header("hx-retarget"), Some("#errors"));
+            assert_eq!(response.header("hx-reswap"), Some("innerHTML"));
         }
     }
-    // Other WEBSITE numbers (page parameters and path values) keep 400 INVALID_REQUEST.
+}
+
+/// W21, P6: the page parameters of the WEBSITE are its own to refuse; a filter value is the business
+/// layer's.
+#[tokio::test]
+async fn a_page_is_refused_by_the_website_and_a_filter_value_by_business() {
     let app = App::scripted();
     let response = app
         .send(Req::get("/projects/demo/workitems?page=x").session())
@@ -3448,26 +3558,6 @@ async fn website_form_numbers_that_do_not_parse_are_field_errors() {
 
 #[tokio::test]
 async fn a_card_move_form_carries_its_position() {
-    // FR-KBN-026: a non-integer `anchor` is 400 VALIDATION_FAILED on `anchor` before any
-    // operation (web-api.md WEBSITE form numbers).
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::new(Method::POST, "/projects/demo/boards/1/moves")
-                .web_write()
-                .form("wiid=10&from=1&to=2&anchor=eleven&place=before"),
-        )
-        .await;
-    assert_html(&response, StatusCode::BAD_REQUEST, "anchor");
-    assert_eq!(
-        field_entries(response.text()),
-        [(
-            "anchor".to_owned(),
-            "MALFORMED".to_owned(),
-            "FR-KBN-026".to_owned()
-        )]
-    );
-    assert_no_operation(&app.services, "");
     // `anchor` and `place` reach the service as sent.
     let app = App::scripted();
     let response = app
@@ -3486,8 +3576,8 @@ async fn a_card_move_form_carries_its_position() {
     let calls = app.services.boards().move_card.calls();
     let input = &calls[0].3;
     assert_eq!(
-        (input.anchor, input.place.as_deref()),
-        (Some(11), Some("after"))
+        (input.anchor.as_deref(), input.place.as_deref()),
+        (Some("11"), Some("after"))
     );
 }
 
@@ -3722,11 +3812,11 @@ async fn the_tag_edit_form_clears_or_sets_the_colour() {
         assert_eq!(response.status, StatusCode::OK, "{color_none}");
         let calls = app.services.tags().update_tag.calls();
         let (_, project, id, patch) = calls.last().expect("one update_tag call");
-        assert_eq!((project.as_str(), *id), ("demo", 2));
+        assert_eq!((project.as_str(), id.as_str()), ("demo", "2"));
         assert_eq!(
             patch,
             &TagPatch {
-                name: Some("backend".to_owned()),
+                name: Some(Some("backend".to_owned())),
                 desc: Some(Some(String::new())),
                 color: color.map(|c| c.map(str::to_owned)),
                 value: Some(Some(String::new())),
@@ -3753,6 +3843,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/user-search",
     "/projects/{p}/workitems/new",
     "/projects/{p}/workitems/bulk",
+    "/projects/{p}/workitems/bulk/fields",
     "/projects/{p}/workitems/bulk/parents",
     "/projects/{p}/workitems/{id}/links/new",
     "/projects/{p}/workitems/{id}/links/search",
@@ -3776,6 +3867,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/workitems/{id}/panel",
     "/projects/{p}/workitems/{id}/panel/{section}",
     "/projects/{p}/filter-values",
+    "/projects/{p}/tag-search",
     "/users/{id}",
     "/users/{id}/photo",
     "/profile/edit",
@@ -4092,7 +4184,7 @@ async fn fr_prj_017_home_redirects_to_the_current_project() {
 #[tokio::test]
 async fn fr_prj_012_the_project_list_page_lists_the_switcher_projects() {
     let app = App::scripted();
-    let response = app.send(Req::get("/projects?page=2").session()).await;
+    let response = app.send(Req::get("/projects").session()).await;
     assert_html(&response, StatusCode::OK, "/projects");
     let text = response.text();
     for name in ["demo", "ops", "website"] {
@@ -4170,6 +4262,18 @@ async fn fr_prj_015_a_full_project_page_writes_the_remembered_project() {
             "{path}"
         );
     }
+}
+
+/// FR-PRJ-014: the cookie holds the name that the business layer gave, whatever the address says.
+#[tokio::test]
+async fn fr_prj_014_the_remembered_project_is_the_one_the_business_layer_named() {
+    let app = App::scripted();
+    let response = app.send(Req::get("/projects/%64emo/tags").session()).await;
+    assert_eq!(response.status, StatusCode::OK);
+    let cookie = response
+        .set_cookie("__Host-planner_project")
+        .expect("cookie");
+    assert_eq!(cookie_value(cookie), "demo");
 }
 
 #[tokio::test]
@@ -4376,6 +4480,8 @@ async fn se12_the_consent_decision_answers_with_a_hand_back_page_never_a_redirec
 #[tokio::test]
 async fn fr_auth_057_the_result_page_names_the_device() {
     let app = App::bare();
+    let results = &app.services.authentication().login_result_device;
+    results.push_ok(common::device());
     let response = app
         .send(Req::get(
             "/oauth/result?outcome=authorized&device_id=Ab3dEf6hIj9kLm2nOp5qRs8t",
@@ -4387,86 +4493,67 @@ async fn fr_auth_057_the_result_page_names_the_device() {
             .text()
             .contains("<code>Ab3dEf6hIj9kLm2nOp5qRs8t</code>")
     );
+    assert_eq!(
+        results.calls(),
+        [(Some("Ab3dEf6hIj9kLm2nOp5qRs8t".to_owned()),)]
+    );
+    // The outcome is the page's own; the device is the business layer's to judge.
+    let refusal = || {
+        BusinessError::new(
+            ErrorKind::Validation,
+            Code::AuthRequestInvalid,
+            "The device_id is not one.",
+        )
+    };
     for query in [
         "outcome=done&device_id=Ab3dEf6hIj9kLm2nOp5qRs8t",
         "outcome=refused&device_id=GUI",
+        "outcome=refused",
     ] {
+        let app = App::bare();
+        app.services
+            .authentication()
+            .login_result_device
+            .push_err(refusal());
         let response = app.send(Req::get(&format!("/oauth/result?{query}"))).await;
         assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query}");
     }
-    assert_no_operation(&app.services, "result page");
 }
 
 // ---------------------------------------------------------------------------------------------
 // TOQ-050: the stored start date-time of the Work Item edit form (FR-WI-026, FR-AUD-017)
 // ---------------------------------------------------------------------------------------------
 
-/// The `starteddt` member the business layer receives for a Work Item edit form `body`.
-async fn starteddt_sent(body: &str) -> (StatusCode, Option<Option<String>>) {
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::new(Method::PATCH, "/projects/demo/workitems/10")
-                .web_write()
-                .form(body),
-        )
-        .await;
-    let calls = app.services.work_items().update_work_item.calls();
-    (
-        response.status,
-        calls.first().and_then(|c| c.3.starteddt.clone()),
-    )
-}
-
+/// TOQ-050: the value of the control and the value it was opened with go to the business layer as
+/// given, which compares them.
 #[tokio::test]
-async fn toq_050_an_unchanged_start_keeps_its_milliseconds() {
-    // The control edits seconds: submitted equal to the stored value truncated to the second,
-    // the stored value is sent, so nothing changes.
-    let (status, sent) = starteddt_sent(
-        "title=T&starteddt=2026-12-07T09%3A00%3A00&starteddt_stored=2026-12-07T09%3A00%3A00.250Z",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(sent, Some(Some("2026-12-07T09:00:00.250Z".to_owned())));
-}
-
-#[tokio::test]
-async fn toq_050_a_changed_second_sends_the_submitted_value() {
-    let (status, sent) = starteddt_sent(
-        "title=T&starteddt=2026-12-07T09%3A00%3A01&starteddt_stored=2026-12-07T09%3A00%3A00.250Z",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(sent, Some(Some("2026-12-07T09:00:01".to_owned())));
-    // A cleared control clears the start date-time.
-    let (_, sent) =
-        starteddt_sent("title=T&starteddt=&starteddt_stored=2026-12-07T09%3A00%3A00.250Z").await;
-    assert_eq!(sent, Some(Some(String::new())));
-    // An empty stored value (no start date-time stored) leaves the submitted value as is.
-    let (_, sent) =
-        starteddt_sent("title=T&starteddt=2026-12-07T09%3A00%3A00&starteddt_stored=").await;
-    assert_eq!(sent, Some(Some("2026-12-07T09:00:00".to_owned())));
-}
-
-#[tokio::test]
-async fn toq_050_a_stored_value_outside_the_w15_form_is_refused_before_the_business_layer() {
-    for stored in [
-        "2026-12-07T09%3A00%3A00Z",
-        "2026-12-07T09%3A00%3A00.25Z",
-        "junk",
+async fn toq_050_the_start_and_the_value_it_was_edited_from_are_passed_as_given() {
+    for (form, starteddt, stored) in [
+        (
+            "starteddt=2026-12-07T09%3A00%3A00&starteddt_stored=2026-12-07T09%3A00%3A00.250Z",
+            Some("2026-12-07T09:00:00"),
+            Some("2026-12-07T09:00:00.250Z"),
+        ),
+        ("starteddt=&starteddt_stored=junk", Some(""), Some("junk")),
+        ("starteddt_stored=", None, Some("")),
+        ("starteddt=x", Some("x"), None),
     ] {
         let app = App::scripted();
         let response = app
             .send(
                 Req::new(Method::PATCH, "/projects/demo/workitems/10")
                     .web_write()
-                    .form(format!(
-                        "title=T&starteddt=2026-12-07T09%3A00%3A00&starteddt_stored={stored}"
-                    )),
+                    .form(form),
             )
             .await;
-        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{stored}");
-        assert_no_operation(&app.services, stored);
+        assert_eq!(response.status, StatusCode::OK, "{form}");
+        let patch = &app.services.work_items().update_work_item.calls()[0].3;
+        assert_eq!(
+            patch.starteddt,
+            starteddt.map(|text| Some(text.to_owned())),
+            "{form}"
+        );
+        assert_eq!(patch.starteddt_stored.as_deref(), stored, "{form}");
     }
 }
 
@@ -4550,10 +4637,6 @@ async fn w21_the_website_passes_assignee_values_as_given() {
             want,
             "{path}"
         );
-        assert!(
-            app.services.access().resolve_user_email.calls().is_empty(),
-            "{path}: the WEBSITE resolves no e-mail"
-        );
     }
     // The business layer's refusal of a WEBSITE e-mail is shown as a field error, not
     // redirected.
@@ -4576,7 +4659,7 @@ async fn w21_the_website_passes_assignee_values_as_given() {
 }
 
 /// The `assignee` member the business layer receives for a WEBSITE Work Item `PATCH` `body`.
-async fn assignee_patched(body: &str) -> (StatusCode, Option<Option<u32>>, String) {
+async fn assignee_patched(body: &str) -> (StatusCode, Option<Option<UserInput>>, String) {
     let app = App::scripted();
     let response = app
         .send(
@@ -4588,94 +4671,98 @@ async fn assignee_patched(body: &str) -> (StatusCode, Option<Option<u32>>, Strin
     let calls = app.services.work_items().update_work_item.calls();
     (
         response.status,
-        calls.first().and_then(|c| c.3.assignee),
+        calls.first().and_then(|c| c.3.assignee.clone()),
         response.text().to_owned(),
     )
 }
 
-/// FR-WI-028, FR-WI-034 (web-api.md WEBSITE routes, Assignee controls): the assignee form's
-/// empty value sends `null` (unassigns), a number assigns, a form without `assignee` (the edit
-/// form) leaves it unchanged, and a non-number is a `MALFORMED` field error on `assignee`
-/// without the operation. The create form's empty value is no assignee (FR-WI-038).
+/// FR-WI-028, FR-WI-034, FR-WI-038 (web-api.md WEBSITE routes, Assignee controls): the `assignee` of
+/// a form is always an id, which reaches the business layer as given: empty for no assignee, and an
+/// e-mail address too, which the WEBSITE does not take (FR-IDN-026). A form without it leaves the
+/// assignee unchanged.
 #[tokio::test]
 async fn fr_wi_028_038_the_website_assignee_form_values() {
-    let (status, sent, _) = assignee_patched("assignee=").await;
-    assert_eq!(
-        (status, sent),
-        (StatusCode::OK, Some(None)),
-        "empty unassigns"
-    );
-    let (status, sent, _) = assignee_patched("assignee=7").await;
-    assert_eq!(
-        (status, sent),
-        (StatusCode::OK, Some(Some(7))),
-        "a number assigns"
-    );
     let (status, sent, _) = assignee_patched("title=T").await;
     assert_eq!((status, sent), (StatusCode::OK, None), "absent: unchanged");
-    for bad in ["ana", "ana%40example.com", "-1", "4294967296"] {
-        let app = App::scripted();
-        let response = app
-            .send(
-                Req::new(Method::PATCH, "/projects/demo/workitems/10")
-                    .web_write()
-                    .form(format!("assignee={bad}")),
-            )
-            .await;
-        assert_html(&response, StatusCode::BAD_REQUEST, bad);
+    for (form, given) in [
+        ("", ""),
+        ("7", "7"),
+        ("ana%40example.com", "ana@example.com"),
+        ("-1", "-1"),
+        ("4294967296", "4294967296"),
+    ] {
+        let want = UserInput::Id(given.to_owned());
+        let (status, sent, _) = assignee_patched(&format!("assignee={form}")).await;
         assert_eq!(
-            field_entries(response.text()),
-            [(
-                "assignee".to_owned(),
-                "MALFORMED".to_owned(),
-                "FR-WI-028".to_owned()
-            )],
-            "{bad}"
+            (status, sent),
+            (StatusCode::OK, Some(Some(want.clone()))),
+            "{form}"
         );
-        assert!(
-            response.text().contains("Choose a value from the list."),
-            "{bad}"
-        );
-        assert_no_operation(&app.services, bad);
-    }
-
-    // The create form: empty is no assignee, a number the assignee, else MALFORMED (FR-WI-038).
-    for (value, want) in [("", None), ("7", Some(7))] {
         let app = App::scripted();
         let response = app
             .send(
                 Req::new(Method::POST, "/projects/demo/workitems")
                     .web_write()
-                    .form(format!("kind=task&title=T&desc=D&assignee={value}")),
+                    .form(format!("kind=task&title=T&desc=D&assignee={form}")),
             )
             .await;
-        assert!(response.status.is_success(), "{value}: {}", response.text());
+        assert!(response.status.is_success(), "{form}: {}", response.text());
         assert_eq!(
             app.services.work_items().create_work_item.calls()[0]
                 .2
                 .assignee,
-            want,
-            "{value:?}"
+            Some(want),
+            "{form}"
         );
     }
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::new(Method::POST, "/projects/demo/workitems")
-                .web_write()
-                .form("kind=task&title=T&desc=D&assignee=ana"),
-        )
-        .await;
-    assert_html(&response, StatusCode::BAD_REQUEST, "create assignee=ana");
-    assert_eq!(
-        field_entries(response.text()),
-        [(
-            "assignee".to_owned(),
-            "MALFORMED".to_owned(),
-            "FR-WI-038".to_owned()
-        )]
-    );
-    assert_no_operation(&app.services, "create assignee=ana");
+
+    // The refusal of the business layer is shown beside the field, on both forms.
+    for (method, address, form, requirement) in [
+        (
+            Method::PATCH,
+            "/projects/demo/workitems/10",
+            "assignee=ana",
+            "FR-WI-028",
+        ),
+        (
+            Method::POST,
+            "/projects/demo/workitems",
+            "kind=task&title=T&desc=D&assignee=ana",
+            "FR-WI-038",
+        ),
+    ] {
+        let app = App::scripted();
+        let refusal = || {
+            BusinessError::validation(
+                "One or more fields are invalid.",
+                vec![FieldError::new(
+                    "assignee",
+                    FieldCode::Malformed,
+                    requirement,
+                )],
+            )
+        };
+        let work_items = app.services.work_items();
+        work_items.update_work_item.push_err(refusal());
+        work_items.create_work_item.push_err(refusal());
+        let response = app
+            .send(Req::new(method, address).web_write().form(form))
+            .await;
+        assert_html(&response, StatusCode::BAD_REQUEST, address);
+        assert_eq!(
+            field_entries(response.text()),
+            [(
+                "assignee".to_owned(),
+                "MALFORMED".to_owned(),
+                requirement.to_owned()
+            )],
+            "{address}"
+        );
+        assert!(
+            response.text().contains("Choose a value from the list."),
+            "{address}"
+        );
+    }
 }
 
 /// FR-WI-030 (architecture.md Field-bound refusals): `WI_ASSIGNEE_INELIGIBLE` of the assignee
@@ -4806,6 +4893,14 @@ fn list_with(
     }
 }
 
+/// `view`, asked for with `order=desc`.
+fn newest_first(
+    mut view: planner_business_contracts::dto::WorkItemRowsView,
+) -> planner_business_contracts::dto::WorkItemRowsView {
+    view.page.order = Some(ListOrder::Desc);
+    view
+}
+
 /// FR-VIEW-048 (web-api.md Work Item filter, WEBSITE canonical redirect): a full-page `GET` of
 /// the list or a board whose query string is not byte-identical to the canonical form of the
 /// filter applied (field order, an alias, a `+`, encoded brackets) is answered 303 to the
@@ -4821,7 +4916,7 @@ async fn fr_view_048_a_non_canonical_full_page_is_redirected_to_the_canonical_ad
     for query in [
         "sprint=3&assignee=None&search=a%20b",
         "assignee=none&sprint=3&search=a%20b",
-        "no_assignee=true&sprint=3&search=a+b",
+        "assignee=none&sprint=3&search=a+b",
         "assignee=None&sprint=3&search=a+b",
     ] {
         for (base, board) in [
@@ -5210,8 +5305,8 @@ async fn fr_kbn_053_055_the_switcher_search_keeps_the_filter() {
     let switcher = app.services.boards().board_switcher.calls();
     assert_eq!(
         (switcher[0].2.clone(), switcher[0].3.as_deref()),
-        (Vec::<u16>::new(), Some("Su")),
-        "no Recent section with a search"
+        (vec![2, 3], Some("Su")),
+        "the business layer decides whether the recent boards show"
     );
     assert!(
         response
@@ -5221,7 +5316,14 @@ async fn fr_kbn_053_055_the_switcher_search_keeps_the_filter() {
         response.text()
     );
     assert!(response.text().contains(r#"aria-current="true""#));
-    // Without a search: the Recent section from the cookie.
+    // The text goes as typed, spaces included, and so does the rest without one.
+    let app = App::scripted();
+    let spaced = Req::get("/projects/demo/boards/switcher?current=1&q=%20Su%20");
+    app.send(spaced.session().htmx()).await;
+    assert_eq!(
+        app.services.boards().board_switcher.calls()[0].3.as_deref(),
+        Some(" Su ")
+    );
     let app = App::scripted();
     app.send(
         Req::get("/projects/demo/boards/switcher?current=1")
@@ -5260,6 +5362,32 @@ async fn fr_view_047_the_filter_values_fragment() {
         ),
         (FilterView::Board, Some("assignee"), Some("not"), Some("an"))
     );
+    // An empty name is no absence: the business layer refuses it.
+    let app = App::scripted();
+    app.services
+        .views()
+        .filter_suggestions
+        .push_err(BusinessError::validation(
+            "One or more fields are invalid.",
+            vec![FieldError::new(
+                "field",
+                FieldCode::UnknownField,
+                "FR-VIEW-036",
+            )],
+        ));
+    let response = app
+        .send(
+            Req::get("/projects/demo/filter-values?view=list&field=&op=")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let calls = app.services.views().filter_suggestions.calls();
+    assert_eq!(
+        (calls[0].3.as_deref(), calls[0].4.as_deref()),
+        (Some(""), Some(""))
+    );
     for view in ["", "?view=gantt"] {
         let app = App::scripted();
         let what = format!("/projects/demo/filter-values{view}");
@@ -5267,6 +5395,64 @@ async fn fr_view_047_the_filter_values_fragment() {
         assert_html(&response, StatusCode::BAD_REQUEST, &what);
         assert!(response.text().contains("INVALID_REQUEST"), "{what}");
         assert_no_operation(&app.services, &what);
+    }
+}
+
+/// FR-KBN-076, FR-VIEW-073, FR-VIEW-095 (web-api.md WEBSITE routes, `/projects/{p}/tag-search`): the
+/// text goes to the business layer as typed, the answer names the tags that it finds and no other,
+/// and its refusal is shown; an unknown or repeated parameter is 400 with no operation.
+#[tokio::test]
+async fn fr_kbn_076_the_search_of_the_tags_is_the_business_layers() {
+    use planner_business_contracts::dto::TagOptions;
+    let search = "/projects/demo/tag-search";
+    let tags = common::World::new(common::Variant::Typical)
+        .tag_options
+        .tags;
+    for (query, text, found) in [
+        ("?q=%20Pri%20", Some(" Pri "), &tags[1..2]),
+        ("?q=zzz", Some("zzz"), &[]),
+        ("?q=", Some(""), &tags[..]),
+        ("", None, &tags[..]),
+    ] {
+        let app = App::scripted();
+        app.services.views().search_tags.push_ok(TagOptions {
+            tags: found.to_vec(),
+        });
+        let uri = format!("{search}{query}");
+        let response = app.send(Req::get(&uri).session().htmx()).await;
+        assert_html(&response, StatusCode::OK, &uri);
+        let calls = app.services.views().search_tags.calls();
+        assert_eq!((calls[0].1.as_str(), calls[0].2.as_deref()), ("demo", text));
+        for tag in &tags {
+            assert_eq!(
+                response
+                    .text()
+                    .contains(&format!("data-tag-id=\"{}\"", tag.id.get())),
+                found.contains(tag),
+                "{uri}: {tag:?}"
+            );
+        }
+    }
+    for (kind, code, status) in [
+        (ErrorKind::Forbidden, Code::Forbidden, StatusCode::FORBIDDEN),
+        (ErrorKind::NotFound, Code::NotFound, StatusCode::NOT_FOUND),
+    ] {
+        let app = App::scripted();
+        app.services.views().search_tags.push_err(error(kind, code));
+        let response = app
+            .send(Req::get(&format!("{search}?q=a")).session().htmx())
+            .await;
+        assert_html(&response, status, code.as_str());
+        assert!(response.text().contains(code.as_str()), "{code}");
+    }
+    for query in ["?q=a&limit=5", "?q=a&q=b"] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::get(&format!("{search}{query}")).session().htmx())
+            .await;
+        assert_html(&response, StatusCode::BAD_REQUEST, query);
+        assert!(response.text().contains("INVALID_REQUEST"), "{query}");
+        assert_no_operation(&app.services, query);
     }
 }
 
@@ -5459,7 +5645,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "title=T",
             Some("main"),
             WorkItemPatch {
-                title: Some("T".to_owned()),
+                title: Some(Some("T".to_owned())),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5467,7 +5653,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "desc=D",
             Some("main"),
             WorkItemPatch {
-                desc: Some("D".to_owned()),
+                desc: Some(Some("D".to_owned())),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5492,6 +5678,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             Some("starteddt"),
             WorkItemPatch {
                 starteddt: Some(Some(String::new())),
+                starteddt_stored: Some(String::new()),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5499,7 +5686,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "parent=2",
             Some("parent"),
             WorkItemPatch {
-                parent: Some(Some(2)),
+                parent: Some(Some("2".to_owned())),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5507,7 +5694,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "assignee=3",
             None,
             WorkItemPatch {
-                assignee: Some(Some(3)),
+                assignee: Some(Some(UserInput::from(3))),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5515,7 +5702,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "sprint=",
             None,
             WorkItemPatch {
-                sprint: Some(None),
+                sprint: Some(Some(String::new())),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5523,7 +5710,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             "release=2",
             None,
             WorkItemPatch {
-                release: Some(Some(2)),
+                release: Some(Some("2".to_owned())),
                 ..WorkItemPatch::default()
             },
         ),
@@ -5641,7 +5828,16 @@ async fn fr_kbn_042_create_from_a_column() {
         text.contains(r#"name="tag" value="1""#),
         "the column's tag: {text}"
     );
+    let calls = app.services.boards().creation_column.calls();
+    assert_eq!((calls[0].2, calls[0].3), (1, 2));
     let app = App::scripted();
+    let open = common::World::new(common::Variant::Typical).board.columns[0].clone();
+    app.services.boards().creation_column.push_ok(
+        planner_business_contracts::dto::CreationColumn {
+            column: open,
+            kinds: vec![planner_domain::enums::WorkItemKind::Spike],
+        },
+    );
     let response = app
         .send(
             Req::get("/projects/demo/boards/1/columns/1/new")
@@ -5651,12 +5847,21 @@ async fn fr_kbn_042_create_from_a_column() {
         .await;
     assert_html(&response, StatusCode::OK, "open form");
     assert!(!response.text().contains(r#"name="tag""#), "open: no tag");
-    for column in [4, 99] {
-        let app = App::scripted();
-        let what = format!("/projects/demo/boards/1/columns/{column}/new");
-        let response = app.send(Req::get(&what).session().htmx()).await;
-        assert_eq!(response.status, StatusCode::NOT_FOUND, "{what}");
-    }
+    assert_eq!(
+        response.text().matches("<option value=").count(),
+        2,
+        "the empty choice and the kind given: {}",
+        response.text()
+    );
+    // Which columns take a Work Item is the business layer's.
+    let app = App::scripted();
+    app.services
+        .boards()
+        .creation_column
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let what = "/projects/demo/boards/1/columns/4/new";
+    let response = app.send(Req::get(what).session().htmx()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND, "{what}");
     for (current, location) in [
         (
             format!("{ORIGIN}/projects/demo/boards/1?tag=bug"),
@@ -5680,24 +5885,13 @@ async fn fr_kbn_042_create_from_a_column() {
         assert_eq!(response.header("hx-redirect"), Some(location), "{current}");
         assert_eq!(
             app.services.work_items().create_work_item.calls()[0].2.tags,
-            [1, 3]
+            ["1", "3"]
         );
     }
-    // A tag that is not a number: a field error, no operation.
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::new(Method::POST, "/projects/demo/workitems")
-                .web_write()
-                .form("kind=task&title=T&desc=D&tag=x&context=board"),
-        )
-        .await;
-    assert_html(&response, StatusCode::BAD_REQUEST, "tag x");
-    assert_no_operation(&app.services, "tag x");
 }
 
 /// FR-KBN-036, FR-KBN-037 (W22; web-api.md WEBSITE routes): the WIP limit form passes the
-/// value as given, empty clearing it, and answers the column header, read under the filter of
+/// value as given, empty included, and answers the column header, read under the filter of
 /// the board shown; `Move to start` / `Move to end` pass `wiid` and `place` (FR-KBN-043).
 #[tokio::test]
 async fn fr_kbn_036_043_the_column_controls() {
@@ -5705,9 +5899,10 @@ async fn fr_kbn_036_043_the_column_controls() {
         ("wip_limit=5&context=board", Some(Some("5".to_owned()))),
         (
             "wip_limit=%205%20&context=board",
-            Some(Some("5".to_owned())),
+            Some(Some(" 5 ".to_owned())),
         ),
-        ("wip_limit=&context=board", Some(None)),
+        ("wip_limit=&context=board", Some(Some(String::new()))),
+        ("wip_limit=abc&context=board", Some(Some("abc".to_owned()))),
         ("wip_limit=1.5&context=board", Some(Some("1.5".to_owned()))),
         ("context=board", None),
     ] {
@@ -5746,8 +5941,8 @@ async fn fr_kbn_036_043_the_column_controls() {
         );
     }
     for (form, wiid, place) in [
-        ("wiid=10&place=start", Some(10), Some("start")),
-        ("wiid=11&place=end", Some(11), Some("end")),
+        ("wiid=10&place=start", Some("10"), Some("start")),
+        ("wiid=11&place=end", Some("11"), Some("end")),
     ] {
         let app = App::scripted();
         let response = app
@@ -5759,23 +5954,244 @@ async fn fr_kbn_036_043_the_column_controls() {
             .await;
         assert_eq!(response.status, StatusCode::NO_CONTENT, "{form}");
         let call = &app.services.boards().reorder_column.calls()[0].4;
-        assert_eq!((call.wiid, call.place.as_deref()), (wiid, place), "{form}");
-        assert_eq!(call.wiids, Vec::<u32>::new());
+        assert_eq!(
+            (call.wiid.as_deref(), call.place.as_deref()),
+            (wiid, place),
+            "{form}"
+        );
+        assert!(call.wiids.is_empty(), "{form}");
     }
+}
+
+/// FR-KBN-043: after a card moved to an end, the page shows the places of the card that the business
+/// layer names, whatever the text of the request; the other form names none.
+#[tokio::test]
+async fn a_card_moved_to_an_end_is_the_one_the_business_layer_names() {
+    let shown = format!("{ORIGIN}/projects/demo/boards/1");
+    for (form, moved, status) in [
+        ("wiid=x&place=end", Some(common::wid(10)), StatusCode::OK),
+        ("wiid=10&wiid=11", None, StatusCode::NO_CONTENT),
+    ] {
+        let app = App::scripted();
+        app.services.boards().reorder_column.push_ok(moved);
+        let response = app
+            .send(
+                Req::new(Method::PUT, "/projects/demo/boards/1/columns/2/order")
+                    .web_write()
+                    .header("hx-current-url", &shown)
+                    .form(form),
+            )
+            .await;
+        assert_eq!(response.status, status, "{form}");
+        let places = app.services.boards().card_places.calls();
+        let asked: Vec<u32> = places.iter().map(|call| call.3).collect();
+        let named: Vec<u32> = moved.iter().map(|id| id.get()).collect();
+        assert_eq!(asked, named, "{form}");
+    }
+}
+
+/// web-api.md Pagination, `order`; FR-PLT-034: the links of a list, and the address of its last page,
+/// carry the order that the business layer read and gives with the page, not one read again from the
+/// address.
+#[tokio::test]
+async fn the_links_of_a_list_carry_the_order_the_business_layer_read() {
+    let w = common::World::new(common::Variant::Typical);
+    let page = |order| {
+        let mut page = common::paged(w.sprints.items.clone(), 120, 1);
+        page.order = order;
+        page
+    };
+    for (query, order, carried) in [
+        ("order=%20desc%20", Some(ListOrder::Desc), "order=desc"),
+        ("order=asc", Some(ListOrder::Asc), "order=asc"),
+        ("", None, ""),
+    ] {
+        let app = App::scripted();
+        app.services.sprints().list_sprints.push_ok(page(order));
+        let uri = format!("/projects/demo/sprints?{query}");
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_html(&response, StatusCode::OK, &uri);
+        let separator = if carried.is_empty() { "" } else { "&amp;" };
+        let next = format!("/projects/demo/sprints?{carried}{separator}page=2\"");
+        assert!(
+            response.text().replace("&#38;", "&amp;").contains(&next),
+            "{uri}: no link {next}"
+        );
+
+        let app = App::scripted();
+        app.services.sprints().list_sprints.push_ok(page(order));
+        let beyond = format!("/projects/demo/sprints?page=9&{query}");
+        let response = app.send(Req::get(&beyond).session()).await;
+        assert_eq!(response.status, StatusCode::SEE_OTHER, "{beyond}");
+        let mark = if carried.is_empty() { "" } else { "&" };
+        assert_eq!(
+            response.header("location"),
+            Some(format!("/projects/demo/sprints?{carried}{mark}page=3").as_str()),
+            "{beyond}"
+        );
+    }
+    // The Work Item list has one address for each content: that of the order read (FR-VIEW-048).
+    let app = App::scripted();
+    let mut rows = w.wi_rows.clone();
+    rows.filter = planner_business_contracts::dto::AppliedFilter::default();
+    rows.page.order = Some(ListOrder::Desc);
+    app.services.work_items().list_work_item_rows.push_ok(rows);
+    let response = app
+        .send(Req::get("/projects/demo/workitems?order=%20desc").session())
+        .await;
+    assert_eq!(response.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        response.header("location"),
+        Some("/projects/demo/workitems?order=desc")
+    );
+    // The comments of the drawer.
+    let app = App::scripted();
+    let mut comments = common::paged(w.comments.items.clone(), 120, 1);
+    comments.order = Some(ListOrder::Desc);
+    let list = common::comment_list(comments);
+    app.services.comments().list_comments.push_ok(list);
+    let response = app
+        .send(
+            Req::get("/projects/demo/workitems/10/comments?order=%20desc")
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "comments");
+    assert!(
+        response.text().contains(&attribute(
+            "hx-get",
+            "/projects/demo/workitems/10/comments?order=desc&page=2"
+        )),
+        "{}",
+        response.text()
+    );
+}
+
+/// A reorder reaches the business layer as given on both paths, the two forms together included
+/// (FR-KBN-025, FR-KBN-043): the form and the body that say the same give the same input.
+#[tokio::test]
+async fn a_reorder_is_passed_on_as_given_by_both_paths() {
+    use planner_business_contracts::dto::ColumnOrderInput;
+    let order = |wiids: &[u32], wiid: Option<u32>, place: Option<&str>| ColumnOrderInput {
+        wiids: wiids.iter().map(ToString::to_string).collect(),
+        wiid: wiid.map(|id| id.to_string()),
+        place: place.map(str::to_owned),
+    };
+    for (form, body, want) in [
+        (
+            "wiid=11&wiid=10",
+            r#"{"wiids": [11, 10]}"#,
+            order(&[11, 10], None, None),
+        ),
+        (
+            "wiid=11&wiid=10&place=start",
+            r#"{"wiids": [11, 10], "place": "start"}"#,
+            order(&[11, 10], None, Some("start")),
+        ),
+        (
+            "wiid=11&place=end",
+            r#"{"wiid": 11, "place": "end"}"#,
+            order(&[], Some(11), Some("end")),
+        ),
+        (
+            "place=end",
+            r#"{"place": "end"}"#,
+            order(&[], None, Some("end")),
+        ),
+        ("", r#"{"wiids": []}"#, order(&[], None, None)),
+    ] {
+        let path = "/projects/demo/boards/1/columns/2/order";
+        for request in [
+            Req::new(Method::PUT, path).web_write().form(form),
+            Req::new(Method::PUT, &format!("/api/v1{path}"))
+                .bearer()
+                .json(body),
+        ] {
+            let app = App::scripted();
+            let response = app.send(request).await;
+            assert_eq!(response.status, StatusCode::NO_CONTENT, "{form}");
+            let calls = app.services.boards().reorder_column.calls();
+            assert_eq!(calls[0].4, want, "{form}");
+        }
+    }
+}
+
+/// FR-KBN-034, FR-KBN-035 (web-api.md WEBSITE routes, Board drag and drop): a move sent from
+/// the page of the board answers where the business layer says the cards now are, under the
+/// filter of that page; sent from anywhere else, or when that read fails, it answers 204: the
+/// move is applied all the same.
+#[tokio::test]
+async fn a_card_move_answers_the_places_the_business_layer_gives() {
+    let send = async |app: &App, current: Option<&str>| {
+        let mut request = Req::new(Method::POST, "/projects/demo/boards/1/moves")
+            .web_write()
+            .form("wiid=10&from=1&to=2");
+        if let Some(current) = current {
+            request = request.header("hx-current-url", current);
+        }
+        app.send(request).await
+    };
+    let shown = format!("{ORIGIN}/projects/demo/boards/1?tag=bug&search=a%20b");
+    let app = App::scripted();
+    let response = send(&app, Some(&shown)).await;
+    assert_html(&response, StatusCode::OK, "places");
+    let text = response.text();
+    assert!(text.contains("data-card-places"), "{text}");
+    assert!(text.contains(r#"<ul data-after="7">"#), "{text}");
+    let calls = app.services.boards().card_places.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!((calls[0].2, calls[0].3), (1, 10));
+    assert_eq!(
+        calls[0].4.pairs,
+        [
+            ("tag".to_owned(), "bug".to_owned()),
+            ("search".to_owned(), "a b".to_owned())
+        ]
+    );
+    assert_eq!(app.services.boards().get_board.call_count(), 0);
+
+    let other = format!("{ORIGIN}/projects/demo/boards/2");
+    for current in [
+        None,
+        Some(other.as_str()),
+        Some("https://evil.example/projects/demo/boards/1"),
+    ] {
+        let app = App::scripted();
+        let response = send(&app, current).await;
+        assert_eq!(response.status, StatusCode::NO_CONTENT, "{current:?}");
+        assert_eq!(app.services.boards().card_places.call_count(), 0);
+    }
+    let app = App::scripted();
+    app.services
+        .boards()
+        .card_places
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    assert_eq!(
+        send(&app, Some(&shown)).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let app = App::scripted();
+    app.services
+        .boards()
+        .move_card
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    assert_eq!(send(&app, Some(&shown)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.services.boards().card_places.call_count(), 0);
 }
 
 /// FR-KBN-066, FR-KBN-068 (web-api.md WEBSITE routes): `Save` of the configuration form passes
 /// the new configuration and, with `base=1`, the one the form was opened with, a board without
-/// tag columns included; it answers 200 with `HX-Redirect` to the board as shown. A stale form
+/// tag columns included; a form that states no columns (`columns=1`) leaves them; it answers 200 with `HX-Redirect` to the board as shown. A stale form
 /// is the 409 error fragment asking to reload.
 #[tokio::test]
 async fn fr_kbn_068_the_configuration_form_states_its_base() {
     use planner_business_contracts::dto::BoardBase;
     let base = |name: &str, tags: &[u16]| {
-        Some(BoardBase {
-            name: name.to_owned(),
-            tags: tags.to_vec(),
-        })
+        Some(Some(BoardBase {
+            name: Some(name.to_owned()),
+            tags: Some(tags.iter().map(ToString::to_string).collect()),
+        }))
     };
     let save = |form: &str| {
         Req::new(Method::PATCH, "/projects/demo/boards/1")
@@ -5786,18 +6202,39 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
             )
             .form(form)
     };
+    let tags = |tags: &[&str]| Some(tags.iter().map(|tag| (*tag).to_owned()).collect::<Vec<_>>());
     for (form, tags, want) in [
         (
-            "name=B&tag=2&tag=1&context=board&base=1&base_name=A&base_tag=1&base_tag=2",
-            vec![2, 1],
+            "name=B&columns=1&tag=2&tag=1&context=board&base=1&base_name=A&base_tag=1&base_tag=2",
+            tags(&["2", "1"]),
             base("A", &[1, 2]),
         ),
         (
-            "name=B&context=board&base=1&base_name=A",
-            vec![],
+            "name=B&columns=1&context=board&base=1&base_name=A",
+            tags(&[]),
             base("A", &[]),
         ),
-        ("name=B&tag=1&context=board", vec![1], None),
+        ("name=B&tag=1&context=board", tags(&["1"]), None),
+        ("name=B&context=board", None, None),
+        (
+            "name=B&context=board&base=1&base_name=A",
+            None,
+            base("A", &[]),
+        ),
+        // A field of the starting configuration states it, without the marker.
+        (
+            "name=B&base=0&base_name=A&base_tag=1",
+            None,
+            base("A", &[1]),
+        ),
+        (
+            "name=B&base_tag=1",
+            None,
+            Some(Some(BoardBase {
+                name: None,
+                tags: Some(vec!["1".to_owned()]),
+            })),
+        ),
     ] {
         let app = App::scripted();
         let response = app.send(save(form)).await;
@@ -5809,8 +6246,8 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
         );
         let calls = app.services.boards().update_board.calls();
         let patch = &calls[0].3;
-        assert_eq!(patch.name.as_deref(), Some("B"), "{form}");
-        assert_eq!(patch.tags, Some(tags), "{form}");
+        assert_eq!(patch.name, Some(Some("B".to_owned())), "{form}");
+        assert_eq!(patch.tags, tags, "{form}");
         assert_eq!(patch.base, want, "{form}");
     }
     let app = App::scripted();
@@ -5830,7 +6267,8 @@ async fn fr_kbn_068_the_configuration_form_states_its_base() {
 
 /// FR-KBN-047…049, FR-KBN-070 (web-api.md WEBSITE routes): `Create list` and `Remove list` name
 /// their own column and answer 200 with `HX-Redirect` to the board as shown; the drag names the
-/// column and its neighbour and answers 204, with and without `HX-Request`.
+/// column and its neighbour and answers the columns in the order of the business layer, with and
+/// without `HX-Request`.
 #[tokio::test]
 async fn fr_kbn_070_each_column_write_names_its_own_column() {
     let shown = format!("{ORIGIN}/projects/demo/boards/1?sprint=3");
@@ -5849,9 +6287,9 @@ async fn fr_kbn_070_each_column_write_names_its_own_column() {
         Some("/projects/demo/boards/1?sprint=3")
     );
     let calls = app.services.boards().add_column.calls();
-    assert_eq!((calls[0].2, calls[0].3.tag), (1, Some(3)));
-    // An empty choice reaches the business layer as absent: its `REQUIRED` on `tags`.
-    for form in ["", "tag="] {
+    assert_eq!((calls[0].2, calls[0].3.tag.as_deref()), (1, Some("3")));
+    // An empty choice reaches the business layer as given: its `REQUIRED` on `tags`.
+    for (form, tag) in [("", None), ("tag=", Some(""))] {
         let app = App::scripted();
         app.services
             .boards()
@@ -5868,7 +6306,10 @@ async fn fr_kbn_070_each_column_write_names_its_own_column() {
             )
             .await;
         assert_html(&response, StatusCode::BAD_REQUEST, form);
-        assert_eq!(app.services.boards().add_column.calls()[0].3.tag, None);
+        assert_eq!(
+            app.services.boards().add_column.calls()[0].3.tag.as_deref(),
+            tag
+        );
         assert_eq!(
             field_entries(response.text()),
             [(
@@ -5907,13 +6348,26 @@ async fn fr_kbn_070_each_column_write_names_its_own_column() {
             request = request.htmx();
         }
         let response = app.send(request).await;
-        assert_eq!(response.status, StatusCode::NO_CONTENT, "htmx {htmx}");
+        assert_html(&response, StatusCode::OK, "order");
+        let order: Vec<&str> = response
+            .text()
+            .split("data-column-id=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .collect();
+        let board = common::World::new(common::Variant::Typical).board;
+        let given: Vec<String> = board
+            .columns
+            .iter()
+            .map(|c| c.id.get().to_string())
+            .collect();
+        assert_eq!(order, given, "htmx {htmx}");
         let calls = app.services.boards().place_column.calls();
         let (_, _, board, column, input) = &calls[0];
         assert_eq!((*board, *column), (1, 2));
         assert_eq!(
-            (input.anchor, input.place.as_deref()),
-            (Some(3), Some("before"))
+            (input.anchor.as_deref(), input.place.as_deref()),
+            (Some("3"), Some("before"))
         );
     }
 }
@@ -5943,7 +6397,333 @@ async fn fr_kbn_070_a_missing_column_is_named_in_the_refusal() {
     }
 }
 
-/// The card move and the card order answer 204 with `HX-Request` and without it, so
+/// FR-KBN-043, LA36: `Move to start` and `Move to end` from the page of the board answer where the
+/// business layer says the card is, under the filter of the page, as a move does; the order of a
+/// drag, which names no card apart, and a request from elsewhere, 204.
+#[tokio::test]
+async fn fr_kbn_043_a_card_sent_to_an_end_answers_its_place() {
+    let path = "/projects/demo/boards/1/columns/2/order";
+    let shown = format!("{ORIGIN}/projects/demo/boards/1?tag=bug");
+    for (form, current, places) in [
+        ("wiid=10&place=end", Some(shown.as_str()), 1),
+        ("wiid=10&wiid=11", Some(shown.as_str()), 0),
+        ("wiid=10&place=end", None, 0),
+    ] {
+        let app = App::scripted();
+        // The card named, which the first form has and the order of a drag has not.
+        let moved = form.contains("place").then(|| common::wid(10));
+        app.services.boards().reorder_column.push_ok(moved);
+        let mut request = Req::new(Method::PUT, path).web_write().form(form);
+        if let Some(current) = current {
+            request = request.header("hx-current-url", current);
+        }
+        let response = app.send(request).await;
+        let calls = app.services.boards().card_places.calls();
+        assert_eq!(calls.len(), places, "{form} {current:?}");
+        let Some(call) = calls.first() else {
+            assert_eq!(response.status, StatusCode::NO_CONTENT, "{form}");
+            continue;
+        };
+        assert_html(&response, StatusCode::OK, form);
+        assert!(response.text().contains("data-card-places"));
+        assert_eq!((call.2, call.3), (1, 10));
+        assert_eq!(call.4.pairs, [("tag".to_owned(), "bug".to_owned())]);
+    }
+}
+
+/// The routes whose query string is the filter: the business layer reads every name of it, and refuses
+/// one that it does not know. The switcher asks for it leniently (FR-KBN-063).
+const FILTERED: [&str; 4] = [
+    "/projects/{}/workitems",
+    "/projects/{}/boards/switcher",
+    "/projects/{}/boards/{}",
+    "/projects/{}/boards/{}/columns/{}/cards",
+];
+
+/// The routes that another party calls, whose unknown parameters OAuth 2.0 says to ignore (RFC 6749,
+/// 3.1 and 4.1.2).
+const OF_ANOTHER_PARTY: [&str; 2] = ["/oauth/authorize", "/auth/callback"];
+
+/// The address of the route `path`, whose parameters have no name.
+fn address_of(path: &str) -> String {
+    let mut before = "";
+    path.split('/')
+        .map(|segment| {
+            let value = match (segment, before) {
+                ("{}", "projects") => "demo",
+                ("{}", "panel") => "main",
+                ("{}", _) => "1",
+                _ => segment,
+            };
+            before = segment;
+            value
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// D12, D13 of the presentation audit; web-api.md WEBSITE routes, Request bodies (P6): every route
+/// of the WEBSITE, read from its source, refuses a parameter, and every write a field, that it does
+/// not have, before any operation.
+#[tokio::test]
+async fn every_route_refuses_what_it_does_not_have() {
+    let mut checked = 0;
+    for route in routes::website() {
+        let method = Method::from_bytes(route.method.as_bytes()).expect("a method");
+        let address = address_of(&route.path);
+        if OF_ANOTHER_PARTY.contains(&route.path.as_str()) {
+            continue;
+        }
+        let request = |uri: &str| {
+            let request = Req::new(method.clone(), uri)
+                .web_write()
+                .header("x-csrf-token", CSRF);
+            match (&method, route.path.ends_with("/photo")) {
+                (&Method::GET | &Method::DELETE, _) => request,
+                (_, true) => request.photo(b"x", None),
+                _ => request.form(""),
+            }
+        };
+        let mut tried = Vec::new();
+        if method != Method::GET || !FILTERED.contains(&route.path.as_str()) {
+            let uri = format!("{address}?zzz=1");
+            tried.push((format!("{route} query"), request(&uri)));
+        }
+        if !matches!(method, Method::GET | Method::DELETE) {
+            let mut body = Req::new(method.clone(), &address)
+                .web_write()
+                .header("x-csrf-token", CSRF);
+            body = if route.path.ends_with("/photo") {
+                multipart_of(body, &[("photo", "x"), ("zzz", "1")])
+            } else {
+                body.form("zzz=1")
+            };
+            tried.push((format!("{route} body"), body));
+        }
+        for (what, request) in tried {
+            let app = App::scripted();
+            let response = app.send(request).await;
+            assert_html(&response, StatusCode::BAD_REQUEST, &what);
+            assert!(response.text().contains("INVALID_REQUEST"), "{what}");
+            assert_no_operation(&app.services, &what);
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "{checked}");
+}
+
+/// `request` with a multipart body of `parts`.
+fn multipart_of(request: Req, parts: &[(&str, &str)]) -> Req {
+    use std::fmt::Write as _;
+    let mut body = String::new();
+    for (name, value) in parts {
+        write!(
+            body,
+            "--X\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        )
+        .expect("write");
+    }
+    body.push_str("--X--\r\n");
+    request
+        .header("content-type", "multipart/form-data; boundary=X")
+        .body(Body::from(body))
+}
+
+/// The same for a parameter that takes one value, given twice, on every route that takes a query
+/// string ([`QUERY_ROUTES`]) or none of its own; and for the parts of a photo.
+#[tokio::test]
+async fn every_route_refuses_a_parameter_given_twice() {
+    use planner_web::website::extract::QUERY_ROUTES;
+    let single = |method: &str, path: &str| -> &'static [&'static str] {
+        match (method, path) {
+            // None, `kind`, which repeats, and the filter, whose keys do.
+            (
+                "GET",
+                "/projects" | "/projects/{p}/workitems/bulk/fields" | "/projects/{p}/boards/{id}",
+            ) => &[],
+            (
+                "GET",
+                "/projects/{p}/user-search"
+                | "/admin/user-search"
+                | "/projects/{p}/workitems/bulk/parents"
+                | "/projects/{p}/tag-search",
+            ) => &["q"],
+            ("GET", "/projects/{p}/workitems/new") => &["parent"],
+            ("GET", "/projects/{p}/workitems/{id}") => &[
+                "children_page",
+                "activity",
+                "activity_order",
+                "activity_page",
+            ],
+            ("GET", "/projects/{p}/workitems/{id}/panel/{section}") => &["edit", "place"],
+            (_, "/projects/{p}/workitems/{id}/blocks/{blocked_id}") => &["shown", "place"],
+            ("GET", "/projects/{p}/workitems/{id}/links/search") => &["role", "q"],
+            ("GET", "/projects/{p}/workitems/{id}/comments/new") => &["drawer"],
+            (_, "/projects/{p}/comments/{id}" | "/projects/{p}/comments/{id}/edit") => {
+                &["page", "drawer", "place"]
+            }
+            ("GET", "/projects/{p}/boards") => &["all", "page", "order"],
+            ("GET", "/projects/{p}/boards/switcher") => &["q", "current"],
+            ("GET", "/projects/{p}/boards/{id}/columns/{column_id}/cards") => &["offset"],
+            ("GET", "/projects/{p}/gantt") => &["sprint", "release"],
+            ("GET", "/projects/{p}/filter-values") => &["view", "field", "op", "q"],
+            ("DELETE", "/projects/{p}/workitems/{id}")
+            | (_, "/projects/{p}/workitems/{id}/tags/{tag_id}") => &["place", "drawer"],
+            _ => &["page", "order"],
+        }
+    };
+    for (method, path) in QUERY_ROUTES {
+        for name in single(method, path) {
+            let route = routes::key(method, path);
+            let uri = format!("{}?{name}=1&{name}=1", address_of(&route.path));
+            let app = App::scripted();
+            let request = Req::new(Method::from_bytes(method.as_bytes()).expect("method"), &uri)
+                .web_write()
+                .header("x-csrf-token", CSRF);
+            let request = match *method {
+                "GET" | "DELETE" => request,
+                _ => request.form(""),
+            };
+            let what = format!("{method} {uri}");
+            let response = app.send(request).await;
+            assert_html(&response, StatusCode::BAD_REQUEST, &what);
+            assert!(response.text().contains("INVALID_REQUEST"), "{what}");
+            assert_no_operation(&app.services, &what);
+        }
+    }
+    for uri in [
+        "/auth/login?return=/a&return=/b",
+        "/oauth/result?outcome=completed&device_id=a&device_id=b",
+    ] {
+        let app = App::scripted();
+        let response = app.send(Req::get(uri)).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, uri);
+        assert_no_operation(&app.services, uri);
+    }
+    for path in ["/profile/photo", "/admin/users/3/photo"] {
+        for parts in [
+            [("photo", "a"), ("photo", "b")],
+            [("csrf_token", CSRF), ("csrf_token", CSRF)],
+        ] {
+            let app = App::scripted();
+            let request = Req::new(Method::PUT, path)
+                .web_write()
+                .header("x-csrf-token", CSRF);
+            let response = app.send(multipart_of(request, &parts)).await;
+            assert_html(&response, StatusCode::BAD_REQUEST, path);
+            assert_no_operation(&app.services, path);
+        }
+    }
+}
+
+/// Every parameter that the pages, the forms and `planner.js` send is one that its route takes.
+#[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one line per address")]
+async fn every_address_of_the_website_is_taken() {
+    for (method, uri) in [
+        (
+            Method::GET,
+            "/projects/demo/workitems/10/comments/new?drawer=1",
+        ),
+        (Method::GET, "/projects/demo/workitems/10/comments?page=1"),
+        (Method::GET, "/projects/demo/comments/1/edit?drawer=1"),
+        (
+            Method::GET,
+            "/projects/demo/comments/1/edit?page=2&drawer=1",
+        ),
+        (Method::GET, "/projects/demo/comments/1/edit?place=page"),
+        (
+            Method::GET,
+            "/projects/demo/workitems/10/panel/main?edit=1&place=page",
+        ),
+        (
+            Method::GET,
+            "/projects/demo/workitems/10/panel/tags?place=page",
+        ),
+        (Method::GET, "/projects/demo/workitems/new?parent=10"),
+        (
+            Method::GET,
+            "/projects/demo/workitems/bulk/fields?kind=task&kind=epic",
+        ),
+        (
+            Method::GET,
+            "/projects/demo/workitems/bulk/parents?q=a&kind=task&kind=epic",
+        ),
+        (
+            Method::GET,
+            "/projects/demo/workitems/10/links/search?role=blocks&q=a",
+        ),
+        (Method::DELETE, "/projects/demo/workitems/10?drawer=1"),
+        (Method::DELETE, "/projects/demo/workitems/10?place=page"),
+        (
+            Method::DELETE,
+            "/projects/demo/workitems/10/tags/1?place=page",
+        ),
+        (
+            Method::DELETE,
+            "/projects/demo/workitems/10/tags/1?drawer=1",
+        ),
+        (
+            Method::DELETE,
+            "/projects/demo/workitems/10/blocks/11?shown=10&place=page",
+        ),
+        (Method::DELETE, "/projects/demo/comments/1?page=2&drawer=1"),
+    ] {
+        let app = App::scripted();
+        let request = Req::new(method.clone(), uri)
+            .web_write()
+            .header("x-csrf-token", CSRF);
+        let response = app.send(request).await;
+        assert!(
+            response.status.is_success(),
+            "{method} {uri}: {} {}",
+            response.status,
+            response.text()
+        );
+    }
+    for (method, uri, form) in [
+        (
+            Method::PUT,
+            "/projects/demo/workitems/10/tags/1",
+            "drawer=1",
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/workitems/10/tags/1",
+            "place=page",
+        ),
+        (
+            Method::POST,
+            "/projects/demo/workitems/10/close",
+            "csrf_token=x&drawer=1",
+        ),
+        (
+            Method::POST,
+            "/projects/demo/workitems/10/reopen",
+            "csrf_token=x&place=page",
+        ),
+        (
+            Method::PUT,
+            "/projects/demo/workitems/11/blocks/10?shown=10&place=page",
+            "csrf_token=x&wiid=11",
+        ),
+    ] {
+        let app = App::scripted();
+        let request = Req::new(method.clone(), uri)
+            .web_write()
+            .header("x-csrf-token", CSRF)
+            .form(form);
+        let response = app.send(request).await;
+        assert!(
+            response.status.is_success(),
+            "{method} {uri} {form}: {} {}",
+            response.status,
+            response.text()
+        );
+    }
+}
+
+/// The card move, outside a board page, and the card order of a drag answer 204 with `HX-Request` and without it, so
 /// `planner.js` may send the header to get the error fragment of a refusal.
 #[tokio::test]
 async fn card_writes_answer_204_with_and_without_htmx() {
@@ -6021,7 +6801,7 @@ async fn fr_view_055_the_navigation_opens_the_open_work_items() {
     app.services
         .work_items()
         .list_work_item_rows
-        .push_ok(list_with(open_filter()));
+        .push_ok(newest_first(list_with(open_filter())));
     let response = app.send(Req::get(NAV_LIST).session()).await;
     assert_html(&response, StatusCode::OK, NAV_LIST);
     assert!(entry(response.text()).contains("aria-current=\"page\""));
@@ -6040,10 +6820,15 @@ async fn fr_view_062_a_new_project_at_the_navigation_address() {
     let app = App::scripted();
     app.services.work_items().list_work_item_rows.push_ok(
         planner_business_contracts::dto::WorkItemRowsView {
-            page: common::whole(Vec::new()),
+            page: ResultPage {
+                order: Some(ListOrder::Desc),
+                ..common::whole(Vec::new())
+            },
             filter: open_filter(),
             open: 0,
             closed: 0,
+            all: 0,
+            empty: Some(planner_business_contracts::dto::EmptyList::Project),
         },
     );
     let response = app.send(Req::get(NAV_LIST).session()).await;
@@ -6309,191 +7094,138 @@ async fn fr_view_073_each_section_of_the_page() {
     assert!(!text.contains("name=\"drawer\""), "{text}");
 }
 
-/// FR-VIEW-076, FR-VIEW-063: the create dialog opened from an item page has the parent filled in
-/// and only the kinds it admits; a parent that admits none, is unknown or is no number is refused.
+/// FR-VIEW-076, FR-VIEW-063: the create dialog shows what one read of the business layer offers for
+/// the parent, whose refusals it renders.
 #[tokio::test]
 async fn fr_view_076_the_dialog_of_a_new_child() {
     let new = "/projects/demo/workitems/new";
+    for (query, parent) in [("", None), ("?parent=10", Some(10))] {
+        let app = App::scripted();
+        let mut options = common::World::new(common::Variant::Typical).creation;
+        options.parent = parent.map(common::wid);
+        options.kinds = vec![planner_domain::enums::WorkItemKind::UserStory];
+        app.services.views().creation_options.push_ok(options);
+        let response = app
+            .send(Req::get(&format!("{new}{query}")).session().htmx())
+            .await;
+        assert_html(&response, StatusCode::OK, query);
+        let text = response.text();
+        let value = parent.map_or(String::new(), |id: u32| id.to_string());
+        assert!(
+            text.contains(&format!(
+                "name=\"parent\" inputmode=\"numeric\" value=\"{value}\""
+            )),
+            "{text}"
+        );
+        assert!(text.contains("<option value=\"userstory\">"));
+        assert!(!text.contains("<option value=\"task\">"), "{text}");
+        let calls = app.services.views().creation_options.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            (calls[0].1.as_str(), calls[0].2.clone()),
+            ("demo", parent.map(|id| id.to_string()))
+        );
+        assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
+        assert_eq!(app.services.projects().write_context.call_count(), 0);
+    }
+    for (refusal, status) in [
+        (
+            error(ErrorKind::Conflict, Code::WiParentNotAllowed).with_requirement("FR-WI-016"),
+            StatusCode::CONFLICT,
+        ),
+        (
+            error(ErrorKind::NotFound, Code::NotFound),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"),
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let app = App::scripted();
+        app.services.views().creation_options.push_err(refusal);
+        let response = app
+            .send(Req::get(&format!("{new}?parent=10")).session().htmx())
+            .await;
+        assert_eq!(response.status, status);
+    }
+    // What it says is the business layer's to judge; twice is no parameter (P6).
     let app = App::scripted();
-    let response = app
-        .send(Req::get(&format!("{new}?parent=10")).session().htmx())
+    app.send(Req::get(&format!("{new}?parent=x")).session().htmx())
         .await;
-    assert_html(&response, StatusCode::OK, "a feature");
-    let text = response.text();
-    assert!(text.contains("name=\"parent\" inputmode=\"numeric\" value=\"10\""));
-    assert!(text.contains("<option value=\"userstory\">"));
-    assert!(!text.contains("<option value=\"task\">"), "{text}");
-    assert_eq!(app.services.work_items().get_work_item.calls()[0].2, 10);
-
+    assert_eq!(
+        app.services.views().creation_options.calls()[0]
+            .2
+            .as_deref(),
+        Some("x")
+    );
     let app = App::scripted();
-    let mut detail = common::World::new(common::Variant::Typical).detail;
-    detail.item = common::Wi::minimal(10, "A task").build();
-    app.services.work_items().get_work_item.push_ok(detail);
     let response = app
-        .send(Req::get(&format!("{new}?parent=10")).session().htmx())
+        .send(
+            Req::get(&format!("{new}?parent=1&parent=2"))
+                .session()
+                .htmx(),
+        )
         .await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    assert!(response.text().contains("INVALID_REQUEST"));
-    let app = App::scripted();
-    app.services
-        .work_items()
-        .get_work_item
-        .push_err(error(ErrorKind::NotFound, Code::NotFound));
-    let response = app
-        .send(Req::get(&format!("{new}?parent=999")).session().htmx())
-        .await;
-    assert_eq!(response.status, StatusCode::NOT_FOUND);
-    for bad in ["parent=x", "parent=1&parent=2"] {
-        let app = App::scripted();
-        let response = app
-            .send(Req::get(&format!("{new}?{bad}")).session().htmx())
-            .await;
-        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{bad}");
-        assert_no_operation(&app.services, bad);
-    }
+    assert_no_operation(&app.services, "two parents");
 }
 
-/// The rows of Issues `ids`, as one page of a list of `total`.
-fn issues(
-    ids: std::ops::RangeInclusive<u32>,
-    total: u32,
-) -> planner_business_contracts::dto::WorkItemRowsView {
-    let rows = ids
-        .map(|id| common::issue_row(id, &format!("Issue {id}"), true))
-        .collect();
-    planner_business_contracts::dto::WorkItemRowsView {
-        page: common::paged(rows, total, 1),
-        filter: planner_business_contracts::dto::AppliedFilter::default(),
-        open: total,
-        closed: 0,
-    }
-}
-
-/// The ids offered by the search of a blocking link.
-fn offered(html: &str) -> Vec<u32> {
-    html.split("name=\"wiid\" value=\"")
-        .skip(1)
-        .map(|rest| {
-            rest.split('"')
-                .next()
-                .expect("a closing quote")
-                .parse()
-                .expect("an id")
-        })
-        .collect()
-}
-
-/// FR-VIEW-078, FR-VIEW-041: the search passes the text, by title or `#<id>`, as the list reads it,
-/// with `kind=issue` for what blocks the Work Item; it leaves out the Work Item itself and those
-/// already linked, and shows the first 20.
+/// FR-VIEW-078, FR-VIEW-041: the search passes the role and the text as given and shows what the
+/// business layer found; without a text there is nothing to show.
 #[tokio::test]
 async fn fr_view_078_the_search_of_a_blocking_link() {
+    use planner_business_contracts::dto::{LinkRole, WorkItemCandidates};
     let search = "/projects/demo/workitems/10/links/search";
-    let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-    // Work Item 10 is blocked by 12.
-    let app = App::scripted();
-    app.services
-        .work_items()
-        .list_work_item_rows
-        .push_ok(issues(10..=14, 5));
-    let response = app
-        .send(
-            Req::get(&format!("{search}?role=blocked_by&q=%20issue%20"))
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_html(&response, StatusCode::OK, "title");
-    assert_eq!(offered(response.text()), [11, 13, 14]);
-    assert!(!response.text().contains("More match"));
-    let calls = app.services.work_items().list_work_item_rows.calls();
-    assert_eq!(
-        calls[0].2.filter.pairs,
-        [pair("search", "issue"), pair("kind", "issue")]
-    );
-    assert_eq!(app.services.projects().write_context.call_count(), 1);
-    // By id; an Issue, blocking, may name any kind.
-    let app = App::scripted();
-    let mut detail = common::World::new(common::Variant::Typical).detail;
-    detail.can_block = true;
-    detail.blocks = vec![common::wid(54)];
-    app.services.work_items().get_work_item.push_ok(detail);
-    app.services
-        .work_items()
-        .list_work_item_rows
-        .push_ok(issues(54..=54, 1));
-    let response = app
-        .send(
-            Req::get(&format!("{search}?role=blocks&q=%2354"))
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_html(&response, StatusCode::OK, "id");
-    assert!(
-        response.text().contains("No Work Item found"),
-        "already linked: {}",
-        response.text()
-    );
-    let calls = app.services.work_items().list_work_item_rows.calls();
-    assert_eq!(calls[0].2.filter.pairs, [pair("search", "#54")]);
-    // The first 20 of 21 others; exactly 20 is whole.
-    for (last, more) in [(121, true), (120, false)] {
+    for (query, role, text, more) in [
+        (
+            "role=blocked_by&q=%20issue%20",
+            LinkRole::BlockedBy,
+            " issue ",
+            true,
+        ),
+        ("role=blocks&q=%2354", LinkRole::Blocks, "#54", false),
+    ] {
         let app = App::scripted();
         app.services
             .work_items()
-            .list_work_item_rows
-            .push_ok(issues(101..=last, last - 100));
+            .link_candidates
+            .push_ok(Some(WorkItemCandidates {
+                items: vec![common::issue_row(54, "Issue 54", true).item],
+                more,
+            }));
         let response = app
-            .send(
-                Req::get(&format!("{search}?role=blocked_by&q=i"))
-                    .session()
-                    .htmx(),
-            )
+            .send(Req::get(&format!("{search}?{query}")).session().htmx())
             .await;
-        assert_eq!(offered(response.text()), (101..=120).collect::<Vec<_>>());
-        assert_eq!(response.text().contains("More match"), more, "{last}");
+        assert_html(&response, StatusCode::OK, query);
+        let shown = response.text();
+        assert!(shown.contains("name=\"wiid\" value=\"54\""), "{shown}");
+        assert_eq!(shown.contains("More match"), more, "{shown}");
+        let calls = app.services.work_items().link_candidates.calls();
+        assert_eq!(
+            (calls[0].2, calls[0].3, calls[0].4.as_str()),
+            (10, role, text)
+        );
+        // One read of the business layer, whatever is left out.
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            app.services.work_items().list_work_item_rows.call_count(),
+            0
+        );
     }
-    // A page of the list holding too few that are not linked is followed by the next.
-    let app = App::scripted();
-    let mut detail = common::World::new(common::Variant::Typical).detail;
-    detail.blocked_by = (101..=150).map(common::wid).collect();
-    app.services.work_items().get_work_item.push_ok(detail);
-    app.services
-        .work_items()
-        .list_work_item_rows
-        .push_ok(issues(101..=150, 51));
-    app.services
-        .work_items()
-        .list_work_item_rows
-        .push_ok(issues(151..=151, 51));
-    let response = app
-        .send(
-            Req::get(&format!("{search}?role=blocked_by&q=i"))
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_eq!(offered(response.text()), [151]);
-    // Without a text there is nothing to show.
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::get(&format!("{search}?role=blocked_by&q=%20"))
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.text(), "");
-    assert_eq!(
-        app.services.work_items().list_work_item_rows.call_count(),
-        0
-    );
+    for query in ["role=blocked_by&q=%20", "role=blocked_by"] {
+        let app = App::scripted();
+        app.services.work_items().link_candidates.push_ok(None);
+        let response = app
+            .send(Req::get(&format!("{search}?{query}")).session().htmx())
+            .await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.text(), "");
+    }
 }
 
-/// FR-VIEW-078, FR-WI-009: the search refuses a role that is missing, unknown, or `blocks` on a
-/// Work Item that is no Issue; the form and the search have the level of the write.
+/// FR-VIEW-078, FR-WI-009: a role that is missing, unknown or repeated cannot be read; every other
+/// refusal is the one of the business layer; the form has the level of the write.
 #[tokio::test]
 async fn fr_view_078_the_refusals_of_the_search() {
     let links = "/projects/demo/workitems/10/links";
@@ -6510,33 +7242,37 @@ async fn fr_view_078_the_refusals_of_the_search() {
         assert!(response.text().contains("INVALID_REQUEST"), "{query}");
         assert_no_operation(&app.services, query);
     }
-    // Work Item 10 is a feature.
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::get(&format!("{links}/search?q=a&role=blocks"))
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        app.services.work_items().list_work_item_rows.call_count(),
-        0
-    );
-    for uri in [
-        format!("{links}/new"),
-        format!("{links}/search?q=a&role=blocked_by"),
+    for (refusal, status) in [
+        (
+            error(ErrorKind::Conflict, Code::WiBlockerNotIssue).with_requirement("FR-WI-009"),
+            StatusCode::CONFLICT,
+        ),
+        (
+            error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"),
+            StatusCode::FORBIDDEN,
+        ),
     ] {
         let app = App::scripted();
-        app.services
-            .projects()
-            .write_context
-            .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
-        let response = app.send(Req::get(&uri).session().htmx()).await;
-        assert_eq!(response.status, StatusCode::FORBIDDEN, "{uri}");
-        assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
+        app.services.work_items().link_candidates.push_err(refusal);
+        let response = app
+            .send(
+                Req::get(&format!("{links}/search?q=a&role=blocks"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_eq!(response.status, status);
     }
+    let app = App::scripted();
+    app.services
+        .projects()
+        .write_context
+        .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
+    let response = app
+        .send(Req::get(&format!("{links}/new")).session().htmx())
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -6560,7 +7296,7 @@ async fn bulk_post(app: &App, form: &str) -> harness::Resp {
 /// fields keep their order; a field left out, as a disabled one is, is no change either.
 #[tokio::test]
 async fn fr_view_095_the_changes_of_a_bulk_edit() {
-    use planner_business_contracts::dto::BulkEditInput;
+    use planner_business_contracts::dto::{BulkEditInput, UserInput};
     let app = App::scripted();
     let response = bulk_post(
         &app,
@@ -6589,17 +7325,18 @@ async fn fr_view_095_the_changes_of_a_bulk_edit() {
         inputs,
         [
             BulkEditInput {
-                wiids: vec![20, 10],
-                state: Some("closed".to_owned()),
-                assignee: Some(Some(3)),
-                add_tags: vec![2, 1],
-                remove_tags: vec![3],
-                sprint: Some(Some(2)),
-                release: Some(Some(1)),
-                parent: Some(Some(7)),
+                wiids: vec!["20".to_owned(), "10".to_owned()],
+                state: Some(Some("closed".to_owned())),
+                assignee: Some(Some(UserInput::Id("3".to_owned()))),
+                add_tags: vec!["2".to_owned(), "1".to_owned()],
+                remove_tags: vec!["3".to_owned()],
+                sprint: Some(Some("2".to_owned())),
+                release: Some(Some("1".to_owned())),
+                parent: Some(Some("7".to_owned())),
             },
             BulkEditInput {
-                wiids: vec![10],
+                wiids: vec!["10".to_owned()],
+                state: Some(Some(String::new())),
                 assignee: Some(None),
                 sprint: Some(None),
                 release: Some(None),
@@ -6607,24 +7344,86 @@ async fn fr_view_095_the_changes_of_a_bulk_edit() {
                 ..BulkEditInput::default()
             },
             BulkEditInput {
-                wiids: vec![10],
-                state: Some("open".to_owned()),
+                wiids: vec!["10".to_owned()],
+                state: Some(Some("open".to_owned())),
+                assignee: Some(Some(UserInput::Id(String::new()))),
+                sprint: Some(Some(String::new())),
+                release: Some(Some(String::new())),
                 ..BulkEditInput::default()
             },
         ]
     );
-    // A number that is none is refused on its field, with no operation.
+    // Another text is the business layer's to refuse.
     let app = App::scripted();
-    let response = bulk_post(&app, "wiid=10&sprint=x&parent=find").await;
-    assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    for field in ["sprint", "parent"] {
-        assert!(
-            response.text().contains(&format!("data-field=\"{field}\"")),
-            "{field}: {}",
-            response.text()
-        );
+    bulk_post(&app, "wiid=x&sprint=x&parent=find").await;
+    let input = app.services.work_items().bulk_update_work_items.calls()[0]
+        .2
+        .clone();
+    assert_eq!(
+        (input.wiids, input.sprint, input.parent),
+        (
+            vec!["x".to_owned()],
+            Some(Some("x".to_owned())),
+            Some(Some("find".to_owned()))
+        )
+    );
+}
+
+/// FR-VIEW-095, FR-VIEW-096: what the kinds selected admit, and the parents found for them, are
+/// asked of the business layer with the kinds and the text as given.
+#[tokio::test]
+async fn fr_view_095_096_the_kinds_are_judged_by_the_business_layer() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get(&format!("{BULK}/fields?kind=task&kind=x&kind="))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "fields");
+    let kinds = |list: &[&str]| -> Vec<String> { list.iter().map(|k| (*k).to_owned()).collect() };
+    assert_eq!(
+        app.services.work_items().bulk_edit_fields.calls()[0].2,
+        kinds(&["task", "x", ""])
+    );
+    let response = app
+        .send(
+            Req::get(&format!("{BULK}/parents?q=%20a&kind=task&kind=feature"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "parents");
+    let calls = app.services.work_items().parent_candidates.calls();
+    assert_eq!(calls[0].2, kinds(&["task", "feature"]));
+    assert_eq!(calls[0].3, " a");
+    app.services.work_items().parent_candidates.push_ok(None);
+    let response = app
+        .send(
+            Req::get(&format!("{BULK}/parents?kind=task"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!((response.status, response.text()), (StatusCode::OK, ""));
+    for path in ["fields", "parents"] {
+        let app = App::scripted();
+        let refusal = || {
+            BusinessError::validation(
+                "Kinds.",
+                vec![FieldError::new("kind", FieldCode::Required, "FR-VIEW-096")],
+            )
+        };
+        let items = app.services.work_items();
+        items.bulk_edit_fields.push_err(refusal());
+        items.parent_candidates.push_err(refusal());
+        let response = app
+            .send(Req::get(&format!("{BULK}/{path}")).session().htmx())
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{path}");
+        assert!(response.text().contains("VALIDATION_FAILED"), "{path}");
     }
-    assert_no_operation(&app.services, "malformed numbers");
 }
 
 /// FR-VIEW-099, FR-VIEW-103: the outcome is 200 whether or not some Work Items were refused: the
@@ -6667,13 +7466,27 @@ async fn fr_view_102_the_whole_refusals_at_their_field() {
         ("remove_tags", "One of these tags no longer exists."),
     ] {
         let app = App::scripted();
-        app.services.work_items().bulk_update_work_items.push_err(
-            error(ErrorKind::Conflict, Code::ReferenceNotFound)
-                .with_requirement("FR-VIEW-102")
-                .with_extension(ErrorExtension::MissingReference { field }),
-        );
+        // A tag that does not exist is refused as in every other request (FR-TAG-021).
+        let (refusal, status) = if field.ends_with("_tags") {
+            (
+                error(ErrorKind::NotFound, Code::NotFound).with_requirement("FR-TAG-021"),
+                StatusCode::NOT_FOUND,
+            )
+        } else {
+            (
+                error(ErrorKind::Conflict, Code::ReferenceNotFound).with_requirement("FR-VIEW-102"),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            )
+        };
+        app.services
+            .work_items()
+            .bulk_update_work_items
+            .push_err(refusal.with_extension(ErrorExtension::MissingReference {
+                field,
+                given: vec!["9".to_owned()],
+            }));
         let response = bulk_post(&app, "wiid=10&state=closed").await;
-        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.status, status);
         let text = response.text();
         assert!(text.contains(&format!("data-field=\"{field}\"")), "{text}");
         assert!(text.contains(message), "{text}");
@@ -6700,6 +7513,106 @@ async fn fr_view_102_the_whole_refusals_at_their_field() {
         .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
     let response = bulk_post(&app, "wiid=10&state=closed").await;
     assert_eq!(response.status, StatusCode::FORBIDDEN);
+}
+
+/// FR-PLT-010, FR-PLT-034: the alert names the data of the refusal after its message, the entry of
+/// a field-bound refusal and of a refused field after theirs, and the error page as the alert.
+#[tokio::test]
+async fn fr_plt_034_every_refusal_names_its_data() {
+    use planner_business_contracts::error::ErrorExtension;
+    use planner_domain::enums::Role;
+    let write = |method, address: &str, body: &str| {
+        Req::new(method, address)
+            .session()
+            .origin()
+            .htmx()
+            .form(format!("csrf_token={CSRF}&{body}"))
+    };
+
+    // A general error.
+    let app = App::scripted();
+    app.services.work_items().close_work_item.push_err(
+        error(ErrorKind::Conflict, Code::ClsOpenChildren)
+            .with_extension(ErrorExtension::OpenChildren(vec![11, 12])),
+    );
+    let response = app
+        .send(write(Method::POST, "/projects/demo/workitems/10/close", ""))
+        .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    let text = response.text();
+    assert!(
+        text.contains(
+            "<p>This Work Item has open children. Close them first. Open children: #11, #12.</p>"
+        ),
+        "{text}"
+    );
+
+    // A refusal shown at its field.
+    let app = App::scripted();
+    app.services.work_items().update_work_item.push_err(
+        error(ErrorKind::Conflict, Code::SprAssignmentFrozen)
+            .with_extension(ErrorExtension::ClosedSprint(Some(3))),
+    );
+    let response = app
+        .send(write(
+            Method::PATCH,
+            "/projects/demo/workitems/10",
+            "sprint=2",
+        ))
+        .await;
+    let text = response.text();
+    assert_eq!(field_entries(text)[0].0, "sprint");
+    assert!(
+        text.contains("or moved out of it. Closed Sprint: #3.</span>"),
+        "{text}"
+    );
+
+    // A refused field.
+    let app = App::scripted();
+    app.services
+        .boards()
+        .reorder_column
+        .push_err(BusinessError::validation(
+            "Refused.",
+            vec![
+                FieldError::new("wiid", FieldCode::NotInColumn, "FR-KBN-025")
+                    .with_work_items([12, 9]),
+            ],
+        ));
+    let response = app
+        .send(write(
+            Method::PUT,
+            "/projects/demo/boards/1/columns/2/order",
+            "wiid=9&wiid=12",
+        ))
+        .await;
+    let text = response.text();
+    assert!(
+        text.contains("A card named is not in this column. Work Items: #9, #12.</span>"),
+        "{text}"
+    );
+
+    // The error page.
+    let app = App::scripted();
+    app.services.projects().get_settings.push_err(
+        error(ErrorKind::Forbidden, Code::Forbidden)
+            .with_requirement("FR-ACC-024")
+            .with_extension(ErrorExtension::RoleRefusal {
+                caller_role: None,
+                required_role: Role::Viewer,
+            }),
+    );
+    let response = app
+        .send(Req::new(Method::GET, "/projects/demo").session())
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    let text = response.text();
+    assert!(
+        text.contains(
+            "You do not have permission to do this. Your role: none. Role needed: viewer."
+        ),
+        "{text}"
+    );
 }
 
 /// FR-TAG-017, FR-VIEW-102: two tags to add of one name refuse the whole bulk edit at the field
@@ -6755,11 +7668,7 @@ async fn fr_tag_017_018_the_conflicts_of_names_state_the_rule_and_the_data() {
         });
     let response = bulk_post(&app, "wiid=10&add_tags=1&add_tags=2").await;
     assert_eq!(response.status, StatusCode::OK);
-    assert!(
-        response.text().contains(same.trim_end_matches('.')),
-        "{}",
-        response.text()
-    );
+    assert!(response.text().contains(same), "{}", response.text());
 
     let app = App::scripted();
     app.services.tags().update_tag.push_err(
@@ -6842,99 +7751,64 @@ async fn fr_kbn_076_the_answer_to_a_tag_applied_has_no_replaced_tag() {
     );
 }
 
-/// FR-VIEW-095, BR-WI-014: the search of the parent asks for the open Work Items of the kinds that
-/// every kind selected admits as parent, and shows the first 20; no kind in common, or no text,
-/// finds nothing without a read.
+/// FR-VIEW-095: the parents found are shown with their kind, and that more match; a repeated text
+/// cannot be read.
 #[tokio::test]
 async fn fr_view_095_the_search_of_the_parent() {
-    let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-    for (query, kinds) in [
-        (
-            "child=task&q=%20pay%20",
-            &["userstory", "defect", "refactoring", "spike"][..],
-        ),
-        ("child=feature&child=feature&q=pay", &["epic"]),
+    use planner_business_contracts::dto::WorkItemCandidates;
+    let story = common::Wi {
+        kind: planner_domain::enums::WorkItemKind::UserStory,
+        ..common::Wi::minimal(54, "Pay by card")
+    };
+    for (items, more, shown) in [
+        (vec![story.build()], true, "More match"),
+        (Vec::new(), false, "No Work Item found"),
     ] {
         let app = App::scripted();
-        let response = app
-            .send(
-                Req::get(&format!("{BULK}/parents?{query}"))
-                    .session()
-                    .htmx(),
-            )
-            .await;
-        assert_html(&response, StatusCode::OK, query);
-        let mut want = vec![pair("search", "pay"), pair("state", "open")];
-        want.extend(kinds.iter().map(|kind| pair("or[kind]", kind)));
-        assert_eq!(
-            app.services.work_items().list_work_item_rows.calls()[0]
-                .2
-                .filter
-                .pairs,
-            want
-        );
-    }
-    for (last, more) in [(121, true), (120, false)] {
-        let app = App::scripted();
+        let count = items.len();
         app.services
             .work_items()
-            .list_work_item_rows
-            .push_ok(issues(101..=last, last - 100));
+            .parent_candidates
+            .push_ok(Some(WorkItemCandidates { items, more }));
         let response = app
             .send(
-                Req::get(&format!("{BULK}/parents?child=task&q=i"))
+                Req::get(&format!("{BULK}/parents?kind=task&q=pay"))
                     .session()
                     .htmx(),
             )
             .await;
         let text = response.text();
-        assert_eq!(text.matches("data-bulk-parent=").count(), 20);
-        assert_eq!(text.contains("More match"), more, "{last}");
+        let found = "data-bulk-parent=\"54\" data-kind=\"userstory\" data-title=\"Pay by card\"";
+        assert_eq!(text.matches(found).count(), count, "{text}");
+        assert!(text.contains(shown), "{text}");
     }
-    for (query, found) in [
-        ("child=task&child=userstory&q=a", "No Work Item found"),
-        ("child=epic&q=a", "No Work Item found"),
-        ("child=task&q=%20", ""),
-    ] {
-        let app = App::scripted();
-        let response = app
-            .send(
-                Req::get(&format!("{BULK}/parents?{query}"))
-                    .session()
-                    .htmx(),
-            )
-            .await;
-        assert_eq!(response.status, StatusCode::OK, "{query}");
-        assert!(response.text().contains(found), "{query}");
-        assert_eq!(
-            app.services.work_items().list_work_item_rows.call_count(),
-            0,
-            "{query}"
-        );
-    }
-    for query in ["q=a", "child=story&q=a", "child=task&q=a&q=b"] {
-        let app = App::scripted();
-        let response = app
-            .send(
-                Req::get(&format!("{BULK}/parents?{query}"))
-                    .session()
-                    .htmx(),
-            )
-            .await;
-        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query}");
-        assert_no_operation(&app.services, query);
-    }
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get(&format!("{BULK}/parents?kind=task&q=a&q=b"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_no_operation(&app.services, "a repeated text");
 }
 
 /// FR-VIEW-098: the fields and the search have the level of the write.
 #[tokio::test]
 async fn fr_view_098_a_viewer_gets_no_bulk_edit() {
-    for uri in [BULK.to_owned(), format!("{BULK}/parents?child=task&q=a")] {
+    for uri in [
+        BULK.to_owned(),
+        format!("{BULK}/fields?kind=task"),
+        format!("{BULK}/parents?kind=task&q=a"),
+    ] {
         let app = App::scripted();
-        app.services
-            .projects()
-            .write_context
-            .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
+        let refusal =
+            || error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024");
+        app.services.projects().write_context.push_err(refusal());
+        let items = app.services.work_items();
+        items.bulk_edit_fields.push_err(refusal());
+        items.parent_candidates.push_err(refusal());
         let response = app.send(Req::get(&uri).session().htmx()).await;
         assert_eq!(response.status, StatusCode::FORBIDDEN, "{uri}");
     }
@@ -6945,5 +7819,59 @@ async fn fr_view_098_a_viewer_gets_no_bulk_edit() {
         .await;
     for control in ["data-bulk-open", "data-wi-bulk", "data-bulk-item"] {
         assert!(!response.text().contains(control), "{control}");
+    }
+}
+
+/// LA28: the addresses that an answer gives have the name of the project as the business layer reads
+/// it, not the text of the request's address.
+#[tokio::test]
+async fn an_answer_gives_addresses_with_the_name_of_the_project() {
+    for (request, header, starts) in [
+        (
+            Req::new(Method::POST, "/projects/%20demo%0A/boards").form("name=B"),
+            "hx-redirect",
+            "/projects/demo/boards/",
+        ),
+        (
+            Req::new(Method::DELETE, "/projects/%20demo%0A/boards/1"),
+            "hx-redirect",
+            "/projects/demo/boards?all=1",
+        ),
+        (
+            Req::new(Method::PATCH, "/projects/%20demo%0A/boards/1").form("name=B"),
+            "hx-redirect",
+            "/projects/demo/boards/1",
+        ),
+        (
+            Req::new(
+                Method::DELETE,
+                "/projects/%20demo%0A/workitems/10?place=page",
+            ),
+            "hx-redirect",
+            "/projects/demo/workitems?",
+        ),
+        (
+            Req::get("/projects/%20demo%0A/tags?page=9999"),
+            "location",
+            "/projects/demo/tags",
+        ),
+        (
+            Req::get("/projects/%20demo%0A/workitems/10?children_page=9999"),
+            "location",
+            "/projects/demo/workitems/10",
+        ),
+    ] {
+        let app = App::scripted();
+        let request = match header {
+            "location" => request.session(),
+            _ => request.web_write(),
+        };
+        let response = app.send(request).await;
+        let address = response.header(header).unwrap_or_default();
+        assert!(
+            address.starts_with(starts),
+            "{starts}: {address:?}, {}",
+            response.text()
+        );
     }
 }

@@ -30,8 +30,8 @@ pub const META: &[Meta] = &[Meta {
     verb: "show",
     output: "Gantt",
     sends: Sends::Get,
-    codes: &[],
-    field_codes: &[],
+    codes: &["VALIDATION_FAILED"],
+    field_codes: &["MALFORMED"],
 }];
 
 /// Runs a `gantt` command.

@@ -17,6 +17,24 @@ macro_rules! private_ca {
     };
 }
 
+/// What the help of every bulk operation says (FR-CLI-026), as a literal for `concat!`.
+macro_rules! bulk_rules {
+    () => {
+        "Work Items are changed one by one, at most {bulk-items-max} of them, so that some can be \
+         changed while others are refused. One for which everything asked is already so is \
+         accepted and stays unchanged; one that does not exist is refused on its own.\n\
+         \n\
+         Every Work Item accepted: exit 0, the result on stdout: outcome (all), changed, unchanged, \
+         replaced_tags, refused ([]). At least one refused: exit 9, on stderr the failure object \
+         `WORK_ITEMS_REFUSED` with the same result: outcome is some (those in changed stay changed) \
+         or none (nothing changed), and refused gives for each its id, code, requirement, detail and \
+         the data that the refusal names. A failure of the server in the middle (exit 7) says in \
+         bulk_progress what was done; without an answer, the detail says that it is not known \
+         whether the changes were applied. A refusal of the whole operation has the exit code of \
+         its class, and nothing changed."
+    };
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod acl_windows;
@@ -24,6 +42,7 @@ mod client;
 mod cmd;
 mod config;
 pub mod exit;
+mod limits;
 mod login;
 mod output;
 mod schema;
@@ -32,8 +51,6 @@ mod utc;
 use std::any::TypeId;
 
 use clap::{ColorChoice, CommandFactory, FromArgMatches, Parser};
-// Dependency edges of the crate graph (layered-architecture.md LA9), used from sprint 3 on.
-use planner_api_types as _;
 
 use crate::exit::Exit;
 
@@ -52,12 +69,15 @@ const AFTER_HELP: &str = concat!(
     "  3  Authentication: 401; no token configured; token endpoint invalid_grant or \
      invalid_client; login refused, timed out or superseded\n",
     "  4  Permission: 403\n",
-    "  5  Not found: 404 (IDN_NO_PHOTO included); a tag written form (name or name::value) that matches no tag (local NOT_FOUND)\n",
+    "  5  Not found: 404 (IDN_NO_PHOTO included); a tag id of a filter option that matches no tag (local NOT_FOUND)\n",
     "  6  Business rule or conflict: 409\n",
     "  7  Network or server: connection failure, timeout, 408, 429, 5xx, 1xx, 3xx, any other \
      status\n",
     "  8  Local failure: configuration unreadable or invalid, no server URL configured, file \
      permissions too open or not settable, local I/O error\n",
+    "  9  Work Items refused: a bulk operation (wi bulk-edit, sprint or release assign and \
+     unassign) refused at least one Work Item; the others are done: read outcome, changed, \
+     unchanged and refused on stderr\n",
     "\n",
     "Environment:\n",
     "  PLANNER_SERVER_URL  Server URL; replaces the one saved by `planner config set-server`\n",
@@ -126,71 +146,102 @@ pub fn run() -> Exit {
 }
 
 /// The clap definition of the command line, the one `run` parses and `planner schema`
-/// describes, every numeric argument accepting a negative value as its value, so that its own
-/// parser names the range.
+/// describes, every numeric argument accepting a negative value as its value, which the server
+/// refuses, and its help showing the limits of `planner-api-types`.
 #[must_use]
 pub fn command() -> clap::Command {
-    repeatable_wi_usage(negative_numbers_are_values(Cli::command()))
+    repeatable_wi_usage(negative_numbers_are_values(limits::fill_help(
+        Cli::command(),
+    )))
 }
 
-/// `root` with the usage line of every command whose `--wi` is repeatable (`sprint`/`release`
-/// `assign`/`unassign`, `board reorder`) showing `--wi <ID>...` (NFR-USE-003): clap writes one
+/// The commands of a group in their order, each with its usage line when it is not that of clap.
+type Usages = Vec<(String, Option<String>)>;
+
+/// `root` with the usage line of every command whose `--wi` is repeatable (`wi bulk-edit`,
+/// `sprint`/`release` `assign`/`unassign`, `board reorder`) showing `--wi <ID>...` (NFR-USE-003): clap writes one
 /// `<ID>` for an option that takes one value per occurrence, which, followed by the positional
 /// `<ID>`, reads as one `--wi` taking two values. The line is clap's own, with only that
 /// change.
 fn repeatable_wi_usage(mut root: clap::Command) -> clap::Command {
     let mut built = root.clone();
     built.build();
-    let mut usages: Vec<(String, String, String)> = Vec::new();
-    for group in built.get_subcommands_mut() {
-        let group_name = group.get_name().to_owned();
-        for sub in group.get_subcommands_mut() {
+    // Every command, not only those to change: `mut_subcommand` moves the one it changes to the end
+    // of the list, so changing all of them in their order keeps it.
+    let mut groups: Vec<(String, Usages)> = Vec::new();
+    for group in built
+        .get_subcommands_mut()
+        .filter(|g| g.get_name() != "help")
+    {
+        let mut commands = Vec::new();
+        for sub in group
+            .get_subcommands_mut()
+            .filter(|s| s.get_name() != "help")
+        {
             let repeatable = sub.get_arguments().any(|arg| {
                 arg.get_long() == Some("wi") && matches!(arg.get_action(), clap::ArgAction::Append)
             });
-            if repeatable {
+            let usage = repeatable.then(|| {
                 let rendered = sub.render_usage().to_string();
-                let usage = rendered
+                rendered
                     .strip_prefix("Usage: ")
                     .unwrap_or(&rendered)
-                    .replacen("--wi <ID>", "--wi <ID>...", 1);
-                usages.push((group_name.clone(), sub.get_name().to_owned(), usage));
-            }
+                    .replacen("--wi <ID>", "--wi <ID>...", 1)
+            });
+            commands.push((sub.get_name().to_owned(), usage));
         }
+        groups.push((group.get_name().to_owned(), commands));
     }
-    for (group, sub, usage) in usages {
-        root = root.mut_subcommand(group, |g| {
-            g.mut_subcommand(sub, |c| c.override_usage(usage))
+    for (group, commands) in groups {
+        root = root.mut_subcommand(group, |group| {
+            commands.into_iter().fold(group, |group, (name, usage)| {
+                group.mut_subcommand(name, |command| match usage {
+                    Some(usage) => command.override_usage(usage),
+                    None => command,
+                })
+            })
         });
     }
     root
 }
 
-/// Parses `planner <args…>` (`args` without the program name) as `run` does, for the tests.
+/// Parses `planner <args…>` (`args` without the program name) as `run` does, for the tests, which
+/// build the command once.
 #[cfg(test)]
 fn try_parse_from<'a>(args: impl IntoIterator<Item = &'a str>) -> Result<Cli, clap::Error> {
-    command()
+    static COMMAND: std::sync::LazyLock<clap::Command> = std::sync::LazyLock::new(command);
+    COMMAND
+        .clone()
         .try_get_matches_from(std::iter::once("planner").chain(args))
         .and_then(|matches| Cli::from_arg_matches(&matches))
 }
 
-/// Whether `arg` takes a number (an id, a page size, an offset).
+/// Whether `arg` takes a number (an id, alone or among other designations, a page size, an offset
+/// or a WIP limit).
 fn takes_a_number(arg: &clap::Arg) -> bool {
+    use cmd::designators as d;
     let parser = arg.get_value_parser().type_id();
     [
-        TypeId::of::<u16>(),
-        TypeId::of::<u32>(),
-        TypeId::of::<cmd::designators::PageLimit>(),
-        TypeId::of::<cmd::designators::PageOffset>(),
+        TypeId::of::<d::Id16>(),
+        TypeId::of::<d::Id32>(),
+        TypeId::of::<d::PageLimit>(),
+        TypeId::of::<d::PageOffset>(),
+        TypeId::of::<d::WipLimit>(),
+        TypeId::of::<d::TagArg>(),
+        TypeId::of::<d::UserArg>(),
+        TypeId::of::<d::FilterUser>(),
+        TypeId::of::<d::FilterTag>(),
+        TypeId::of::<d::FilterSprint>(),
+        TypeId::of::<d::FilterRelease>(),
+        TypeId::of::<d::FilterParent>(),
     ]
     .into_iter()
     .any(|t| parser == t)
 }
 
 /// `command` and its subcommands with `allow_negative_numbers` on every argument that takes a
-/// number, positional or option (NFR-USE-003): `--offset -1` or `wi show -1` then reaches the
-/// argument's own parser, whose usage failure names the range and the command that lists the
-/// valid values, as for `--limit -1`, instead of clap's "unexpected argument '-1'".
+/// number, positional or option (NFR-USE-003): `--offset -1` or `wi show -1` is then sent, and the
+/// server refuses it, instead of clap's "unexpected argument '-1'".
 fn negative_numbers_are_values(mut command: clap::Command) -> clap::Command {
     let numeric: Vec<clap::Id> = command
         .get_arguments()

@@ -2,8 +2,8 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<section class="card wi-page-desc" id="wi-panel-main" data-panel-section="main">
+<section class="card wi-page-desc" id="wi-panel-main" data-panel-section="main"><span data-stored="title" hidden>A</span>
 <div class="card-header">
 <h2 class="card-title">Description</h2>
 </div>
-<div class="card-body"><div class="desc">To do.</div></div></section>
+<div class="card-body"><div class="desc" data-stored="desc">To do.</div></div></section>

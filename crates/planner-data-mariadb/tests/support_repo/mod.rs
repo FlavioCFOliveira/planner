@@ -10,6 +10,7 @@
     reason = "each test binary compiles this module and uses a subset of it"
 )]
 
+use planner_testkit::clock::now;
 use std::fmt::Debug;
 use std::num::NonZeroU32;
 
@@ -87,7 +88,7 @@ impl Env {
     pub async fn provision(&self, name: &str) -> ProjectName {
         let project = ProjectName::new(name).expect("valid project name");
         ProjectProvisioner::new(&self.config)
-            .create(&project, UtcDateTime::now())
+            .create(&project, now())
             .await
             .expect("provision the project database");
         project
@@ -136,27 +137,24 @@ async fn migrate_central(config: &MariaDbConfig) {
         matches!(state, SchemaState::Empty),
         "a fresh set has an empty planner: {state:?}"
     );
-    migrator
-        .bootstrap(UtcDateTime::now())
-        .await
-        .expect("bootstrap planner");
+    migrator.bootstrap(now()).await.expect("bootstrap planner");
     let migrations = migrator
         .catalogue(CatalogueKind::Central)
         .migrations
         .clone();
     for migration in migrations {
         migrator
-            .start_migration(&central, migration.number, UtcDateTime::now())
+            .start_migration(&central, migration.number, now())
             .await
             .expect("start migration");
         for step in 0..migration.steps {
             migrator
-                .run_step(&central, migration.number, step, UtcDateTime::now())
+                .run_step(&central, migration.number, step, now())
                 .await
                 .unwrap_or_else(|e| panic!("central migration step failed: {e}"));
         }
         migrator
-            .complete_migration(&central, migration.number, UtcDateTime::now())
+            .complete_migration(&central, migration.number, now())
             .await
             .expect("complete migration");
     }

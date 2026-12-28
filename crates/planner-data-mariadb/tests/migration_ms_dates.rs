@@ -16,7 +16,7 @@ use planner_data::migrator::{ISchemaMigrator, SchemaTarget};
 use planner_data_mariadb::catalogue::{
     CENTRAL_SCHEMA_VERSION, PROJECT_CATALOGUE, PROJECT_SCHEMA_VERSION,
 };
-use planner_domain::time::UtcDateTime;
+use planner_testkit::clock::now;
 use planner_testkit::mariadb::{DbSet, TestMariaDb};
 use schema_support::{
     config, connect, exec, finish_migration, migrator, project, project_at_version_zero, root,
@@ -146,10 +146,7 @@ async fn central_migration_3_widens_createddt_and_adds_changes() {
     let set = TestMariaDb::fresh_set().await;
     let migrator = migrator(&config(&set));
     let central = SchemaTarget::Central;
-    migrator
-        .bootstrap(UtcDateTime::now())
-        .await
-        .expect("bootstrap");
+    migrator.bootstrap(now()).await.expect("bootstrap");
     finish_migration(&migrator, &central, 1, 0).await;
     finish_migration(&migrator, &central, 2, 0).await;
     let mut root = root(&set).await;

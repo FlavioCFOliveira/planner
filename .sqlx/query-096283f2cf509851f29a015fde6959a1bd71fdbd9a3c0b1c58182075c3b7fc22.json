@@ -1,0 +1,65 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT id AS `id: u32`, name, displayname FROM `planner`.`users` WHERE (is_deactivated = 0 OR NOT ?) AND (   name        COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR displayname COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR email       COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') ORDER BY COALESCE(displayname, name, CONCAT(?, id)) COLLATE utf8mb4_uca1400_ai_ci, id LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": {
+          "type": "VarString",
+          "flags": "BINARY",
+          "collation": 224,
+          "max_size": 256
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "displayname",
+        "type_info": {
+          "type": "VarString",
+          "flags": "BINARY",
+          "collation": 224,
+          "max_size": 800
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "displayname"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "096283f2cf509851f29a015fde6959a1bd71fdbd9a3c0b1c58182075c3b7fc22"
+}

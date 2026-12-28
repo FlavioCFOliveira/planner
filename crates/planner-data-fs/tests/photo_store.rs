@@ -304,7 +304,12 @@ async fn temporary_file_is_not_served_by_read_or_touch() {
     set_mtime(&tmp, old);
 
     assert_eq!(store.read(&KEY).await.expect("read"), None);
-    assert!(!store.touch(&KEY).await.expect("touch"));
+    assert!(
+        !store
+            .touch(&KEY, utc(SystemTime::now()))
+            .await
+            .expect("touch")
+    );
     assert_eq!(
         fs::metadata(&tmp)
             .and_then(|m| m.modified())
@@ -442,7 +447,7 @@ async fn list_of_a_missing_directory_is_an_error() {
 // --- touch ------------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn touch_sets_the_modification_time_to_now() {
+async fn touch_sets_the_modification_time_it_is_given() {
     let dir = TempDir::new();
     let store = store(&dir);
     store.write(&KEY, b"photo").await.expect("write");
@@ -450,18 +455,14 @@ async fn touch_sets_the_modification_time_to_now() {
         &dir.path().join(KEY_HEX),
         SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000),
     );
-    let before = UtcDateTime::now();
+    // Neither the time of the file nor that of the host: the caller's instant.
+    let at = utc(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
 
-    assert!(store.touch(&KEY).await.expect("touch"));
+    assert!(store.touch(&KEY, at).await.expect("touch"));
 
-    let after = UtcDateTime::now();
     let files = store.list().await.expect("list");
     assert_eq!(files.len(), 1);
-    assert!(
-        before <= files[0].modified && files[0].modified <= after,
-        "modified {:?} not within [{before:?}, {after:?}]",
-        files[0].modified
-    );
+    assert_eq!(files[0].modified, at);
     assert_eq!(
         store.read(&KEY).await.expect("read"),
         Some(b"photo".to_vec())
@@ -472,7 +473,12 @@ async fn touch_sets_the_modification_time_to_now() {
 async fn touch_of_an_absent_key_is_false_and_creates_nothing() {
     let dir = TempDir::new();
 
-    assert!(!store(&dir).touch(&KEY).await.expect("touch"));
+    assert!(
+        !store(&dir)
+            .touch(&KEY, utc(SystemTime::now()))
+            .await
+            .expect("touch")
+    );
     assert_eq!(dir.entries(), Vec::<String>::new());
 }
 

@@ -1,0 +1,5 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<ul data-tags-found><li data-tag-id="1"></li><li data-tag-id="2"></li><li data-tag-id="3"></li></ul>

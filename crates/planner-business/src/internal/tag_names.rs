@@ -19,7 +19,6 @@ use planner_domain::ids::{TagId, WorkItemId};
 use planner_domain::values::{ProjectName, TagName};
 
 use crate::internal::calls;
-use crate::internal::filter::tag_written;
 use crate::internal::plumbing::project::{tags, work_item_tags};
 use crate::internal::refusal::{conflict, not_found};
 use crate::internal::repositories::IProjectRepositories;
@@ -36,7 +35,7 @@ pub fn refuse_same_name(tags: &[Tag]) -> Result<(), BusinessError> {
         .into_values()
         .filter(|same| same.len() > 1)
         .flatten()
-        .map(tag_written)
+        .map(Tag::written)
         .collect();
     if names.is_empty() {
         return Ok(());

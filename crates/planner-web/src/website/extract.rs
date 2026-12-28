@@ -19,11 +19,10 @@
 //! * [`WebError`] answers a refusal: on an htmx request the error fragment with the status of
 //!   web-api.md Status mapping and `HX-Retarget: #errors`; on any other request the error page
 //!   `error.html` with that status (web-api.md WEBSITE routes, Refusals).
-//! * Form and query values reach the services as strings in the input DTOs (LA10); only a
-//!   value that must be a number and does not parse is refused here (P6): a write's form
-//!   number with 400 `VALIDATION_FAILED`, one `MALFORMED` field error per field, through
-//!   [`FormNumbers`] (web-api.md WEBSITE form numbers); any other number, a query or path
-//!   value, with 400 `INVALID_REQUEST`. An empty number field is an absent value (FR-PLT-006).
+//! * Form and query values reach the services as strings in the input DTOs, numbers included
+//!   (LA10; web-api.md Field numbers). What is refused here is a request that cannot be read (P6),
+//!   with 400 `INVALID_REQUEST`: a field that the route does not have or that is given twice
+//!   ([`Web::accept`]), an id of the path that does not parse, and a parameter of the page itself.
 
 use std::borrow::Cow;
 use std::str::FromStr;
@@ -38,29 +37,30 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header}
 use axum::response::{IntoResponse, Response};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    CallerContext, PageInput, PhotoInput, ProjectContext, ProjectSwitcher,
+    CallerContext, PageInput, PhotoInput, ProjectContext, ProjectSwitcher, ResultPage,
 };
-use planner_business_contracts::error::{
-    BusinessError, Code, ErrorExtension, ErrorKind, FieldCode, FieldError as Refused,
-};
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
+use planner_domain::values::ProjectName;
 
 use super::render;
-use super::switcher::{self, PageRoute};
+use super::switcher::{self, PageRoute, ShownProject};
 use crate::error::{
     PresentationCode, PresentationRefusal, request_id_in, retry_after_of, status_of,
 };
 use crate::http::p2_rate_limit::RateLimits;
 use crate::http::p4_origin::{PublicOrigin, origin_allowed};
+use crate::http::p6_request_parsing::no_parameter;
 use crate::http::p7_request_id::{RequestId, RequestLog};
 use crate::http::p8_cookies::{self, CookieKeys};
 use crate::templates::layout::{
     ErrorFragment, ErrorPage, FieldError, Login, PageCaller, SwitcherView,
 };
 use crate::templates::messages;
-use crate::templates::pagination::{self, ListAddress, ListAt, ListOrder};
+use crate::templates::names;
+use crate::templates::pagination::{self, ListAddress, ListAt};
 
 /// `HX-Request` (htmx request header, S86).
 pub static HX_REQUEST: HeaderName = HeaderName::from_static("hx-request");
@@ -236,10 +236,29 @@ impl WebError {
     }
 }
 
+/// The message of each field that `error` refuses, followed by what it names.
+fn field_texts(error: &BusinessError) -> Vec<String> {
+    error
+        .errors()
+        .iter()
+        .map(|field| {
+            let message =
+                messages::field_message(field.code.as_str(), &field.field, Some(field.requirement));
+            names::sentence(message, names::of_field(field, message))
+        })
+        .collect()
+}
+
 impl IntoResponse for WebError {
     fn into_response(self) -> Response {
         let status = self.status();
         let request_id = self.request_id.as_str();
+        // FR-PLT-010: what a refusal names follows its message, in the entry or in the alert.
+        let business = match &self.source {
+            Source::Business(error) => Some(error),
+            Source::Presentation(_) => None,
+        };
+        let field_texts = business.map_or_else(Vec::new, field_texts);
         let (code, requirement, retry_after, mut fields): (&str, Option<&str>, _, Vec<_>) =
             match &self.source {
                 Source::Business(error) => (
@@ -249,12 +268,12 @@ impl IntoResponse for WebError {
                     error
                         .errors()
                         .iter()
-                        .map(|field| {
-                            FieldError::new(
-                                &field.field,
-                                field.code.as_str(),
-                                Some(field.requirement),
-                            )
+                        .zip(&field_texts)
+                        .map(|(field, message)| FieldError {
+                            field: &field.field,
+                            code: field.code.as_str(),
+                            requirement: Some(field.requirement),
+                            message,
                         })
                         .collect(),
                 ),
@@ -264,16 +283,11 @@ impl IntoResponse for WebError {
             };
         let heading = messages::error_heading(code, status.as_u16());
         let message = messages::error_message(code, requirement, status.as_u16());
-        // FR-PLT-010: what the refusal names follows its message, in the entry or in the alert.
-        let names = match &self.source {
-            Source::Business(error) => error.extension().and_then(messages::names),
-            Source::Presentation(_) => None,
-        };
         // architecture.md Field-bound refusals: one entry, the VALIDATION_FAILED message;
         // status and `data-code` unchanged.
         let bound = match (&self.source, &self.route) {
             (Source::Business(error), _)
-                if let Some(ErrorExtension::MissingReference { field }) = error.extension() =>
+                if let Some(ErrorExtension::MissingReference { field, .. }) = error.extension() =>
             {
                 Some(messages::missing_reference(field))
             }
@@ -288,8 +302,9 @@ impl IntoResponse for WebError {
             _ => None,
         };
         let text = bound.map_or(message, |bound| bound.message);
-        let shown = names.map_or(Cow::Borrowed(text), |names| {
-            Cow::Owned(format!("{text} {names}"))
+        let extension = business.and_then(BusinessError::extension);
+        let shown = extension.map_or(Cow::Borrowed(text), |extension| {
+            Cow::Owned(names::sentence(text, names::of_extension(extension)))
         });
         let mut message: &str = &shown;
         if let Some(bound) = bound {
@@ -362,6 +377,8 @@ pub struct Web<S> {
     /// handler has parsed its input and run its operations (P6 refusals call no business
     /// operation).
     switcher_request: Option<(PageRoute, Option<String>)>,
+    /// On a project page, where its project is recorded for the remembered-project cookie.
+    shown: Option<ShownProject>,
 }
 
 impl<S: IServices> Web<S> {
@@ -448,12 +465,45 @@ impl<S: IServices> Web<S> {
 
     /// The project of a project page and the caller's rights on it.
     pub async fn project(&self, project: &str) -> Result<ProjectContext, WebError> {
-        self.run(
-            self.services
-                .projects()
-                .project_context(&self.caller, project),
-        )
-        .await
+        let context = self
+            .run(
+                self.services
+                    .projects()
+                    .project_context(&self.caller, project),
+            )
+            .await?;
+        if let Some(shown) = &self.shown {
+            shown.set(&context.name);
+        }
+        Ok(context)
+    }
+
+    /// The name of the project that `project`, the text of the request's address, names, as the
+    /// business layer reads it, for the addresses that an answer gives.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a text that is no project name, which every operation gives.
+    pub fn project_name(&self, project: &str) -> Result<ProjectName, WebError> {
+        self.services
+            .projects()
+            .project_name(project)
+            .map_err(self.refused())
+    }
+
+    /// The address `/projects/<name><rest>` of the project that `project` names
+    /// ([`Web::project_name`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Web::project_name`].
+    pub fn in_project(
+        &self,
+        project: &str,
+        rest: impl std::fmt::Display,
+    ) -> Result<String, WebError> {
+        let name = self.project_name(project)?;
+        Ok(format!("/projects/{}{rest}", name.as_str()))
     }
 
     /// An optional number field: absent or empty is `None`; otherwise it must parse (P6).
@@ -471,22 +521,21 @@ impl<S: IServices> Web<S> {
         }
     }
 
-    /// The refusal of the form numbers of `numbers` that did not parse, when there is one:
-    /// 400 `VALIDATION_FAILED` with their `MALFORMED` field errors, refused together without
-    /// calling the business layer (web-api.md WEBSITE form numbers).
+    /// Refuses a form or a query string that carries a name the route does not have, neither in
+    /// `single` nor in `repeated`, or one of `single` given more than once, as the WEB API refuses
+    /// an unknown and a repeated member: nothing sent is dropped (LA10, FR-PLT-034). The
+    /// synchronizer token is always a name of the form.
     ///
     /// # Errors
     ///
-    /// The `VALIDATION_FAILED` refusal.
-    pub fn form_numbers(&self, numbers: FormNumbers) -> Result<(), WebError> {
-        if numbers.errors.is_empty() {
-            Ok(())
-        } else {
-            Err(self.refused()(BusinessError::validation(
-                FormNumbers::DETAIL,
-                numbers.errors,
-            )))
-        }
+    /// 400 `INVALID_REQUEST` naming the field (P6).
+    pub fn accept(
+        &self,
+        fields: &Fields,
+        single: &[&str],
+        repeated: &[&str],
+    ) -> Result<(), WebError> {
+        check_names(fields, single, repeated).map_err(|detail| self.invalid(detail))
     }
 
     /// The value of the parameter `name` of `query`, given at most once.
@@ -535,14 +584,93 @@ impl<S: IServices> Web<S> {
     ///
     /// # Errors
     ///
-    /// 400 `INVALID_REQUEST` naming a parameter given more than once or a malformed `page`.
+    /// 400 `INVALID_REQUEST` naming a parameter that does not exist or is given more than once, or a
+    /// malformed `page`.
     pub fn list(&self, query: &Fields) -> Result<ListRequest, WebError> {
+        self.accept(query, &["page", "order"], &[])?;
+        self.list_at(query)
+    }
+
+    /// The page and the order of [`Web::list`], on a page that takes other parameters too.
+    ///
+    /// # Errors
+    ///
+    /// 400 `INVALID_REQUEST` naming a parameter given more than once or a malformed `page`.
+    pub fn list_at(&self, query: &Fields) -> Result<ListRequest, WebError> {
         Ok(ListRequest::new(
             self.page_of(query, "page")?,
             self.once(query, "order")?.map(str::to_owned),
         ))
     }
 }
+
+/// The check of [`Web::accept`], also for a route without a session.
+///
+/// # Errors
+///
+/// The detail of the 400 `INVALID_REQUEST`, which names the field (P6).
+pub(super) fn check_names(
+    fields: &Fields,
+    single: &[&str],
+    repeated: &[&str],
+) -> Result<(), String> {
+    for (at, (name, _)) in fields.0.iter().enumerate() {
+        let name = name.as_str();
+        if repeated.contains(&name) {
+            continue;
+        }
+        if name != CSRF_FIELD && !single.contains(&name) {
+            return Err(format!("The field `{name}` does not exist here."));
+        }
+        if fields.0[..at].iter().any(|(earlier, _)| earlier == name) {
+            return Err(format!("The field `{name}` is given more than once."));
+        }
+    }
+    Ok(())
+}
+
+/// The routes, by method and template, that take a query string: their handlers read it with
+/// [`WebQuery`] and refuse a name they do not have. Every other route takes none, and
+/// [`Web`] and [`Write`] refuse any parameter there (web-api.md WEBSITE routes, Request bodies; P6).
+pub const QUERY_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/projects"),
+    ("GET", "/projects/{p}/members"),
+    ("GET", "/projects/{p}/user-search"),
+    ("GET", "/projects/{p}/workitems"),
+    ("GET", "/projects/{p}/workitems/new"),
+    ("GET", "/projects/{p}/workitems/bulk/fields"),
+    ("GET", "/projects/{p}/workitems/bulk/parents"),
+    ("GET", "/projects/{p}/workitems/{id}"),
+    ("DELETE", "/projects/{p}/workitems/{id}"),
+    ("GET", "/projects/{p}/workitems/{id}/panel/{section}"),
+    ("PUT", "/projects/{p}/workitems/{id}/tags/{tag_id}"),
+    ("DELETE", "/projects/{p}/workitems/{id}/tags/{tag_id}"),
+    ("PUT", "/projects/{p}/workitems/{id}/blocks/{blocked_id}"),
+    ("DELETE", "/projects/{p}/workitems/{id}/blocks/{blocked_id}"),
+    ("GET", "/projects/{p}/workitems/{id}/links/search"),
+    ("GET", "/projects/{p}/workitems/{id}/comments"),
+    ("GET", "/projects/{p}/workitems/{id}/comments/new"),
+    ("GET", "/projects/{p}/comments/{id}"),
+    ("PATCH", "/projects/{p}/comments/{id}"),
+    ("DELETE", "/projects/{p}/comments/{id}"),
+    ("GET", "/projects/{p}/comments/{id}/edit"),
+    ("GET", "/projects/{p}/boards"),
+    ("GET", "/projects/{p}/boards/switcher"),
+    ("GET", "/projects/{p}/boards/{id}"),
+    ("GET", "/projects/{p}/boards/{id}/columns/{column_id}/cards"),
+    ("GET", "/projects/{p}/gantt"),
+    ("GET", "/projects/{p}/audit"),
+    ("GET", "/projects/{p}/filter-values"),
+    ("GET", "/projects/{p}/tag-search"),
+    ("GET", "/projects/{p}/tags"),
+    ("GET", "/projects/{p}/sprints"),
+    ("GET", "/projects/{p}/releases"),
+    ("GET", "/tokens"),
+    ("GET", "/admin/projects"),
+    ("GET", "/admin/user-search"),
+    ("GET", "/admin/users"),
+    ("GET", "/admin/audit"),
+];
 
 /// The page number that `text` states: 1 when empty, a number too large for `u32` as the
 /// largest, so beyond the last page of any list; `None` for `0` or a non-digit (web-api.md List
@@ -564,7 +692,7 @@ pub fn parse_page(text: &str) -> Option<u32> {
 #[must_use]
 pub fn page_input(page: u32, order: Option<String>) -> PageInput {
     PageInput {
-        limit: Some(pagination::PAGE_SIZE.to_string()),
+        limit: None,
         offset: Some(pagination::page_offset(page).to_string()),
         order,
     }
@@ -573,8 +701,8 @@ pub fn page_input(page: u32, order: Option<String>) -> PageInput {
 /// What the address of a list page asks for (web-api.md List pages).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListRequest {
-    /// The page and the order, for the page links.
-    pub at: ListAt,
+    /// The number of the page (P6).
+    pub page: u32,
     /// The page as the business layer reads it, `order` as given (LA10).
     pub input: PageInput,
 }
@@ -584,24 +712,30 @@ impl ListRequest {
     #[must_use]
     pub fn new(page: u32, order: Option<String>) -> Self {
         Self {
-            at: ListAt {
-                page,
-                order: order.as_deref().and_then(ListOrder::from_param),
-            },
+            page,
             input: page_input(page, order),
         }
     }
 
-    /// The answer to a page beyond the last one of a list of `total` records: 303 to the same
-    /// address, `path` with `query` and the order, at the last page (FR-PLT-032). `None` when
-    /// the page exists.
+    /// The page and the order for the page links: the order is the one that the business layer read
+    /// for `list` (`ResultPage::order`).
     #[must_use]
-    pub fn beyond(&self, path: &str, query: &str, total: u32) -> Option<Response> {
-        let last = pagination::beyond(self.at.page, total)?;
+    pub const fn at<T>(&self, list: &ResultPage<T>) -> ListAt {
+        ListAt {
+            page: self.page,
+            order: list.order,
+        }
+    }
+
+    /// The answer to a page beyond the last one of `shown`: 303 to the same address, `path` with
+    /// `query` and the order, at the last page (FR-PLT-032). `None` when the page exists.
+    #[must_use]
+    pub fn beyond<T>(&self, path: &str, query: &str, shown: &ResultPage<T>) -> Option<Response> {
+        let last = pagination::beyond(self.page, shown.total)?;
         let address = ListAddress {
             path,
             query,
-            order: self.at.order,
+            order: shown.order,
         };
         Some(render::see_other_to(
             &pagination::href(&address, last).to_string(),
@@ -626,82 +760,6 @@ pub fn deleted_from(public: &PublicOrigin, headers: &HeaderMap, list: &str) -> R
         render::empty()
     } else {
         render::refresh()
-    }
-}
-
-/// The form numbers of one WEBSITE write (web-api.md WEBSITE form numbers): each number field
-/// is parsed as it is read; one that is neither empty nor a number after trimming records one
-/// `MALFORMED` field error on its functional `field`, citing the `requirement` of the field's
-/// rule, once per field. [`Web::form_numbers`] then refuses them together.
-#[derive(Debug, Default)]
-#[must_use = "the gathered refusals are returned only through `Web::form_numbers`"]
-pub struct FormNumbers {
-    errors: Vec<Refused>,
-}
-
-impl FormNumbers {
-    /// The `detail` of the refusal, the sentence of the business layer's field refusals.
-    pub const DETAIL: &'static str = "One or more fields are invalid.";
-
-    /// No refused number yet.
-    pub const fn new() -> Self {
-        Self { errors: Vec::new() }
-    }
-
-    /// An optional number: absent or empty is `None`; a value that does not parse is recorded
-    /// and read as `None`.
-    pub fn number<T: FromStr>(
-        &mut self,
-        field: &'static str,
-        requirement: &'static str,
-        value: Option<&str>,
-    ) -> Option<T> {
-        match value.map(str::trim) {
-            None | Some("") => None,
-            Some(text) => text.parse().map_or_else(
-                |_| {
-                    self.refuse(field, requirement);
-                    None
-                },
-                Some,
-            ),
-        }
-    }
-
-    /// The change of an optional number of a `PATCH`: absent is `None` (unchanged), empty is
-    /// `Some(None)` (cleared), otherwise the number; a value that does not parse is recorded.
-    #[allow(
-        clippy::option_option,
-        reason = "PATCH: omitted is unchanged, empty clears (web-api.md Representation)"
-    )]
-    pub fn number_patch<T: FromStr>(
-        &mut self,
-        field: &'static str,
-        requirement: &'static str,
-        value: Option<&str>,
-    ) -> Option<Option<T>> {
-        value.map(|text| self.number(field, requirement, Some(text)))
-    }
-
-    /// Every value of a repeated number, in order; empty values are skipped and values that do
-    /// not parse are recorded, once for the field.
-    pub fn numbers<'a, T: FromStr>(
-        &mut self,
-        field: &'static str,
-        requirement: &'static str,
-        values: impl Iterator<Item = &'a str>,
-    ) -> Vec<T> {
-        values
-            .filter_map(|value| self.number(field, requirement, Some(value)))
-            .collect()
-    }
-
-    /// Records `MALFORMED` on `field`, unless already recorded.
-    fn refuse(&mut self, field: &'static str, requirement: &'static str) {
-        if !self.errors.iter().any(|e| e.field == field) {
-            self.errors
-                .push(Refused::new(field, FieldCode::Malformed, requirement));
-        }
     }
 }
 
@@ -737,12 +795,13 @@ impl<S: IServices> FromRequestParts<WebState<S>> for Web<S> {
     }
 }
 
-/// The [`Web`] of an authentication result, or the response that refuses it.
+/// The [`Web`] of an authentication result, or the response that refuses it; a parameter on a
+/// route that takes none is 400 `INVALID_REQUEST` (P6).
 #[allow(
     clippy::result_large_err,
     reason = "the rejection is the response axum sends, as for its own extractors"
 )]
-fn session<S>(
+fn session<S: IServices>(
     state: &WebState<S>,
     parts: &Parts,
     authenticated: Result<Option<(Caller, CallerContext)>, BusinessError>,
@@ -752,7 +811,7 @@ fn session<S>(
     match authenticated {
         Ok(Some((caller, ctx))) => {
             RequestLog::record_caller_in(&parts.extensions, &caller);
-            Ok(Web {
+            let web = Web {
                 services: Arc::clone(&state.services),
                 caller,
                 ctx: PageCaller::new(ctx),
@@ -760,7 +819,11 @@ fn session<S>(
                 htmx,
                 route: WebRoute::of(parts),
                 switcher_request: None,
-            })
+                shown: parts.extensions.get().cloned(),
+            };
+            no_parameter(parts, QUERY_ROUTES)
+                .map_err(|detail| web.invalid(detail).into_response())?;
+            Ok(web)
         }
         Ok(None) => Err(unauthenticated(&parts.headers, &state.site.public_origin)),
         Err(error) => Err(WebError::business(error, request_id, htmx).into_response()),
@@ -844,6 +907,21 @@ impl<S: IServices> FromRequest<WebState<S>> for Write<S> {
     }
 }
 
+/// An authenticated state-changing WEBSITE request without a field of its own: a field that comes with
+/// it, the synchronizer token aside, is 400 `INVALID_REQUEST` (P6).
+pub struct Act<S>(pub Web<S>);
+
+impl<S: IServices> FromRequest<WebState<S>> for Act<S> {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &WebState<S>) -> Result<Self, Response> {
+        let Write { web, form } = Write::from_request(request, state).await?;
+        web.accept(&form, &[], &[])
+            .map_err(IntoResponse::into_response)?;
+        Ok(Self(web))
+    }
+}
+
 /// The form field of the photo file (web-api.md WEBSITE routes, Request bodies).
 pub const PHOTO_FIELD: &str = "photo";
 
@@ -851,7 +929,8 @@ pub const PHOTO_FIELD: &str = "photo";
 /// `photo` and, unless the `X-CSRF-Token` header carries it, the `csrf_token` field. P4 runs
 /// before the body is read; the body limit of the photo routes is P5's. The file is passed to
 /// the Identity unit as is (empty when the field is absent): size, format and decoding are
-/// business (layered-architecture.md, Placement of existing mechanisms).
+/// business (layered-architecture.md, Placement of existing mechanisms). Another part, or a second
+/// one of these two, is 400 `INVALID_REQUEST`, as in a form ([`Web::accept`]).
 pub struct PhotoWrite<S> {
     /// The authenticated request.
     pub web: Web<S>,
@@ -875,12 +954,16 @@ impl<S: IServices> FromRequest<WebState<S>> for PhotoWrite<S> {
             })?;
         let mut photo = PhotoInput::default();
         let mut csrf = None;
+        let mut names = Fields::default();
         loop {
             let field = match multipart.next_field().await {
                 Ok(Some(field)) => field,
                 Ok(None) => break,
                 Err(error) => return Err(multipart_refused(&error, &parts)),
             };
+            names
+                .0
+                .push((field.name().unwrap_or_default().to_owned(), String::new()));
             match field.name() {
                 Some(PHOTO_FIELD) => match field.bytes().await {
                     Ok(bytes) => photo.content = bytes.to_vec(),
@@ -894,6 +977,8 @@ impl<S: IServices> FromRequest<WebState<S>> for PhotoWrite<S> {
             }
         }
         let web = authenticate_write(state, &parts, csrf.as_deref()).await?;
+        web.accept(&names, &[PHOTO_FIELD], &[])
+            .map_err(IntoResponse::into_response)?;
         Ok(Self { web, photo })
     }
 }
@@ -949,6 +1034,12 @@ impl Fields {
     #[must_use]
     pub fn patch_text(&self, name: &str) -> Option<Option<String>> {
         self.get(name).map(|value| Some(value.to_owned()))
+    }
+
+    /// Every value of `name`, in order, owned: a list of an input DTO (LA10).
+    #[must_use]
+    pub fn texts(&self, name: &str) -> Vec<String> {
+        self.all(name).map(str::to_owned).collect()
     }
 
     /// Every value of `name`, in order.
@@ -1086,7 +1177,7 @@ mod tests {
         assert_eq!(
             page_input(3, Some("desc".to_owned())),
             PageInput {
-                limit: Some("50".to_owned()),
+                limit: None,
                 offset: Some("100".to_owned()),
                 order: Some("desc".to_owned()),
             }

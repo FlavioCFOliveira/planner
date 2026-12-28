@@ -2,8 +2,9 @@
 //! progress (FR-SPR-030…036, FR-REL-027…029).
 //!
 //! One view model, [`PlanningSection`], and one fragment, `fragments/planning_items.html`, serve
-//! both pages. The groups are shown whole, with no pagination block (FR-SPR-033): the counts and
-//! the progress are the lengths of the groups the business layer returns from one read.
+//! both pages. The groups are shown whole, with no pagination block (FR-SPR-033): the count
+//! of a group is its length, and the totals and the progress are those the business layer gives with
+//! the groups.
 //! Addresses are written through [`fmt::Display`], so a render allocates nothing for them
 //! (LA28, testing.md T9).
 
@@ -70,28 +71,20 @@ pub struct PlanningSection<'a> {
 impl<'a> PlanningSection<'a> {
     /// The number of open Work Items.
     #[must_use]
-    pub const fn open(&self) -> usize {
-        self.items.unstarted.len() + self.items.ongoing.len()
+    pub const fn open(&self) -> u32 {
+        self.items.open
     }
 
-    /// The number of closed Work Items.
+    /// The number of closed Work Items; none without a Work Item (FR-SPR-034).
     #[must_use]
-    pub const fn closed(&self) -> usize {
-        self.items.completed.len()
+    pub fn closed(&self) -> u32 {
+        self.items.progress.map_or(0, |progress| progress.closed)
     }
 
-    /// The number of Work Items.
+    /// The number of Work Items; none without one (FR-SPR-034).
     #[must_use]
-    pub const fn total(&self) -> usize {
-        self.open() + self.closed()
-    }
-
-    /// The progress, ⌊100 × closed / total⌋, so 100 only when every Work Item is closed; `None`
-    /// without a Work Item (FR-SPR-034).
-    #[must_use]
-    pub const fn percent(&self) -> Option<usize> {
-        // No overflow: a project holds at most 2^24 - 1 Work Items (D2).
-        (self.closed() * 100).checked_div(self.total())
+    pub fn total(&self) -> u32 {
+        self.items.progress.map_or(0, |progress| progress.total)
     }
 
     /// The Work Item list filtered to the open Work Items (FR-SPR-035).

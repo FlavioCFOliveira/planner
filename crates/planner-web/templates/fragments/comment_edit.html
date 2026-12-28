@@ -5,7 +5,7 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {#- Shown when the browser holds a draft of this comment (FR-KBN-078, FR-VIEW-074). -#}
 <div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div>
-<div class="mb-2 comment-meta">{% if !at.is_drawer() %}<strong>{% call m::user(view.author) %}{% endcall %}</strong> {%+ endif %}<span class="badge bg-blue-lt">{{ comment.kind().as_db_str() }}</span>{% if !at.is_drawer() +%} <span class="text-secondary">{{ comment.createddt()|utc_datetime }}</span>{% endif %}</div>
+<div class="mb-2 comment-meta">{% if !at.is_drawer() %}<strong>{% call m::user(view.author) %}{% endcall %}</strong> {%+ endif %}<span class="badge bg-blue-lt">{{ comment.kind().as_str() }}</span>{% if !at.is_drawer() +%} <span class="text-secondary">{{ comment.createddt()|utc_datetime }}</span>{% endif %}</div>
 <div class="mb-3">
 <label class="form-label" for="comment-edit-{{ comment.id.get() }}">Text</label>
 <textarea class="form-control" id="comment-edit-{{ comment.id.get() }}" name="text" rows="6" required data-edit-focus>{{ comment.text().as_str() }}</textarea>

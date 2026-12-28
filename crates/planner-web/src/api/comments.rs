@@ -46,7 +46,7 @@ async fn list_comments<S: IServices>(
         .list_comments(&api.caller, &project, work_item_id, &page)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(comments, convert::comment)))
+    Ok(Json(convert::page(comments.page, convert::comment)))
 }
 
 /// `POST /projects/{p}/workitems/{id}/comments` (FR-CMT-004, FR-CMT-011).
@@ -65,10 +65,11 @@ async fn create_comment<S: IServices>(
         .create_comment(&api.caller, &project, work_item_id, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/comments/{}", comment.comment.id.get()),
+    api.created(
+        &project,
+        format_args!("/comments/{}", comment.comment.id.get()),
         convert::comment(comment),
-    ))
+    )
 }
 
 /// `GET /projects/{p}/comments/{id}`.

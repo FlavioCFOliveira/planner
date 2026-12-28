@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, BulkAssignmentResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
+    BulkAssignmentInput, BulkEditResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
     SprintView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
@@ -14,13 +14,13 @@ use planner_data::page::LockMode;
 use planner_data::repositories::{SprintFilter, WorkItemFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewSprint, Sprint};
-use planner_domain::enums::{AuditAction, ProjectAuditEntity, SprintState};
+use planner_domain::enums::{AuditAction, ProjectAuditEntity};
 use planner_domain::ids::SprintId;
 use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200, ProjectName};
 
-use crate::bulk::{self, Direction, Target};
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::bulk_edit::{self, Direction, Target};
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
@@ -58,19 +58,22 @@ fn sprint_not_found() -> BusinessError {
 /// The Sprint view of `sprint` with its flags for a caller who may write or not
 /// (business-outputs.md, Rights and state flags; LA29).
 fn view(sprint: Sprint, can_write: bool) -> SprintView {
-    let state = sprint.state();
     SprintView {
-        can_edit: can_write && state != SprintState::Closed,
-        can_activate: can_write && state == SprintState::Planned,
-        can_close: can_write && state == SprintState::Active,
-        can_delete: can_write && state != SprintState::Closed,
+        can_edit: can_write && sprint.can_edit(),
+        can_activate: can_write && sprint.can_activate(),
+        can_close: can_write && sprint.can_close(),
+        can_delete: can_write && sprint.can_delete(),
         sprint,
     }
 }
 
 /// A date member of a Sprint `PATCH`, required when given (FR-SPR-003, FR-SPR-024).
-fn patch_date(fields: &mut Fields, field: &'static str, value: Option<&str>) -> Option<UtcDate> {
-    let value = value?;
+fn patch_date(
+    fields: &mut Fields,
+    field: &'static str,
+    value: Option<&Option<String>>,
+) -> Option<UtcDate> {
+    let value = fields.not_cleared(field, value)?;
     if value.trim().is_empty() {
         fields.refuse(field, FieldCode::Required, "FR-PLT-006");
         return None;
@@ -95,13 +98,12 @@ impl SprintEdit {
     /// Parses `patch`.
     fn parse(patch: &SprintPatch) -> Result<Self, BusinessError> {
         let mut fields = Fields::new();
-        let name = patch
-            .name
-            .as_deref()
+        let name = fields
+            .not_cleared("name", patch.name.as_ref())
             .and_then(|n| fields.check("name", Name200::new(n), "FR-SPR-024"));
         let goal = fields.patch("goal", patch.goal.as_ref(), LongText::new, "FR-SPR-024");
-        let startdt = patch_date(&mut fields, "startdt", patch.startdt.as_deref());
-        let enddt = patch_date(&mut fields, "enddt", patch.enddt.as_deref());
+        let startdt = patch_date(&mut fields, "startdt", patch.startdt.as_ref());
+        let enddt = patch_date(&mut fields, "enddt", patch.enddt.as_ref());
         fields.finish()?;
         Ok(Self {
             name,
@@ -233,7 +235,7 @@ where
             }
         }
         Change::Delete => {
-            if sprint.state() == SprintState::Closed {
+            if !sprint.can_delete() {
                 return Err(conflict(
                     Code::SprDeleteClosed,
                     "FR-SPR-023",
@@ -291,38 +293,6 @@ where
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
-    /// Runs a bulk assignment or unassignment of the Sprint `id` in its transaction
-    /// (web-api.md Bulk assignment).
-    async fn bulk(
-        &self,
-        caller: &Caller,
-        project: &str,
-        id: u16,
-        (input, direction): (&BulkAssignmentInput, Direction),
-    ) -> Result<BulkAssignmentResult, BusinessError> {
-        let name = project_path(project)?;
-        let target = Target::Sprint(id);
-        let wiids = bulk::named(input, target)?;
-        let (central, clock, repositories) =
-            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
-        let (name, wiids) = (&name, wiids.as_slice());
-        self.deps
-            .runner()
-            .run(|mut tx| async move {
-                let result = bulk::bulk_in_tx::<B, C, R, P>(
-                    &mut tx,
-                    (central, clock, repositories),
-                    caller,
-                    name,
-                    (target, direction),
-                    wiids,
-                )
-                .await;
-                (tx, result)
-            })
-            .await
-    }
-
     /// Runs a change of the Sprint `id` in its transaction.
     async fn change(
         &self,
@@ -533,9 +503,9 @@ where
         project: &str,
         id: u16,
         input: &BulkAssignmentInput,
-    ) -> Result<BulkAssignmentResult, BusinessError> {
-        self.bulk(caller, project, id, (input, Direction::Assign))
-            .await
+    ) -> Result<BulkEditResult, BusinessError> {
+        let place = (Target::Sprint(id), Direction::Assign);
+        bulk_edit::bulk_assignment(&self.deps, caller, project, place, input).await
     }
 
     async fn unassign(
@@ -544,8 +514,8 @@ where
         project: &str,
         id: u16,
         input: &BulkAssignmentInput,
-    ) -> Result<BulkAssignmentResult, BusinessError> {
-        self.bulk(caller, project, id, (input, Direction::Unassign))
-            .await
+    ) -> Result<BulkEditResult, BusinessError> {
+        let place = (Target::Sprint(id), Direction::Unassign);
+        bulk_edit::bulk_assignment(&self.deps, caller, project, place, input).await
     }
 }

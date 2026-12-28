@@ -8,6 +8,12 @@
 
 mod common;
 mod harness;
+#[path = "parity/routes.rs"]
+#[allow(
+    dead_code,
+    reason = "the routes of the WEBSITE are read by its own tests"
+)]
+mod routes;
 
 use std::time::Duration;
 
@@ -17,7 +23,7 @@ use harness::{
     App, DEVICE, LOOPBACK, PendingBody, Req, SECRET, SlowServices, assert_no_operation, error, key,
     operations_called, token_caller,
 };
-use planner_business_contracts::dto::PageInput;
+use planner_business_contracts::dto::{PageInput, UserInput};
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
 use planner_web::http::p2_rate_limit::RateLimitConfig;
@@ -593,9 +599,6 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
             .json(r#"{"user": true}"#),
         Req::new(Method::POST, "/api/v1/projects/demo/members")
             .bearer()
-            .json(r#"{"user": 4294967296}"#),
-        Req::new(Method::POST, "/api/v1/projects/demo/members")
-            .bearer()
             .body(Body::from(r#"{"user": 3}"#)),
         Req::get("/api/v1/projects?colour=red").bearer(),
         // No list takes a cursor, and a page parameter comes once (web-api.md Pagination).
@@ -609,14 +612,10 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
         Req::new(Method::PATCH, "/api/v1/projects/demo/members/99999999999")
             .bearer()
             .json(r#"{"role": "member"}"#),
-        Req::get("/api/v1/projects/demo/tags/70000").bearer(),
-        // FR-KBN-026: a non-integer `anchor` is INVALID_REQUEST, as for `wiid`.
+        // Neither a number nor a text; one of those is the business layer's to judge (FR-PLT-036).
         Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
             .bearer()
-            .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": "eleven", "place": "before"}"#),
-        Req::new(Method::POST, "/api/v1/projects/demo/boards/1/moves")
-            .bearer()
-            .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": -1, "place": "after"}"#),
+            .json(r#"{"wiid": 10, "from": 1, "to": 2, "anchor": true, "place": "before"}"#),
     ];
     for request in cases {
         let app = App::scripted();
@@ -641,7 +640,7 @@ async fn a_card_move_passes_its_position_on() {
     for (body, anchor, place) in [
         (
             r#"{"wiid": 10, "from": 1, "to": 2, "anchor": 11, "place": "before"}"#,
-            Some(11),
+            Some("11"),
             Some("before"),
         ),
         (
@@ -663,7 +662,7 @@ async fn a_card_move_passes_its_position_on() {
         let calls = app.services.boards().move_card.calls();
         let input = &calls[0].3;
         assert_eq!(
-            (input.anchor, input.place.as_deref()),
+            (input.anchor.as_deref(), input.place.as_deref()),
             (anchor, place),
             "{body}"
         );
@@ -773,6 +772,7 @@ async fn fr_plt_025_every_list_answers_items_total_limit_and_offset() {
             total: 120,
             limit: 200,
             offset: u64::MAX,
+            order: None,
         });
     let body = app
         .send(Req::get("/api/v1/projects?limit=200&offset=99999999999999999999").bearer())
@@ -980,6 +980,10 @@ const RESOURCE_MAP: &[(&str, &str)] = &[
     ("GET", "/projects/demo/boards/1/columns/1/cards"),
     ("POST", "/projects/demo/boards/1/moves"),
     ("PUT", "/projects/demo/boards/1/columns/1/order"),
+    ("PATCH", "/projects/demo/boards/1/columns/2"),
+    ("POST", "/projects/demo/boards/1/columns"),
+    ("DELETE", "/projects/demo/boards/1/columns/2"),
+    ("PUT", "/projects/demo/boards/1/columns/2/place"),
     ("GET", "/projects/demo/gantt"),
     ("GET", "/projects/demo/audit"),
     ("GET", "/users/3"),
@@ -988,7 +992,7 @@ const RESOURCE_MAP: &[(&str, &str)] = &[
 
 #[tokio::test]
 async fn every_resource_map_pair_is_routed() {
-    assert_eq!(RESOURCE_MAP.len(), 54);
+    assert_eq!(RESOURCE_MAP.len(), 58);
     for &(method, path) in RESOURCE_MAP {
         let app = App::scripted();
         let method: Method = method.parse().expect("method");
@@ -1391,8 +1395,12 @@ async fn w12_a_card_move_returns_the_moved_work_item_and_from_is_optional() {
     assert_eq!(detail.json(), body, "the move body equals the single read");
     let calls = app.services.boards().move_card.calls();
     assert_eq!(
-        (calls[0].3.wiid, calls[0].3.from, calls[0].3.to),
-        (Some(10), None, Some(2))
+        (
+            calls[0].3.wiid.as_deref(),
+            calls[0].3.from.as_deref(),
+            calls[0].3.to.as_deref()
+        ),
+        (Some("10"), None, Some("2"))
     );
 }
 
@@ -1486,147 +1494,354 @@ async fn fr_view_030_a_refused_kind_names_its_value() {
     );
 }
 
-#[tokio::test]
-async fn w11_bulk_assignment_routes_pass_the_wiids_and_return_changed_and_unchanged() {
-    use planner_business_contracts::dto::BulkAssignmentResult;
+/// The result of a bulk operation with a Work Item of each group, the first changed one having lost
+/// a tag, and the last refused for `refusals`.
+fn bulk_edit_result(
+    refusals: Vec<BusinessError>,
+) -> planner_business_contracts::dto::BulkEditResult {
+    use planner_business_contracts::dto::{
+        BulkEditChange, BulkEditItem, BulkEditRefusal, BulkEditResult,
+    };
     use planner_domain::ids::WorkItemId;
-    for (path, release) in [
-        ("sprints/2/assign", false),
-        ("sprints/2/unassign", false),
-        ("releases/2/assign", true),
-        ("releases/2/unassign", true),
+    let id = |id| WorkItemId::new(id).expect("an id");
+    let tag = common::World::new(common::Variant::Typical).tag;
+    BulkEditResult {
+        changed: vec![
+            BulkEditChange {
+                id: id(4),
+                replaced: vec![tag],
+            },
+            BulkEditChange {
+                id: id(5),
+                replaced: Vec::new(),
+            },
+        ],
+        unchanged: vec![id(6)],
+        refused: refusals
+            .into_iter()
+            .zip(7..)
+            .map(|(error, wiid)| BulkEditRefusal {
+                item: BulkEditItem { wiid, title: None },
+                error,
+            })
+            .collect(),
+        failure: None,
+    }
+}
+
+/// W11, W25, FR-VIEW-105: the bulk edit and its shorter forms have one answer: 200, `outcome` first,
+/// the ids of each group, the tags replaced and, for each Work Item refused, the refusal with the
+/// data that it names.
+#[tokio::test]
+async fn fr_view_105_every_bulk_operation_answers_with_the_result_of_each_work_item() {
+    use planner_business_contracts::error::ErrorExtension;
+    let refusals = || {
+        vec![
+            BusinessError::new(ErrorKind::Conflict, Code::ClsOpenChildren, "Open children.")
+                .with_requirement("BR-CLS-001")
+                .with_extension(ErrorExtension::OpenChildren(vec![42, 43])),
+            BusinessError::new(ErrorKind::Conflict, Code::SprAssignmentFrozen, "Frozen.")
+                .with_requirement("FR-SPR-020")
+                .with_extension(ErrorExtension::ClosedSprint(None)),
+            BusinessError::new(ErrorKind::NotFound, Code::NotFound, "No such Work Item."),
+        ]
+    };
+    for path in [
+        "workitems/bulk",
+        "sprints/2/assign",
+        "sprints/2/unassign",
+        "releases/2/assign",
+        "releases/2/unassign",
     ] {
         let app = App::scripted();
-        let result = BulkAssignmentResult {
-            changed: vec![WorkItemId::new(4).unwrap()],
-            unchanged: vec![WorkItemId::new(6).unwrap()],
-        };
-        let (sprints, releases) = (app.services.sprints(), app.services.releases());
-        let method = match (release, path.ends_with("/assign")) {
-            (false, true) => &sprints.assign,
-            (false, false) => &sprints.unassign,
-            (true, true) => &releases.assign,
-            (true, false) => &releases.unassign,
-        };
-        method.push(Ok(result));
+        let result = Ok(bulk_edit_result(refusals()));
+        match path {
+            "workitems/bulk" => {
+                let edit = &app.services.work_items().bulk_update_work_items;
+                edit.push(result);
+            }
+            "sprints/2/assign" => app.services.sprints().assign.push(result),
+            "sprints/2/unassign" => app.services.sprints().unassign.push(result),
+            "releases/2/assign" => app.services.releases().assign.push(result),
+            _ => app.services.releases().unassign.push(result),
+        }
         let response = app
             .send(
                 Req::new(Method::POST, &format!("/api/v1/projects/demo/{path}"))
                     .bearer()
-                    .json(r#"{"wiids": [4, 6]}"#),
+                    .json(r#"{"wiids": [4, "6"]}"#),
             )
             .await;
-        assert_eq!(
-            response.status,
-            StatusCode::OK,
-            "{path}: {}",
-            response.text()
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        let text = response.text();
+        assert!(
+            text.starts_with(r#"{"outcome":"some","changed":[4,5],"#),
+            "{text}"
         );
+        let json = response.json();
+        assert_eq!(json["unchanged"], serde_json::json!([6]), "{path}");
+        assert_eq!(json["replaced_tags"].as_array().map(Vec::len), Some(1));
+        assert_eq!(json["replaced_tags"][0]["id"], 4);
+        assert!(json["replaced_tags"][0]["tags"][0]["name"].is_string());
         assert_eq!(
-            response.json(),
-            serde_json::json!({"changed": [4], "unchanged": [6]})
-        );
-        let calls = method.calls();
-        assert_eq!(
-            (calls[0].2, calls[0].3.wiids.clone()),
-            (2, Some(vec![4, 6])),
+            json["refused"],
+            serde_json::json!([
+                {"id": 7, "code": "CLS_OPEN_CHILDREN", "requirement": "BR-CLS-001",
+                 "detail": "Open children.", "open_children": [42, 43]},
+                {"id": 8, "code": "SPR_ASSIGNMENT_FROZEN", "requirement": "FR-SPR-020",
+                 "detail": "Frozen.", "closed_sprint": null},
+                {"id": 9, "code": "NOT_FOUND", "detail": "No such Work Item."},
+            ]),
             "{path}"
         );
+        // The Work Items reach the business layer as given.
+        let given = Some(vec!["4".to_owned(), "6".to_owned()]);
+        let asked = match path {
+            "workitems/bulk" => {
+                let edit = &app.services.work_items().bulk_update_work_items;
+                Some(edit.calls()[0].2.wiids.clone())
+            }
+            "sprints/2/assign" => app.services.sprints().assign.calls()[0].3.wiids.clone(),
+            "sprints/2/unassign" => app.services.sprints().unassign.calls()[0].3.wiids.clone(),
+            "releases/2/assign" => app.services.releases().assign.calls()[0].3.wiids.clone(),
+            _ => app.services.releases().unassign.calls()[0].3.wiids.clone(),
+        };
+        assert_eq!(asked, given, "{path}");
     }
-    // A non-integer element is not a parsable body (W11).
+    // An element that is neither a number nor a text is not a parsable body (W11).
     let app = App::scripted();
     let response = app
         .send(
             Req::new(Method::POST, "/api/v1/projects/demo/sprints/2/assign")
                 .bearer()
-                .json(r#"{"wiids": [4, "x"]}"#),
+                .json(r#"{"wiids": [4, {"id": 5}]}"#),
         )
         .await;
     assert_eq!(response.problem()["code"], "INVALID_REQUEST");
 }
 
-/// W17, FR-CLI-018: an `email` designates the user in the `POST` body and in the `{user}`
-/// segment; the business layer resolves it (permission first), then the operation runs on the
-/// id. Digits are an id and are not resolved. An encoded `/` (`%2F`) reaches the handler
-/// decoded (TOQ-055 check: `a%2Fb@example.com`).
+/// FR-VIEW-105: `outcome` tells every Work Item accepted, those unchanged included, from some and
+/// from none.
 #[tokio::test]
-async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
-    let app = App::scripted();
-    app.services.access().resolve_user_email.push_ok(7);
-    let response = app
-        .send(
-            Req::new(Method::POST, "/api/v1/projects/demo/members")
-                .bearer()
-                .json(r#"{"user": "Ana@Example.com", "role": "member"}"#),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
-    let resolved = app.services.access().resolve_user_email.calls();
-    assert_eq!(resolved.len(), 1);
-    assert_eq!(
-        (resolved[0].1.as_str(), resolved[0].2.as_str()),
-        ("demo", "Ana@Example.com")
-    );
-    let added = app.services.access().add_member.calls();
-    assert_eq!(added[0].2.user, Some(7));
-
-    let app = App::scripted();
-    app.services.access().resolve_user_email.push_ok(9);
-    let response = app
-        .send(
-            Req::new(
-                Method::PATCH,
-                "/api/v1/projects/demo/members/a%2Fb@example.com",
+async fn fr_view_105_the_outcome_of_a_bulk_edit() {
+    let missing = || BusinessError::new(ErrorKind::NotFound, Code::NotFound, "Gone.");
+    let mut none = bulk_edit_result(vec![missing()]);
+    none.changed.clear();
+    none.unchanged.clear();
+    let mut unchanged = bulk_edit_result(vec![missing()]);
+    unchanged.changed.clear();
+    for (result, outcome) in [
+        (bulk_edit_result(Vec::new()), "all"),
+        (unchanged, "some"),
+        (none, "none"),
+    ] {
+        let app = App::scripted();
+        app.services
+            .work_items()
+            .bulk_update_work_items
+            .push(Ok(result));
+        let response = app
+            .send(
+                Req::new(Method::POST, "/api/v1/projects/demo/workitems/bulk")
+                    .bearer()
+                    .json(r#"{"wiids": [4], "state": "closed"}"#),
             )
-            .bearer()
-            .json(r#"{"role": "viewer"}"#),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
-    let resolved = app.services.access().resolve_user_email.calls();
-    assert_eq!(resolved[0].2, "a/b@example.com");
-    assert_eq!(app.services.access().update_member.calls()[0].2, 9);
-
-    let app = App::scripted();
-    app.services.access().resolve_user_email.push_ok(4);
-    let response = app
-        .send(
-            Req::new(
-                Method::DELETE,
-                "/api/v1/projects/demo/members/team%2Bx%40example.com",
-            )
-            .bearer(),
-        )
-        .await;
-    assert_eq!(
-        response.status,
-        StatusCode::NO_CONTENT,
-        "{}",
-        response.text()
-    );
-    assert_eq!(
-        app.services.access().resolve_user_email.calls()[0].2,
-        "team+x@example.com"
-    );
-    assert_eq!(app.services.access().remove_member.calls()[0].2, 4);
-
-    // Digits: the id as before, no resolution.
-    let app = App::scripted();
-    let response = app
-        .send(Req::new(Method::DELETE, "/api/v1/projects/demo/members/3").bearer())
-        .await;
-    assert_eq!(response.status, StatusCode::NO_CONTENT);
-    assert_eq!(app.services.access().resolve_user_email.call_count(), 0);
-    assert_eq!(app.services.access().remove_member.calls()[0].2, 3);
+            .await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.json()["outcome"], outcome);
+    }
 }
 
-/// FR-CLI-019, FR-CLI-020: a refusal of the resolution is the problem, and the operation is
-/// not called (nothing changes).
+/// web-api.md, Bulk edit: a failure after some Work Items is the problem of that failure, with what
+/// was done in `bulk_progress`, so that it is never taken for a refusal that changed nothing.
 #[tokio::test]
-async fn fr_cli_019_020_an_unresolved_email_is_refused_and_changes_nothing() {
+async fn a_failure_in_the_middle_of_a_bulk_edit_says_what_was_done() {
+    use planner_business_contracts::dto::{BulkEditFailure, BulkEditItem};
+    let item = |wiid| BulkEditItem { wiid, title: None };
+    let app = App::scripted();
+    let mut result = bulk_edit_result(vec![BusinessError::new(
+        ErrorKind::NotFound,
+        Code::NotFound,
+        "Gone.",
+    )]);
+    result.failure = Some(BulkEditFailure {
+        error: BusinessError::new(ErrorKind::Unavailable, Code::RetryExhausted, "Busy."),
+        at: item(8),
+        not_reached: vec![item(9), item(10)],
+    });
+    app.services
+        .work_items()
+        .bulk_update_work_items
+        .push(Ok(result));
+    let response = app
+        .send(
+            Req::new(Method::POST, "/api/v1/projects/demo/workitems/bulk")
+                .bearer()
+                .json(r#"{"wiids": [4, 5, 6, 7, 8, 9, 10], "state": "closed"}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.header("retry-after"), Some("1"));
+    let problem = response.problem();
+    assert_eq!(problem["code"], "RETRY_EXHAUSTED");
+    let progress = &problem["bulk_progress"];
+    assert_eq!(
+        (
+            &progress["changed"],
+            &progress["unchanged"],
+            &progress["refused"][0]["id"],
+            &progress["failed"],
+            &progress["not_reached"]
+        ),
+        (
+            &serde_json::json!([4, 5]),
+            &serde_json::json!([6]),
+            &serde_json::json!(7),
+            &serde_json::json!(8),
+            &serde_json::json!([9, 10])
+        )
+    );
+}
+
+/// FR-VIEW-102, FR-TAG-021: a value of the bulk edit that does not exist is named: the tags as in
+/// every other request, the others with their field.
+#[tokio::test]
+async fn fr_view_102_a_missing_value_of_a_bulk_edit_is_named() {
+    use planner_business_contracts::error::ErrorExtension;
+    let missing = |field, given: &[&str]| ErrorExtension::MissingReference {
+        field,
+        given: given.iter().map(|text| (*text).to_owned()).collect(),
+    };
+    for (kind, code, extension, member, value) in [
+        (
+            ErrorKind::NotFound,
+            Code::NotFound,
+            missing("add_tags", &["bug", "9"]),
+            "missing_tags",
+            serde_json::json!(["bug", "9"]),
+        ),
+        (
+            ErrorKind::Conflict,
+            Code::ReferenceNotFound,
+            missing("sprint", &["99"]),
+            "missing_reference",
+            serde_json::json!({"field": "sprint", "value": "99"}),
+        ),
+    ] {
+        let app = App::scripted();
+        app.services
+            .work_items()
+            .bulk_update_work_items
+            .push_err(BusinessError::new(kind, code, "No.").with_extension(extension));
+        let response = app
+            .send(
+                Req::new(Method::POST, "/api/v1/projects/demo/workitems/bulk")
+                    .bearer()
+                    .json(r#"{"wiids": [4], "state": "closed"}"#),
+            )
+            .await;
+        let problem = response.problem();
+        assert_eq!(problem[member], value);
+        assert!(problem.get("bulk_progress").is_none());
+    }
+}
+
+/// FR-PLT-036 (web-api.md, Field numbers): a JSON text for a number reaches the business layer as
+/// given, as the text of a form does, and its refusal names the field.
+#[tokio::test]
+async fn fr_plt_036_a_json_text_for_a_number_is_the_business_layers() {
+    let app = App::scripted();
+    app.services
+        .work_items()
+        .update_work_item
+        .push_err(BusinessError::validation(
+            "One or more fields are invalid.",
+            vec![FieldError::new("parent", FieldCode::Malformed, "FR-WI-015")],
+        ));
+    let response = app
+        .send(
+            Req::new(Method::PATCH, "/api/v1/projects/demo/workitems/10")
+                .bearer()
+                .json(r#"{"parent": "abc", "sprint": "12", "release": 5.0}"#),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    let problem = response.problem();
+    assert_eq!(problem["code"], "VALIDATION_FAILED");
+    assert_eq!(problem["errors"][0]["field"], "parent");
+    let patch = app.services.work_items().update_work_item.calls()[0]
+        .3
+        .clone();
+    assert_eq!(
+        [patch.parent, patch.sprint, patch.release],
+        ["abc", "12", "5.0"].map(|text| Some(Some(text.to_owned())))
+    );
+}
+
+/// W17, FR-CLI-018: an `email` designates the user in the `POST` body and in the `{user}` segment.
+/// It reaches the business layer as given, which resolves it; the application asks nothing else. An
+/// encoded `/` (`%2F`) reaches the handler decoded (TOQ-055 check: `a%2Fb@example.com`).
+#[tokio::test]
+async fn fr_cli_018_membership_operations_take_an_id_or_an_email() {
+    for (user, want) in [
+        (
+            r#""Ana@Example.com""#,
+            UserInput::IdOrEmail("Ana@Example.com".to_owned()),
+        ),
+        (r#""""#, UserInput::IdOrEmail(String::new())),
+        ("7", UserInput::Id("7".to_owned())),
+        ("4294967296", UserInput::Id("4294967296".to_owned())),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::POST, "/api/v1/projects/demo/members")
+                    .bearer()
+                    .json(format!(r#"{{"user": {user}, "role": "member"}}"#)),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+        let added = app.services.access().add_member.calls();
+        assert_eq!(added[0].2.user, Some(want), "{user}");
+        assert_eq!(operations_called(&app.services).len(), 1, "{user}");
+    }
+
+    for (segment, want) in [
+        ("a%2Fb@example.com", "a/b@example.com"),
+        ("team%2Bx%40example.com", "team+x@example.com"),
+        ("3", "3"),
+        ("+1", "+1"),
+    ] {
+        let want = if want == "3" {
+            UserInput::from(3)
+        } else {
+            UserInput::IdOrEmail(want.to_owned())
+        };
+        let address = format!("/api/v1/projects/demo/members/{segment}");
+        let app = App::scripted();
+        let response = app
+            .send(
+                Req::new(Method::PATCH, &address)
+                    .bearer()
+                    .json(r#"{"role": "viewer"}"#),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+        assert_eq!(app.services.access().update_member.calls()[0].2, want);
+        let app = App::scripted();
+        let response = app.send(Req::new(Method::DELETE, &address).bearer()).await;
+        assert_eq!(response.status, StatusCode::NO_CONTENT, "{segment}");
+        assert_eq!(app.services.access().remove_member.calls()[0].2, want);
+        assert_eq!(operations_called(&app.services).len(), 1, "{segment}");
+    }
+}
+
+/// FR-CLI-019, FR-CLI-020: the refusal of an e-mail address is the problem.
+#[tokio::test]
+async fn fr_cli_019_020_the_refusal_of_an_email_is_the_problem() {
     use planner_business_contracts::error::ErrorExtension;
     let app = App::scripted();
-    app.services.access().resolve_user_email.push_err(
+    app.services.access().add_member.push_err(
         BusinessError::new(
             ErrorKind::NotFound,
             Code::NotFound,
@@ -1643,10 +1858,9 @@ async fn fr_cli_019_020_an_unresolved_email_is_refused_and_changes_nothing() {
         .await;
     assert_eq!(response.status, StatusCode::NOT_FOUND);
     assert_eq!(response.problem()["requirement"], "FR-CLI-019");
-    assert_eq!(app.services.access().add_member.call_count(), 0);
 
     let app = App::scripted();
-    app.services.access().resolve_user_email.push_err(
+    app.services.access().remove_member.push_err(
         BusinessError::new(ErrorKind::Conflict, Code::AccUserAmbiguous, "Ambiguous.")
             .with_requirement("FR-CLI-020")
             .with_extension(ErrorExtension::MatchingUsers(vec![4, 9])),
@@ -1664,7 +1878,6 @@ async fn fr_cli_019_020_an_unresolved_email_is_refused_and_changes_nothing() {
     let problem = response.problem();
     assert_eq!(problem["code"], "ACC_USER_AMBIGUOUS");
     assert_eq!(problem["matching_users"], serde_json::json!([4, 9]));
-    assert_eq!(app.services.access().remove_member.call_count(), 0);
 }
 
 /// FR-IDN-032: `/api/v1/users/{id}/photo` answers a user without a photo with the 404
@@ -1693,47 +1906,11 @@ async fn fr_idn_032_no_photo_is_an_idn_no_photo_problem() {
 }
 
 #[tokio::test]
-async fn the_failures_and_columns_extension_members_are_written() {
+async fn the_columns_extension_member_is_written() {
     use planner_business_contracts::dto::BoardColumnSummary;
-    use planner_business_contracts::error::{BulkFailure, ErrorExtension};
+    use planner_business_contracts::error::ErrorExtension;
     use planner_domain::enums::BoardColumnKind;
     use planner_domain::ids::BoardColumnId;
-    let app = App::scripted();
-    app.services.sprints().assign.push_err(
-        BusinessError::new(ErrorKind::Conflict, Code::SprBulkRefused, "Refused.")
-            .with_requirement("FR-SPR-027")
-            .with_extension(ErrorExtension::Failures(vec![
-                BulkFailure {
-                    wiid: 7,
-                    code: Code::SprKindNotAllowed,
-                    requirement: "FR-SPR-011",
-                    frozen_source: None,
-                },
-                BulkFailure {
-                    wiid: 9,
-                    code: Code::Repeated,
-                    requirement: "FR-SPR-027",
-                    frozen_source: None,
-                },
-            ])),
-    );
-    let response = app
-        .send(
-            Req::new(Method::POST, "/api/v1/projects/demo/sprints/2/assign")
-                .bearer()
-                .json(r#"{"wiids": [7, 9, 9]}"#),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::CONFLICT);
-    let problem = response.problem();
-    assert_eq!(problem["code"], "SPR_BULK_REFUSED");
-    assert_eq!(
-        problem["failures"],
-        serde_json::json!([
-            {"wiid": 7, "code": "SPR_KIND_NOT_ALLOWED", "requirement": "FR-SPR-011"},
-            {"wiid": 9, "code": "REPEATED", "requirement": "FR-SPR-027"}
-        ])
-    );
     let app = App::scripted();
     app.services.boards().move_card.push_err(
         BusinessError::new(ErrorKind::Conflict, Code::KbnSourceAmbiguous, "Ambiguous.")
@@ -1858,17 +2035,15 @@ async fn refusals_of_2026_12_09_reach_the_wire_with_their_members() {
 /// W21, W20 (web-api.md Work Item filter, Values, steps 3 and 7; FR-VIEW-039, FR-VIEW-040,
 /// FR-VIEW-046, FR-CLI-018, FR-CLI-019): on the list, the board read and a card page, every
 /// filter pair reaches the business layer as given (digits, special values, the deprecated
-/// aliases, an empty or repeated `assignee`, which the business layer refuses), except an
-/// `email` value of `assignee`, `not[assignee]` or `or[assignee]`, which is resolved first
-/// (`UserEmailPurpose::Filter`) and passed as the user id; a failed resolution is the refusal,
-/// with no read. The Gantt read takes no assignee (400 `INVALID_REQUEST`, no operation).
+/// aliases, an empty or repeated `assignee`, an `email`), and the application asks nothing else: the
+/// business layer resolves an `email`. The Gantt read takes no assignee (400 `INVALID_REQUEST`, no
+/// operation).
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "one case per row of web-api.md Work Item filter, Values"
 )]
 async fn w21_the_assignee_tokens_reach_the_business_layer() {
-    use planner_business_contracts::dto::UserEmailPurpose;
     let lists = [
         "/api/v1/projects/demo/workitems",
         "/api/v1/projects/demo/boards/1",
@@ -1910,6 +2085,10 @@ async fn w21_the_assignee_tokens_reach_the_business_layer() {
                 vec![pair("assignee", "7"), pair("assignee", "8")],
             ),
             ("assignee=4294967296", vec![pair("assignee", "4294967296")]),
+            (
+                "or%5Bassignee%5D=Ana%40Example.com&tag=x",
+                vec![pair("or[assignee]", "Ana@Example.com"), pair("tag", "x")],
+            ),
             ("", vec![]),
         ] {
             let app = App::scripted();
@@ -1923,46 +2102,7 @@ async fn w21_the_assignee_tokens_reach_the_business_layer() {
                 response.text()
             );
             assert_eq!(pairs_of(&app), want, "{base}?{query}");
-            assert!(
-                app.services.access().resolve_user_email.calls().is_empty(),
-                "{base}?{query}: no resolution"
-            );
         }
-        // E-mail addresses: resolved for the filter, then passed as the user id.
-        for key in ["assignee", "not%5Bassignee%5D", "or%5Bassignee%5D"] {
-            let app = App::scripted();
-            let response = app
-                .send(Req::get(&format!("{base}?{key}=Ana%40Example.com&tag=x")).bearer())
-                .await;
-            assert_eq!(response.status, StatusCode::OK, "{}", response.text());
-            let resolved = app.services.access().resolve_user_email.calls();
-            assert_eq!(
-                (resolved[0].2.as_str(), resolved[0].3),
-                ("Ana@Example.com", UserEmailPurpose::Filter)
-            );
-            let decoded = key.replace("%5B", "[").replace("%5D", "]");
-            assert_eq!(
-                pairs_of(&app),
-                [pair(&decoded, "3"), pair("tag", "x")],
-                "{base} {key}"
-            );
-        }
-        // An e-mail of no user: the resolution's refusal, no read.
-        let app = App::scripted();
-        app.services.access().resolve_user_email.push_err(
-            BusinessError::new(ErrorKind::NotFound, Code::NotFound, "No active user.")
-                .with_requirement("FR-CLI-019"),
-        );
-        let what = format!("{base}?assignee=nobody%40example.com");
-        let response = app.send(Req::get(&what).bearer()).await;
-        assert_eq!(response.status, StatusCode::NOT_FOUND, "{what}");
-        assert_eq!(response.problem()["requirement"], "FR-CLI-019", "{what}");
-        assert!(
-            operations_called(&app.services)
-                .iter()
-                .all(|op| op.contains("resolve_user_email")),
-            "{what}"
-        );
     }
     let app = App::scripted();
     let response = app
@@ -1974,23 +2114,31 @@ async fn w21_the_assignee_tokens_reach_the_business_layer() {
 }
 
 /// W20 (web-api.md Work Item assignee, Input; FR-WI-028, FR-WI-034, FR-WI-038): the `PATCH`
-/// `assignee` absent is unchanged, `null` unassigns, a number assigns, a string is an `email`
-/// resolved for the `Assignment` purpose (level W); the `POST` `assignee` likewise, absent and
-/// `null` both no assignee. An empty or blank string is 400 `VALIDATION_FAILED` `MALFORMED`, a
-/// number beyond 32 bits or another JSON type 400 `INVALID_REQUEST`, with no operation.
+/// `assignee` absent is unchanged, `null` unassigns, a number is an id and a string an `email`, an
+/// empty one and a number of any size included, for the business layer to judge; the `POST`
+/// `assignee` likewise, absent and `null` both no assignee. Another JSON type is 400
+/// `INVALID_REQUEST`, with no operation.
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "one case per row of web-api.md Work Item assignee"
 )]
 async fn w20_the_assignee_of_the_create_and_patch_bodies() {
-    use planner_business_contracts::dto::UserEmailPurpose;
     let patch = "/api/v1/projects/demo/workitems/10";
+    let id = |text: &str| UserInput::Id(text.to_owned());
+    let email = |text: &str| UserInput::IdOrEmail(text.to_owned());
     for (body, want) in [
         (r#"{"title": "T"}"#, None),
         (r#"{"assignee": null}"#, Some(None)),
-        (r#"{"assignee": 7}"#, Some(Some(7))),
-        (r#"{"assignee": " ana@example.com "}"#, Some(Some(3))),
+        (r#"{"assignee": 7}"#, Some(Some(id("7")))),
+        (r#"{"assignee": 4294967296}"#, Some(Some(id("4294967296")))),
+        (r#"{"assignee": 1.5}"#, Some(Some(id("1.5")))),
+        (r#"{"assignee": ""}"#, Some(Some(email("")))),
+        (r#"{"assignee": "   "}"#, Some(Some(email("   ")))),
+        (
+            r#"{"assignee": " ana@example.com "}"#,
+            Some(Some(email(" ana@example.com "))),
+        ),
     ] {
         let app = App::scripted();
         let response = app
@@ -2009,22 +2157,17 @@ async fn w20_the_assignee_of_the_create_and_patch_bodies() {
             want,
             "{body}"
         );
-        let resolved = app.services.access().resolve_user_email.calls();
-        if body.contains('@') {
-            assert_eq!(
-                (resolved[0].2.as_str(), resolved[0].3),
-                (" ana@example.com ", UserEmailPurpose::Assignment)
-            );
-        } else {
-            assert!(resolved.is_empty(), "{body}");
-        }
+        assert_eq!(operations_called(&app.services).len(), 1, "{body}");
     }
     let create = "/api/v1/projects/demo/workitems";
     for (assignee, want) in [
         ("", None),
         (r#", "assignee": null"#, None),
-        (r#", "assignee": 7"#, Some(7)),
-        (r#", "assignee": "ana@example.com""#, Some(3)),
+        (r#", "assignee": 7"#, Some(id("7"))),
+        (
+            r#", "assignee": "ana@example.com""#,
+            Some(email("ana@example.com")),
+        ),
     ] {
         let body = format!(r#"{{"kind": "task", "title": "T", "desc": "d"{assignee}}}"#);
         let app = App::scripted();
@@ -2045,61 +2188,19 @@ async fn w20_the_assignee_of_the_create_and_patch_bodies() {
             "{body}"
         );
     }
-    for (method, path, body, code) in [
-        (
-            Method::PATCH,
-            patch,
-            r#"{"assignee": ""}"#,
-            "VALIDATION_FAILED",
-        ),
-        (
-            Method::PATCH,
-            patch,
-            r#"{"assignee": "   "}"#,
-            "VALIDATION_FAILED",
-        ),
-        (
-            Method::PATCH,
-            patch,
-            r#"{"assignee": 4294967296}"#,
-            "INVALID_REQUEST",
-        ),
-        (
-            Method::PATCH,
-            patch,
-            r#"{"assignee": {"id": 7}}"#,
-            "INVALID_REQUEST",
-        ),
-        (
-            Method::PATCH,
-            patch,
-            r#"{"assignee": true}"#,
-            "INVALID_REQUEST",
-        ),
-        (
-            Method::POST,
-            create,
-            r#"{"kind": "task", "title": "T", "desc": "d", "assignee": ""}"#,
-            "VALIDATION_FAILED",
-        ),
+    for (method, path, body) in [
+        (Method::PATCH, patch, r#"{"assignee": {"id": 7}}"#),
+        (Method::PATCH, patch, r#"{"assignee": true}"#),
         (
             Method::POST,
             create,
             r#"{"kind": "task", "title": "T", "desc": "d", "assignee": [7]}"#,
-            "INVALID_REQUEST",
         ),
     ] {
         let app = App::scripted();
-        let response = app
-            .send(Req::new(method.clone(), path).bearer().json(body))
-            .await;
+        let response = app.send(Req::new(method, path).bearer().json(body)).await;
         assert_eq!(response.status, StatusCode::BAD_REQUEST, "{body}");
-        let problem = response.problem();
-        assert_eq!(problem["code"], code, "{body}: {problem}");
-        if code == "VALIDATION_FAILED" {
-            assert_eq!(problem["errors"][0]["field"], "assignee", "{body}");
-            assert_eq!(problem["errors"][0]["code"], "MALFORMED", "{body}");
-        }
+        assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{body}");
         assert_no_operation(&app.services, body);
     }
 }
@@ -2283,7 +2384,10 @@ async fn the_filter_value_missing_tags_and_limit_members_are_written() {
     app.services.work_items().create_work_item.push_err(
         BusinessError::new(ErrorKind::NotFound, Code::NotFound, "No tag has these ids.")
             .with_requirement("FR-WI-039")
-            .with_extension(ErrorExtension::MissingTags(vec![7, 9])),
+            .with_extension(ErrorExtension::MissingTags(vec![
+                "7".to_owned(),
+                "9".to_owned(),
+            ])),
     );
     let response = app
         .send(
@@ -2299,18 +2403,18 @@ async fn the_filter_value_missing_tags_and_limit_members_are_written() {
         response.text()
     );
     let problem = response.problem();
-    assert_eq!(problem["missing_tags"], serde_json::json!([7, 9]));
+    assert_eq!(problem["missing_tags"], serde_json::json!(["7", "9"]));
     assert!(problem.get("filter_value").is_none());
     assert_eq!(
         app.services.work_items().create_work_item.calls()[0].2.tags,
-        [3, 7, 9]
+        ["3", "7", "9"]
     );
 }
 
 /// W22 (web-api.md Board column pages; FR-KBN-036): `PATCH …/columns/{column_id}` passes a JSON
-/// number as its text and `null` as a clear, answers the board as the board list gives it
-/// (`wip_limit`, `wip_exceeded` per column); absent reaches the business layer (its
-/// `REQUIRED`), a string or a boolean is 400 `INVALID_REQUEST` with no operation.
+/// number as its text, a string as it is and `null` as a clear, answers the board as the board
+/// list gives it (`wip_limit`, `wip_exceeded` per column); absent reaches the business layer
+/// (its `REQUIRED`), a boolean is 400 `INVALID_REQUEST` with no operation.
 #[tokio::test]
 async fn w22_the_wip_limit_patch() {
     let path = "/api/v1/projects/demo/boards/1/columns/2";
@@ -2319,6 +2423,9 @@ async fn w22_the_wip_limit_patch() {
         (r#"{"wip_limit": 1.5}"#, Some(Some("1.5"))),
         (r#"{"wip_limit": 0}"#, Some(Some("0"))),
         (r#"{"wip_limit": 65536}"#, Some(Some("65536"))),
+        (r#"{"wip_limit": "abc"}"#, Some(Some("abc"))),
+        (r#"{"wip_limit": " 5 "}"#, Some(Some(" 5 "))),
+        (r#"{"wip_limit": ""}"#, Some(Some(""))),
         (r#"{"wip_limit": null}"#, Some(None)),
         ("{}", None),
     ] {
@@ -2343,11 +2450,7 @@ async fn w22_the_wip_limit_patch() {
             assert!(column["wip_exceeded"].is_boolean(), "{column}");
         }
     }
-    for body in [
-        r#"{"wip_limit": "5"}"#,
-        r#"{"wip_limit": true}"#,
-        r#"{"limit": 5}"#,
-    ] {
+    for body in [r#"{"wip_limit": true}"#, r#"{"limit": 5}"#] {
         let app = App::scripted();
         let response = app
             .send(Req::new(Method::PATCH, path).bearer().json(body))
@@ -2359,17 +2462,17 @@ async fn w22_the_wip_limit_patch() {
 }
 
 /// W23 (web-api.md Board column pages; FR-KBN-043): `PUT …/order` takes `{"wiid", "place"}` or
-/// `{"wiids"}`, passed as given (the business layer judges `place`); both forms together are
-/// 400 `INVALID_REQUEST` with no operation.
+/// `{"wiids"}`, passed as given: the business layer judges `place` and refuses both forms
+/// together.
 #[tokio::test]
 async fn w23_the_reorder_to_an_end() {
     let path = "/api/v1/projects/demo/boards/1/columns/2/order";
     for (body, wiid, place) in [
-        (r#"{"wiid": 4, "place": "end"}"#, Some(4), Some("end")),
-        (r#"{"wiid": 4, "place": "start"}"#, Some(4), Some("start")),
-        (r#"{"wiid": 4, "place": "top"}"#, Some(4), Some("top")),
+        (r#"{"wiid": 4, "place": "end"}"#, Some("4"), Some("end")),
+        (r#"{"wiid": 4, "place": "start"}"#, Some("4"), Some("start")),
+        (r#"{"wiid": 4, "place": "top"}"#, Some("4"), Some("top")),
         (r#"{"place": "end"}"#, None, Some("end")),
-        (r#"{"wiid": 4}"#, Some(4), None),
+        (r#"{"wiid": 4}"#, Some("4"), None),
     ] {
         let app = App::scripted();
         let response = app
@@ -2382,20 +2485,242 @@ async fn w23_the_reorder_to_an_end() {
             response.text()
         );
         let call = &app.services.boards().reorder_column.calls()[0].4;
-        assert_eq!((call.wiid, call.place.as_deref()), (wiid, place), "{body}");
+        assert_eq!(
+            (call.wiid.as_deref(), call.place.as_deref()),
+            (wiid, place),
+            "{body}"
+        );
         assert!(call.wiids.is_empty(), "{body}");
     }
-    for body in [
-        r#"{"wiids": [4, 5], "wiid": 4, "place": "end"}"#,
-        r#"{"wiids": [4], "place": "end"}"#,
-        r#"{"wiids": [4], "wiid": 4}"#,
+    for (body, wiids, wiid, place) in [
+        (
+            r#"{"wiids": [4, 5], "wiid": 4, "place": "end"}"#,
+            vec!["4", "5"],
+            Some("4"),
+            Some("end"),
+        ),
+        (
+            r#"{"wiids": [4], "place": "end"}"#,
+            vec!["4"],
+            None,
+            Some("end"),
+        ),
+        (r#"{"wiids": [4], "wiid": 4}"#, vec!["4"], Some("4"), None),
     ] {
         let app = App::scripted();
+        app.services
+            .boards()
+            .reorder_column
+            .push_err(BusinessError::validation(
+                "One or more fields are invalid.",
+                vec![FieldError::new("wiids", FieldCode::Malformed, "FR-KBN-043")],
+            ));
         let response = app
             .send(Req::new(Method::PUT, path).bearer().json(body))
             .await;
         assert_eq!(response.status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(response.problem()["code"], "VALIDATION_FAILED", "{body}");
+        let call = &app.services.boards().reorder_column.calls()[0].4;
+        assert_eq!(
+            (
+                call.wiids.iter().map(String::as_str).collect::<Vec<_>>(),
+                call.wiid.as_deref(),
+                call.place.as_deref()
+            ),
+            (wiids, wiid, place),
+            "{body}"
+        );
+    }
+}
+
+/// FR-KBN-083 (web-api.md Board configuration): the board list, the board read and every write
+/// that returns a board give its `base`; a `PATCH` passes it to the business layer as given, a part
+/// of it included, and one without it too: whether it is required is a rule of business.
+#[tokio::test]
+async fn fr_kbn_083_the_base_of_a_board_goes_back_as_given() {
+    use planner_business_contracts::dto::BoardBase;
+    let board = "/api/v1/projects/demo/boards/1";
+    let app = App::scripted();
+    let list = app
+        .send(Req::get("/api/v1/projects/demo/boards").bearer())
+        .await
+        .json();
+    let base = list["items"][0]["base"].clone();
+    assert!(base["name"].is_string(), "{list}");
+    let tags: Vec<_> = list["items"][0]["columns"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .filter_map(|c| c["tag"].get("id").cloned())
+        .collect();
+    assert_eq!(base["tags"], serde_json::Value::from(tags));
+    let read = app.send(Req::get(board).bearer()).await.json();
+    assert_eq!(read["base"], base);
+
+    let sent = serde_json::json!({"name": "B", "base": base}).to_string();
+    let response = app
+        .send(Req::new(Method::PATCH, board).bearer().json(sent))
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    assert_eq!(response.json()["base"], base);
+    let given = app.services.boards().list_boards.call_count();
+    assert_eq!(given, 1);
+    let patch = app.services.boards().update_board.calls()[0].3.clone();
+    let stated = patch.base.flatten().expect("base");
+    assert_eq!(stated.name.as_deref(), base["name"].as_str());
+
+    for (body, want) in [
+        (r#"{"name": "B"}"#, None),
+        // FR-PLT-038: `null` is no absence, and the business layer refuses it.
+        (r#"{"name": "B", "base": null}"#, Some(None)),
+        (r#"{"base": {}}"#, Some(Some(BoardBase::default()))),
+        (
+            r#"{"base": {"name": "A", "tags": [3, "p::high"]}}"#,
+            Some(Some(BoardBase {
+                name: Some("A".to_owned()),
+                tags: Some(vec!["3".to_owned(), "p::high".to_owned()]),
+            })),
+        ),
+    ] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::PATCH, board).bearer().json(body))
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{body}");
+        let calls = app.services.boards().update_board.calls();
+        assert_eq!(calls[0].3.base, want, "{body}");
+    }
+    for body in [r#"{"base": "x"}"#, r#"{"base": {"id": 1}}"#] {
+        let app = App::scripted();
+        let response = app
+            .send(Req::new(Method::PATCH, board).bearer().json(body))
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(response.problem()["code"], "INVALID_REQUEST", "{body}");
         assert_no_operation(&app.services, body);
+    }
+}
+
+/// FR-KBN-084 (web-api.md Board column writes): the three operations on one tag column answer 200
+/// with the board as changed.
+#[tokio::test]
+async fn fr_kbn_084_a_column_write_answers_the_board() {
+    let columns = "/api/v1/projects/demo/boards/1/columns";
+    let app = App::scripted();
+    for (method, path, body) in [
+        (
+            Method::POST,
+            columns.to_owned(),
+            Some(r#"{"tag": "p::high"}"#),
+        ),
+        (Method::DELETE, format!("{columns}/2"), None),
+        (
+            Method::PUT,
+            format!("{columns}/2/place"),
+            Some(r#"{"anchor": 3, "place": "before"}"#),
+        ),
+    ] {
+        let mut request = Req::new(method, &path).bearer();
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = app.send(request).await;
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        let board = response.json();
+        assert!(
+            board["columns"].is_array() && board["base"].is_object(),
+            "{board}"
+        );
+    }
+    let boards = app.services.boards();
+    assert_eq!(
+        boards.add_column.calls()[0].3.tag.as_deref(),
+        Some("p::high")
+    );
+    assert_eq!(boards.remove_column.calls()[0].3, 2);
+    let place = &boards.place_column.calls()[0].4;
+    assert_eq!(
+        (place.anchor.as_deref(), place.place.as_deref()),
+        (Some("3"), Some("before"))
+    );
+}
+
+/// FR-PLT-034, FR-PLT-035 (web-api.md Status mapping, P6): every route, read from the source, refuses
+/// a parameter that it does not have before any operation, as the WEBSITE does; on the reads whose
+/// parameters are the filter, the business layer refuses it.
+#[tokio::test]
+async fn every_route_refuses_a_parameter_it_does_not_have() {
+    const FILTERED: [&str; 3] = [
+        "/projects/{}/workitems",
+        "/projects/{}/boards/{}",
+        "/projects/{}/boards/{}/columns/{}/cards",
+    ];
+    let mut checked = 0;
+    for route in routes::web_api() {
+        let is_filtered = route.method == "GET" && FILTERED.contains(&route.path.as_str());
+        if is_filtered || route.path == "/oauth/token" {
+            continue;
+        }
+        let address = route
+            .path
+            .replacen("/projects/{}", "/projects/demo", 1)
+            .replace("{}", "1");
+        let method = Method::from_bytes(route.method.as_bytes()).expect("a method");
+        let app = App::scripted();
+        let mut request = Req::new(method.clone(), &format!("/api/v1{address}?zzz=1")).bearer();
+        if !matches!(method, Method::GET | Method::DELETE) {
+            request = request.json("{}");
+        }
+        let response = app.send(request).await;
+        assert_eq!(
+            response.status,
+            StatusCode::BAD_REQUEST,
+            "{route}: {}",
+            response.text()
+        );
+        assert!(response.text().contains("INVALID_REQUEST"), "{route}");
+        assert_no_operation(&app.services, &route.to_string());
+        checked += 1;
+    }
+    assert!(checked > 50, "{checked}");
+}
+
+/// LA28: the name of a project in an answer, its addresses included, is the one that the business
+/// layer gives, not the text of the request's address.
+#[tokio::test]
+async fn an_answer_has_the_name_of_the_project_and_not_the_text_of_the_address() {
+    for (method, body) in [
+        (Method::GET, None),
+        (Method::PATCH, Some(r#"{"desc": "x"}"#)),
+    ] {
+        let app = App::scripted();
+        let mut request = Req::new(method.clone(), "/api/v1/projects/%20demo%0A").bearer();
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = app.send(request).await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+        assert_eq!(response.json()["name"], "demo", "{method}");
+    }
+    for (path, body) in [
+        ("members", r#"{"user": 3, "role": "member"}"#),
+        ("tags", r#"{"name": "bug"}"#),
+        ("sprints", r#"{"name": "S"}"#),
+        ("releases", r#"{"name": "R"}"#),
+        ("boards", r#"{"name": "B"}"#),
+        ("workitems", r#"{"kind": "task"}"#),
+        ("workitems/10/comments", r#"{"text": "x"}"#),
+    ] {
+        let app = App::scripted();
+        let address = format!("/api/v1/projects/%20demo%0A/{path}");
+        let request = Req::new(Method::POST, &address).bearer().json(body);
+        let response = app.send(request).await;
+        assert_eq!(response.status, StatusCode::CREATED, "{}", response.text());
+        let last = path.rsplit('/').next().expect("a segment");
+        let location = response.header("location").expect("a Location");
+        assert!(
+            location.starts_with(&format!("/api/v1/projects/demo/{last}/")),
+            "{location}"
+        );
     }
 }

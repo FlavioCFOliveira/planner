@@ -6,6 +6,8 @@
 //! concern). The controlled clock that tests bind to [`IClock`] is test code of this crate
 //! (LA24); no fake lives here.
 
+use std::time::SystemTime;
+
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 
 /// The source of the current UTC instant (LA2 naming: `IClock` / [`Clock`]).
@@ -36,6 +38,6 @@ impl Clock {
 
 impl IClock for Clock {
     fn now(&self) -> UtcDateTimeMs {
-        UtcDateTimeMs::now()
+        UtcDateTimeMs::from_system_time(SystemTime::now())
     }
 }

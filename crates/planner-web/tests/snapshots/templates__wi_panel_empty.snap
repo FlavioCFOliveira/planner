@@ -7,7 +7,7 @@ expression: "html::normalise(&out)"
 <a class="ms-auto" href="/projects/demo/workitems/1">Open the item page</a></div>
 <div class="wi-panel-content" data-panel-wiid="1">
 <div id="wi-panel-parent-link"></div><section class="wi-panel-section" id="wi-panel-main" data-panel-section="main">
-<h3 id="wi-panel-name">A</h3><div class="d-flex flex-wrap align-items-center gap-2 mb-3"><span class="badge bg-green-lt">Open</span></div><div class="desc">To do.</div></section><div class="wi-panel-field" id="wi-panel-assignee" data-panel-section="assignee"><div class="wi-panel-label">Assignee</div>
+<h3 id="wi-panel-name" data-stored="title">A</h3><div class="d-flex flex-wrap align-items-center gap-2 mb-3"><span class="badge bg-green-lt">Open</span></div><div class="desc" data-stored="desc">To do.</div></section><div class="wi-panel-field" id="wi-panel-assignee" data-panel-section="assignee"><div class="wi-panel-label">Assignee</div>
 <div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-tags" data-panel-section="tags" hx-sync="queue all"><div class="wi-panel-label">Tags</div>
 <div class="wi-panel-value"><div class="badges-list" id="wi-panel-tags-shown"><span class="text-secondary">None</span></div></div></div><div class="wi-panel-field" id="wi-panel-planend" data-panel-section="planend"><div class="wi-panel-label">Planned end</div>
 <div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-sprint" data-panel-section="sprint"><div class="wi-panel-label">Sprint</div>

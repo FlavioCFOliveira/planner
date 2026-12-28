@@ -219,9 +219,9 @@ impl IPhotoStore for RecordingPhotoStore {
         self.inner.read(key).await
     }
 
-    async fn touch(&self, key: &PhotoKey) -> Result<bool, DataError> {
+    async fn touch(&self, key: &PhotoKey, at: UtcDateTime) -> Result<bool, DataError> {
         self.record("touch", Some(*key)).await;
-        self.inner.touch(key).await
+        self.inner.touch(key, at).await
     }
 
     async fn list(&self) -> Result<Vec<PhotoFile>, DataError> {
@@ -471,6 +471,7 @@ impl World {
             }),
             IdpSubject::new(FIRST_ADMIN_SUB).expect("valid sub"),
             ABSOLUTE,
+            "/oauth/authorize".to_owned(),
         )
     }
 
@@ -481,7 +482,7 @@ impl World {
             self.central(),
             IDLE,
             ABSOLUTE,
-            PUBLIC_ORIGIN,
+            &format!("{PUBLIC_ORIGIN}/oauth/code"),
         )
     }
 
@@ -914,8 +915,18 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
 
 /// Installs a capturing subscriber for the current thread; keep the guard alive while the code
 /// under test runs (the tests use a current-thread runtime).
+///
+/// `tracing` remembers for each callsite whether any subscriber wants it. While a single subscriber
+/// exists, it asks the one of the thread that reaches the callsite first, and another test, without
+/// one, answers that nobody does: the events of the code under test were then lost. A global
+/// subscriber that wants everything answers for those threads.
 pub fn capture() -> (Capture, tracing::subscriber::DefaultGuard) {
     use tracing_subscriber::layer::SubscriberExt as _;
+    static GLOBAL: std::sync::Once = std::sync::Once::new();
+    GLOBAL.call_once(|| {
+        tracing::subscriber::set_global_default(tracing_subscriber::registry())
+            .expect("no other global subscriber");
+    });
     let capture = Capture::default();
     let subscriber = tracing_subscriber::registry().with(capture.clone());
     let guard = tracing::subscriber::set_default(subscriber);

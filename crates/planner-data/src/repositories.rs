@@ -46,6 +46,31 @@ use crate::query::WorkItemQuery;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserFilter {}
 
+/// The search of [`IUserRepository::search_by_display_name`], as the business layer decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UserSearch<'a> {
+    /// The trimmed term; the data layer escapes it.
+    pub term: &'a str,
+    /// Whether deactivated users are left out.
+    pub active_only: bool,
+    /// The text that, followed by the id, orders a user without a name to display.
+    pub nameless_prefix: &'a str,
+    /// The most rows returned.
+    pub limit: u16,
+}
+
+/// A user found by [`IUserRepository::search_by_display_name`], with the two names that the
+/// business layer chooses the one to display from (FR-IDN-021).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserFound {
+    /// The user.
+    pub id: UserId,
+    /// Column `name`.
+    pub name: Option<String>,
+    /// Column `displayname`.
+    pub displayname: Option<String>,
+}
+
 /// Repository of `planner`.`users` (R C U).
 pub trait IUserRepository<B: IDataBackend>:
     IRepository<Scope = CentralScope, Id = UserId, Entity = User, Filter = UserFilter>
@@ -68,20 +93,17 @@ pub trait IUserRepository<B: IDataBackend>:
         mode: LockMode,
     ) -> impl Future<Output = Result<Vec<User>, DataError>> + Send;
 
-    /// Active users whose `name`, `displayname` or `email` contains `term`, ignoring case and
-    /// diacritics, ordered by the name to display (`displayname`, else `name`, else
-    /// `User #<id>`) ignoring case and diacritics, ties by ascending id, at most `limit` rows
-    /// (web-api.md User search; FR-ACC-020, FR-IDN-030). Serves both the project search and
-    /// the administrator search (FR-ACC-019, FR-ACC-021). Each row is the user id and the name
-    /// to display (`displayname`, else `name`; `None` when both are NULL, even though the row
-    /// is ordered as `User #<id>`; FR-IDN-031). `term` is the trimmed search term; the data
-    /// layer escapes it. Refuses `limit` = 0 (LA19).
+    /// The users `search` selects whose `name`, `displayname` or `email` contains its term,
+    /// ignoring case and diacritics, ordered by `displayname`, else `name`, else the text `search`
+    /// gives, ignoring case and diacritics, ties by ascending id, at most
+    /// `limit` rows (web-api.md User search; FR-ACC-020, FR-IDN-030). Serves both the project
+    /// search and the administrator search (FR-ACC-019, FR-ACC-021). Each row has both names as
+    /// stored, whatever text orders it. Refuses `limit` = 0 (LA19).
     fn search_by_display_name(
         &self,
         tx: Option<&mut B::Tx<'_>>,
-        term: &str,
-        limit: u16,
-    ) -> impl Future<Output = Result<Vec<(UserId, Option<String>)>, DataError>> + Send;
+        search: &UserSearch<'_>,
+    ) -> impl Future<Output = Result<Vec<UserFound>, DataError>> + Send;
 
     /// The id and `email` of every active user (`is_deactivated = 0`) whose `email` is not
     /// NULL, in ascending id: the candidates of a membership operation that designates the user
@@ -500,6 +522,15 @@ pub struct ChildProgress {
     pub closed: u32,
 }
 
+/// What [`IWorkItemRepository::list_outline`] reads, as the business layer decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutlineScope<'a> {
+    /// The kinds left out.
+    pub without: &'a [WorkItemKind],
+    /// Whether the title of a closed Work Item is read too.
+    pub closed_titles: bool,
+}
+
 /// One row of the Work Item outline, the only read of the Work Item tree
 /// (layered-architecture.md Work Item outline; FR-VIEW-021…025): a fact row (R4), not an
 /// entity, read by [`IWorkItemRepository::list_outline`].
@@ -507,14 +538,13 @@ pub struct ChildProgress {
 pub struct WorkItemOutline {
     /// The Work Item id.
     pub id: WorkItemId,
-    /// The kind; never [`WorkItemKind::Issue`].
+    /// The kind; none of [`OutlineScope::without`].
     pub kind: WorkItemKind,
     /// The parent Work Item id, as stored.
     pub parent: Option<WorkItemId>,
     /// Whether the Work Item is closed (`closeddt` set).
     pub closed: bool,
-    /// The title of an open Work Item; `None` when closed, since closed Work Items are never
-    /// shown (FR-VIEW-021).
+    /// The title; `None` for a closed Work Item unless [`OutlineScope::closed_titles`].
     pub title: Option<Title>,
 }
 
@@ -582,13 +612,14 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         mode: LockMode,
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
 
-    /// The outline of every non-Issue Work Item, open and closed, in ascending id, unpaginated:
+    /// The outline of every Work Item of `scope`, open and closed, in ascending id, unpaginated:
     /// one primary-key scan for the Work Item tree (layered-architecture.md Work Item outline;
-    /// FR-VIEW-021…025). The title is read for open rows only.
+    /// FR-VIEW-021…025).
     fn list_outline(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
+        scope: OutlineScope<'_>,
     ) -> impl Future<Output = Result<Vec<WorkItemOutline>, DataError>> + Send;
 
     /// Every Work Item assigned to `to`, open and closed, in ascending id, unpaginated, in one
@@ -995,6 +1026,20 @@ pub trait IBoardCardRepository<B: IDataBackend>:
         column: BoardColumnId,
         query: &WorkItemQuery,
         offset: u64,
+        limit: u16,
+    ) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, DataError>> + Send;
+
+    /// At most `limit` cards of the column of `card`, from the place of `card` upwards: `card`
+    /// itself first, then the ones before it in `(position, work_item_id)` order, the nearest
+    /// first, each with its Work Item and only when it matches `query`. One statement over the
+    /// range of the column in `ix_board_cards_order` (the place of a card on a filtered board,
+    /// FR-KBN-034). Plain read. Refuses `limit` = 0 and an invalid query (LA19).
+    fn page_up_to(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        card: &BoardCard,
+        query: &WorkItemQuery,
         limit: u16,
     ) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, DataError>> + Send;
 

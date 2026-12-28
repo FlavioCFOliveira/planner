@@ -26,6 +26,9 @@ pub struct HandBackPage<'a> {
     pub location: &'a str,
 }
 
+/// The minutes a login code is valid (FR-AUTH-052).
+pub const CODE_MINUTES: i64 = planner_domain::entities::LOGIN_CODE_LIFETIME.whole_minutes();
+
 /// `oauth_code.html`: the value `<code>#<state>` to paste, with a copy button.
 #[derive(Debug, Template)]
 #[template(path = "oauth_code.html")]

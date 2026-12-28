@@ -17,7 +17,7 @@
 <button type="button" class="btn board-switcher-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Switch board">{% call m::icon("layout-kanban", "") %}{% endcall %}<span class="board-switcher-name">{{ board.name.as_str() }}</span>{% call m::icon("chevron-down", "") %}{% endcall %}</button>
 <div class="dropdown-menu dropdown-menu-scrollable board-switcher-menu">
 <div class="board-switcher-search">
-<input type="search" class="form-control form-control-sm" data-board-search placeholder="Search boards" aria-label="Search boards" autocomplete="off"{% if board.switcher.more +%} name="q" hx-get="/projects/{{ project.name.as_str() }}/boards/switcher?current={{ board_id }}{% if !query.is_empty() %}&{{ query }}{% endif %}" hx-trigger="input changed delay:250ms" hx-target="#board-switcher-items" hx-swap="innerHTML"{% endif %}>
+<input type="search" class="form-control form-control-sm" data-board-search placeholder="Search boards" aria-label="Search boards" autocomplete="off" name="q" hx-get="/projects/{{ project.name.as_str() }}/boards/switcher?current={{ board_id }}{% if !query.is_empty() %}&{{ query }}{% endif %}" hx-trigger="input changed delay:250ms" hx-target="#board-switcher-items" hx-swap="innerHTML" hx-sync="this:replace">
 </div>
 <div id="board-switcher-items">
 {%- let switcher = board.switcher %}
@@ -51,20 +51,13 @@
 {%- let column_id = column.id.get() %}
 {%- let column_tag = crate::templates::boards::ColumnTag::of(column) %}
 {%- if let Some(t) = column.tag %}
-<section class="board-column bg-surface-tertiary rounded-3{% if column.wip_exceeded +%} is-wip-exceeded{% endif %}" data-column-id="{{ column_id }}" aria-labelledby="col-{{ column_id }}-title" data-tag-id="{{ t.id.get() }}"{% if project.can_manage_settings +%} data-place-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ column_id }}/place"{% endif +%} style="border-top:4px solid {{+ crate::templates::tags::tag_colors(t.color).bg }}">
+<section class="board-column bg-surface-tertiary rounded-3{% if column.wip_exceeded +%} is-wip-exceeded{% endif %}" data-column-id="{{ column_id }}" aria-labelledby="col-{{ column_id }}-title" data-tag-id="{{ t.id.get() }}"{% if column.can_configure +%} data-place-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ column_id }}/place"{% endif +%} style="border-top:4px solid {{+ crate::templates::tags::tag_colors(t.color).bg }}">
 {%- else %}
 <section class="board-column bg-surface-tertiary rounded-3" data-column-id="{{ column_id }}" aria-labelledby="col-{{ column_id }}-title">
 {%- endif %}
 {% include "fragments/column_header.html" %}
-{%- if project.can_manage_settings %}
-{%- if let Some(t) = column.tag %}
+{%- if column.can_configure %}
 {% include "fragments/column_dialogs.html" %}
-{%- endif %}
-{%- endif %}
-{%- if board.can_move %}
-{%- if let Some(t) = column.tag %}
-<template data-tag-link>{% call m::card_tag(t, crate::templates::boards::tag_link(project.name, board_id, board.filter, t), false) %}{% endcall %}</template>
-{%- endif %}
 {%- endif %}
 <ul class="board-cards" id="col-{{ column_id }}-cards" data-column-id="{{ column_id }}"{% if board.can_move +%} data-move-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/moves" data-order-url="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ column_id }}/order"{% endif %}>
 {%- let page = column.cards %}

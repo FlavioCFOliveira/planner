@@ -34,6 +34,8 @@ use planner_data::migrator::{MigrationChecksum, SchemaTarget, StepKind};
 use planner_domain::values::ProjectName;
 use sha2::{Digest, Sha256};
 
+use crate::migrator::PROJECT_DATABASE_PREFIX;
+
 /// The central schema version this binary expects (D23): the number of the last migration of
 /// [`CENTRAL_CATALOGUE`].
 pub const CENTRAL_SCHEMA_VERSION: u16 = 3;
@@ -875,7 +877,7 @@ const PROJECT_MIGRATION_1: &[Step] = &[
 #[must_use]
 pub fn create_database_statement(project: &ProjectName) -> String {
     format!(
-        "CREATE DATABASE IF NOT EXISTS `planner_{}` CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
+        "CREATE DATABASE IF NOT EXISTS `{PROJECT_DATABASE_PREFIX}{}` CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
         project.as_str()
     )
 }

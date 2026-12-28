@@ -22,8 +22,8 @@ use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_data_mariadb::validation::{CENTRAL_TABLES, CheckKind, PROJECT_TABLES, TableRules};
-use planner_domain::time::UtcDateTime;
 use planner_domain::values::ProjectName;
+use planner_testkit::clock::now;
 use planner_testkit::mariadb::{Account, DbSet, TestMariaDb};
 use sqlx::mysql::MySqlConnection;
 use sqlx::{AssertSqlSafe, Connection as _};
@@ -71,26 +71,23 @@ fn config(set: &DbSet) -> MariaDbConfig {
 async fn migrate_central(config: &MariaDbConfig) {
     let migrator = SchemaMigrator::new(config);
     let central = SchemaTarget::Central;
-    migrator
-        .bootstrap(UtcDateTime::now())
-        .await
-        .expect("bootstrap");
+    migrator.bootstrap(now()).await.expect("bootstrap");
     for migration in CENTRAL_CATALOGUE {
         let steps = u16::try_from(migration.steps.len()).expect("step count");
         migrator
-            .start_migration(&central, migration.number, UtcDateTime::now())
+            .start_migration(&central, migration.number, now())
             .await
             .expect("start migration");
         for step in 0..steps {
             migrator
-                .run_step(&central, migration.number, step, UtcDateTime::now())
+                .run_step(&central, migration.number, step, now())
                 .await
                 .unwrap_or_else(|error| {
                     panic!("migration {} step {step}: {error}", migration.number)
                 });
         }
         migrator
-            .complete_migration(&central, migration.number, UtcDateTime::now())
+            .complete_migration(&central, migration.number, now())
             .await
             .expect("complete migration");
     }
@@ -102,7 +99,7 @@ async fn provision(config: &MariaDbConfig) {
     let project = ProjectName::new("validation").expect("valid project name");
     let provisioner = ProjectProvisioner::new(config);
     provisioner
-        .create(&project, UtcDateTime::now())
+        .create(&project, now())
         .await
         .expect("provision the project");
 }

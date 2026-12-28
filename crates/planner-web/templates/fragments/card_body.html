@@ -9,7 +9,7 @@
 <h3 class="board-card-title"{% if let Some(c) = body_column +%} id="card-{{ c }}-{{ wid }}-title"{% endif +%} data-card-title><a href="/projects/{{ project.name.as_str() }}/workitems/{{ wid }}">{{ card.item.title.as_str() }}</a></h3>
 <div class="board-card-tags"{% if column_tag.hides_all(card.tags) +%} hidden{% endif %}>{% for t in card.tags %}{% call m::card_tag(t, crate::templates::boards::tag_link(project.name, board_id, filter, t), column_tag.is(t)) %}{% endcall %}{% endfor %}</div>
 <div class="board-card-meta">
-<span class="board-card-meta-item">{% call m::icon(crate::templates::boards::kind_icon(card.item.kind()), "") %}{% endcall %}<span class="visually-hidden">{{ card.item.kind().as_db_str() }}</span>#{{ wid }}</span>
+<span class="board-card-meta-item">{% call m::icon(crate::templates::boards::kind_icon(card.item.kind()), "") %}{% endcall %}<span class="visually-hidden">{{ card.item.kind().as_str() }}</span>#{{ wid }}</span>
 {%- if let Some(s) = card.sprint %}
 <span class="board-card-meta-item"><a href="/projects/{{ project.name.as_str() }}/sprints/{{ s.id.get() }}" class="text-reset">{% call m::icon("run", "") %}{% endcall %}<span class="visually-hidden">Sprint</span>{{ s.name.as_str() }}</a></span>
 {%- endif %}

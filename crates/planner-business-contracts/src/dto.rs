@@ -13,7 +13,7 @@ use planner_domain::ids::{
     BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
-use planner_domain::values::{CliDeviceId, Name200, ProjectName, Title, WipLimit};
+use planner_domain::values::{CliDeviceId, LongText, Name200, ProjectName, Title, WipLimit};
 
 use crate::error::BusinessError;
 
@@ -40,6 +40,29 @@ pub struct ResultPage<T> {
     pub limit: u16,
     /// The offset applied, the default included (web-api.md W3).
     pub offset: u64,
+    /// The order that the request gives, as the business layer read it; `None` when it gives none,
+    /// and the list is then in its own order. The addresses of the other pages carry it.
+    pub order: Option<ListOrder>,
+}
+
+/// The order of a list, the parameter `order` (web-api.md Pagination).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListOrder {
+    /// `asc`, the default order.
+    Asc,
+    /// `desc`.
+    Desc,
+}
+
+impl ListOrder {
+    /// The value of the parameter.
+    #[must_use]
+    pub const fn as_param(self) -> &'static str {
+        match self {
+            Self::Asc => "asc",
+            Self::Desc => "desc",
+        }
+    }
 }
 
 /// A user as it appears in an output (FR-IDN-025, FR-IDN-026, FR-IDN-027).
@@ -51,20 +74,6 @@ pub struct UserRef {
     /// no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent
     /// value (FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; web-api.md Representation, Users).
     pub display: Option<String>,
-}
-
-/// The operation for which `IAccessService::resolve_user_email` resolves an `email`, which
-/// fixes the permission checked before the resolution (web-api.md Member designation, Work
-/// Item assignee).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum UserEmailPurpose {
-    /// A membership operation: level **W** and the `owner` role, or administrator (W17).
-    Membership,
-    /// An assignment, or a creation with an assignee: level **W** (FR-WI-029, FR-WI-032).
-    Assignment,
-    /// An `assignee` value of the filter of a list or board read: level **R** (FR-VIEW-040;
-    /// web-api.md Work Item filter).
-    Filter,
 }
 
 /// The result of a user search: the project search and the administrator search
@@ -93,6 +102,15 @@ pub struct CallerContext {
     /// `hx-headers:inherited` attribute; returned by the Authentication unit with the session
     /// `Caller` (security.md, CSRF, step 2).
     pub csrf_token: String,
+}
+
+/// The name and the settings of a project (FR-PRJ-010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectSettingsView {
+    /// The name, as the project has it, however the request wrote it.
+    pub name: ProjectName,
+    /// The description.
+    pub desc: Option<LongText>,
 }
 
 /// The project of a project page and the caller's rights on it.
@@ -235,8 +253,11 @@ pub struct WorkItemPanelView {
     pub release: Option<ReleaseOption>,
     /// The number of open Issues that block it (FR-KBN-074, FR-WI-009).
     pub open_blockers: u32,
-    /// The child progress `(closed, total)`; `None` without children (FR-KBN-073, FR-KBN-040).
-    pub children: Option<(u32, u32)>,
+    /// The progress of its children; `None` without children (FR-KBN-073, FR-VIEW-076).
+    pub children: Option<Progress>,
+    /// The assignee may still be assigned to Work Items of the project (FR-WI-030); `false` for
+    /// one who no longer may (FR-WI-033, FR-WI-034) and without an assignee.
+    pub assignee_assignable: bool,
 }
 
 /// The parent of a Work Item, by its `title` together with its `id` (FR-KBN-074).
@@ -281,6 +302,33 @@ pub struct WorkItemRowsView {
     pub open: u32,
     /// The closed Work Items under the applied filter without its `state` token.
     pub closed: u32,
+    /// The Work Items under the applied filter without its `state` token: `open` and `closed`
+    /// together (FR-VIEW-052).
+    pub all: u32,
+    /// Why the page has no row; `None` when it has rows (FR-VIEW-062).
+    pub empty: Option<EmptyList>,
+}
+
+/// Why a page of the Work Item list has no row (FR-VIEW-062).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyList {
+    /// The project has no Work Item: no filter, or the token `state` `=` `open` alone, which the
+    /// navigation entry of the list carries (FR-VIEW-055).
+    Project,
+    /// Every Work Item is closed, and the filter asks for the open ones only.
+    Open,
+    /// No Work Item satisfies the filter.
+    Filter,
+}
+
+/// The comments of one Work Item, with its id, which the application does not build from the
+/// address (LA10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentListView {
+    /// The Work Item.
+    pub wiid: WorkItemId,
+    /// The page of its comments.
+    pub page: ResultPage<CommentView>,
 }
 
 /// Item of the comment list of one Work Item, `ResultPage<CommentView>`
@@ -303,6 +351,10 @@ pub struct CommentView {
 /// [`WorkItemRowView`] filtered by `parent`, and its activity ([`WorkItemActivityView`])
 /// (FR-WI-002, FR-WI-009, FR-AUD-010).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the flags are the fields of business-outputs.md (LA28, LA29)"
+)]
 pub struct WorkItemPageView {
     /// The Work Item as the drawer shows it (FR-KBN-073 to FR-KBN-075).
     pub panel: WorkItemPanelView,
@@ -310,6 +362,14 @@ pub struct WorkItemPageView {
     pub assignee_has_photo: bool,
     /// As [`WorkItemRowView::overdue`] (FR-PLT-005).
     pub overdue: bool,
+    /// Its kind admits children (BR-WI-014, FR-VIEW-076).
+    pub admits_children: bool,
+    /// `can_write`, the Work Item is open and its kind admits children (LA29; FR-VIEW-076,
+    /// FR-CLS-002).
+    pub can_add_child: bool,
+    /// Its kind may block other Work Items, whatever the rights of the caller (FR-WI-009,
+    /// FR-VIEW-077).
+    pub may_block: bool,
     /// The Issues that block it, in ascending id (FR-WI-009, FR-WI-017).
     pub blocked_by: Vec<WorkItemRowView>,
     /// The Work Items it blocks, in ascending id (FR-WI-009, FR-WI-017).
@@ -332,6 +392,8 @@ pub struct WorkItemActivityView {
     pub comments: u32,
     /// The audit entries of the Work Item, whatever `show`.
     pub changes: u32,
+    /// The comments and the audit entries together, whatever `show` (FR-VIEW-081).
+    pub all: u32,
     /// The names of what the entries of the page refer to.
     pub names: ActivityNames,
 }
@@ -440,12 +502,40 @@ pub struct AssigneeOptions {
     pub members: Vec<UserRef>,
 }
 
+/// What the create dialog of a Work Item offers (FR-VIEW-063, FR-VIEW-076).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreationOptions {
+    /// The project of the new Work Item.
+    pub project: ProjectName,
+    /// The parent asked for, which admits children; `None` without one.
+    pub parent: Option<WorkItemId>,
+    /// The kinds of the new Work Item, in FR-WI-001 order: those that the parent admits
+    /// (BR-WI-014), or all of them without one.
+    pub kinds: Vec<WorkItemKind>,
+    /// Every Sprint of the project (FR-WI-018).
+    pub sprints: Vec<SprintOption>,
+    /// Every Release of the project (FR-WI-019).
+    pub releases: Vec<ReleaseOption>,
+    /// Who may be assigned, as [`AssigneeOptions::members`] (FR-WI-038).
+    pub assignees: Vec<UserRef>,
+}
+
+/// The column of a board from which a Work Item is created, and what may be created there
+/// (FR-KBN-042).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreationColumn {
+    /// The column, as the board list gives it.
+    pub column: BoardColumnSummary,
+    /// The kinds of the new Work Item, in FR-WI-001 order (FR-WI-005).
+    pub kinds: Vec<WorkItemKind>,
+}
+
 /// Every tag of the project, unpaged, for the "Apply a tag" control of the Work Item detail and
-/// the tag columns of the board create and configuration forms (FR-TAG-005, FR-KBN-003,
-/// FR-KBN-023). The tag and board list pages are paged instead.
+/// the bulk edit (FR-TAG-005). The tag list page is paged instead; the board forms take
+/// [`BoardTagOptions`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagOptions {
-    /// Every tag of the project (FR-TAG-005, FR-KBN-003, FR-KBN-023).
+    /// Every tag of the project (FR-TAG-005).
     pub tags: Vec<Tag>,
 }
 
@@ -456,6 +546,66 @@ pub struct BulkEditOptions {
     pub sprints: Vec<SprintOption>,
     /// Every Release of the project that is not released (FR-REL-015).
     pub releases: Vec<ReleaseOption>,
+}
+
+/// What a bulk edit admits for Work Items of the kinds given, all together (FR-VIEW-096).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditFields {
+    /// A Sprint: every kind may join one (FR-SPR-011).
+    pub sprint: bool,
+    /// A Release: every kind may join one (FR-REL-007).
+    pub release: bool,
+    /// A parent (BR-WI-014, BR-WI-016).
+    pub parent: BulkEditParents,
+}
+
+/// The parents that Work Items of several kinds can share (BR-WI-014).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BulkEditParents {
+    /// These kinds, at least one, in FR-WI-001 order.
+    Kinds(Vec<WorkItemKind>),
+    /// None: one of the kinds never has a parent (BR-WI-016).
+    Never,
+    /// None: each kind may have a parent, but no kind is allowed for all of them.
+    NoneInCommon,
+}
+
+/// What a new blocking link says of the Work Item it is added from (FR-VIEW-078).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkRole {
+    /// It is blocked by the Issue chosen.
+    BlockedBy,
+    /// It, an Issue, blocks the Work Item chosen.
+    Blocks,
+}
+
+impl LinkRole {
+    /// The literal of the role.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BlockedBy => "blocked_by",
+            Self::Blocks => "blocks",
+        }
+    }
+
+    /// The role of a literal; `None` for any other text.
+    #[must_use]
+    pub fn from_literal(text: &str) -> Option<Self> {
+        [Self::BlockedBy, Self::Blocks]
+            .into_iter()
+            .find(|role| role.as_str() == text)
+    }
+}
+
+/// The Work Items that a search found among those that may be chosen: for a blocking link
+/// (FR-VIEW-078) or as the parent of a bulk edit (FR-VIEW-095).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkItemCandidates {
+    /// The first 20, in ascending id.
+    pub items: Vec<WorkItem>,
+    /// More match.
+    pub more: bool,
 }
 
 /// One Sprint option of a filter (FR-VIEW-006, FR-KBN-018).
@@ -479,6 +629,56 @@ pub struct ReleaseOption {
 // ---------------------------------------------------------------------------------------------
 // Board read
 // ---------------------------------------------------------------------------------------------
+
+/// A card page read of a column (FR-KBN-050, FR-PLT-033; business-outputs.md Board read).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnCardsView {
+    /// The cards of the interval, in card order; `total` is the column's count under the filter.
+    pub page: ResultPage<BoardCardView>,
+    /// The applied filter, for every URL of the cards and of the next page (FR-KBN-034).
+    pub filter: AppliedFilter,
+    /// The caller may move and reorder cards, as [`BoardView::can_move`].
+    pub can_move: bool,
+}
+
+/// Where the cards of one Work Item are on a board, under a filter, and what every column of the
+/// board then counts: what the board shows after a move of the card (FR-KBN-004…006, FR-KBN-019,
+/// FR-KBN-034, FR-KBN-035, FR-KBN-037, BR-KBN-003).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardPlacesView {
+    /// Every column of the board, in board order.
+    pub columns: Vec<CardColumnView>,
+    /// The card, the same in each column that shows it; `None` when none does.
+    pub card: Option<BoardCardView>,
+    /// The applied filter, for the tag links of the card (FR-KBN-041).
+    pub filter: AppliedFilter,
+    /// The caller may move and reorder cards, as [`BoardView::can_move`].
+    pub can_move: bool,
+}
+
+/// One column of a [`CardPlacesView`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardColumnView {
+    /// The column id.
+    pub id: BoardColumnId,
+    /// The column kind.
+    pub kind: BoardColumnKind,
+    /// As [`BoardColumnView::count`].
+    pub count: u32,
+    /// As [`BoardColumnView::wip_limit`].
+    pub wip_limit: Option<WipLimit>,
+    /// As [`BoardColumnView::wip_exceeded`].
+    pub wip_exceeded: bool,
+    /// The place of the card in the column; `None` when the column does not show it.
+    pub place: Option<CardPlace>,
+}
+
+/// The place of a card in the order of a column under a filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardPlace {
+    /// The card right before it, by `wiid`; `None` when it is the first one.
+    pub after: Option<WorkItemId>,
+}
 
 /// The board read.
 ///
@@ -517,6 +717,12 @@ pub struct BoardColumnView {
     pub wip_limit: Option<WipLimit>,
     /// `count` > `wip_limit`; `false` without a limit (FR-KBN-037).
     pub wip_exceeded: bool,
+    /// `can_write`, and the column is not `closed`: a Work Item may be created from the column
+    /// (LA29; FR-KBN-042).
+    pub can_create: bool,
+    /// The caller may configure the board, and this is a tag column: its place, its WIP limit and
+    /// its removal (LA29; FR-KBN-016, FR-KBN-036, FR-KBN-047, FR-KBN-049).
+    pub can_configure: bool,
     /// The column's first page in card order, under the filter; `total` = `count`. A
     /// following page is a `ResultPage<BoardCardView>` alone (FR-KBN-004…006, FR-KBN-015,
     /// FR-KBN-034; web-api.md Board column pages).
@@ -533,9 +739,13 @@ pub struct BoardSwitcher {
     /// True when other boards match beyond the first 200 (FR-KBN-054).
     pub more: bool,
     /// The recent boards given that still name a board of the project, in the given order, at
-    /// most 4; empty unless the project has more than 10 boards (FR-KBN-058).
+    /// most [`RECENT_BOARDS`]; empty with a search, and unless the project has more than 10 boards
+    /// (FR-KBN-058).
     pub recent: Vec<BoardRef>,
 }
+
+/// The most recent boards the switcher lists (FR-KBN-058).
+pub const RECENT_BOARDS: usize = 4;
 
 /// A board as the switcher lists it (FR-KBN-053).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -707,6 +917,16 @@ impl FilterField {
         }
     }
 
+    /// Whether the field takes one value only with `op` (FR-VIEW-038, FR-VIEW-042).
+    #[must_use]
+    pub const fn takes_one(self, op: FilterOp) -> bool {
+        match op {
+            FilterOp::Is => !matches!(self, Self::Tag | Self::Kind),
+            FilterOp::IsNot => matches!(self, Self::Sprint | Self::Release | Self::Parent),
+            FilterOp::IsOneOf => false,
+        }
+    }
+
     /// The special values the field takes, in the order of the Values table.
     #[must_use]
     pub const fn special_values(self) -> &'static [SpecialValue] {
@@ -788,6 +1008,16 @@ pub enum SpecialValue {
 }
 
 impl SpecialValue {
+    /// Every special value.
+    pub const ALL: [Self; 6] = [
+        Self::None,
+        Self::Any,
+        Self::Me,
+        Self::Current,
+        Self::Unreleased,
+        Self::Released,
+    ];
+
     /// The literal (`None`, `Any`, `Me`, `Current`, `Unreleased`, `Released`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -801,19 +1031,16 @@ impl SpecialValue {
         }
     }
 
+    /// Whether it must be the only value of its key: `None` and `Any` (FR-VIEW-039).
+    #[must_use]
+    pub const fn stands_alone(self) -> bool {
+        matches!(self, Self::None | Self::Any)
+    }
+
     /// The special value written exactly `text`, letter case included.
     #[must_use]
     pub fn from_literal(text: &str) -> Option<Self> {
-        [
-            Self::None,
-            Self::Any,
-            Self::Me,
-            Self::Current,
-            Self::Unreleased,
-            Self::Released,
-        ]
-        .into_iter()
-        .find(|v| v.as_str() == text)
+        Self::ALL.into_iter().find(|v| v.as_str() == text)
     }
 }
 
@@ -834,6 +1061,14 @@ impl WorkItemState {
             Self::Open => "open",
             Self::Closed => "closed",
         }
+    }
+
+    /// The state written exactly `text`, letter case included.
+    #[must_use]
+    pub fn from_literal(text: &str) -> Option<Self> {
+        [Self::Open, Self::Closed]
+            .into_iter()
+            .find(|state| state.as_str() == text)
     }
 }
 
@@ -886,6 +1121,35 @@ impl AppliedFilter {
     pub const fn is_empty(&self) -> bool {
         self.tokens.is_empty() && self.search.is_none()
     }
+
+    /// Where the value `tag` of the key `tag` `=` goes when it is added to the filter, in the
+    /// canonical order (FR-VIEW-048, FR-KBN-041): right before the value at (token, value), a
+    /// token past the last one, or a value past the last of its token, being the end. `None` when
+    /// the filter already holds it.
+    #[must_use]
+    pub fn place_of_tag(&self, tag: &Tag) -> Option<(usize, usize)> {
+        let key = (FilterField::Tag, FilterOp::Is);
+        let at = self
+            .tokens
+            .partition_point(|token| (token.field, token.op) < key);
+        let Some(token) = self
+            .tokens
+            .get(at)
+            .filter(|token| (token.field, token.op) == key)
+        else {
+            return Some((at, 0));
+        };
+        let held = |value: &FilterValue| matches!(value, FilterValue::Tag(t) if t.id == tag.id);
+        if token.values.iter().any(held) {
+            return None;
+        }
+        // The special values come first.
+        let before = |value: &FilterValue| match value {
+            FilterValue::Tag(other) => other.cmp_written(tag).is_lt(),
+            _ => true,
+        };
+        Some((at, token.values.partition_point(before)))
+    }
 }
 
 /// The suggestions of the filter bar (FR-VIEW-047; business-outputs.md Work Item filter):
@@ -893,6 +1157,10 @@ impl AppliedFilter {
 /// operator, its values.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterSuggestions {
+    /// The field asked for, as read; `None` without one.
+    pub field: Option<FilterField>,
+    /// The operator asked for of `field`, as read; `None` without one.
+    pub op: Option<FilterOp>,
     /// The fields of the view, in table order.
     pub fields: Vec<FilterField>,
     /// The operators of the field.
@@ -900,8 +1168,21 @@ pub struct FilterSuggestions {
     /// The values: special values first, then the first 20 entities whose label contains the
     /// text typed.
     pub values: Vec<FilterValue>,
+    /// The values of a field that takes only one with the operator: choosing one replaces the
+    /// others of the same key (FR-VIEW-038). `None` and `Any` always do (FR-VIEW-039,
+    /// [`FilterSuggestions::replaces`]).
+    pub single: bool,
     /// True when a 21st entity matches.
     pub more: bool,
+}
+
+impl FilterSuggestions {
+    /// Whether the suggested `value`, once chosen, replaces the other values of its key: the
+    /// operator takes one value, or the value stands alone (FR-VIEW-038, FR-VIEW-039).
+    #[must_use]
+    pub const fn replaces(&self, value: &FilterValue) -> bool {
+        self.single || matches!(value, FilterValue::Special(special) if special.stands_alone())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -916,6 +1197,10 @@ pub struct FilterSuggestions {
 /// The Gantt view model (FR-VIEW-006, FR-VIEW-007, FR-VIEW-008, FR-VIEW-016, FR-VIEW-018).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GanttView {
+    /// The Sprint filter applied (FR-VIEW-006).
+    pub sprint: Option<SprintId>,
+    /// The Release filter applied (FR-VIEW-006).
+    pub release: Option<ReleaseId>,
     /// Set when at least one row, Sprint or Release is drawn; `None` when nothing is drawn,
     /// and the page shows "Nothing to show for these filters" and no axis
     /// (FR-VIEW-016, FR-VIEW-018).
@@ -1039,7 +1324,7 @@ pub enum PlanningTarget {
 
 /// Every Work Item assigned to a Sprint or a Release, unpaged, in the three groups of FR-SPR-030.
 /// Each is in exactly one group, and each group is in ascending `id` (FR-SPR-032). The lengths
-/// are the counts of the groups and the terms of the progress (FR-SPR-031, FR-SPR-034).
+/// are the counts of the groups (FR-SPR-031).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanningItems {
     /// "Unstarted": open, without an assignee.
@@ -1048,6 +1333,10 @@ pub struct PlanningItems {
     pub ongoing: Vec<PlanningItem>,
     /// "Completed": closed, with or without an assignee.
     pub completed: Vec<PlanningItem>,
+    /// The open Work Items: those of the first two groups (FR-SPR-035).
+    pub open: u32,
+    /// The progress over the three groups; `None` without a Work Item (FR-SPR-034).
+    pub progress: Option<Progress>,
 }
 
 /// A Work Item of [`PlanningItems`], with what a group shows of it (FR-SPR-032).
@@ -1101,17 +1390,20 @@ pub struct WorkItemTreeNode {
     pub depth: u8,
     /// The descendant Tasks at any depth, open and closed; `None` without one, so always for a
     /// Task (FR-VIEW-025, BR-VIEW-002).
-    pub progress: Option<TaskProgress>,
+    pub progress: Option<Progress>,
 }
 
-/// The progress of a Work Item over its descendant Tasks (FR-VIEW-025): `0 ≤ closed ≤ total`,
+/// How many Work Items of a set are closed: the descendant Tasks of one (FR-VIEW-025), its
+/// children (FR-VIEW-076), or those of a Sprint or a Release (FR-SPR-034). `0 ≤ closed ≤ total`,
 /// `total ≥ 1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TaskProgress {
-    /// The number of closed descendant Tasks.
+pub struct Progress {
+    /// The number of closed Work Items.
     pub closed: u32,
-    /// The number of descendant Tasks.
+    /// The number of Work Items.
     pub total: u32,
+    /// ⌊100 × `closed` / `total`⌋, so 100 only when every one is closed.
+    pub percent: u8,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1150,8 +1442,10 @@ pub struct TokenView {
     pub last_use: Option<UtcDateTime>,
     /// The expiry date-time (FR-AUTH-026, FR-AUTH-059).
     pub expiresdt: UtcDateTime,
-    /// Always true in the list, which holds active tokens only; false in the row answering a
-    /// revocation, the token being revoked (LA29; FR-AUTH-004, FR-AUTH-028).
+    /// The token is revoked: never in the list, which holds active tokens only; always in the row
+    /// answering a revocation (FR-AUTH-004).
+    pub revoked: bool,
+    /// The token is not revoked (LA29; FR-AUTH-028).
     pub can_revoke: bool,
 }
 
@@ -1369,6 +1663,9 @@ pub struct LoginRedirect {
     /// by the business layer; the presentation layer only seals it (P8; security.md,
     /// Pre-login cookie).
     pub prelogin: String,
+    /// The cookie `Max-Age` in seconds: how long `prelogin` is accepted (security.md, Pre-login
+    /// cookie).
+    pub max_age: u32,
 }
 
 /// The session created by a successful login, `GET /auth/callback` (security.md, OIDC login,
@@ -1394,11 +1691,48 @@ pub struct LoginSession {
 // path) into these DTOs of primitive types and never constructs a domain value from input; the
 // business layer validates every rule and refuses with `VALIDATION_FAILED` (LA22). A required
 // member is an `Option` so that its absence reaches the business layer, which refuses it with
-// `REQUIRED` (web-api.md Field-error codes). In a PATCH DTO an omitted member is `None`
+// `REQUIRED` (web-api.md Field-error codes). A number in a body or a query string is the text the
+// request carries, so that the business layer refuses one that is not the number its field takes
+// (FR-PLT-036; web-api.md Field numbers); empty is absent (FR-PLT-006). In a PATCH DTO an omitted member is `None`
 // (unchanged) and an optional member cleared with `null` is `Some(None)` (web-api.md
 // Representation, Update). Dates, date-times, colours, kinds, roles and levels are the strings
 // the request carries; the business layer parses them (web-api.md WEBSITE routes, Request
 // bodies). Path parameters are passed to the operations as primitives, not as DTOs.
+
+/// A user that a request names (FR-CLI-018, FR-IDN-026), as given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UserInput {
+    /// A user `id`, the text of a number: the only form of the WEBSITE (FR-IDN-026).
+    Id(String),
+    /// A text of the WEB API: only digits are a user `id`, anything else the `email` of an active
+    /// user, compared without regard to letter case.
+    IdOrEmail(String),
+}
+
+impl From<u32> for UserInput {
+    fn from(id: u32) -> Self {
+        Self::Id(id.to_string())
+    }
+}
+
+/// The elements of a page of a list when the request gives no `limit`, and of every page of the
+/// WEBSITE (web-api.md Pagination, List pages; FR-PLT-024).
+pub const DEFAULT_PAGE_LIMIT: u16 = 50;
+
+/// The most elements a page of a list may have (web-api.md Pagination; FR-PLT-024).
+pub const MAX_PAGE_LIMIT: u16 = 200;
+
+/// The most Work Items of one bulk edit (FR-VIEW-098).
+pub const MAX_BULK_ITEMS: u32 = 100;
+
+/// The fewest characters of a user search term (FR-ACC-020, FR-ACC-021).
+pub const MIN_SEARCH_CHARS: usize = 2;
+
+/// The results a user search shows, at most (FR-ACC-020).
+pub const USER_SEARCH_RESULTS: u16 = 20;
+
+/// The most bytes of a photo file, 2 MiB (FR-IDN-006).
+pub const MAX_PHOTO_BYTES: usize = 2_097_152;
 
 /// The page parameters of a list as the request carries them, as text: `limit`, `offset`,
 /// `order` (web-api.md W3, Pagination; LA10). `None` when absent; an empty value is `Some("")`.
@@ -1423,16 +1757,16 @@ pub struct PageInput {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GanttFilterInput {
     /// The Sprint id to filter by.
-    pub sprint: Option<u16>,
+    pub sprint: Option<String>,
     /// The Release id to filter by.
-    pub release: Option<u16>,
+    pub release: Option<String>,
 }
 
 /// The filter of a Work Item list or board read as the request carries it: every query pair
 /// other than the page parameters of the route, percent-decoded, in request order (web-api.md
 /// W21 and Work Item filter, Keys; LA10). The business layer parses and validates it,
-/// deprecated aliases included (FR-VIEW-046). An `/api/v1` `email` is resolved to a user id
-/// before the call.
+/// deprecated aliases included (FR-VIEW-046), and resolves its values. A caller by token may name
+/// the user of an `assignee` value by `email`, a session may not (FR-VIEW-040, FR-IDN-026).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FilterInput {
     /// `(key, value)`, decoded, in request order.
@@ -1513,23 +1847,30 @@ pub struct NewProjectInput {
     /// The project name (FR-PRJ-005, FR-PRJ-006).
     pub name: Option<String>,
     /// The user ids of the initial owners, at least one (FR-ACC-015, FR-ACC-018).
-    pub owners: Vec<u32>,
+    pub owners: Vec<String>,
 }
 
 /// `POST /projects/{p}/members` (`user`, `role`) (FR-ACC-009, FR-ACC-018).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewMemberInput {
-    /// The user id (FR-IDN-026).
-    pub user: Option<u32>,
+    /// The user (FR-IDN-026, FR-CLI-018).
+    pub user: Option<UserInput>,
     /// `owner`, `member` or `viewer` (FR-ACC-002).
     pub role: Option<String>,
 }
 
 /// `PATCH /projects/{p}/members/{user_id}` (`role`) (FR-ACC-009, FR-ACC-014).
+///
+/// Here and in every other `PATCH` below, `Some(None)` is `null`: it clears an optional field, and
+/// on one that cannot be cleared it is refused with `REQUIRED`, as an empty text is (FR-PLT-038).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct MemberPatch {
-    /// `owner`, `member` or `viewer` (FR-ACC-002).
-    pub role: Option<String>,
+    /// `owner`, `member` or `viewer` (FR-ACC-002); absent is refused too.
+    pub role: Option<Option<String>>,
 }
 
 /// `POST /projects/{p}/workitems`: a new Work Item (FR-WI-002…005, FR-WI-025; work-items.md
@@ -1543,7 +1884,7 @@ pub struct NewWorkItemInput {
     /// The description (FR-WI-005, FR-WI-025).
     pub desc: Option<String>,
     /// The parent Work Item id (FR-WI-015, FR-WI-016, FR-CLS-002).
-    pub parent: Option<u32>,
+    pub parent: Option<String>,
     /// The planned start date, `YYYY-MM-DD` (FR-WI-011).
     pub planstart: Option<String>,
     /// The planned end date, `YYYY-MM-DD` (FR-WI-011).
@@ -1551,13 +1892,14 @@ pub struct NewWorkItemInput {
     /// The start date-time, UTC (FR-WI-012).
     pub starteddt: Option<String>,
     /// The Sprint id (FR-WI-018, FR-SPR-011, FR-SPR-020).
-    pub sprint: Option<u16>,
+    pub sprint: Option<String>,
     /// The Release id (FR-WI-019, FR-REL-007, FR-REL-015).
-    pub release: Option<u16>,
-    /// The assignee's user id (FR-WI-038, FR-WI-030, FR-WI-031).
-    pub assignee: Option<u32>,
-    /// The ids of the tags to apply in the same operation, each once (FR-WI-039).
-    pub tags: Vec<u32>,
+    pub release: Option<String>,
+    /// The assignee (FR-WI-038, FR-WI-030, FR-WI-031, FR-CLI-018).
+    pub assignee: Option<UserInput>,
+    /// The tags to apply in the same operation, each once, by id or by written form (FR-WI-039,
+    /// FR-TAG-021).
+    pub tags: Vec<String>,
 }
 
 /// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022). `kind` is accepted so that a change is
@@ -1569,26 +1911,30 @@ pub struct NewWorkItemInput {
 )]
 pub struct WorkItemPatch {
     /// The kind; any change is refused (FR-WI-010).
-    pub kind: Option<String>,
+    pub kind: Option<Option<String>>,
     /// The title (FR-WI-025).
-    pub title: Option<String>,
+    pub title: Option<Option<String>>,
     /// The description (FR-WI-025).
-    pub desc: Option<String>,
+    pub desc: Option<Option<String>>,
     /// The parent Work Item id, or cleared (FR-WI-022, FR-WI-016, FR-CLS-005).
-    pub parent: Option<Option<u32>>,
+    pub parent: Option<Option<String>>,
     /// The planned start date (FR-WI-011).
     pub planstart: Option<Option<String>>,
     /// The planned end date (FR-WI-011).
     pub planend: Option<Option<String>>,
     /// The start date-time (FR-WI-012).
     pub starteddt: Option<Option<String>>,
+    /// The start date-time that `starteddt` was edited from, by a control that shows whole
+    /// seconds: when `starteddt` is this value without its milliseconds, it is this value
+    /// (TOQ-050, FR-WI-026).
+    pub starteddt_stored: Option<String>,
     /// The Sprint id, or cleared (FR-WI-018, FR-SPR-012, FR-SPR-020).
-    pub sprint: Option<Option<u16>>,
+    pub sprint: Option<Option<String>>,
     /// The Release id, or cleared (FR-WI-019, FR-REL-015).
-    pub release: Option<Option<u16>>,
-    /// The assignee's user id, or cleared: unassigned (FR-WI-028, FR-WI-030, FR-WI-031,
-    /// FR-WI-034).
-    pub assignee: Option<Option<u32>>,
+    pub release: Option<Option<String>>,
+    /// The assignee, or cleared: unassigned (FR-WI-028, FR-WI-030, FR-WI-031, FR-WI-034,
+    /// FR-CLI-018).
+    pub assignee: Option<Option<UserInput>>,
 }
 
 /// `POST /projects/{p}/workitems/{id}/comments` (FR-CMT-004, FR-CMT-005). `author` is not
@@ -1603,9 +1949,13 @@ pub struct NewCommentInput {
 
 /// `PATCH /projects/{p}/comments/{id}`: the text (FR-CMT-006, FR-CMT-008).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct CommentPatch {
     /// The text (FR-CMT-012).
-    pub text: Option<String>,
+    pub text: Option<Option<String>>,
 }
 
 /// `POST /projects/{p}/tags`: a new tag (FR-TAG-002, FR-TAG-012…015).
@@ -1629,7 +1979,7 @@ pub struct NewTagInput {
 )]
 pub struct TagPatch {
     /// The name (FR-TAG-012, FR-TAG-014).
-    pub name: Option<String>,
+    pub name: Option<Option<String>>,
     /// The description.
     pub desc: Option<Option<String>>,
     /// The colour (FR-TAG-013, FR-TAG-015).
@@ -1660,13 +2010,13 @@ pub struct NewSprintInput {
 )]
 pub struct SprintPatch {
     /// The name (FR-SPR-016, FR-SPR-024).
-    pub name: Option<String>,
+    pub name: Option<Option<String>>,
     /// The goal (FR-SPR-024).
     pub goal: Option<Option<String>>,
     /// The start date (FR-SPR-017, FR-SPR-024).
-    pub startdt: Option<String>,
+    pub startdt: Option<Option<String>>,
     /// The end date (FR-SPR-017, FR-SPR-024).
-    pub enddt: Option<String>,
+    pub enddt: Option<Option<String>>,
 }
 
 /// `POST /projects/{p}/releases`: a new, unreleased Release (FR-REL-010, FR-REL-011,
@@ -1679,8 +2029,8 @@ pub struct NewReleaseInput {
     pub desc: Option<String>,
     /// The planned date, `YYYY-MM-DD` (FR-REL-017, FR-REL-021).
     pub plandt: Option<String>,
-    /// The release date; any value is refused with `NOT_SETTABLE`, requirement DM6: a Release
-    /// is always created unreleased (web-api.md Resource map, Releases).
+    /// The release date; any value that is not empty (FR-PLT-006) is refused with `NOT_SETTABLE`,
+    /// requirement DM6: a Release is always created unreleased (web-api.md Resource map, Releases).
     pub releaseddt: Option<String>,
 }
 
@@ -1695,7 +2045,7 @@ pub struct NewReleaseInput {
 )]
 pub struct ReleasePatch {
     /// The name (FR-REL-012, FR-REL-021).
-    pub name: Option<String>,
+    pub name: Option<Option<String>>,
     /// The description (FR-REL-021).
     pub desc: Option<Option<String>>,
     /// The planned date (FR-REL-017, FR-REL-021).
@@ -1718,49 +2068,115 @@ pub struct ReleaseInput {
 pub struct NewBoardInput {
     /// The name (FR-KBN-022).
     pub name: Option<String>,
-    /// The tag ids of the intermediate columns, in column order (FR-KBN-003, FR-KBN-023).
-    pub tags: Vec<u16>,
+    /// The tags of the intermediate columns, by id or by written form, in column order
+    /// (FR-KBN-003, FR-KBN-023, FR-TAG-021).
+    pub tags: Vec<String>,
 }
 
 /// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags) (FR-KBN-003, FR-KBN-016,
 /// FR-KBN-022, FR-KBN-023, FR-KBN-068).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct BoardPatch {
     /// The name (FR-KBN-022).
-    pub name: Option<String>,
-    /// The tag ids of the intermediate columns, in the new column order (FR-KBN-003,
-    /// FR-KBN-020, FR-KBN-023, FR-KBN-024).
-    pub tags: Option<Vec<u16>>,
-    /// The board as the WEBSITE's configuration form was opened with it: the change is refused
-    /// with `KBN_BOARD_CHANGED` when the board differs (FR-KBN-068). `None`, always so from the
-    /// WEB API: no check (FR-KBN-071).
-    pub base: Option<BoardBase>,
+    pub name: Option<Option<String>>,
+    /// The tags of the intermediate columns, by id or by written form, in the new column order
+    /// (FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024, FR-TAG-021); `None` leaves the columns as they are, an empty list
+    /// removes every tag column.
+    pub tags: Option<Vec<String>>,
+    /// The configuration the change started from: required with `name` or `tags` (`REQUIRED`,
+    /// FR-KBN-083); a board that no longer has it is refused with `KBN_BOARD_CHANGED`
+    /// (FR-KBN-068). `Some(None)` is refused with `REQUIRED` whatever the change (FR-PLT-038).
+    pub base: Option<Option<BoardBase>>,
 }
 
-/// The configuration of a board that a change starts from (FR-KBN-068).
+/// The configuration form of a board: the board, and the tags its columns are chosen from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardConfiguration {
+    /// The board.
+    pub board: BoardSummary,
+    /// Every tag of the project, those that define a column of the board not offered.
+    pub tags: BoardTagOptions,
+}
+
+/// The tags from which the tag columns of a board are chosen (FR-KBN-003, FR-KBN-020,
+/// FR-KBN-066).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardTagOptions {
+    /// Every tag of the project, unpaged, in the order of [`TagOptions`].
+    pub tags: Vec<BoardTagOption>,
+    /// At least one of `tags` is offered.
+    pub any_offered: bool,
+}
+
+/// One tag of a [`BoardTagOptions`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardTagOption {
+    /// The tag.
+    pub tag: Tag,
+    /// The tag may still define a column: none of the board does (FR-KBN-020).
+    pub offered: bool,
+}
+
+/// The configuration of a board that a change starts from (FR-KBN-068, FR-KBN-083): given with
+/// every board ([`BoardSummary::base`], [`BoardView::base`]) and passed back unchanged. Both
+/// members are required.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardBase {
     /// The name.
-    pub name: String,
-    /// The tag ids of the tag columns, in column order.
-    pub tags: Vec<u16>,
+    pub name: Option<String>,
+    /// The tags of the tag columns, by id or by written form (FR-TAG-021), in column order.
+    pub tags: Option<Vec<String>>,
 }
 
-/// `POST /projects/{p}/boards/{id}/columns` (`tag`; WEBSITE): the tag column that `Create list`
-/// adds (FR-KBN-048, FR-KBN-070).
+impl BoardBase {
+    /// The configuration of a board named `name` with columns of the kinds `columns`.
+    fn of(name: &Name200, columns: impl Iterator<Item = BoardColumnKind>) -> Self {
+        Self {
+            name: Some(name.as_str().to_owned()),
+            tags: Some(
+                columns
+                    .filter_map(|kind| kind.tag_id().map(|tag| tag.get().to_string()))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+impl BoardSummary {
+    /// The configuration that a change of this board starts from (FR-KBN-083).
+    #[must_use]
+    pub fn base(&self) -> BoardBase {
+        BoardBase::of(&self.name, self.columns.iter().map(|c| c.kind))
+    }
+}
+
+impl BoardView {
+    /// The configuration that a change of this board starts from (FR-KBN-083).
+    #[must_use]
+    pub fn base(&self) -> BoardBase {
+        BoardBase::of(&self.name, self.columns.iter().map(|c| c.kind))
+    }
+}
+
+/// `POST /projects/{p}/boards/{id}/columns` (`tag`): the tag column added after the last one, on
+/// the WEBSITE by `Create list` (FR-KBN-048, FR-KBN-070, FR-KBN-084).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewColumnInput {
-    /// The tag id; absent is refused with `REQUIRED` on `tags`.
-    pub tag: Option<u16>,
+    /// The tag, by id or by written form (FR-TAG-021); absent or empty is refused with `REQUIRED` on `tags`.
+    pub tag: Option<String>,
 }
 
-/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`; WEBSITE): the
-/// new place of a tag column (FR-KBN-047, FR-KBN-070). Both members are required.
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`): the new place
+/// of a tag column (FR-KBN-047, FR-KBN-070, FR-KBN-084). Both members are required.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ColumnPlaceInput {
-    /// The neighbour, by column id; one that is no tag column of the board sends the column
-    /// after the last one.
-    pub anchor: Option<u16>,
+    /// The neighbour, by column id; the column itself, or one that is no tag column of the
+    /// board, sends the column after the last one.
+    pub anchor: Option<String>,
     /// `before` or `after` the `anchor`.
     pub place: Option<String>,
 }
@@ -1770,15 +2186,15 @@ pub struct ColumnPlaceInput {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CardMoveInput {
     /// The Work Item of the card.
-    pub wiid: Option<u32>,
+    pub wiid: Option<String>,
     /// The source column id (FR-KBN-007); absent, the column of the board holding the card
     /// (FR-KBN-029, FR-KBN-030).
-    pub from: Option<u16>,
+    pub from: Option<String>,
     /// The target column id (FR-KBN-007).
-    pub to: Option<u16>,
+    pub to: Option<String>,
     /// The neighbour card of the position in the target column, by `wiid`; given with
     /// `place` or not at all (FR-KBN-026; web-api.md, Board column pages).
-    pub anchor: Option<u32>,
+    pub anchor: Option<String>,
     /// `before` or `after` the `anchor`; given with `anchor` or not at all (FR-KBN-026).
     pub place: Option<String>,
 }
@@ -1798,28 +2214,18 @@ pub struct ColumnPatch {
 }
 
 /// `POST …/sprints/{id}/assign`, `…/unassign`, `…/releases/{id}/assign`, `…/unassign`
-/// (`wiids`): the Work Items of a bulk assignment, as given (FR-SPR-025…029, FR-REL-022…026;
-/// web-api.md Bulk assignment).
+/// (`wiids`): the Work Items of a bulk assignment, a shorter form of the bulk edit, as given
+/// (FR-SPR-025…029, FR-REL-022…026; web-api.md Bulk edit).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BulkAssignmentInput {
     /// The named Work Items, in request order; `None` when the member is absent.
-    pub wiids: Option<Vec<u32>>,
+    pub wiids: Option<Vec<String>>,
 }
 
-/// The outcome of an applied bulk assignment or unassignment: the Work Items whose `sprint`
-/// (`release`) changed and those left unchanged, each in request order (FR-SPR-025…028,
-/// FR-REL-022…025; business-outputs.md Sprints and Releases).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BulkAssignmentResult {
-    /// The changed Work Items.
-    pub changed: Vec<WorkItemId>,
-    /// The Work Items accepted unchanged (already in the target of an assign).
-    pub unchanged: Vec<WorkItemId>,
-}
-
-/// The bulk edit of the WEBSITE's Work Item list, `POST /projects/{p}/workitems/bulk`: the Work
-/// Items and the changes made to each of them (FR-VIEW-095…102). `None`, and an empty list of
-/// tags, change nothing.
+/// The bulk edit, `POST /projects/{p}/workitems/bulk`: the Work Items and the changes made to each
+/// of them (FR-VIEW-095…102, FR-VIEW-104). `None`, an empty value and an empty list of tags change
+/// nothing; `Some(None)` clears, and is refused for `state`, which cannot be cleared (FR-PLT-038,
+/// FR-VIEW-102).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[allow(
     clippy::option_option,
@@ -1827,33 +2233,88 @@ pub struct BulkAssignmentResult {
 )]
 pub struct BulkEditInput {
     /// The Work Items, each once, at most 100 (FR-VIEW-098, FR-VIEW-102).
-    pub wiids: Vec<u32>,
+    pub wiids: Vec<String>,
     /// `open` or `closed` (FR-WI-007, FR-WI-008).
-    pub state: Option<String>,
-    /// The assignee's user id, or cleared (FR-WI-028, FR-WI-030, FR-WI-031).
-    pub assignee: Option<Option<u32>>,
-    /// The tags to apply (FR-TAG-005).
-    pub add_tags: Vec<u16>,
-    /// The tags to remove; one that is also in `add_tags` ends removed (FR-VIEW-101).
-    pub remove_tags: Vec<u16>,
+    pub state: Option<Option<String>>,
+    /// The assignee, or cleared (FR-WI-028, FR-WI-030, FR-WI-031, FR-CLI-018).
+    pub assignee: Option<Option<UserInput>>,
+    /// The tags to apply, each by its id or its written form (FR-TAG-005, FR-TAG-021).
+    pub add_tags: Vec<String>,
+    /// The tags to remove, given as in `add_tags`; one that is in both ends removed (FR-VIEW-101).
+    pub remove_tags: Vec<String>,
     /// The Sprint id, or cleared (FR-WI-018, FR-SPR-020).
-    pub sprint: Option<Option<u16>>,
+    pub sprint: Option<Option<String>>,
     /// The Release id, or cleared (FR-WI-019, FR-REL-015).
-    pub release: Option<Option<u16>>,
+    pub release: Option<Option<String>>,
     /// The parent Work Item id, or cleared (FR-WI-016, FR-CLS-005).
-    pub parent: Option<Option<u32>>,
+    pub parent: Option<Option<String>>,
 }
 
 /// The outcome of a bulk edit that was not refused as a whole (FR-VIEW-099, FR-VIEW-103): each
 /// Work Item named is in exactly one place, each list in request order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BulkEditResult {
-    /// The Work Items accepted, those left unchanged included (FR-VIEW-100).
-    pub updated: Vec<WorkItemId>,
+    /// The Work Items changed.
+    pub changed: Vec<BulkEditChange>,
+    /// The Work Items accepted and left unchanged (FR-VIEW-100).
+    pub unchanged: Vec<WorkItemId>,
     /// The Work Items refused, which are unchanged.
     pub refused: Vec<BulkEditRefusal>,
     /// The failure that ended the operation after at least one Work Item was accepted.
     pub failure: Option<BulkEditFailure>,
+}
+
+impl BulkEditResult {
+    /// How many Work Items were accepted, those left unchanged included.
+    #[must_use]
+    pub const fn accepted(&self) -> usize {
+        self.changed.len() + self.unchanged.len()
+    }
+
+    /// Whether every Work Item, only some or none was accepted (FR-VIEW-105).
+    #[must_use]
+    pub const fn outcome(&self) -> BulkOutcome {
+        if self.refused.is_empty() && self.failure.is_none() {
+            BulkOutcome::All
+        } else if self.accepted() > 0 {
+            BulkOutcome::Some
+        } else {
+            BulkOutcome::None
+        }
+    }
+}
+
+/// How many of the Work Items of a bulk edit were accepted (FR-VIEW-105).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BulkOutcome {
+    /// Every one.
+    All,
+    /// Some, but not every one.
+    Some,
+    /// None.
+    None,
+}
+
+impl BulkOutcome {
+    /// The literal of the outcome: `all`, `some` or `none`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Some => "some",
+            Self::None => "none",
+        }
+    }
+}
+
+/// A Work Item that a bulk edit changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEditChange {
+    /// The Work Item.
+    pub id: WorkItemId,
+    /// The tags removed because they have the name of a tag applied, in ascending id (FR-TAG-016,
+    /// FR-CLI-024).
+    pub replaced: Vec<Tag>,
 }
 
 /// A Work Item named in a bulk edit.
@@ -1892,9 +2353,9 @@ pub struct BulkEditFailure {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ColumnOrderInput {
     /// The cards named, in their new relative order (FR-KBN-025).
-    pub wiids: Vec<u32>,
+    pub wiids: Vec<String>,
     /// The one card of a reorder to an end, given with `place` (FR-KBN-043).
-    pub wiid: Option<u32>,
+    pub wiid: Option<String>,
     /// `start` or `end`, given with `wiid` (FR-KBN-043).
     pub place: Option<String>,
 }

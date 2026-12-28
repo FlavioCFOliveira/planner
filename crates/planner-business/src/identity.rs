@@ -12,7 +12,7 @@ use planner_business_contracts::dto::{
     AdminUserView, LoginCallbackInput, LoginRedirect, LoginSession, PageInput, PhotoInput,
     ProfilePatch, ProfileView, ResultPage, UserCard,
 };
-use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
@@ -28,7 +28,7 @@ use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
     DeviceId, Email, IdpSubject, Name64, Name200, PhotoKey, SessionIdHash, ValueError,
-    optional_text,
+    is_random_text, optional_text,
 };
 
 use crate::internal::actor;
@@ -38,19 +38,21 @@ use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::consumed_prelogins::ConsumedPrelogins;
 use crate::internal::identity_provider::{IIdentityProvider, IdpError, IdpIdentity};
-use crate::internal::input::{Fields, invalid_field, page_request, user_path};
+use crate::internal::input::{Fields, page_request, user_path};
+use crate::internal::last_holders::{self, Leaving};
 use crate::internal::outputs::{admin_user_view, profile_view, user_card};
-use crate::internal::photo::{MAX_FILE_BYTES, process_blocking};
+use crate::internal::photo::process_blocking;
 use crate::internal::plumbing::central::{project_roles, projects, sessions, users};
 use crate::internal::refusal::{
-    conflict, entity_refusal, forbidden, from_op, internal, require_session, user_not_found,
+    entity_refusal, forbidden, from_op, internal, require_session, user_not_found,
 };
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::secrets::{base64url, constant_time_eq, random_32, sha256};
 use crate::internal::tx_runner::{OpError, TxRunner, map_data_error};
 
-/// The lifetime of the pre-login cookie content, 10 minutes (security.md, Pre-login cookie).
-const PRELOGIN_LIFETIME: time::Duration = time::Duration::minutes(10);
+/// The lifetime of the pre-login cookie and of its content, 10 minutes in seconds (security.md,
+/// Pre-login cookie).
+const PRELOGIN_LIFETIME: u32 = 10 * 60;
 
 /// The Identity unit (LA2 naming: `IIdentityService` / `IdentityService`), over the data
 /// source `D`, the clock `C`, the central repositories `R`, the Identity Provider `I` and the
@@ -64,16 +66,38 @@ pub struct IdentityService<B, D, C, R, I, P> {
     photos: Arc<P>,
     first_admin: IdpSubject,
     absolute_timeout: Duration,
+    /// The path of the consent page, the only one a login returns to (FR-AUTH-031).
+    consent_path: String,
     /// The pre-login cookies already accepted for a code exchange (#188).
     consumed: ConsumedPrelogins,
     backend: PhantomData<fn() -> B>,
 }
 
+/// The `sub` of the first administrator that the operator configured as `text` (FR-ACC-012),
+/// checked at startup.
+///
+/// # Errors
+///
+/// Why `text` is no `sub`, a sentence without its subject, which the configuration names.
+pub fn first_admin_subject(text: &str) -> Result<IdpSubject, String> {
+    IdpSubject::new(text).map_err(|_| {
+        format!(
+            "is not an OIDC subject (1-{} printable ASCII characters, no space at either end; DM1)",
+            IdpSubject::MAX
+        )
+    })
+}
+
 impl<B, D, C, R, I, P> IdentityService<B, D, C, R, I, P> {
     /// The unit over its dependencies, each shared by the container (LA20), with the `sub` of
-    /// the first administrator, `PLANNER_FIRST_ADMIN_SUB` (FR-ACC-012), and the session absolute
-    /// timeout, `PLANNER_SESSION_ABSOLUTE_TIMEOUT` (security.md SE2).
+    /// the first administrator, `PLANNER_FIRST_ADMIN_SUB` (FR-ACC-012), the session absolute
+    /// timeout, `PLANNER_SESSION_ABSOLUTE_TIMEOUT` (security.md SE2), and the path of the consent
+    /// page of the CLI login (FR-AUTH-031).
     #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per dependency of the unit, each built by the container (LA20)"
+    )]
     pub const fn new(
         source: Arc<D>,
         clock: Arc<C>,
@@ -82,6 +106,7 @@ impl<B, D, C, R, I, P> IdentityService<B, D, C, R, I, P> {
         photos: Arc<P>,
         first_admin: IdpSubject,
         absolute_timeout: Duration,
+        consent_path: String,
     ) -> Self {
         Self {
             source,
@@ -91,6 +116,7 @@ impl<B, D, C, R, I, P> IdentityService<B, D, C, R, I, P> {
             photos,
             first_admin,
             absolute_timeout,
+            consent_path,
             consumed: ConsumedPrelogins::new(),
             backend: PhantomData,
         }
@@ -172,22 +198,18 @@ impl Prelogin {
         text
     }
 
-    /// The content of `text`, `None` when it is not of the serialised form.
-    fn decode(text: &str) -> Option<Self> {
+    /// The content of `text`, `None` when it is not of the serialised form; `consent` as in
+    /// [`return_path`].
+    fn decode(text: &str, consent: &str) -> Option<Self> {
         let mut parts = text.splitn(5, '.');
         let (state, nonce, verifier, expires) =
             (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-        let random = |p: &str| {
-            p.len() == 43
-                && p.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        };
-        if !random(state) || !random(nonce) || !random(verifier) {
+        if ![state, nonce, verifier].into_iter().all(is_random_text) {
             return None;
         }
         let return_to = match parts.next() {
             None => None,
-            Some(path) => Some(return_path(path)?.to_owned()),
+            Some(path) => Some(return_path(path, consent)?.to_owned()),
         };
         Some(Self {
             state: state.to_owned(),
@@ -202,12 +224,14 @@ impl Prelogin {
 /// The longest `return` path kept (security.md, OIDC login, step 2).
 const RETURN_MAX_CHARS: usize = 2048;
 
-/// `path` when it is a `return` value the login keeps: a relative reference starting with
-/// `/oauth/authorize?`, at most 2,048 characters, every character visible ASCII; `None`
+/// `path` when it is a `return` value the login keeps: the path `consent` followed by a query, at
+/// most 2,048 characters, every character visible ASCII; `None`
 /// otherwise, and the value is then ignored, so there is no open redirect (FR-AUTH-031;
 /// security.md, OIDC login, step 2).
-fn return_path(path: &str) -> Option<&str> {
-    (path.starts_with("/oauth/authorize?")
+fn return_path<'a>(path: &'a str, consent: &str) -> Option<&'a str> {
+    (path
+        .strip_prefix(consent)
+        .is_some_and(|rest| rest.starts_with('?'))
         && path.len() <= RETURN_MAX_CHARS
         && path.bytes().all(|b| b.is_ascii_graphic()))
     .then_some(path)
@@ -299,9 +323,6 @@ where
         target: UserId,
         content: &[u8],
     ) -> Result<ProfileView, BusinessError> {
-        if content.len() > MAX_FILE_BYTES {
-            return Err(invalid_field("photo", FieldCode::TooLong, "FR-IDN-006"));
-        }
         let webp = process_blocking(content.to_vec()).await?;
         let mut key = [0_u8; 16];
         rand::fill(&mut key);
@@ -330,7 +351,7 @@ where
     async fn touch_current(&self, target: UserId) -> Result<(), BusinessError> {
         if let Some(old) = self.user(target).await?.photo {
             self.photos
-                .touch(&old)
+                .touch(&old, self.clock.now().to_whole_seconds())
                 .await
                 .map_err(|e| map_data_error(e, None))?;
         }
@@ -527,7 +548,7 @@ where
 }
 
 /// Inserts the profile of a first login. A concurrent first login of the same `sub` is
-/// serialised by `uq_users_idp_subject` (data-integrity-and-concurrency.md, Rule enforcement):
+/// serialised by the uniqueness of the `sub` (data-integrity-and-concurrency.md, Rule enforcement):
 /// the loser re-runs the whole login transaction, which then finds the profile, as for any
 /// other transaction conflict (L4).
 async fn create_user<B, R>(
@@ -539,13 +560,14 @@ where
     B: IDataBackend,
     R: ICentralRepositories<B>,
 {
-    match calls::create_user::<B, R::Users>(central.users(), tx, new).await {
-        Ok(id) => Ok(id),
-        Err(DataError::UniqueViolation {
-            constraint: "uq_users_idp_subject",
-        }) => Err(OpError::data(DataError::Retryable, users::TABLE)),
-        Err(error) => Err(OpError::data(error, users::TABLE)),
-    }
+    calls::create_user::<B, R::Users>(central.users(), tx, new)
+        .await
+        .map_err(|error| match error {
+            DataError::UniqueViolation { constraint } if users::TABLE.reruns(constraint) => {
+                OpError::data(DataError::Retryable, users::TABLE)
+            }
+            error => OpError::data(error, users::TABLE),
+        })
 }
 
 /// The validated fields of a profile edit (FR-IDN-022): `None` leaves a field unchanged,
@@ -613,48 +635,6 @@ fn edit<T>(
         None => Some(None),
         Some(text) => fields.check(name, optional_text(text, new), "FR-IDN-022"),
     }
-}
-
-/// Refuses with `ACC_LAST_OWNER` when `target` is the only `owner` of one of the projects
-/// `owned` (FR-IDN-018). Under the X locks on those `projects` rows, the roles read with S locks
-/// are current.
-async fn last_owner_check<B, R>(
-    tx: &mut B::Tx<'_>,
-    central: &R,
-    owned: &[ProjectId],
-    target: UserId,
-) -> Result<(), OpError>
-where
-    B: IDataBackend,
-    R: ICentralRepositories<B>,
-{
-    for project in owned {
-        let roles = project_roles::list_locked::<B, R::ProjectRoles>(
-            central.project_roles(),
-            tx,
-            &ProjectRoleFilter {
-                project: Some(*project),
-                user: None,
-            },
-            LockMode::Shared,
-        )
-        .await?;
-        let owns = roles
-            .iter()
-            .any(|r| r.role == Role::Owner && r.user() == target);
-        let other_owner = roles
-            .iter()
-            .any(|r| r.role == Role::Owner && r.user() != target);
-        if owns && !other_owner {
-            return Err(conflict(
-                Code::AccLastOwner,
-                "FR-IDN-018",
-                "The user is the last owner of a project.",
-            )
-            .into());
-        }
-    }
-    Ok(())
 }
 
 /// The deactivation transaction (FR-IDN-010, FR-IDN-012, FR-IDN-014, FR-IDN-018…020,
@@ -727,17 +707,11 @@ where
     if owned_now.iter().any(|p| !owned.contains(p)) {
         return Err(OpError::data(DataError::Retryable, project_roles::TABLE));
     }
-    last_owner_check::<B, R>(tx, central, &owned_now, target).await?;
-    // FR-IDN-020: the active administrators, all locked X.
-    let active_admins = admins.iter().filter(|u| !u.is_deactivated()).count();
-    if user.is_admin() && active_admins <= 1 {
-        return Err(conflict(
-            Code::AccLastAdmin,
-            "FR-IDN-020",
-            "The user is the last active administrator.",
-        )
-        .into());
+    for project in &owned_now {
+        last_holders::keep_an_owner::<B, R>(tx, central, *project, target, Leaving::Account)
+            .await?;
     }
+    last_holders::keep_an_administrator(&admins, target, Leaving::Account)?;
     let before = user.clone();
     user.deactivate().map_err(entity_refusal)?;
     users::update::<B, R::Users>(central.users(), tx, &user).await?;
@@ -787,8 +761,10 @@ where
             nonce: base64url(&random_32()),
             verifier: base64url(&random_32()),
             expires: unix_seconds(self.clock.now().to_whole_seconds())
-                + PRELOGIN_LIFETIME.whole_seconds(),
-            return_to: return_to.and_then(return_path).map(str::to_owned),
+                + i64::from(PRELOGIN_LIFETIME),
+            return_to: return_to
+                .and_then(|path| return_path(path, &self.consent_path))
+                .map(str::to_owned),
         };
         let authorization_url = self
             .idp
@@ -798,6 +774,7 @@ where
         Ok(LoginRedirect {
             authorization_url,
             prelogin: prelogin.encode(),
+            max_age: PRELOGIN_LIFETIME,
         })
     }
 
@@ -810,7 +787,7 @@ where
         let prelogin = input
             .prelogin
             .as_deref()
-            .and_then(Prelogin::decode)
+            .and_then(|text| Prelogin::decode(text, &self.consent_path))
             .ok_or_else(login_invalid)?;
         let now = unix_seconds(self.clock.now().to_whole_seconds());
         if now >= prelogin.expires {
@@ -939,6 +916,7 @@ where
             total: page.total,
             limit: request.limit,
             offset: request.offset,
+            order: request.given,
         })
     }
 

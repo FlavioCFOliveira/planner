@@ -39,24 +39,14 @@ const API_PREFIX: [&str; 2] = ["api", "v1"];
 /// keeps its brackets).
 const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "[::1]", "localhost"];
 
-/// One path segment of an [`ApiRequest`], encoded when the URL is built.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Segment {
-    /// Percent-encoded by the URL's own path-segment rules: a project name, a noun, an id.
-    Plain(String),
-    /// Every byte outside the RFC 3986 unreserved set (`A–Z a–z 0–9 - . _ ~`) percent-encoded:
-    /// a user `email` (cli.md, User arguments; C18).
-    Strict(String),
-}
-
 /// One request to `/api/v1`: method, path segments below `/api/v1`, query and JSON body.
 ///
-/// Path segments are percent-encoded when the URL is built, so a project name or an id is
-/// passed as it is.
+/// Path segments are percent-encoded when the URL is built ([`request_url`]), so every value is
+/// passed as it is: none is removed or changed.
 #[derive(Debug, Clone)]
 pub struct ApiRequest {
     method: Method,
-    segments: Vec<Segment>,
+    segments: Vec<String>,
     query: Vec<(&'static str, String)>,
     body: Option<serde_json::Value>,
 }
@@ -67,21 +57,10 @@ impl ApiRequest {
     pub fn new<S: AsRef<str>>(method: Method, segments: &[S]) -> Self {
         Self {
             method,
-            segments: segments
-                .iter()
-                .map(|s| Segment::Plain(s.as_ref().to_owned()))
-                .collect(),
+            segments: segments.iter().map(|s| s.as_ref().to_owned()).collect(),
             query: Vec::new(),
             body: None,
         }
-    }
-
-    /// Appends a path segment encoded strictly: every byte outside the RFC 3986 unreserved set
-    /// percent-encoded (cli.md, User arguments: the `{user}` segment of the membership verbs).
-    #[must_use]
-    pub fn strict_segment(mut self, segment: &str) -> Self {
-        self.segments.push(Segment::Strict(segment.to_owned()));
-        self
     }
 
     /// `GET /api/v1/<segments…>`.
@@ -127,6 +106,25 @@ impl ApiRequest {
         match value {
             Some(value) => self.query(name, value),
             None => self,
+        }
+    }
+
+    /// Refuses a value of the command that leaves the request without its address (cli.md, Local
+    /// validation): an empty path segment, or `.` and `..`, which a URL drops with the segment
+    /// before it, so that the request would go to another resource.
+    ///
+    /// Errors: such a segment (exit 2, `USAGE`).
+    pub fn check_address(&self) -> Result<(), CliError> {
+        let unusable = |segment: &&String| matches!(segment.as_str(), "" | "." | "..");
+        match self.segments.iter().find(unusable) {
+            None => Ok(()),
+            Some(text) => Err(CliError::new(
+                ErrorCode::Usage,
+                format!(
+                    "'{text}' designates no project, entity or user: an empty value, . and .. are \
+                     no part of an address; nothing was sent"
+                ),
+            )),
         }
     }
 
@@ -389,29 +387,23 @@ impl ApiClient {
     }
 }
 
-/// `<base>/api/v1/<segments…>?<query>`: every segment percent-encoded, the query pairs in the
-/// order they were added, a repeated name once per value (`kind=task&kind=defect`, web-api.md
-/// W10).
+/// `<base>/api/v1/<segments…>?<query>`: every segment with each byte outside the RFC 3986
+/// unreserved set percent-encoded (cli.md, Local validation), so that the server reads it as given;
+/// the query pairs in the order they were added, a repeated name once per value
+/// (`kind=task&kind=defect`, web-api.md W10).
 pub fn request_url(base: &Url, request: &ApiRequest) -> Url {
     let mut url = base.clone();
     if let Ok(mut path) = url.path_segments_mut() {
         path.pop_if_empty().extend(API_PREFIX);
     }
+    // Not by `PathSegmentsMut::push`, which leaves out a tab and a line break. `set_path` keeps
+    // `%XX` as it is, and the text added holds only unreserved bytes and `%XX`.
+    let mut path = url.path().to_owned();
     for segment in &request.segments {
-        match segment {
-            Segment::Plain(text) => {
-                if let Ok(mut path) = url.path_segments_mut() {
-                    path.push(text);
-                }
-            }
-            // `set_path` keeps `%XX` as it is and the text holds only unreserved bytes and
-            // `%XX`, so the encoding is exactly the strict one.
-            Segment::Strict(text) => {
-                let path = format!("{}/{}", url.path(), strict_encode(text));
-                url.set_path(&path);
-            }
-        }
+        path.push('/');
+        path.push_str(&strict_encode(segment));
     }
+    url.set_path(&path);
     if !request.query.is_empty() {
         url.query_pairs_mut()
             .extend_pairs(request.query.iter().map(|(k, v)| (*k, v.as_str())));
@@ -776,18 +768,17 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// cli.md, User arguments (C18): an `email` segment is percent-encoded outside the RFC 3986
-    /// unreserved set, `/`, `+`, `@` and non-ASCII included; plain segments keep their rules.
+    /// cli.md, Local validation: a segment is percent-encoded outside the RFC 3986 unreserved
+    /// set, `/`, `+`, `@` and non-ASCII included.
     #[test]
-    fn strict_segments_encode_every_byte_outside_the_unreserved_set() {
+    fn segments_encode_every_byte_outside_the_unreserved_set() {
         let base = Url::parse("https://planner.test/base/").expect("base");
-        let request =
-            ApiRequest::delete(&["projects", "p 1", "members"]).strict_segment("A.b_c~d-e+f/g@é x");
+        let request = ApiRequest::delete(&["projects", "p 1", "members", "A.b_c~d-e+f/g@é x"]);
         assert_eq!(
             request_url(&base, &request).as_str(),
             "https://planner.test/base/api/v1/projects/p%201/members/A.b_c~d-e%2Bf%2Fg%40%C3%A9%20x"
         );
-        let request = ApiRequest::patch(&["projects", "p", "members"]).strict_segment("7");
+        let request = ApiRequest::patch(&["projects", "p", "members", "7"]);
         assert_eq!(
             request_url(&base, &request).path(),
             "/base/api/v1/projects/p/members/7"
@@ -925,6 +916,21 @@ mod tests {
         ApiClient {
             http: Client::new(),
             base: check_server_url(base).expect("valid"),
+        }
+    }
+
+    /// cli.md, Local validation: a value that would move the request to another resource is
+    /// refused; any other is encoded.
+    #[test]
+    fn a_segment_that_is_no_address_is_refused() {
+        for segment in ["", ".", ".."] {
+            let request = ApiRequest::get(&["projects", "p1", "workitems", segment]);
+            let error = request.check_address().expect_err(segment);
+            assert_eq!(error.exit(), crate::exit::Exit::Usage, "{segment:?}");
+        }
+        for segment in ["5", "...", "a/b", " ", "%2e", "..\n", "\t.."] {
+            let request = ApiRequest::get(&["projects", "p1", "workitems", segment]);
+            assert!(request.check_address().is_ok(), "{segment:?}");
         }
     }
 

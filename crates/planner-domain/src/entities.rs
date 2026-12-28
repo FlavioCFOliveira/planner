@@ -202,25 +202,25 @@ impl fmt::Display for EntityError {
             Self::WorkItemParentNotAllowed { kind, parent } => write!(
                 f,
                 "{} {} cannot have {} {} parent",
-                article(kind.as_db_str()),
-                kind.as_db_str(),
-                article(parent.as_db_str()),
-                parent.as_db_str()
+                article(kind.as_str()),
+                kind.as_str(),
+                article(parent.as_str()),
+                parent.as_str()
             )?,
             Self::WorkItemSprintNotAllowed(kind) => {
                 write!(
                     f,
                     "{} {} cannot join a sprint",
-                    article(kind.as_db_str()),
-                    kind.as_db_str()
+                    article(kind.as_str()),
+                    kind.as_str()
                 )?;
             }
             Self::WorkItemReleaseNotAllowed(kind) => {
                 write!(
                     f,
                     "{} {} cannot join a release",
-                    article(kind.as_db_str()),
-                    kind.as_db_str()
+                    article(kind.as_str()),
+                    kind.as_str()
                 )?;
             }
             Self::WorkItemAlreadyClosed => f.write_str("work item is already closed")?,
@@ -229,16 +229,16 @@ impl fmt::Display for EntityError {
                 write!(
                     f,
                     "{} {} cannot block a work item",
-                    article(kind.as_db_str()),
-                    kind.as_db_str()
+                    article(kind.as_str()),
+                    kind.as_str()
                 )?;
             }
             Self::SelfBlock => f.write_str("a work item cannot block itself")?,
             Self::SprintInvalidTransition { from, to } => write!(
                 f,
                 "sprint cannot change from {} to {}",
-                from.as_db_str(),
-                to.as_db_str()
+                from.as_str(),
+                to.as_str()
             )?,
             Self::SprintEndBeforeStart => f.write_str("sprint ends before it starts")?,
             Self::SprintFrozen => f.write_str("sprint is closed")?,
@@ -271,8 +271,8 @@ impl fmt::Display for EntityError {
             Self::ProjectInvalidTransition { from, to } => write!(
                 f,
                 "project cannot change from {} to {}",
-                from.as_db_str(),
-                to.as_db_str()
+                from.as_str(),
+                to.as_str()
             )?,
             Self::TokenExpiryOutOfRange => f.write_str("token expiry is out of range")?,
             Self::TokenAlreadyRevoked => f.write_str("token is already revoked")?,
@@ -882,6 +882,51 @@ pub struct Tag {
     pub desc: Option<LongText>,
 }
 
+impl Tag {
+    /// The written form of the tag: `name`, or `name::value` (BR-TAG-002).
+    #[must_use]
+    pub fn written(&self) -> String {
+        self.written_form().to_string()
+    }
+
+    /// The written form of the tag (see [`Tag::written`]), written without a `String`.
+    #[must_use]
+    pub const fn written_form(&self) -> WrittenForm<'_> {
+        WrittenForm(self)
+    }
+
+    /// The order of the written forms of two tags, in bytes (FR-VIEW-048), that of
+    /// [`Tag::written`] without building them.
+    #[must_use]
+    pub fn cmp_written(&self, other: &Self) -> std::cmp::Ordering {
+        fn bytes(tag: &Tag) -> impl Iterator<Item = u8> + '_ {
+            let value = tag.value.as_ref().map(TagValue::as_str);
+            let separator = value.map_or("", |_| "::");
+            tag.name
+                .as_str()
+                .bytes()
+                .chain(separator.bytes())
+                .chain(value.unwrap_or_default().bytes())
+        }
+        bytes(self).cmp(bytes(other))
+    }
+}
+
+/// The written form of a tag (BR-TAG-002), as a [`fmt::Display`]: `name` or `name::value`.
+#[derive(Debug, Clone, Copy)]
+pub struct WrittenForm<'a>(&'a Tag);
+
+impl fmt::Display for WrittenForm<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.name.as_str())?;
+        if let Some(value) = &self.0.value {
+            f.write_str("::")?;
+            f.write_str(value.as_str())?;
+        }
+        Ok(())
+    }
+}
+
 /// A Sprint not yet stored: the [`Sprint`] without its id (DM3), built by [`NewSprint::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSprint {
@@ -1011,12 +1056,44 @@ impl Sprint {
         self.state
     }
 
-    /// Refuses an edit of a closed Sprint (FR-SPR-022).
+    /// Whether the Sprint is closed: its fields and its assignments are frozen (FR-SPR-020,
+    /// FR-SPR-022, FR-CLS-006).
+    #[must_use]
+    pub const fn is_closed(&self) -> bool {
+        matches!(self.state, SprintState::Closed)
+    }
+
+    /// Whether its state allows an edit (FR-SPR-022).
+    #[must_use]
+    pub const fn can_edit(&self) -> bool {
+        !self.is_closed()
+    }
+
+    /// Whether its state allows [`Sprint::activate`] (FR-SPR-007).
+    #[must_use]
+    pub const fn can_activate(&self) -> bool {
+        matches!(self.state, SprintState::Planned)
+    }
+
+    /// Whether its state allows [`Sprint::close`] (FR-SPR-007).
+    #[must_use]
+    pub const fn can_close(&self) -> bool {
+        matches!(self.state, SprintState::Active)
+    }
+
+    /// Whether its state allows its deletion (FR-SPR-023). That no Work Item is assigned to it
+    /// (FR-SPR-021) is checked by the business layer.
+    #[must_use]
+    pub const fn can_delete(&self) -> bool {
+        !self.is_closed()
+    }
+
+    /// Refuses an edit that the state does not allow.
     const fn check_editable(&self) -> Result<(), EntityError> {
-        if matches!(self.state, SprintState::Closed) {
-            Err(EntityError::SprintFrozen)
-        } else {
+        if self.can_edit() {
             Ok(())
+        } else {
+            Err(EntityError::SprintFrozen)
         }
     }
 
@@ -1048,22 +1125,16 @@ impl Sprint {
     /// `planned → active` (FR-SPR-007). Any other current state is refused. At most one active
     /// Sprint (FR-SPR-008) is enforced by the database.
     pub const fn activate(&mut self) -> Result<(), EntityError> {
-        self.transition(SprintState::Planned, SprintState::Active)
+        self.transition(self.can_activate(), SprintState::Active)
     }
 
     /// `active → closed` (FR-SPR-007). Any other current state is refused. Closing requires
     /// every assigned Work Item to be closed (FR-SPR-009), checked by the business layer.
     pub const fn close(&mut self) -> Result<(), EntityError> {
-        self.transition(SprintState::Active, SprintState::Closed)
+        self.transition(self.can_close(), SprintState::Closed)
     }
 
-    const fn transition(&mut self, from: SprintState, to: SprintState) -> Result<(), EntityError> {
-        // `PartialEq` is not `const`; compare the variants by pattern.
-        let allowed = matches!(
-            (self.state, from),
-            (SprintState::Planned, SprintState::Planned)
-                | (SprintState::Active, SprintState::Active)
-        );
+    const fn transition(&mut self, allowed: bool, to: SprintState) -> Result<(), EntityError> {
         if allowed {
             self.state = to;
             Ok(())
@@ -1181,12 +1252,38 @@ impl Release {
         self.releaseddt
     }
 
-    /// Refuses an edit of a released Release (FR-REL-019).
+    /// Whether the Release is released (FR-REL-004): its fields and its assignments are frozen
+    /// (FR-REL-015, FR-REL-019, FR-CLS-006).
+    #[must_use]
+    pub const fn is_released(&self) -> bool {
+        self.releaseddt.is_some()
+    }
+
+    /// Whether its state allows an edit (FR-REL-019).
+    #[must_use]
+    pub const fn can_edit(&self) -> bool {
+        !self.is_released()
+    }
+
+    /// Whether its state allows [`Release::release`] (FR-REL-019).
+    #[must_use]
+    pub const fn can_release(&self) -> bool {
+        !self.is_released()
+    }
+
+    /// Whether its state allows its deletion (FR-REL-020). That no Work Item is assigned to it
+    /// (FR-REL-016) is checked by the business layer.
+    #[must_use]
+    pub const fn can_delete(&self) -> bool {
+        !self.is_released()
+    }
+
+    /// Refuses an edit that the state does not allow.
     const fn check_editable(&self) -> Result<(), EntityError> {
-        if self.releaseddt.is_some() {
-            Err(EntityError::ReleaseAlreadyReleased)
-        } else {
+        if self.can_edit() {
             Ok(())
+        } else {
+            Err(EntityError::ReleaseAlreadyReleased)
         }
     }
 
@@ -1218,8 +1315,8 @@ impl Release {
     /// Work Item check (FR-REL-005) and `date` ≤ current UTC date (FR-REL-018) are checked by
     /// the business layer.
     pub const fn release(&mut self, date: UtcDate) -> Result<(), EntityError> {
-        if let Err(e) = self.check_editable() {
-            return Err(e);
+        if !self.can_release() {
+            return Err(EntityError::ReleaseAlreadyReleased);
         }
         self.releaseddt = Some(date);
         Ok(())
@@ -1289,6 +1386,22 @@ fn tag_position(index: usize) -> Result<u8, EntityError> {
         .ok_or(EntityError::BoardTooManyTagColumns)
 }
 
+/// The tags of the tag columns of a board, in column order: refuses a tag given twice
+/// (FR-KBN-020) and more than [`MAX_TAG_COLUMNS`] tags (FR-KBN-024).
+pub fn check_tag_columns(tags: impl IntoIterator<Item = TagId>) -> Result<Vec<TagId>, EntityError> {
+    let mut checked: Vec<TagId> = Vec::new();
+    for tag in tags {
+        if checked.contains(&tag) {
+            return Err(EntityError::BoardDuplicateTagColumn(tag));
+        }
+        if checked.len() == MAX_TAG_COLUMNS {
+            return Err(EntityError::BoardTooManyTagColumns);
+        }
+        checked.push(tag);
+    }
+    Ok(checked)
+}
+
 /// A board not yet stored: the [`Board`] without its ids (DM3), built by [`NewBoard::new`].
 ///
 /// Its columns are `open`, one tag column per entry of [`NewBoard::tags`] in that order, and
@@ -1301,22 +1414,11 @@ pub struct NewBoard {
 
 impl NewBoard {
     /// A board with the columns `open`, one per tag in the given order, and `closed`
-    /// (FR-KBN-002, FR-KBN-003, FR-KBN-023). Refuses a tag given twice (FR-KBN-020) and more
-    /// than [`MAX_TAG_COLUMNS`] tags (FR-KBN-024).
+    /// (FR-KBN-002, FR-KBN-003, FR-KBN-023), under the refusals of [`check_tag_columns`].
     pub fn new(name: Name200, tags: impl IntoIterator<Item = TagId>) -> Result<Self, EntityError> {
-        let mut checked: Vec<TagId> = Vec::new();
-        for tag in tags {
-            if checked.contains(&tag) {
-                return Err(EntityError::BoardDuplicateTagColumn(tag));
-            }
-            if checked.len() == MAX_TAG_COLUMNS {
-                return Err(EntityError::BoardTooManyTagColumns);
-            }
-            checked.push(tag);
-        }
         Ok(Self {
             name,
-            tags: checked,
+            tags: check_tag_columns(tags)?,
         })
     }
 
@@ -1580,8 +1682,8 @@ impl Board {
     }
 
     /// Moves the tag column `column` immediately before or after the tag column `anchor`, or
-    /// after the last tag column when `anchor` is not a tag column of the board; beside itself
-    /// it keeps its place (FR-KBN-047, FR-KBN-070). The other tag columns keep their order.
+    /// after the last tag column when `anchor` is the column itself or not a tag column of the
+    /// board (FR-KBN-047, FR-KBN-070, FR-KBN-084). The other tag columns keep their order.
     /// Returns the columns whose position changed, for the business layer to update. Refuses
     /// `column` as [`Self::remove_tag_column`] does.
     pub fn move_tag_column(
@@ -1591,9 +1693,6 @@ impl Board {
         place: Place,
     ) -> Result<Vec<BoardColumn>, EntityError> {
         let at = self.tag_column_index(column)?;
-        if anchor == column {
-            return Ok(Vec::new());
-        }
         let mut tags = self.tag_columns().to_vec();
         let moved = tags.remove(at);
         let to = tags
@@ -1854,10 +1953,6 @@ const fn field(name: &'static str, kind: AuditFieldKind) -> AuditField {
     AuditField { name, kind }
 }
 
-/// The literals of a Sprint's `state` (FR-SPR-005).
-const SPRINT_STATES: &[&str] = &["planned", "active", "closed"];
-/// The literals of a project role (FR-ACC-002).
-const ROLES: &[&str] = &["owner", "member", "viewer"];
 /// The literals of a user's `state` (FR-IDN-010, FR-IDN-015).
 pub const USER_STATES: &[&str] = &["active", "deactivated"];
 
@@ -1899,7 +1994,7 @@ const SPRINT_FIELDS: &[AuditField] = &[
     field("goal", AuditFieldKind::NameOnly),
     field("startdt", AuditFieldKind::Date),
     field("enddt", AuditFieldKind::Date),
-    field("state", AuditFieldKind::Literal(SPRINT_STATES)),
+    field("state", AuditFieldKind::Literal(SprintState::LITERALS)),
 ];
 const RELEASE_FIELDS: &[AuditField] = &[
     field("name", AuditFieldKind::Text),
@@ -1916,7 +2011,7 @@ const USER_FIELDS: &[AuditField] = &[
     field("admin", AuditFieldKind::Bool),
     field("state", AuditFieldKind::Literal(USER_STATES)),
 ];
-const ROLE_FIELDS: &[AuditField] = &[field("role", AuditFieldKind::Literal(ROLES))];
+const ROLE_FIELDS: &[AuditField] = &[field("role", AuditFieldKind::Literal(Role::LITERALS))];
 const TOKEN_FIELDS: &[AuditField] = &[field("revoked", AuditFieldKind::Bool)];
 
 /// An entity named by an audit entry, with the fields a `modify` entry may list (web-api.md
@@ -2177,7 +2272,7 @@ impl Blocking {
         blocked: WorkItemId,
     ) -> Result<Self, EntityError> {
         let (blocker, kind) = blocker;
-        if !matches!(kind, WorkItemKind::Issue) {
+        if !kind.may_block() {
             return Err(EntityError::BlockerNotIssue(kind));
         }
         if blocker.get() == blocked.get() {
@@ -2946,11 +3041,24 @@ impl Token {
         self.revoked
     }
 
-    /// Whether the token is active at `now`: neither revoked nor expired (FR-AUTH-041). A
-    /// token is expired from the moment `now` reaches its `expiresdt`.
+    /// Whether the token, and with it its current refresh credential, is expired at `now`: from
+    /// the moment `now` reaches its `expiresdt` (FR-AUTH-026, FR-AUTH-059).
+    #[must_use]
+    pub fn is_expired(&self, now: UtcDateTime) -> bool {
+        self.expiresdt <= now
+    }
+
+    /// Whether its access credential is expired at `now`: from the moment `now` reaches its
+    /// `access_expiresdt` (FR-AUTH-002, FR-AUTH-059), and with an expired token (FR-AUTH-041).
+    #[must_use]
+    pub fn is_access_expired(&self, now: UtcDateTime) -> bool {
+        self.access_expiresdt <= now || self.is_expired(now)
+    }
+
+    /// Whether the token is active at `now`: neither revoked nor expired (FR-AUTH-041).
     #[must_use]
     pub fn is_active(&self, now: UtcDateTime) -> bool {
-        !self.revoked && now < self.expiresdt
+        !self.revoked && !self.is_expired(now)
     }
 
     /// The last use the token list shows: `refresheddt` for a `login` token, none for a setup
@@ -2978,7 +3086,7 @@ impl Token {
         if self.revoked {
             return Err(EntityError::TokenRefreshRevoked);
         }
-        if at >= self.expiresdt {
+        if self.is_expired(at) {
             return Err(EntityError::TokenRefreshExpired);
         }
         let access_expiresdt = after(at, ACCESS_LIFETIME)?;
@@ -3309,13 +3417,20 @@ impl AuthCode {
         self.token
     }
 
+    /// Whether the code is expired at `now`: from the moment `now` reaches its `expiresdt`
+    /// (FR-AUTH-052).
+    #[must_use]
+    pub fn is_expired(&self, now: UtcDateTime) -> bool {
+        self.expiresdt <= now
+    }
+
     /// Redeems the code at `at`: `used` = true. Refuses a used code and `at` at or after
     /// `expiresdt` (FR-AUTH-052).
     pub fn redeem(&mut self, at: UtcDateTime) -> Result<(), EntityError> {
         if self.used {
             return Err(EntityError::AuthCodeUsed);
         }
-        if at >= self.expiresdt {
+        if self.is_expired(at) {
             return Err(EntityError::AuthCodeExpired);
         }
         self.used = true;

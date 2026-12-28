@@ -15,13 +15,15 @@ use std::time::Duration;
 
 use planner_business_contracts::dto::{
     ActivityInput, ActivityItem, ActivityShow, BoardBase, BoardPatch, BoardReadInput,
-    CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch,
-    FilterInput, GanttFilterInput, NewBoardInput, NewColumnInput, NewCommentInput, NewReleaseInput,
-    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, PlanningItem, PlanningItems,
-    PlanningTarget, ReleaseInput, ReleasePatch, SprintPatch, TagPatch, WorkItemListInput,
-    WorkItemPatch,
+    BulkEditFields, BulkEditInput, BulkEditParents, CardColumnView, CardMoveInput, CardPageInput,
+    CardPlace, CardPlacesView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch,
+    CreationOptions, FilterField, FilterInput, FilterOp, GanttFilterInput, LinkRole, NewBoardInput,
+    NewColumnInput, NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput,
+    NewWorkItemInput, PageInput, PlanningItem, PlanningItems, PlanningTarget, Progress,
+    ReleaseInput, ReleasePatch, SprintPatch, TagPatch, UserInput, WorkItemCandidates,
+    WorkItemListInput, WorkItemPatch,
 };
-use planner_business_contracts::error::{Code, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
 use planner_business_contracts::services::audit::IAuditService as _;
 use planner_business_contracts::services::boards::IBoardService as _;
@@ -36,13 +38,15 @@ use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepositor
 use planner_data::error::DataError;
 use planner_data::migrator::{
     CatalogueDescription, ISchemaMigrator as _, MigrationChecksum, MigrationDescription,
-    MigrationStepError, SchemaState, SchemaTarget, StepKind, VersionedSchema,
+    MigrationStepError, SchemaState, SchemaTarget, StepKind, StepUndone, VersionedSchema,
 };
 use planner_data::page::{Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore as _, PhotoFileName};
 use planner_data::repositories::BoardCardFilter;
 use planner_domain::entities::{NewProject, Session};
-use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, Role};
+use planner_domain::enums::{
+    AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, Role, WorkItemKind,
+};
 use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId};
 use planner_domain::values::{PhotoKey, ProjectName, SessionIdHash};
 use support::*;
@@ -64,7 +68,7 @@ impl Proj {
                 self.name,
                 &NewBoardInput {
                     name: Some(name.to_owned()),
-                    tags,
+                    tags: tags.iter().map(ToString::to_string).collect(),
                 },
             )
             .await
@@ -74,7 +78,7 @@ impl Proj {
     async fn apply(&self, wi: u32, tag: u16) {
         self.w
             .work_items_unit()
-            .apply_tag(&self.member_c(), self.name, wi, tag)
+            .apply_tag(&self.member_c(), self.name, wi, &tag.to_string())
             .await
             .expect("apply tag");
     }
@@ -96,6 +100,7 @@ impl Proj {
             )
             .await
             .expect("column cards")
+            .page
             .items
             .iter()
             .map(|c| c.item.id.get())
@@ -167,7 +172,9 @@ fn col(
 async fn fr_aud_014_work_item_create_update_delete_entries() {
     let p = Proj::new().await;
     let story = p.wi("userstory", "Story").await;
-    let task = p.wi_with("task", "Child", |i| i.parent = Some(story)).await;
+    let task = p
+        .wi_with("task", "Child", |i| i.parent = Some(story.to_string()))
+        .await;
     let issue = p.wi("issue", "Issue").await;
     p.block(issue, story).await;
     let wi = p.w.work_items_unit();
@@ -190,7 +197,7 @@ async fn fr_aud_014_work_item_create_update_delete_entries() {
         p.name,
         story,
         &WorkItemPatch {
-            title: Some("Story 2".into()),
+            title: Some(Some("Story 2".into())),
             ..Default::default()
         },
     )
@@ -202,7 +209,7 @@ async fn fr_aud_014_work_item_create_update_delete_entries() {
         p.name,
         story,
         &WorkItemPatch {
-            title: Some("Story 2".into()),
+            title: Some(Some("Story 2".into())),
             ..Default::default()
         },
     )
@@ -256,7 +263,7 @@ async fn fr_wi_016_fr_cls_001_refusals_carry_the_data_they_name() {
     let task = p.wi("task", "Task").await;
     let defect = p.wi("defect", "Defect").await;
     let parent_of = |id: u32| WorkItemPatch {
-        parent: Some(Some(id)),
+        parent: Some(Some(id.to_string())),
         ..Default::default()
     };
     let e = assert_code(
@@ -268,7 +275,7 @@ async fn fr_wi_016_fr_cls_001_refusals_carry_the_data_they_name() {
     assert_eq!(
         e.extension(),
         Some(&ErrorExtension::ParentNotAllowed {
-            child_kind: WorkItemKind::Task,
+            child_kind: Some(WorkItemKind::Task),
             allowed_parent_kinds: vec![
                 WorkItemKind::UserStory,
                 WorkItemKind::Defect,
@@ -286,16 +293,22 @@ async fn fr_wi_016_fr_cls_001_refusals_carry_the_data_they_name() {
     assert_eq!(
         e.extension(),
         Some(&ErrorExtension::ParentNotAllowed {
-            child_kind: WorkItemKind::Defect,
+            child_kind: Some(WorkItemKind::Defect),
             allowed_parent_kinds: Vec::new(),
         })
     );
 
     // BR-CLS-001: open Tasks named, the closed one not.
     let story = p.wi("userstory", "Story").await;
-    let first = p.wi_with("task", "T1", |i| i.parent = Some(story)).await;
-    let second = p.wi_with("task", "T2", |i| i.parent = Some(story)).await;
-    let closed = p.wi_with("task", "T3", |i| i.parent = Some(story)).await;
+    let first = p
+        .wi_with("task", "T1", |i| i.parent = Some(story.to_string()))
+        .await;
+    let second = p
+        .wi_with("task", "T2", |i| i.parent = Some(story.to_string()))
+        .await;
+    let closed = p
+        .wi_with("task", "T3", |i| i.parent = Some(story.to_string()))
+        .await;
     p.close(closed).await;
     let e = assert_code(
         wi.close_work_item(&p.member_c(), p.name, story).await,
@@ -341,7 +354,7 @@ async fn fr_wi_work_item_refusal_codes() {
             p.name,
             task,
             &WorkItemPatch {
-                kind: Some("defect".into()),
+                kind: Some(Some("defect".into())),
                 ..Default::default()
             },
         )
@@ -356,7 +369,7 @@ async fn fr_wi_work_item_refusal_codes() {
             p.name,
             task,
             &WorkItemPatch {
-                parent: Some(Some(epic)),
+                parent: Some(Some(epic.to_string())),
                 ..Default::default()
             },
         )
@@ -420,15 +433,15 @@ async fn fr_wi_work_item_refusal_codes() {
     // A missing parent, Sprint or Release is REFERENCE_NOT_FOUND.
     for input in [
         NewWorkItemInput {
-            parent: Some(999),
+            parent: Some("999".to_owned()),
             ..wi_input("task")
         },
         NewWorkItemInput {
-            sprint: Some(9),
+            sprint: Some("9".to_owned()),
             ..wi_input("task")
         },
         NewWorkItemInput {
-            release: Some(9),
+            release: Some("9".to_owned()),
             ..wi_input("task")
         },
     ] {
@@ -467,7 +480,7 @@ async fn fr_spr_011_020_fr_rel_007_015_fr_wi_024_assignment_rules() {
             &p.member_c(),
             p.name,
             &NewWorkItemInput {
-                sprint: Some(sprint),
+                sprint: Some(sprint.to_string()),
                 ..wi_input("epic")
             },
         )
@@ -480,7 +493,7 @@ async fn fr_spr_011_020_fr_rel_007_015_fr_wi_024_assignment_rules() {
             &p.member_c(),
             p.name,
             &NewWorkItemInput {
-                release: Some(release),
+                release: Some(release.to_string()),
                 ..wi_input("issue")
             },
         )
@@ -488,9 +501,11 @@ async fn fr_spr_011_020_fr_rel_007_015_fr_wi_024_assignment_rules() {
         Code::RelKindNotAllowed,
         "FR-REL-007",
     );
-    let done = p.wi_with("task", "Done", |i| i.sprint = Some(sprint)).await;
+    let done = p
+        .wi_with("task", "Done", |i| i.sprint = Some(sprint.to_string()))
+        .await;
     let shipped = p
-        .wi_with("task", "Shipped", |i| i.release = Some(release))
+        .wi_with("task", "Shipped", |i| i.release = Some(release.to_string()))
         .await;
     p.close(done).await;
     p.close(shipped).await;
@@ -521,7 +536,7 @@ async fn fr_spr_011_020_fr_rel_007_015_fr_wi_024_assignment_rules() {
             p.name,
             task,
             &WorkItemPatch {
-                sprint: Some(Some(sprint)),
+                sprint: Some(Some(sprint.to_string())),
                 ..Default::default()
             },
         )
@@ -535,7 +550,7 @@ async fn fr_spr_011_020_fr_rel_007_015_fr_wi_024_assignment_rules() {
             p.name,
             task,
             &WorkItemPatch {
-                release: Some(Some(release)),
+                release: Some(Some(release.to_string())),
                 ..Default::default()
             },
         )
@@ -548,7 +563,7 @@ async fn fr_spr_011_020_fr_rel_007_015_fr_wi_024_assignment_rules() {
             &p.member_c(),
             p.name,
             &NewWorkItemInput {
-                sprint: Some(sprint),
+                sprint: Some(sprint.to_string()),
                 ..wi_input("task")
             },
         )
@@ -566,6 +581,94 @@ async fn fr_spr_011_020_fr_rel_007_015_fr_wi_024_assignment_rules() {
         Code::WiDeleteFrozen,
         "FR-WI-024",
     );
+}
+
+/// FR-SPR-011 before FR-SPR-020, FR-REL-007 before FR-REL-015: the creation, the edit, the bulk
+/// edit and the bulk assignment name the kind of a Work Item that never joins, sent to a closed
+/// Sprint or a released Release. In a creation the kind keeps its place after the parent when
+/// the Sprint is not frozen.
+#[tokio::test]
+async fn fr_spr_011_fr_rel_007_every_operation_refuses_the_kind_before_the_freeze() {
+    use planner_business_contracts::dto::{BulkAssignmentInput, BulkEditInput};
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let (sprints, releases) = (p.w.sprints_unit(), p.w.releases_unit());
+    let closed = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let planned = p.sprint("S2", "2026-06-15", "2026-06-28").await;
+    let shipped = p.release("R1", None).await;
+    let caller = p.member_c();
+    sprints
+        .activate_sprint(&caller, p.name, closed)
+        .await
+        .expect("activate");
+    sprints
+        .close_sprint(&caller, p.name, closed)
+        .await
+        .expect("close");
+    let on = ReleaseInput {
+        releaseddt: Some("2026-06-15".into()),
+    };
+    releases
+        .release_release(&caller, p.name, shipped, &on)
+        .await
+        .expect("release");
+
+    for (kind, sprint, release, code) in [
+        ("epic", Some(closed), None, Code::SprKindNotAllowed),
+        ("feature", Some(closed), None, Code::SprKindNotAllowed),
+        ("issue", None, Some(shipped), Code::RelKindNotAllowed),
+    ] {
+        let id = p.wi(kind, "never joins").await;
+        let input = NewWorkItemInput {
+            sprint: sprint.map(|id| id.to_string()),
+            release: release.map(|id| id.to_string()),
+            ..wi_input(kind)
+        };
+        assert_code(wi.create_work_item(&caller, p.name, &input).await, code);
+        let patch = WorkItemPatch {
+            sprint: sprint.map(Some).map(|id| id.map(|id| id.to_string())),
+            release: release.map(Some).map(|id| id.map(|id| id.to_string())),
+            ..WorkItemPatch::default()
+        };
+        assert_code(wi.update_work_item(&caller, p.name, id, &patch).await, code);
+        let bulk = BulkEditInput {
+            wiids: vec![id.to_string()],
+            sprint: sprint.map(Some).map(|id| id.map(|id| id.to_string())),
+            release: release.map(Some).map(|id| id.map(|id| id.to_string())),
+            ..BulkEditInput::default()
+        };
+        let edited = wi
+            .bulk_update_work_items(&caller, p.name, &bulk)
+            .await
+            .expect("bulk edit");
+        let refused: Vec<Code> = edited.refused.iter().map(|r| r.error.code()).collect();
+        assert_eq!(refused, [code], "{kind}: bulk edit");
+        let wiids = BulkAssignmentInput {
+            wiids: Some(vec![id.to_string()]),
+        };
+        let assigned = if sprint.is_some() {
+            sprints.assign(&caller, p.name, closed, &wiids).await
+        } else {
+            releases.assign(&caller, p.name, shipped, &wiids).await
+        };
+        let assigned = assigned.expect("bulk assignment");
+        let refused: Vec<Code> = assigned.refused.iter().map(|r| r.error.code()).collect();
+        assert_eq!(refused, [code], "{kind}: bulk assignment");
+    }
+
+    let parent = p.wi("epic", "closed").await;
+    p.close(parent).await;
+    for (sprint, code) in [
+        (planned, Code::ClsParentClosed),
+        (closed, Code::SprKindNotAllowed),
+    ] {
+        let input = NewWorkItemInput {
+            parent: Some(parent.to_string()),
+            sprint: Some(sprint.to_string()),
+            ..wi_input("feature")
+        };
+        assert_code(wi.create_work_item(&caller, p.name, &input).await, code);
+    }
 }
 
 #[tokio::test]
@@ -634,16 +737,19 @@ async fn fr_kbn_073_074_work_item_panel_with_every_value() {
     let feature = p.wi("feature", "Checkout").await;
     let story = p
         .wi_with("userstory", "Pay by card", |i| {
-            i.parent = Some(feature);
-            i.sprint = Some(sprint);
-            i.release = Some(release);
-            i.assignee = Some(p.member.get());
-            i.tags = vec![u32::from(tag)];
+            i.parent = Some(feature.to_string());
+            i.sprint = Some(sprint.to_string());
+            i.release = Some(release.to_string());
+            i.assignee = Some(UserInput::from(p.member.get()));
+            i.tags = vec![u32::from(tag).to_string()];
         })
         .await;
     let mut tasks = Vec::new();
     for title in ["T1", "T2", "T3"] {
-        tasks.push(p.wi_with("task", title, |i| i.parent = Some(story)).await);
+        tasks.push(
+            p.wi_with("task", title, |i| i.parent = Some(story.to_string()))
+                .await,
+        );
     }
     p.close(tasks[0]).await;
     let mut issues = Vec::new();
@@ -668,7 +774,15 @@ async fn fr_kbn_073_074_work_item_panel_with_every_value() {
     let shown = panel.release.as_ref().expect("release");
     assert_eq!((shown.id.get(), shown.name.as_str()), (release, "R1"));
     assert_eq!(panel.open_blockers, 2, "the closed Issue does not count");
-    assert_eq!(panel.children, Some((1, 3)));
+    assert_eq!(
+        panel.children,
+        Some(Progress {
+            closed: 1,
+            total: 3,
+            percent: 33
+        })
+    );
+    assert!(panel.assignee_assignable);
     assert_eq!(
         panel.detail.assignee.as_ref().map(|user| user.id),
         Some(p.member)
@@ -690,7 +804,8 @@ async fn fr_kbn_073_074_work_item_panel_with_every_value() {
 async fn fr_kbn_074_work_item_panel_without_values() {
     let p = Proj::new().await;
     let story = p.wi("userstory", "Story").await;
-    p.wi_with("task", "Child", |i| i.parent = Some(story)).await;
+    p.wi_with("task", "Child", |i| i.parent = Some(story.to_string()))
+        .await;
     let issue = p.wi("issue", "Issue").await;
     p.block(issue, story).await;
     let task = p.wi("task", "Alone").await;
@@ -706,6 +821,7 @@ async fn fr_kbn_074_work_item_panel_without_values() {
     assert_eq!(panel.open_blockers, 0);
     assert_eq!(panel.children, None);
     assert_eq!(panel.detail.assignee, None);
+    assert!(!panel.assignee_assignable);
     assert_empty(&panel.detail.tags);
 }
 
@@ -736,6 +852,516 @@ async fn fr_kbn_073_work_item_panel_rights_and_unknown_item() {
 }
 
 /// The input of the list under `filter`, `limit` rows from `offset`.
+/// FR-WI-030, FR-WI-033, FR-WI-034: an assignee who became a `viewer`, lost the role or was
+/// deactivated stays the assignee and may no longer be assigned.
+#[tokio::test]
+async fn fr_wi_034_the_panel_says_whether_the_assignee_may_still_be_assigned() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let access = p.w.access();
+    let (viewer, former, gone) = (
+        p.w.user("Viewer", false).await,
+        p.w.user("Former", false).await,
+        p.w.user("Gone", false).await,
+    );
+    let mut items = Vec::new();
+    for user in [viewer, former, gone] {
+        p.w.role(p.id, user, Role::Member).await;
+        items.push(
+            p.wi_with("task", "T", |i| {
+                i.assignee = Some(UserInput::from(user.get()));
+            })
+            .await,
+        );
+    }
+    let assignable = async |id| {
+        let panel = wi
+            .work_item_panel(&p.viewer_c(), p.name, id)
+            .await
+            .expect("panel");
+        assert!(panel.detail.assignee.is_some());
+        panel.assignee_assignable
+    };
+    for id in &items {
+        assert!(assignable(*id).await);
+    }
+    access
+        .update_member(
+            &p.owner_c(),
+            p.name,
+            &UserInput::from(viewer.get()),
+            &planner_business_contracts::dto::MemberPatch {
+                role: Some(Some("viewer".to_owned())),
+            },
+        )
+        .await
+        .expect("viewer");
+    access
+        .remove_member(&p.owner_c(), p.name, &UserInput::from(former.get()))
+        .await
+        .expect("removed");
+    p.w.deactivate(gone).await;
+    for id in &items {
+        assert!(!assignable(*id).await, "#{id}");
+    }
+}
+
+/// FR-VIEW-076, FR-VIEW-077, BR-WI-014, FR-CLS-002: which Work Items admit children, who may add
+/// one, and which may block others.
+#[tokio::test]
+async fn fr_view_076_077_what_the_page_of_each_kind_admits() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    for kind in WorkItemKind::ALL {
+        let id = p.wi(kind.as_str(), "W").await;
+        let page = async |caller| {
+            let page = wi.work_item_page(&caller, p.name, id).await.expect("page");
+            (page.admits_children, page.can_add_child, page.may_block)
+        };
+        let admits = !matches!(kind, WorkItemKind::Task | WorkItemKind::Issue);
+        let issue = kind == WorkItemKind::Issue;
+        assert_eq!(
+            page(p.member_c()).await,
+            (admits, admits, issue),
+            "{kind:?}"
+        );
+        assert_eq!(page(p.viewer_c()).await, (admits, false, issue), "{kind:?}");
+        p.close(id).await;
+        assert_eq!(page(p.member_c()).await, (admits, false, issue), "{kind:?}");
+    }
+}
+
+/// FR-VIEW-063, FR-VIEW-076: the create dialog offers every kind, or those the parent admits, which
+/// the creation then accepts; a parent that admits none, or does not exist, is refused, and so is a
+/// caller who may not create.
+#[tokio::test]
+async fn fr_view_063_076_the_options_of_the_create_dialog() {
+    let p = Proj::new().await;
+    let (views, wi) = (p.w.views(), p.w.work_items_unit());
+    let sprint = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let release = p.release("R1", None).await;
+    let options = views
+        .creation_options(&p.member_c(), p.name, None)
+        .await
+        .expect("options");
+    let assignable = views
+        .assignee_options(&p.member_c(), p.name)
+        .await
+        .expect("members")
+        .members;
+    let all = views
+        .filter_options(&p.member_c(), p.name)
+        .await
+        .expect("every Sprint and Release");
+    assert_eq!(
+        (all.sprints[0].id.get(), all.releases[0].id.get()),
+        (sprint, release)
+    );
+    assert_eq!(
+        options,
+        CreationOptions {
+            project: ProjectName::new(p.name).expect("name"),
+            parent: None,
+            kinds: WorkItemKind::ALL.to_vec(),
+            sprints: all.sprints,
+            releases: all.releases,
+            assignees: assignable,
+        }
+    );
+    for kind in WorkItemKind::ALL {
+        let parent = p.wi(kind.as_str(), "Parent").await;
+        let result = views
+            .creation_options(&p.member_c(), p.name, Some(&parent.to_string()))
+            .await;
+        if matches!(kind, WorkItemKind::Task | WorkItemKind::Issue) {
+            // FR-WI-016: no child is chosen yet, so the refusal names the kinds that admit one.
+            let error = assert_code(result, Code::WiParentNotAllowed);
+            assert_eq!(error.requirement(), Some("FR-WI-016"));
+            assert_eq!(
+                error.extension(),
+                Some(
+                    &planner_business_contracts::error::ErrorExtension::ParentNotAllowed {
+                        child_kind: None,
+                        allowed_parent_kinds: vec![
+                            WorkItemKind::Epic,
+                            WorkItemKind::Feature,
+                            WorkItemKind::UserStory,
+                            WorkItemKind::Defect,
+                            WorkItemKind::Refactoring,
+                            WorkItemKind::Spike,
+                        ],
+                    }
+                )
+            );
+            continue;
+        }
+        let offered = result.expect("options");
+        assert_eq!(
+            offered.parent.map(planner_domain::ids::WorkItemId::get),
+            Some(parent)
+        );
+        for child in WorkItemKind::ALL {
+            let input = NewWorkItemInput {
+                parent: Some(parent.to_string()),
+                ..wi_input(child.as_str())
+            };
+            let created = wi.create_work_item(&p.member_c(), p.name, &input).await;
+            assert_eq!(
+                created.is_ok(),
+                offered.kinds.contains(&child),
+                "{child:?} under {kind:?}"
+            );
+        }
+    }
+    for unknown in [999, 16_777_216] {
+        assert_code(
+            views
+                .creation_options(&p.member_c(), p.name, Some(&unknown.to_string()))
+                .await,
+            Code::NotFound,
+        );
+    }
+    // FR-PLT-036: a parent that is no number, before the permission check.
+    let error = assert_code(
+        views
+            .creation_options(&p.viewer_c(), p.name, Some("x"))
+            .await,
+        Code::ValidationFailed,
+    );
+    assert_eq!(error.errors()[0].field, "parent");
+    assert_role_refusal(
+        views.creation_options(&p.viewer_c(), p.name, None).await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+}
+
+/// The literals of `kinds`, as an application passes them.
+fn literals(kinds: &[WorkItemKind]) -> Vec<String> {
+    kinds.iter().map(|k| k.as_str().to_owned()).collect()
+}
+
+/// FR-VIEW-096, FR-SPR-011, FR-REL-007, BR-WI-014: for every set of one or two kinds, a field is
+/// admitted exactly when the bulk edit accepts it on a Work Item of each kind.
+#[tokio::test]
+async fn fr_view_096_a_field_is_admitted_when_the_bulk_edit_accepts_it() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let caller = p.member_c();
+    let sprint = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let release = p.release("R1", None).await;
+    let mut items = Vec::new();
+    let mut parents = Vec::new();
+    for kind in WorkItemKind::ALL {
+        items.push(p.wi(kind.as_str(), "Item").await);
+        parents.push(p.wi(kind.as_str(), "Parent").await);
+    }
+    for (i, a) in WorkItemKind::ALL.into_iter().enumerate() {
+        for (j, b) in WorkItemKind::ALL.into_iter().enumerate().skip(i) {
+            let mut wiids = vec![items[i], items[j]];
+            wiids.dedup();
+            let accepted = async |input: BulkEditInput| {
+                let input = BulkEditInput {
+                    wiids: wiids.iter().map(ToString::to_string).collect(),
+                    ..input
+                };
+                wi.bulk_update_work_items(&caller, p.name, &input)
+                    .await
+                    .expect("bulk edit")
+                    .refused
+                    .is_empty()
+            };
+            let fields = wi
+                .bulk_edit_fields(&caller, p.name, &literals(&[a, b]))
+                .await
+                .expect("fields");
+            let input = BulkEditInput {
+                sprint: Some(Some(sprint.to_string())),
+                ..BulkEditInput::default()
+            };
+            assert_eq!(fields.sprint, accepted(input).await, "{a:?} {b:?}");
+            let input = BulkEditInput {
+                release: Some(Some(release.to_string())),
+                ..BulkEditInput::default()
+            };
+            assert_eq!(fields.release, accepted(input).await, "{a:?} {b:?}");
+            let mut allowed = Vec::new();
+            for (kind, parent) in WorkItemKind::ALL.into_iter().zip(&parents) {
+                let input = BulkEditInput {
+                    parent: Some(Some(parent.to_string())),
+                    ..BulkEditInput::default()
+                };
+                if accepted(input).await {
+                    allowed.push(kind);
+                }
+            }
+            let expected = match &fields.parent {
+                BulkEditParents::Kinds(kinds) => kinds.clone(),
+                BulkEditParents::Never | BulkEditParents::NoneInCommon => Vec::new(),
+            };
+            assert_eq!(allowed, expected, "{a:?} {b:?}");
+        }
+    }
+    // Why there is no parent: a kind that never has one, or no kind in common.
+    let why = async |kinds: &[WorkItemKind]| {
+        wi.bulk_edit_fields(&caller, p.name, &literals(kinds))
+            .await
+            .expect("fields")
+    };
+    assert_eq!(
+        why(&[WorkItemKind::Epic, WorkItemKind::Issue]).await,
+        BulkEditFields {
+            sprint: false,
+            release: false,
+            parent: BulkEditParents::Never
+        }
+    );
+    assert_eq!(
+        why(&[WorkItemKind::Feature, WorkItemKind::UserStory])
+            .await
+            .parent,
+        BulkEditParents::NoneInCommon
+    );
+}
+
+/// The ids found, and whether more match; `None` without a text.
+fn found(result: Result<Option<WorkItemCandidates>, BusinessError>) -> Option<(Vec<u32>, bool)> {
+    result.expect("candidates").map(|found| {
+        (
+            found.items.iter().map(|item| item.id.get()).collect(),
+            found.more,
+        )
+    })
+}
+
+/// FR-VIEW-095, FR-VIEW-041: the parents found are open and of a kind allowed for every kind given,
+/// by title or `#<id>`; the first 20.
+#[tokio::test]
+async fn fr_view_095_the_candidates_for_a_parent() {
+    use WorkItemKind::{Epic, Feature, Task, UserStory};
+
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let story = p.wi("userstory", "Pay by card").await;
+    let defect = p.wi("defect", "Pay twice").await;
+    let closed = p.wi("userstory", "Pay later").await;
+    p.close(closed).await;
+    let feature = p.wi("feature", "Pay").await;
+    p.wi("task", "Pay the invoice").await;
+    let search = async |kinds: &[WorkItemKind], q: &str| {
+        found(
+            wi.parent_candidates(&p.member_c(), p.name, &literals(kinds), q)
+                .await,
+        )
+    };
+    let some = |ids: &[u32]| Some((ids.to_vec(), false));
+    assert_eq!(search(&[Task, Task], " PAY ").await, some(&[story, defect]));
+    assert_eq!(search(&[UserStory], "pay").await, some(&[feature]));
+    assert_eq!(
+        search(&[Task], &format!("#{defect}")).await,
+        some(&[defect])
+    );
+    for q in [
+        format!("#{closed}"),
+        "#99999999999".to_owned(),
+        "none".to_owned(),
+    ] {
+        assert_eq!(search(&[Task], &q).await, some(&[]), "{q}");
+    }
+    for kinds in [vec![Epic], vec![Feature, UserStory]] {
+        assert_eq!(search(&kinds, "pay").await, some(&[]), "{kinds:?}");
+    }
+    for q in ["", "  "] {
+        assert_eq!(search(&[Task], q).await, None);
+    }
+    for _ in 0..18 {
+        p.wi("spike", "Pay").await;
+    }
+    let (ids, more) = search(&[Task], "pay").await.expect("a text");
+    assert_eq!((ids.len(), more), (20, false), "exactly 20 is whole");
+    p.wi("spike", "Pay").await;
+    let (ids, more) = search(&[Task], "pay").await.expect("a text");
+    assert_eq!((ids.len(), more), (20, true));
+}
+
+/// FR-VIEW-096: the kinds are judged by the business layer: none, or a text that is no kind, is
+/// refused; both reads have the level of the bulk edit.
+#[tokio::test]
+async fn fr_view_096_the_refusals_of_the_kinds() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let member = p.member_c();
+    let text = |list: &[&str]| -> Vec<String> { list.iter().map(|k| (*k).to_owned()).collect() };
+    for (kinds, code) in [
+        (text(&[]), FieldCode::Required),
+        (text(&["task", ""]), FieldCode::Required),
+        (text(&["Task"]), FieldCode::Malformed),
+    ] {
+        assert_field(
+            wi.bulk_edit_fields(&member, p.name, &kinds).await,
+            "kind",
+            code,
+        );
+        assert_field(
+            wi.parent_candidates(&member, p.name, &kinds, "a").await,
+            "kind",
+            code,
+        );
+    }
+    let task = text(&["task"]);
+    assert_role_refusal(
+        wi.bulk_edit_fields(&p.viewer_c(), p.name, &task).await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+    assert_role_refusal(
+        wi.parent_candidates(&p.viewer_c(), p.name, &task, "a")
+            .await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+}
+
+/// FR-VIEW-078, FR-WI-009: what a new blocking link may name in each direction: neither the Work
+/// Item itself nor one already linked in that direction, and only Issues for what blocks it.
+#[tokio::test]
+async fn fr_view_078_the_candidates_for_a_blocking_link() {
+    use LinkRole::{BlockedBy, Blocks};
+
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let (own, other, linked) = (
+        p.wi("issue", "Server").await,
+        p.wi("issue", "Server down").await,
+        p.wi("issue", "Server slow").await,
+    );
+    let task = p.wi("task", "Move the server").await;
+    p.block(linked, own).await;
+    let search = async |id, role, q: &str| {
+        found(wi.link_candidates(&p.member_c(), p.name, id, role, q).await)
+    };
+    let some = |ids: &[u32]| Some((ids.to_vec(), false));
+    assert_eq!(search(own, BlockedBy, " server").await, some(&[other]));
+    // The link in the other direction does not leave it out: the write refuses the cycle.
+    assert_eq!(
+        search(own, Blocks, "server").await,
+        some(&[other, linked, task])
+    );
+    p.block(own, task).await;
+    assert_eq!(search(own, Blocks, "server").await, some(&[other, linked]));
+    assert_eq!(
+        search(task, BlockedBy, "server").await,
+        some(&[other, linked])
+    );
+    assert_eq!(
+        search(task, BlockedBy, &format!("#{other}")).await,
+        some(&[other])
+    );
+    for q in [format!("#{own}"), format!("#{task}")] {
+        assert_eq!(search(task, BlockedBy, &q).await, some(&[]), "{q}");
+    }
+    assert_eq!(search(own, BlockedBy, " ").await, None);
+    // The Work Items left out never hide the others, however many they are.
+    for _ in 0..25 {
+        let issue = p.wi("issue", "Server").await;
+        p.block(issue, own).await;
+    }
+    let last = p.wi("issue", "Server").await;
+    assert_eq!(search(own, BlockedBy, "server").await, some(&[other, last]));
+    assert_code(
+        wi.link_candidates(&p.member_c(), p.name, task, Blocks, "server")
+            .await,
+        Code::WiBlockerNotIssue,
+    );
+    assert_code(
+        wi.link_candidates(&p.member_c(), p.name, 999, BlockedBy, "server")
+            .await,
+        Code::NotFound,
+    );
+    assert_role_refusal(
+        wi.link_candidates(&p.viewer_c(), p.name, own, BlockedBy, "server")
+            .await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+}
+
+/// TOQ-050, FR-WI-026, FR-AUD-017: a start edited by a control that shows whole seconds keeps its
+/// milliseconds when it was left as shown, with no entry in the audit log.
+#[tokio::test]
+async fn toq_050_a_start_left_as_shown_keeps_its_milliseconds() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let stored = "2026-06-07T09:00:00.250Z";
+    let id = p
+        .wi_with("task", "T", |i| i.starteddt = Some(stored.to_owned()))
+        .await;
+    let edit = async |given: Option<&str>, base: Option<&str>| {
+        let patch = WorkItemPatch {
+            starteddt: given.map(|text| Some(text.to_owned())),
+            starteddt_stored: base.map(str::to_owned),
+            ..WorkItemPatch::default()
+        };
+        wi.update_work_item(&p.member_c(), p.name, id, &patch)
+            .await
+            .map(|detail| {
+                detail
+                    .item
+                    .starteddt
+                    .map(planner_domain::time::UtcDateTimeMs::format)
+            })
+    };
+    let since = p.log().await.len();
+    for given in ["2026-06-07T09:00:00", " 2026-06-07T09:00:00Z "] {
+        assert_eq!(
+            edit(Some(given), Some(stored)).await.expect("edit"),
+            Some(stored.to_owned()),
+            "{given}"
+        );
+    }
+    assert_eq!(
+        edit(None, Some(stored)).await.expect("no start given"),
+        Some(stored.to_owned())
+    );
+    assert_eq!(p.log().await.len(), since, "nothing changed");
+    for (given, base, want) in [
+        (
+            "2026-06-07T09:00:01",
+            Some(stored),
+            Some("2026-06-07T09:00:01.000Z"),
+        ),
+        (
+            "2026-06-07T09:00:00.100",
+            Some(stored),
+            Some("2026-06-07T09:00:00.100Z"),
+        ),
+        (
+            "2026-06-07T09:00:00",
+            Some(""),
+            Some("2026-06-07T09:00:00.000Z"),
+        ),
+        (
+            "2026-06-07T09:00:00",
+            None,
+            Some("2026-06-07T09:00:00.000Z"),
+        ),
+        ("", Some(stored), None),
+    ] {
+        assert_eq!(
+            edit(Some(given), base).await.expect("edit").as_deref(),
+            want,
+            "{given} from {base:?}"
+        );
+    }
+    for base in ["junk", "2026-06-07T09:00:00Z", "2026-06-07T09:00:00.25Z"] {
+        assert_field(
+            edit(Some("2026-06-07T09:00:00"), Some(base)).await,
+            "starteddt_stored",
+            FieldCode::Malformed,
+        );
+    }
+}
+
 fn rows_input(filter: &[(&str, &str)], limit: &str, offset: &str) -> WorkItemListInput {
     WorkItemListInput {
         filter: FilterInput {
@@ -763,6 +1389,36 @@ async fn rows_of(p: &Proj, input: &WorkItemListInput) -> (Vec<u32>, u32, u32, u3
     (ids, view.page.total, view.open, view.closed)
 }
 
+/// FR-VIEW-052, FR-VIEW-055, FR-VIEW-062: the total of the state selector, and why a page has no
+/// row: a project without Work Items, also under the open ones alone; every one closed; or no match.
+#[tokio::test]
+async fn fr_view_062_why_the_list_is_empty() {
+    use planner_business_contracts::dto::EmptyList::{Filter, Open, Project};
+    let p = Proj::new().await;
+    let read = async |filter: &[(&str, &str)]| {
+        let view =
+            p.w.work_items_unit()
+                .list_work_item_rows(&p.viewer_c(), p.name, &rows_input(filter, "50", "0"))
+                .await
+                .expect("rows");
+        (view.all, view.empty)
+    };
+    let (open, closed) = (("state", "open"), ("state", "closed"));
+    assert_eq!(read(&[]).await, (0, Some(Project)));
+    assert_eq!(read(&[open]).await, (0, Some(Project)));
+    assert_eq!(read(&[closed]).await, (0, Some(Filter)));
+    assert_eq!(read(&[open, ("search", "x")]).await, (0, Some(Filter)));
+    assert_eq!(read(&[open, ("kind", "task")]).await, (0, Some(Filter)));
+    let task = p.wi("task", "Task").await;
+    assert_eq!(read(&[]).await, (1, None));
+    assert_eq!(read(&[closed]).await, (1, Some(Filter)));
+    p.close(task).await;
+    assert_eq!(read(&[]).await, (1, None));
+    assert_eq!(read(&[open]).await, (1, Some(Open)));
+    assert_eq!(read(&[open, ("search", "task")]).await, (1, Some(Filter)));
+    assert_eq!(read(&[("search", "nothing")]).await, (0, Some(Filter)));
+}
+
 /// A row carries the assignee and whether they have a photo, every tag, the Sprint by name,
 /// `overdue` and the open blockers only; the row read alone is the row of the list.
 #[tokio::test]
@@ -780,15 +1436,15 @@ async fn fr_view_049_work_item_row_contents() {
     // The clock is at 2026-06-15: a planned end the day before is overdue.
     let full = p
         .wi_with("task", "Full", |i| {
-            i.sprint = Some(sprint);
-            i.assignee = Some(p.owner.get());
+            i.sprint = Some(sprint.to_string());
+            i.assignee = Some(UserInput::from(p.owner.get()));
             i.planend = Some("2026-06-14".to_owned());
-            i.tags = vec![u32::from(area), u32::from(label)];
+            i.tags = vec![u32::from(area).to_string(), u32::from(label).to_string()];
         })
         .await;
     let closed = p
         .wi_with("task", "Closed", |i| {
-            i.assignee = Some(p.member.get());
+            i.assignee = Some(UserInput::from(p.member.get()));
             i.planend = Some("2026-06-14".to_owned());
         })
         .await;
@@ -1062,6 +1718,7 @@ impl Proj {
             .work_items_unit()
             .work_item_activity(&self.member_c(), self.name, wi, input)
             .await
+            .inspect(|view| assert_eq!(view.all, view.comments + view.changes, "FR-VIEW-081"))
             .expect("activity")
     }
 }
@@ -1085,7 +1742,7 @@ fn labels(view: &planner_business_contracts::dto::WorkItemActivityView) -> Vec<S
         .map(|item| match item {
             ActivityItem::Comment(c) => format!("c{}", c.comment.id.get()),
             ActivityItem::Change(c) => c.entry.changes().map_or_else(
-                || c.entry.action().as_db_str().to_owned(),
+                || c.entry.action().as_str().to_owned(),
                 |changes| {
                     let fields: Vec<&str> = changes
                         .iter()
@@ -1112,7 +1769,7 @@ async fn fr_cmt_002_fr_aud_010_work_item_activity_order_show_and_pages() {
     p.patch(
         task,
         WorkItemPatch {
-            title: Some("Task 2".into()),
+            title: Some(Some("Task 2".into())),
             ..Default::default()
         },
     )
@@ -1124,7 +1781,7 @@ async fn fr_cmt_002_fr_aud_010_work_item_activity_order_show_and_pages() {
             p.name,
             c1,
             &CommentPatch {
-                text: Some("edited".into()),
+                text: Some(Some("edited".into())),
             },
         )
         .await
@@ -1206,10 +1863,10 @@ async fn fr_aud_018_work_item_activity_names_what_still_exists() {
         p.patch(
             task,
             WorkItemPatch {
-                sprint: Some(Some(sprint)),
-                release: Some(Some(release)),
-                parent: Some(Some(parent)),
-                assignee: Some(Some(assignee.get())),
+                sprint: Some(Some(sprint.to_string())),
+                release: Some(Some(release.to_string())),
+                parent: Some(Some(parent.to_string())),
+                assignee: Some(Some(UserInput::from(assignee.get()))),
                 ..Default::default()
             },
         )
@@ -1231,9 +1888,9 @@ async fn fr_aud_018_work_item_activity_names_what_still_exists() {
             p.name,
             board.id.get(),
             &CardMoveInput {
-                wiid: Some(task),
-                from: Some(source.get()),
-                to: Some(target.get()),
+                wiid: Some(task.to_string()),
+                from: Some(source.get().to_string()),
+                to: Some(target.get().to_string()),
                 ..Default::default()
             },
         )
@@ -1248,7 +1905,7 @@ async fn fr_aud_018_work_item_activity_names_what_still_exists() {
         .await
         .expect("delete release");
     p.w.tags_unit()
-        .delete_tag(&p.member_c(), p.name, gone_tag)
+        .delete_tag(&p.member_c(), p.name, &gone_tag.to_string())
         .await
         .expect("delete tag");
     wi.delete_work_item(&p.member_c(), p.name, gone_parent)
@@ -1397,7 +2054,7 @@ async fn fr_wi_009_fr_aud_010_work_item_page() {
     p.photo(p.owner).await;
     let issue = p
         .wi_with("issue", "Issue", |i| {
-            i.assignee = Some(p.owner.get());
+            i.assignee = Some(UserInput::from(p.owner.get()));
             i.planend = Some("2026-06-14".to_owned());
         })
         .await;
@@ -1490,12 +2147,13 @@ async fn fr_tag_006_tag_apply_remove_and_list_filters() {
     let task = p.wi("task", "Task").await;
     let wi = p.w.work_items_unit();
     let d = wi
-        .apply_tag(&p.member_c(), p.name, task, tag)
+        .apply_tag(&p.member_c(), p.name, task, &tag.to_string())
         .await
         .expect("apply");
     assert_eq!((d.detail.tags.len(), d.replaced.len()), (1, 0));
     assert_rule(
-        wi.apply_tag(&p.member_c(), p.name, task, tag).await,
+        wi.apply_tag(&p.member_c(), p.name, task, &tag.to_string())
+            .await,
         Code::TagAlreadyApplied,
         "FR-TAG-006",
     );
@@ -1503,7 +2161,7 @@ async fn fr_tag_006_tag_apply_remove_and_list_filters() {
     let simple = p.tag("area", None).await;
     for (applied, replaced) in [(simple, tag), (tag, simple)] {
         let d = wi
-            .apply_tag(&p.member_c(), p.name, task, applied)
+            .apply_tag(&p.member_c(), p.name, task, &applied.to_string())
             .await
             .expect("replace");
         let ids = |tags: &[planner_domain::entities::Tag]| -> Vec<u16> {
@@ -1513,7 +2171,7 @@ async fn fr_tag_006_tag_apply_remove_and_list_filters() {
         assert_eq!(ids(&d.replaced), [replaced]);
     }
     let d = wi
-        .remove_tag(&p.member_c(), p.name, task, tag)
+        .remove_tag(&p.member_c(), p.name, task, &tag.to_string())
         .await
         .expect("remove");
     assert_empty(&d.tags);
@@ -1527,7 +2185,9 @@ async fn fr_tag_006_tag_apply_remove_and_list_filters() {
         ]
     );
     let sprint = p.sprint("S1", "2026-06-01", "2026-06-30").await;
-    let in_sprint = p.wi_with("task", "In", |i| i.sprint = Some(sprint)).await;
+    let in_sprint = p
+        .wi_with("task", "In", |i| i.sprint = Some(sprint.to_string()))
+        .await;
     let page = wi
         .list_work_items(
             &p.viewer_c(),
@@ -1592,7 +2252,7 @@ async fn fr_cmt_comment_lifecycle_rights_flags_and_entries() {
     p.w.role(p.id, second, planner_domain::enums::Role::Member)
         .await;
     let patch = CommentPatch {
-        text: Some("edited".into()),
+        text: Some(Some("edited".into())),
     };
     assert_code(
         unit.update_comment(&session(second), p.name, id, &patch)
@@ -1616,9 +2276,9 @@ async fn fr_cmt_comment_lifecycle_rights_flags_and_entries() {
         .update_member(
             &p.owner_c(),
             p.name,
-            p.member.get(),
+            &UserInput::from(p.member.get()),
             &planner_business_contracts::dto::MemberPatch {
-                role: Some("viewer".into()),
+                role: Some(Some("viewer".into())),
             },
         )
         .await
@@ -1627,9 +2287,12 @@ async fn fr_cmt_comment_lifecycle_rights_flags_and_entries() {
         unit.delete_comment(&p.member_c(), p.name, id).await,
         Code::Forbidden,
     );
-    unit.delete_comment(&p.admin_c(), p.name, id)
+    let on = unit
+        .delete_comment(&p.admin_c(), p.name, id)
         .await
         .expect("admin deletes");
+    // The page lists the comments of that Work Item, which only the comment names.
+    assert_eq!(on.get(), task);
     let log = p.log().await;
     let got: Vec<_> = log
         .iter()
@@ -1782,9 +2445,9 @@ async fn fr_aud_014_tag_edit_and_delete_entries_with_card_maintenance() {
     unit.update_tag(
         &p.member_c(),
         p.name,
-        tag,
+        &tag.to_string(),
         &TagPatch {
-            name: Some("area".into()),
+            name: Some(Some("area".into())),
             ..Default::default()
         },
     )
@@ -1794,7 +2457,7 @@ async fn fr_aud_014_tag_edit_and_delete_entries_with_card_maintenance() {
     unit.update_tag(
         &p.member_c(),
         p.name,
-        tag,
+        &tag.to_string(),
         &TagPatch {
             color: Some(Some("#ff0000".into())),
             ..Default::default()
@@ -1802,7 +2465,7 @@ async fn fr_aud_014_tag_edit_and_delete_entries_with_card_maintenance() {
     )
     .await
     .expect("edit");
-    unit.delete_tag(&p.member_c(), p.name, tag)
+    unit.delete_tag(&p.member_c(), p.name, &tag.to_string())
         .await
         .expect("delete");
     let log = p.log().await;
@@ -1825,7 +2488,7 @@ async fn fr_aud_014_tag_edit_and_delete_entries_with_card_maintenance() {
             .board_configuration(&p.owner_c(), p.name, board.id.get())
             .await
             .expect("conf");
-    assert_eq!(conf.columns.len(), 2);
+    assert_eq!(conf.board.columns.len(), 2);
     assert_eq!(p.column(board.id.get(), open).await, vec![task]);
 }
 
@@ -1890,7 +2553,9 @@ async fn fr_spr_sprint_refusal_codes_and_flags() {
         Code::SprAlreadyActive,
         "FR-SPR-008",
     );
-    let task = p.wi_with("task", "Open", |i| i.sprint = Some(s1)).await;
+    let task = p
+        .wi_with("task", "Open", |i| i.sprint = Some(s1.to_string()))
+        .await;
     assert_rule(
         unit.close_sprint(&p.member_c(), p.name, s1).await,
         Code::SprOpenItems,
@@ -1908,7 +2573,7 @@ async fn fr_spr_sprint_refusal_codes_and_flags() {
             p.name,
             s1,
             &SprintPatch {
-                name: Some("S1b".into()),
+                name: Some(Some("S1b".into())),
                 ..Default::default()
             },
         )
@@ -1921,7 +2586,8 @@ async fn fr_spr_sprint_refusal_codes_and_flags() {
         Code::SprDeleteClosed,
         "FR-SPR-023",
     );
-    p.wi_with("task", "In S2", |i| i.sprint = Some(s2)).await;
+    p.wi_with("task", "In S2", |i| i.sprint = Some(s2.to_string()))
+        .await;
     assert_rule(
         unit.delete_sprint(&p.member_c(), p.name, s2).await,
         Code::SprHasItems,
@@ -1945,7 +2611,7 @@ async fn fr_spr_014_sprint_entries_and_partial_date_patch() {
             p.name,
             s,
             &SprintPatch {
-                enddt: Some("2026-06-20".into()),
+                enddt: Some(Some("2026-06-20".into())),
                 ..Default::default()
             },
         )
@@ -1953,7 +2619,7 @@ async fn fr_spr_014_sprint_entries_and_partial_date_patch() {
         .expect("patch end");
     assert_eq!(
         v.sprint.startdt(),
-        planner_business::internal::input::parse_date("2026-06-01").expect("d")
+        planner_domain::time::UtcDate::parse("2026-06-01").expect("d")
     );
     assert_field(
         unit.update_sprint(
@@ -1961,7 +2627,7 @@ async fn fr_spr_014_sprint_entries_and_partial_date_patch() {
             p.name,
             s,
             &SprintPatch {
-                enddt: Some("2026-05-01".into()),
+                enddt: Some(Some("2026-05-01".into())),
                 ..Default::default()
             },
         )
@@ -2020,7 +2686,7 @@ async fn fr_rel_release_refusal_codes_and_flags() {
             &p.member_c(),
             p.name,
             &NewReleaseInput {
-                releaseddt: Some(String::new()),
+                releaseddt: Some("2026-06-01".to_owned()),
                 ..new("R2")
             },
         )
@@ -2061,7 +2727,9 @@ async fn fr_rel_release_refusal_codes_and_flags() {
         Code::RelDateInFuture,
         "FR-REL-018",
     );
-    let task = p.wi_with("task", "Open", |i| i.release = Some(r)).await;
+    let task = p
+        .wi_with("task", "Open", |i| i.release = Some(r.to_string()))
+        .await;
     assert_rule(
         unit.release_release(&p.member_c(), p.name, r, &release("2026-06-15"))
             .await,
@@ -2105,7 +2773,7 @@ async fn fr_rel_release_refusal_codes_and_flags() {
             p.name,
             r,
             &ReleasePatch {
-                name: Some("R9".into()),
+                name: Some(Some("R9".into())),
                 ..Default::default()
             },
         )
@@ -2119,7 +2787,8 @@ async fn fr_rel_release_refusal_codes_and_flags() {
         "FR-REL-020",
     );
     let r2 = p.release("R2", None).await;
-    p.wi_with("task", "In R2", |i| i.release = Some(r2)).await;
+    p.wi_with("task", "In R2", |i| i.release = Some(r2.to_string()))
+        .await;
     assert_rule(
         unit.delete_release(&p.member_c(), p.name, r2).await,
         Code::RelHasItems,
@@ -2187,7 +2856,7 @@ async fn fr_kbn_board_configuration_refusals_and_rights() {
     p.board("Main", vec![t1]).await;
     let input = |name: &str, tags: Vec<u16>| NewBoardInput {
         name: Some(name.to_owned()),
-        tags,
+        tags: tags.iter().map(ToString::to_string).collect(),
     };
     assert_rule(
         unit.create_board(&p.owner_c(), p.name, &input("main", vec![]))
@@ -2221,11 +2890,11 @@ async fn fr_kbn_board_configuration_refusals_and_rights() {
         unit.delete_board(&p.member_c(), p.name, 1).await,
         Code::Forbidden,
     );
-    // A tag that does not exist is refused by its foreign key.
+    // A tag that does not exist (FR-TAG-021).
     assert_code(
         unit.create_board(&p.owner_c(), p.name, &input("B5", vec![77]))
             .await,
-        Code::ReferenceNotFound,
+        Code::NotFound,
     );
     let v = unit
         .get_board(&p.viewer_c(), p.name, 1, &BoardReadInput::default())
@@ -2249,8 +2918,8 @@ fn column_tags(board: &planner_business_contracts::dto::BoardSummary) -> Vec<u16
 }
 
 /// FR-KBN-068: a change that states another name, other tags or another order than the board has
-/// is `KBN_BOARD_CHANGED` and changes nothing; a WIP limit is no change of the board; without
-/// `base` there is no check (FR-KBN-071).
+/// is `KBN_BOARD_CHANGED` and changes nothing; a WIP limit is no change of the board; a tag may be
+/// stated by its written form (FR-TAG-021), and one that the project does not have is on no board.
 #[tokio::test]
 async fn fr_kbn_068_a_stale_configuration_is_refused() {
     let p = Proj::new().await;
@@ -2263,12 +2932,19 @@ async fn fr_kbn_068_a_stale_configuration_is_refused() {
     let board = p.board("Main", vec![a, b]).await;
     let id = board.id.get();
     let patch = |name: &str, tags: Vec<u16>| BoardPatch {
-        name: Some("Saved".into()),
-        tags: Some(vec![c]),
-        base: Some(BoardBase {
-            name: name.to_owned(),
-            tags,
-        }),
+        name: Some(Some("Saved".into())),
+        tags: Some(vec![c.to_string()]),
+        base: Some(Some(BoardBase {
+            name: Some(name.to_owned()),
+            tags: Some(tags.iter().map(ToString::to_string).collect()),
+        })),
+    };
+    let stated = |tags: &[&str]| BoardPatch {
+        base: Some(Some(BoardBase {
+            name: Some("Main".to_owned()),
+            tags: Some(tags.iter().map(|tag| (*tag).to_owned()).collect()),
+        })),
+        ..patch("Main", vec![])
     };
     let start = p.log().await.len();
     for stale in [
@@ -2278,6 +2954,10 @@ async fn fr_kbn_068_a_stale_configuration_is_refused() {
         patch("Main", vec![a, b, c]),
         patch("Main", vec![]),
         patch("", vec![]),
+        patch("Main", vec![a, 999]),
+        stated(&["a", "gone"]),
+        stated(&["b", "a"]),
+        stated(&["a", ""]),
     ] {
         assert_rule(
             unit.update_board(&p.owner_c(), p.name, id, &stale).await,
@@ -2286,9 +2966,10 @@ async fn fr_kbn_068_a_stale_configuration_is_refused() {
         );
     }
     let now = unit
-        .board_summary(&p.owner_c(), p.name, id)
+        .board_configuration(&p.owner_c(), p.name, id)
         .await
-        .expect("read");
+        .expect("read")
+        .board;
     assert_eq!(now, board);
     assert_eq!(p.log().await.len(), start);
     // The right is checked first.
@@ -2313,22 +2994,117 @@ async fn fr_kbn_068_a_stale_configuration_is_refused() {
     .await
     .expect("limit");
     let saved = unit
-        .update_board(&p.owner_c(), p.name, id, &patch("Main", vec![a, b]))
+        .update_board(&p.owner_c(), p.name, id, &stated(&["a", &b.to_string()]))
         .await
         .expect("current");
     assert_eq!(
         (saved.name.as_str(), column_tags(&saved)),
         ("Saved", vec![c])
     );
-    let unchecked = BoardPatch {
-        tags: Some(vec![a]),
-        ..BoardPatch::default()
+}
+
+/// FR-KBN-083, FR-PLT-034: a change of the name or of the tag columns that does not state the
+/// configuration it started from, or states half of it, is refused naming what is missing, for a
+/// WEBSITE session and for a token alike; nothing changes. What a board returned gives is accepted
+/// back unchanged. A request that changes neither needs none.
+#[tokio::test]
+async fn fr_kbn_083_a_change_states_the_configuration_it_started_from() {
+    let p = Proj::new().await;
+    let unit = p.w.boards_unit();
+    let a = p.tag("a", None).await;
+    let board = p.board("Main", vec![a]).await;
+    let id = board.id.get();
+    let name = || Some(Some("Other".to_owned()));
+    let without = |base| BoardPatch {
+        name: name(),
+        tags: Some(vec![]),
+        base,
     };
-    let saved = unit
-        .update_board(&p.owner_c(), p.name, id, &unchecked)
+    let half = |name: Option<&str>, tags| {
+        Some(Some(BoardBase {
+            name: name.map(str::to_owned),
+            tags,
+        }))
+    };
+    let start = p.log().await.len();
+    for caller in [p.owner_c(), p.token_c(p.owner).await] {
+        for (patch, missing) in [
+            (without(None), vec!["base"]),
+            // FR-PLT-038: `null`, also when nothing else changes.
+            (without(Some(None)), vec!["base"]),
+            (
+                BoardPatch {
+                    base: Some(None),
+                    ..BoardPatch::default()
+                },
+                vec!["base"],
+            ),
+            (
+                BoardPatch {
+                    name: name(),
+                    ..BoardPatch::default()
+                },
+                vec!["base"],
+            ),
+            (
+                BoardPatch {
+                    tags: Some(vec![]),
+                    ..BoardPatch::default()
+                },
+                vec!["base"],
+            ),
+            (
+                without(half(None, Some(vec![a.to_string()]))),
+                vec!["base.name"],
+            ),
+            (without(half(Some("Main"), None)), vec!["base.tags"]),
+            (without(half(None, None)), vec!["base.name", "base.tags"]),
+        ] {
+            let error = assert_code(
+                unit.update_board(&caller, p.name, id, &patch).await,
+                Code::ValidationFailed,
+            );
+            let got: Vec<_> = error
+                .errors()
+                .iter()
+                .map(|e| (&*e.field, e.code, e.requirement))
+                .collect();
+            let want: Vec<_> = missing
+                .iter()
+                .map(|field| (*field, FieldCode::Required, "FR-KBN-083"))
+                .collect();
+            assert_eq!(got, want);
+        }
+        let same = unit
+            .update_board(&caller, p.name, id, &BoardPatch::default())
+            .await
+            .expect("nothing to change");
+        assert_eq!(same, board);
+    }
+    assert_eq!(p.log().await.len(), start);
+
+    let view = unit
+        .get_board(&p.member_c(), p.name, id, &BoardReadInput::default())
         .await
-        .expect("no base");
-    assert_eq!(column_tags(&saved), vec![a]);
+        .expect("board read");
+    assert_eq!(view.base(), board.base());
+    let list = unit
+        .list_boards(&p.member_c(), p.name, &PageInput::default())
+        .await
+        .expect("board list");
+    assert_eq!(list.items[0].base(), board.base());
+    let saved = unit
+        .update_board(&p.owner_c(), p.name, id, &without(Some(Some(board.base()))))
+        .await
+        .expect("the base as given");
+    assert_eq!(saved.name.as_str(), "Other");
+    assert_eq!(
+        saved.base(),
+        BoardBase {
+            name: name().flatten(),
+            tags: Some(vec![]),
+        }
+    );
 }
 
 /// FR-KBN-068: a browser rewrites the line breaks of the name it submits, which is no change;
@@ -2338,12 +3114,12 @@ async fn fr_kbn_068_line_breaks_of_the_name_are_no_change() {
     let p = Proj::new().await;
     let board = p.board("Two\nlines", vec![]).await;
     let patch = BoardPatch {
-        name: Some("One".into()),
+        name: Some(Some("One".into())),
         tags: Some(vec![]),
-        base: Some(BoardBase {
-            name: "Two\r\nlines".into(),
-            tags: vec![],
-        }),
+        base: Some(Some(BoardBase {
+            name: Some("Two\r\nlines".into()),
+            tags: Some(vec![]),
+        })),
     };
     let saved =
         p.w.boards_unit()
@@ -2353,8 +3129,8 @@ async fn fr_kbn_068_line_breaks_of_the_name_are_no_change() {
     assert_eq!(saved.name.as_str(), "One");
 }
 
-/// FR-KBN-070, FR-KBN-047…049: each change touches its own column only; one `modify` `board`
-/// entry each, none when nothing changes; the refusals and the rights.
+/// FR-KBN-070, FR-KBN-084, FR-KBN-047…049: each change touches its own column only and returns the
+/// board; one `modify` `board` entry each, none when nothing changes; the refusals and the rights.
 #[tokio::test]
 async fn fr_kbn_070_one_column_changes_at_a_time() {
     let p = Proj::new().await;
@@ -2368,9 +3144,10 @@ async fn fr_kbn_070_one_column_changes_at_a_time() {
     let board = p.board("Main", vec![a, b]).await;
     let id = board.id.get();
     let read = async || {
-        unit.board_summary(&owner, p.name, id)
+        unit.board_configuration(&owner, p.name, id)
             .await
             .expect("read board")
+            .board
     };
     let of = |board: &planner_business_contracts::dto::BoardSummary, tag: u16| {
         col(
@@ -2382,15 +3159,17 @@ async fn fr_kbn_070_one_column_changes_at_a_time() {
     let (col_a, col_b) = (of(&board, a), of(&board, b));
     let add = |tag| NewColumnInput { tag };
     let place = |anchor: u16, place: &str| ColumnPlaceInput {
-        anchor: Some(anchor),
+        anchor: Some(anchor.to_string()),
         place: Some(place.to_owned()),
     };
     let start = p.log().await.len();
 
-    unit.add_column(&owner, p.name, id, &add(Some(c)))
+    let added = unit
+        .add_column(&owner, p.name, id, &add(Some(c.to_string())))
         .await
         .expect("add");
     let now = read().await;
+    assert_eq!(added, now);
     assert_eq!(column_tags(&now), vec![a, b, c]);
     assert_eq!((of(&now, a), of(&now, b)), (col_a, col_b));
     unit.place_column(&owner, p.name, id, of(&now, c), &place(col_a, "before"))
@@ -2402,9 +3181,27 @@ async fn fr_kbn_070_one_column_changes_at_a_time() {
         .await
         .expect("last");
     assert_eq!(column_tags(&read().await), vec![c, b, a]);
-    unit.remove_column(&owner, p.name, id, col_b)
+    let removed = unit
+        .remove_column(&owner, p.name, id, col_b)
         .await
         .expect("remove");
+    assert_eq!(column_tags(&removed), vec![c, a]);
+    assert_eq!(removed, read().await);
+    // Beside itself: last (FR-KBN-084).
+    let moved = unit
+        .place_column(
+            &owner,
+            p.name,
+            id,
+            of(&removed, c),
+            &place(of(&removed, c), "before"),
+        )
+        .await
+        .expect("beside itself");
+    assert_eq!(column_tags(&moved), vec![a, c]);
+    unit.place_column(&owner, p.name, id, col_a, &place(9_999, "after"))
+        .await
+        .expect("last again");
     assert_eq!(column_tags(&read().await), vec![c, a]);
     let entry = (
         AuditAction::Modify,
@@ -2413,7 +3210,7 @@ async fn fr_kbn_070_one_column_changes_at_a_time() {
     );
     assert_eq!(
         Proj::entries_since(&p.log().await, start),
-        vec![entry; 4],
+        vec![entry; 6],
         "one entry per change"
     );
 
@@ -2422,7 +3219,7 @@ async fn fr_kbn_070_one_column_changes_at_a_time() {
     let recorded = p.log().await.len();
     unit.place_column(&owner, p.name, id, col_a, &place(col_a, "before"))
         .await
-        .expect("beside itself");
+        .expect("beside itself, already last");
     unit.place_column(&owner, p.name, id, col_a, &place(of(&before, c), "after"))
         .await
         .expect("already there");
@@ -2447,13 +3244,15 @@ async fn fr_kbn_070_one_column_changes_at_a_time() {
         }
     }
     assert_rule(
-        unit.add_column(&owner, p.name, id, &add(Some(a))).await,
+        unit.add_column(&owner, p.name, id, &add(Some(a.to_string())))
+            .await,
         Code::KbnDuplicateColumn,
         "FR-KBN-020",
     );
     assert_code(
-        unit.add_column(&owner, p.name, id, &add(Some(999))).await,
-        Code::ReferenceNotFound,
+        unit.add_column(&owner, p.name, id, &add(Some("999".to_owned())))
+            .await,
+        Code::NotFound,
     );
     let missing = assert_code(
         unit.add_column(&owner, p.name, id, &add(None)).await,
@@ -2476,7 +3275,8 @@ async fn fr_kbn_070_one_column_changes_at_a_time() {
     }
     let member = p.member_c();
     for refused in [
-        unit.add_column(&member, p.name, id, &add(Some(b))).await,
+        unit.add_column(&member, p.name, id, &add(Some(b.to_string())))
+            .await,
         unit.remove_column(&member, p.name, id, col_a).await,
         unit.place_column(&member, p.name, id, col_a, &place(col_a, "after"))
             .await,
@@ -2484,39 +3284,419 @@ async fn fr_kbn_070_one_column_changes_at_a_time() {
         assert_role_refusal(refused, Some(Role::Member), Role::Owner);
     }
     assert_code(
-        unit.add_column(&owner, p.name, 99, &add(Some(b))).await,
+        unit.add_column(&owner, p.name, 99, &add(Some(b.to_string())))
+            .await,
         Code::NotFound,
     );
     assert_eq!(read().await, before);
     assert_eq!(p.log().await.len(), recorded);
 }
 
-/// The board as the board list gives it, for any reader (business-outputs.md Board read).
+/// FR-KBN-042: a Work Item is created from every column but `closed`, by who may write; the
+/// column is the item of the board list, and the board page offers the control where the form
+/// is given.
 #[tokio::test]
-async fn fr_kbn_027_board_summary_is_the_item_of_the_board_list() {
+async fn fr_kbn_042_every_column_but_closed_takes_new_work_items() {
     let p = Proj::new().await;
     let unit = p.w.boards_unit();
     let tag = p.tag("a", None).await;
-    p.board("First", vec![]).await;
     let board = p.board("Main", vec![tag]).await;
     let id = board.id.get();
-    let summary = unit
-        .board_summary(&p.viewer_c(), p.name, id)
-        .await
-        .expect("viewer reads");
-    let list = unit
-        .list_boards(&p.viewer_c(), p.name, &PageInput::default())
-        .await
-        .expect("list");
-    assert_eq!(list.total, 2);
-    assert_eq!(list.items[1], summary);
-    assert_eq!(summary, board);
-    assert_code(
-        unit.board_summary(&p.viewer_c(), p.name, 99).await,
-        Code::NotFound,
-    );
+    for column in &board.columns {
+        let read = unit
+            .creation_column(&p.member_c(), p.name, id, column.id.get())
+            .await;
+        if column.kind == BoardColumnKind::Closed {
+            assert_code(read, Code::NotFound);
+        } else {
+            let read = read.expect("takes Work Items");
+            assert_eq!(&read.column, column);
+            assert_eq!(
+                read.kinds,
+                WorkItemKind::ALL,
+                "without a parent, every kind"
+            );
+        }
+    }
+    let open = col(&board, BoardColumnKind::Open).get();
+    for (board, column) in [(id, 999), (99, open)] {
+        assert_code(
+            unit.creation_column(&p.member_c(), p.name, board, column)
+                .await,
+            Code::NotFound,
+        );
+    }
     assert_role_refusal(
-        unit.board_summary(&p.outsider_c(), p.name, id).await,
+        unit.creation_column(&p.viewer_c(), p.name, id, open).await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+    // The actions of a column are those of a tag column, for who configures the board (FR-KBN-036,
+    // FR-KBN-047, FR-KBN-049).
+    for (caller, want, configures) in [
+        (p.owner_c(), [true, true, false], [false, true, false]),
+        (p.member_c(), [true, true, false], [false; 3]),
+        (p.viewer_c(), [false, false, false], [false; 3]),
+    ] {
+        let view = unit
+            .get_board(&caller, p.name, id, &BoardReadInput::default())
+            .await
+            .expect("board");
+        let got: Vec<bool> = view.columns.iter().map(|c| c.can_create).collect();
+        assert_eq!(got, want);
+        let got: Vec<bool> = view.columns.iter().map(|c| c.can_configure).collect();
+        assert_eq!(got, configures);
+    }
+}
+
+/// FR-KBN-020, FR-KBN-066: the configuration offers every tag of the project that defines no
+/// column of the board, a new board every tag; both are the owner's (FR-KBN-016).
+#[tokio::test]
+async fn fr_kbn_066_the_board_forms_offer_the_tags_without_a_column() {
+    let p = Proj::new().await;
+    let unit = p.w.boards_unit();
+    let none = unit
+        .new_board_tags(&p.owner_c(), p.name)
+        .await
+        .expect("no tag yet");
+    assert!(none.tags.is_empty() && !none.any_offered);
+    let (a, b) = (p.tag("a", None).await, p.tag("b", None).await);
+    let some = p.board("Some", vec![b]).await;
+    let all = p.board("All", vec![b, a]).await;
+    let offered = |tags: &planner_business_contracts::dto::BoardTagOptions| {
+        let tags: Vec<(u16, bool)> = tags
+            .tags
+            .iter()
+            .map(|option| (option.tag.id.get(), option.offered))
+            .collect();
+        tags
+    };
+    let new = unit
+        .new_board_tags(&p.owner_c(), p.name)
+        .await
+        .expect("new board");
+    assert_eq!(offered(&new), [(a, true), (b, true)]);
+    assert!(new.any_offered);
+    for (board, want, any) in [
+        (&some, [(a, true), (b, false)], true),
+        (&all, [(a, false), (b, false)], false),
+    ] {
+        let form = unit
+            .board_configuration(&p.owner_c(), p.name, board.id.get())
+            .await
+            .expect("configuration");
+        assert_eq!(&form.board, board);
+        assert_eq!(offered(&form.tags), want);
+        assert_eq!(form.tags.any_offered, any);
+    }
+    assert_role_refusal(
+        unit.new_board_tags(&p.member_c(), p.name).await,
+        Some(Role::Member),
+        Role::Owner,
+    );
+}
+
+/// FR-KBN-076, FR-VIEW-047, FR-VIEW-095: the search of the lists of tags compares as the `tag`
+/// suggestions of the filter bar do, on the whole written form and without the spaces around the
+/// text; it is not cut at 20 tags, keeps the order of the list and needs `read`.
+#[tokio::test]
+async fn fr_kbn_076_the_search_of_the_tags_is_that_of_the_suggestions() {
+    use planner_business_contracts::dto::{FilterValue, FilterView};
+    let p = Proj::new().await;
+    let front = p.tag("frontend", None).await;
+    let critical = p.tag("prioridade", Some("1-critica")).await;
+    let high = p.tag("prioridade", Some("2-alta")).await;
+    let views = p.w.views();
+    let search = async |q: Option<&str>| -> Vec<u16> {
+        let found = views
+            .search_tags(&p.viewer_c(), p.name, q)
+            .await
+            .expect("search");
+        found.tags.iter().map(|tag| tag.id.get()).collect()
+    };
+    let suggested = async |q: Option<&str>| -> (Vec<u16>, bool) {
+        let found = views
+            .filter_suggestions(
+                &p.viewer_c(),
+                p.name,
+                FilterView::List,
+                Some("tag"),
+                Some("eq"),
+                q,
+            )
+            .await
+            .expect("suggestions");
+        let ids = found.values.iter().filter_map(|value| match value {
+            FilterValue::Tag(tag) => Some(tag.id.get()),
+            _ => None,
+        });
+        (ids.collect(), found.more)
+    };
+    // FR-PLT-034: an empty field or operator is refused, not taken for an absent one, and the
+    // answer names the two as they were read.
+    for (field, op, refused) in [(Some(""), None, "field"), (Some("tag"), Some(""), "op")] {
+        let error = assert_code(
+            views
+                .filter_suggestions(&p.viewer_c(), p.name, FilterView::List, field, op, None)
+                .await,
+            Code::ValidationFailed,
+        );
+        assert_eq!(error.errors()[0].field, refused);
+    }
+    for (field, op, read) in [
+        (None, None, (None, None)),
+        (Some("tag"), None, (Some(FilterField::Tag), None)),
+        (
+            Some("tag"),
+            Some("not"),
+            (Some(FilterField::Tag), Some(FilterOp::IsNot)),
+        ),
+    ] {
+        let found = views
+            .filter_suggestions(&p.viewer_c(), p.name, FilterView::List, field, op, None)
+            .await
+            .expect("suggestions");
+        assert_eq!((found.field, found.op), read);
+    }
+    let sorted = |mut ids: Vec<u16>| {
+        ids.sort_unstable();
+        ids
+    };
+    let all = vec![front, critical, high];
+    for (q, want) in [
+        (None, all.clone()),
+        (Some(""), all.clone()),
+        (Some("  "), all.clone()),
+        (Some("front"), vec![front]),
+        (Some("FRONT"), vec![front]),
+        (Some(" front "), vec![front]),
+        (Some("\tEnd\n"), vec![front]),
+        (Some("prio"), vec![critical, high]),
+        (Some("CRIT"), vec![critical]),
+        (Some("dade::2"), vec![high]),
+        (Some("::"), vec![critical, high]),
+        (Some("backend"), Vec::new()),
+        (Some("front end"), Vec::new()),
+    ] {
+        assert_eq!(search(q).await, want, "{q:?}");
+        assert_eq!(sorted(suggested(q).await.0), want, "{q:?}");
+    }
+    let mut many = Vec::new();
+    for n in 0..21 {
+        many.push(p.tag(&format!("many-{n}"), None).await);
+    }
+    assert_eq!(search(Some("Many")).await, many);
+    let (first, more) = suggested(Some("Many")).await;
+    assert_eq!((first.len(), more), (20, true));
+    assert_role_refusal(
+        views.search_tags(&p.outsider_c(), p.name, None).await,
+        None,
+        Role::Viewer,
+    );
+}
+
+/// The two forms of a reorder together are one refusal, whatever the client sent
+/// (FR-KBN-025, FR-KBN-043; web-api.md Board column pages).
+#[tokio::test]
+async fn fr_kbn_043_the_two_forms_of_a_reorder_are_exclusive() {
+    let p = Proj::new().await;
+    let board = p.board("Main", vec![]).await;
+    let open = col(&board, BoardColumnKind::Open);
+    let (a, b) = (p.wi("task", "A").await, p.wi("task", "B").await);
+    for (wiids, wiid, place, fields) in [
+        (vec![b, a], Some(a), Some("end"), vec!["wiids"]),
+        (vec![b, a], None, Some("start"), vec!["wiids", "wiid"]),
+        (vec![b], Some(b), None, vec!["wiids", "place"]),
+    ] {
+        let input = ColumnOrderInput {
+            wiids: wiids.iter().map(ToString::to_string).collect(),
+            wiid: wiid.map(|id| id.to_string()),
+            place: place.map(str::to_owned),
+        };
+        let error = assert_code(
+            p.w.boards_unit()
+                .reorder_column(&p.member_c(), p.name, board.id.get(), open.get(), &input)
+                .await,
+            Code::ValidationFailed,
+        );
+        let got: Vec<&str> = error.errors().iter().map(|e| &*e.field).collect();
+        assert_eq!(got, fields, "{input:?}");
+        assert_eq!(p.column(board.id.get(), open).await, [a, b]);
+    }
+    // The answer names the card moved to an end, as read; the other form names none.
+    for (input, moved, order) in [
+        (
+            ColumnOrderInput {
+                wiid: Some(format!(" {a} ")),
+                place: Some("end".to_owned()),
+                ..ColumnOrderInput::default()
+            },
+            Some(a),
+            [b, a],
+        ),
+        (
+            ColumnOrderInput {
+                wiids: vec![a.to_string(), b.to_string()],
+                ..ColumnOrderInput::default()
+            },
+            None,
+            [a, b],
+        ),
+    ] {
+        let named =
+            p.w.boards_unit()
+                .reorder_column(&p.member_c(), p.name, board.id.get(), open.get(), &input)
+                .await
+                .expect("reordered");
+        assert_eq!(named.map(planner_domain::ids::WorkItemId::get), moved);
+        assert_eq!(p.column(board.id.get(), open).await, order);
+    }
+}
+
+/// What a board read says of the cards of `wiid`: the output that `card_places` must give under
+/// the same filter.
+fn places_in(
+    view: &planner_business_contracts::dto::BoardView,
+    wiid: u32,
+) -> planner_business_contracts::dto::CardPlacesView {
+    let at = |column: &planner_business_contracts::dto::BoardColumnView| {
+        column
+            .cards
+            .items
+            .iter()
+            .position(|c| c.item.id.get() == wiid)
+    };
+    CardPlacesView {
+        columns: view
+            .columns
+            .iter()
+            .map(|c| CardColumnView {
+                id: c.id,
+                kind: c.kind,
+                count: c.count,
+                wip_limit: c.wip_limit,
+                wip_exceeded: c.wip_exceeded,
+                place: at(c).map(|i| CardPlace {
+                    after: i.checked_sub(1).map(|i| c.cards.items[i].item.id),
+                }),
+            })
+            .collect(),
+        card: view
+            .columns
+            .iter()
+            .find_map(|c| at(c).map(|i| c.cards.items[i].clone())),
+        filter: view.filter.clone(),
+        can_move: view.can_move,
+    }
+}
+
+/// FR-KBN-004…006, FR-KBN-019, FR-KBN-034, FR-KBN-035, FR-KBN-037, BR-KBN-003: after each move,
+/// `card_places` says of the card and of the columns what the board read says, without a filter
+/// and with one that the move makes the card leave.
+#[tokio::test]
+async fn br_kbn_003_the_places_of_a_card_are_those_of_the_board_read() {
+    let p = Proj::new().await;
+    let unit = p.w.boards_unit();
+    let (doing, review) = (p.tag("doing", None).await, p.tag("review", None).await);
+    let board = p.board("Main", vec![doing, review]).await;
+    let id = board.id.get();
+    let ids: Vec<u16> = board.columns.iter().map(|c| c.id.get()).collect();
+    let [open, in_doing, in_review, closed] = ids[..] else {
+        panic!("four columns");
+    };
+    for title in ["o1", "o2"] {
+        p.wi("task", title).await;
+    }
+    let (r1, r2) = (p.wi("task", "r1").await, p.wi("task", "r2").await);
+    for wi in [r1, r2] {
+        p.apply(wi, review).await;
+    }
+    let card = p.wi("task", "card").await;
+    p.apply(card, doing).await;
+    p.apply(card, review).await;
+    unit.set_wip_limit(
+        &p.owner_c(),
+        p.name,
+        id,
+        in_review,
+        &ColumnPatch {
+            wip_limit: Some(Some("2".to_owned())),
+        },
+    )
+    .await
+    .expect("limit");
+    let filters = [
+        vec![],
+        vec![("tag".to_owned(), "doing".to_owned())],
+        vec![("search".to_owned(), "r".to_owned())],
+    ];
+    // (from, to, neighbour), then the columns that show the card without a filter.
+    for (from, to, anchor, shown) in [
+        (in_doing, closed, None, vec![closed]),
+        (closed, open, None, vec![in_review]),
+        (in_review, in_doing, None, vec![in_doing]),
+        (in_doing, in_review, Some((r1, "after")), vec![in_review]),
+        (in_review, open, Some((1, "before")), vec![open]),
+        (open, in_doing, None, vec![in_doing]),
+    ] {
+        unit.move_card(
+            &p.member_c(),
+            p.name,
+            id,
+            &CardMoveInput {
+                wiid: Some(card.to_string()),
+                from: Some(from.to_string()),
+                to: Some(to.to_string()),
+                anchor: (anchor.map(|(wiid, _)| wiid)).map(|id| id.to_string()),
+                place: anchor.map(|(_, place)| place.to_owned()),
+            },
+        )
+        .await
+        .expect("move");
+        for pairs in &filters {
+            let filter = FilterInput {
+                pairs: pairs.clone(),
+            };
+            let read = BoardReadInput {
+                filter: filter.clone(),
+                ..BoardReadInput::default()
+            };
+            let view = unit
+                .get_board(&p.member_c(), p.name, id, &read)
+                .await
+                .expect("board");
+            let places = unit
+                .card_places(&p.member_c(), p.name, id, card, &filter)
+                .await
+                .expect("places");
+            assert_eq!(places, places_in(&view, card), "{from} to {to}, {pairs:?}");
+            if pairs.is_empty() {
+                let got: Vec<u16> = places
+                    .columns
+                    .iter()
+                    .filter(|c| c.place.is_some())
+                    .map(|c| c.id.get())
+                    .collect();
+                assert_eq!(got, shown, "{from} to {to}");
+            }
+        }
+    }
+    let none = FilterInput::default();
+    let viewer = unit
+        .card_places(&p.viewer_c(), p.name, id, card, &none)
+        .await
+        .expect("a viewer reads");
+    assert!(!viewer.can_move);
+    for (board, wiid) in [(99, card), (id, 999), (id, 0)] {
+        assert_code(
+            unit.card_places(&p.member_c(), p.name, board, wiid, &none)
+                .await,
+            Code::NotFound,
+        );
+    }
+    assert_role_refusal(
+        unit.card_places(&p.outsider_c(), p.name, id, card, &none)
+            .await,
         None,
         Role::Viewer,
     );
@@ -2554,7 +3734,8 @@ async fn fr_plt_033_card_pages_by_offset_and_their_total() {
                     },
                 )
                 .await
-                .expect("cards");
+                .expect("cards")
+                .page;
             let expected: Vec<u32> = all.iter().copied().skip(offset).take(2).collect();
             let got: Vec<u32> = page.items.iter().map(|c| c.item.id.get()).collect();
             assert_eq!(got, expected, "offset {offset}");
@@ -2624,9 +3805,9 @@ async fn fr_kbn_021_entering_cards_at_the_bottom_and_board_entries() {
                 p.name,
                 board.id.get(),
                 &BoardPatch {
-                    name: Some("Main 2".into()),
-                    tags: Some(vec![t2, t1]),
-                    base: None,
+                    name: Some(Some("Main 2".into())),
+                    tags: Some(vec![t2.to_string(), t1.to_string()]),
+                    base: Some(Some(board.base())),
                 },
             )
             .await
@@ -2667,9 +3848,9 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
     let a = p.wi("task", "A").await;
     let unit = p.w.boards_unit();
     let mv = |from: BoardColumnId, to: BoardColumnId| CardMoveInput {
-        wiid: Some(a),
-        from: Some(from.get()),
-        to: Some(to.get()),
+        wiid: Some(a.to_string()),
+        from: Some(from.get().to_string()),
+        to: Some(to.get().to_string()),
         ..Default::default()
     };
     let start = p.log().await.len();
@@ -2729,7 +3910,7 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
         assert_eq!(error.requirement(), Some("UC-KBN-001"));
     }
     let input = CardMoveInput {
-        wiid: Some(999_999),
+        wiid: Some("999999".to_owned()),
         ..mv(open, closed)
     };
     let refused = unit.move_card(&p.member_c(), p.name, bid, &input).await;
@@ -2739,7 +3920,7 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
         .await;
     assert_eq!(assert_code(refused, Code::NotFound).requirement(), None);
     let order = ColumnOrderInput {
-        wiids: vec![a],
+        wiids: vec![a.to_string()],
         ..ColumnOrderInput::default()
     };
     let refused = unit
@@ -2750,16 +3931,18 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
         Some("FR-KBN-025")
     );
     let story = p.wi("userstory", "S").await;
-    let child = p.wi_with("task", "child", |i| i.parent = Some(story)).await;
+    let child = p
+        .wi_with("task", "child", |i| i.parent = Some(story.to_string()))
+        .await;
     let refused = assert_code(
         unit.move_card(
             &p.member_c(),
             p.name,
             bid,
             &CardMoveInput {
-                wiid: Some(story),
-                from: Some(open.get()),
-                to: Some(closed.get()),
+                wiid: Some(story.to_string()),
+                from: Some(open.get().to_string()),
+                to: Some(closed.get().to_string()),
                 ..Default::default()
             },
         )
@@ -2785,7 +3968,7 @@ async fn uc_kbn_001_card_move_changes_tags_closes_and_reopens() {
             &CardMoveInput {
                 wiid: None,
                 from: None,
-                to: Some(1),
+                to: Some("1".to_owned()),
                 ..Default::default()
             },
         )
@@ -2814,7 +3997,7 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
         bid,
         open.get(),
         &ColumnOrderInput {
-            wiids: vec![wd, wb],
+            wiids: vec![wd.to_string(), wb.to_string()],
             ..ColumnOrderInput::default()
         },
     )
@@ -2835,6 +4018,22 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
             u32::from(bid)
         )]
     );
+    // FR-AUD-017: the order it has, of some cards or of all, writes nothing.
+    for same in [vec![wc], vec![wa, wb], vec![wa, wd, wc, wb]] {
+        unit.reorder_column(
+            &p.member_c(),
+            p.name,
+            bid,
+            open.get(),
+            &ColumnOrderInput {
+                wiids: same.iter().map(ToString::to_string).collect(),
+                ..ColumnOrderInput::default()
+            },
+        )
+        .await
+        .expect("the order it has");
+        assert_eq!(p.log().await.len(), log.len(), "{same:?}");
+    }
     // A card outside the column: NOT_IN_COLUMN; wa card named twice: REPEATED.
     let closed_card = p.wi("task", "E").await;
     p.close(closed_card).await;
@@ -2845,7 +4044,7 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
             bid,
             open.get(),
             &ColumnOrderInput {
-                wiids: vec![wa, closed_card],
+                wiids: vec![wa.to_string(), closed_card.to_string()],
                 ..ColumnOrderInput::default()
             },
         )
@@ -2861,7 +4060,7 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
             bid,
             open.get(),
             &ColumnOrderInput {
-                wiids: vec![wa, wc, wa],
+                wiids: vec![wa.to_string(), wc.to_string(), wa.to_string()],
                 ..ColumnOrderInput::default()
             },
         )
@@ -2891,7 +4090,7 @@ async fn fr_kbn_025_partial_reorder_swaps_the_positions_of_the_subset() {
             bid,
             open.get(),
             &ColumnOrderInput {
-                wiids: vec![wa],
+                wiids: vec![wa.to_string()],
                 ..ColumnOrderInput::default()
             },
         )
@@ -2936,7 +4135,7 @@ async fn fr_kbn_016_board_delete_entry() {
 // =============================================================================================
 
 fn d(text: &str) -> planner_domain::time::UtcDate {
-    planner_business::internal::input::parse_date(text).expect("date")
+    planner_domain::time::UtcDate::parse(text).expect("date")
 }
 
 #[tokio::test]
@@ -3070,12 +4269,12 @@ async fn fr_view_006_017_sprints_and_releases_drawn_whatever_the_filters() {
         .expect("release");
     let a = p
         .wi_with("task", "In S1", |i| {
-            i.sprint = Some(s1);
+            i.sprint = Some(s1.to_string());
             i.planstart = Some("2026-06-02".into());
         })
         .await;
     p.wi_with("task", "In S2", |i| {
-        i.sprint = Some(s2);
+        i.sprint = Some(s2.to_string());
         i.planstart = Some("2026-06-16".into());
     })
     .await;
@@ -3085,7 +4284,7 @@ async fn fr_view_006_017_sprints_and_releases_drawn_whatever_the_filters() {
                 &p.viewer_c(),
                 p.name,
                 &GanttFilterInput {
-                    sprint: Some(s1),
+                    sprint: Some(s1.to_string()),
                     release: None,
                 },
             )
@@ -3159,7 +4358,8 @@ impl Proj {
     }
 
     async fn child(&self, kind: &str, title: &str, parent: u32) -> u32 {
-        self.wi_with(kind, title, |i| i.parent = Some(parent)).await
+        self.wi_with(kind, title, |i| i.parent = Some(parent.to_string()))
+            .await
     }
 }
 
@@ -3289,7 +4489,7 @@ async fn fr_view_023_025_child_below_parent_by_id_and_tasks_under_closed_stories
             p.name,
             story_low,
             &WorkItemPatch {
-                parent: Some(Some(feature)),
+                parent: Some(Some(feature.to_string())),
                 ..Default::default()
             },
         )
@@ -3357,7 +4557,7 @@ fn planning_rows(items: &[PlanningItem]) -> Vec<(u32, &'static str, &str, Option
         .map(|i| {
             (
                 i.id.get(),
-                i.kind.as_db_str(),
+                i.kind.as_str(),
                 i.title.as_str(),
                 i.assignee.as_ref().map(|a| a.id.get()),
             )
@@ -3378,14 +4578,16 @@ async fn fr_spr_030_032_fr_rel_027_planning_items_by_group() {
     let r = p.release("R1", None).await;
     let member = p.member.get();
     let both = |i: &mut NewWorkItemInput| {
-        i.sprint = Some(s);
-        i.release = Some(r);
+        i.sprint = Some(s.to_string());
+        i.release = Some(r.to_string());
     };
-    let epic = p.wi_with("epic", "Epic", |i| i.release = Some(r)).await;
+    let epic = p
+        .wi_with("epic", "Epic", |i| i.release = Some(r.to_string()))
+        .await;
     let feature = p
         .wi_with("feature", "Feature", |i| {
-            i.release = Some(r);
-            i.assignee = Some(member);
+            i.release = Some(r.to_string());
+            i.assignee = Some(UserInput::from(member));
         })
         .await;
     let started = p
@@ -3397,20 +4599,22 @@ async fn fr_spr_030_032_fr_rel_027_planning_items_by_group() {
     let ongoing = p
         .wi_with("defect", "Ongoing", |i| {
             both(i);
-            i.assignee = Some(member);
+            i.assignee = Some(UserInput::from(member));
         })
         .await;
     let done = p.wi_with("refactoring", "Done", both).await;
     let done_assigned = p
         .wi_with("spike", "Done, assigned", |i| {
             both(i);
-            i.assignee = Some(member);
+            i.assignee = Some(UserInput::from(member));
         })
         .await;
-    let issue = p.wi_with("issue", "Issue", |i| i.sprint = Some(s)).await;
+    let issue = p
+        .wi_with("issue", "Issue", |i| i.sprint = Some(s.to_string()))
+        .await;
     let last = p.wi_with("userstory", "Last", both).await;
     p.wi("task", "In none").await;
-    p.wi_with("task", "In another", |i| i.sprint = Some(other))
+    p.wi_with("task", "In another", |i| i.sprint = Some(other.to_string()))
         .await;
     // Closed in the other order: the order stays by id.
     p.close(done_assigned).await;
@@ -3451,6 +4655,18 @@ async fn fr_spr_030_032_fr_rel_027_planning_items_by_group() {
         assert_eq!(planning_rows(&items.unstarted), unstarted, "{target:?}");
         assert_eq!(planning_rows(&items.ongoing), in_progress, "{target:?}");
         assert_eq!(planning_rows(&items.completed), completed, "{target:?}");
+        // FR-SPR-034: 2 of 6 in the Sprint, 2 of 7 in the Release.
+        let total = u32::try_from(2 + unstarted.len() + in_progress.len()).expect("total");
+        assert_eq!(
+            items.progress,
+            Some(Progress {
+                closed: 2,
+                total,
+                percent: if total == 6 { 33 } else { 28 }
+            }),
+            "{target:?}"
+        );
+        assert_eq!(items.open, total - 2, "{target:?}");
     }
 }
 
@@ -3461,7 +4677,7 @@ async fn fr_spr_034_planning_items_leave_out_unassigned_children() {
     let p = Proj::new().await;
     let s = p.sprint("S1", "2026-06-01", "2026-06-14").await;
     let story = p
-        .wi_with("userstory", "Story", |i| i.sprint = Some(s))
+        .wi_with("userstory", "Story", |i| i.sprint = Some(s.to_string()))
         .await;
     for title in ["T1", "T2"] {
         let task = p.child("task", title, story).await;
@@ -3481,6 +4697,14 @@ async fn fr_spr_034_planning_items_leave_out_unassigned_children() {
         [(story, "userstory", "Story", None)]
     );
     assert_eq!((items.ongoing.len(), items.completed.len()), (0, 0));
+    assert_eq!(
+        items.progress,
+        Some(Progress {
+            closed: 0,
+            total: 1,
+            percent: 0
+        })
+    );
 }
 
 /// FR-SPR-031, FR-SPR-036, FR-REL-029: a target without a Work Item gives three empty groups; an
@@ -3798,17 +5022,18 @@ async fn startup_refused_when_the_instance_lock_is_held_elsewhere() {
 }
 
 #[tokio::test]
-async fn d22_first_failure_stops_and_summary_truncated_to_65535_bytes_on_a_utf8_boundary() {
+async fn d22_first_failure_stops_and_the_whole_summary_is_recorded() {
     let w = World::with_catalogues(catalogue_of(1), catalogue_of(1));
     stray_project(&w, "gamma", ProjectState::Provisioning).await;
     let (capture, _guard) = capture();
-    // "step 0; " is 8 bytes; 40,000 two-byte characters put byte 65,535 inside a character.
+    // Longer than the column: the data layer cuts it (its own tests).
     let message = "é".repeat(40_000);
     w.migrator.fail_next_step(MigrationStepError {
         database: SchemaTarget::Central,
         migration: 1,
         step: 0,
         step_kind: None,
+        undone: None,
         statement: "CREATE TABLE t (x INT)".into(),
         db_error_code: None,
         sqlstate: None,
@@ -3830,13 +5055,7 @@ async fn d22_first_failure_stops_and_summary_truncated_to_65535_bytes_on_a_utf8_
         .find(|r| r.version == 1)
         .expect("history row");
     let last_error = row.last_error.as_deref().expect("recorded");
-    assert!(last_error.len() <= 65_535);
-    assert_eq!(
-        last_error.len(),
-        65_534,
-        "floored to the character boundary"
-    );
-    assert!(format!("step 0; {message}").starts_with(last_error));
+    assert_eq!(last_error, format!("step 0; {message}"));
     // The recovery (step 4) did not run.
     assert_eq!(
         w.projects
@@ -3866,6 +5085,7 @@ async fn operations_migration_failed_names_the_step_kind_when_known() {
         migration: 1,
         step: 1,
         step_kind: Some(StepKind::Ddl),
+        undone: Some(StepUndone::StatementReversed),
         statement: "ALTER".into(),
         db_error_code: Some(1050),
         sqlstate: Some("42S01".into()),
@@ -3881,7 +5101,11 @@ async fn operations_migration_failed_names_the_step_kind_when_known() {
         .find(|e| e.text.contains("message=migration_failed"))
         .expect("migration_failed");
     assert!(failed.text.contains("step_kind="), "{}", failed.text);
-    assert!(failed.text.contains("transaction="), "{}", failed.text);
+    assert!(
+        failed.text.contains("transaction=statement_reversed"),
+        "{}",
+        failed.text
+    );
 }
 
 #[tokio::test]
@@ -3989,6 +5213,15 @@ async fn a10_instance_guard_loss_is_reported() {
 }
 
 #[tokio::test]
+async fn shutdown_closes_the_data_source() {
+    let w = World::new();
+    let m = w.maintenance(Duration::from_hours(48));
+    assert!(!w.source.is_closed());
+    m.shutdown().await;
+    assert!(w.source.is_closed());
+}
+
+#[tokio::test]
 async fn readiness_reports_a_failing_ping() {
     let w = World::with_catalogues(catalogue_of(1), catalogue_of(1));
     let m = w.maintenance(Duration::from_hours(48));
@@ -4037,9 +5270,15 @@ async fn fr_spr_008_009_fr_rel_005_refusals_name_the_sprint_and_the_open_items()
     );
 
     // FR-SPR-009: open #4 and #5 named, closed #6 not; S1 stays active.
-    let t4 = p.wi_with("task", "T4", |i| i.sprint = Some(s1)).await;
-    let t5 = p.wi_with("task", "T5", |i| i.sprint = Some(s1)).await;
-    let t6 = p.wi_with("task", "T6", |i| i.sprint = Some(s1)).await;
+    let t4 = p
+        .wi_with("task", "T4", |i| i.sprint = Some(s1.to_string()))
+        .await;
+    let t5 = p
+        .wi_with("task", "T5", |i| i.sprint = Some(s1.to_string()))
+        .await;
+    let t6 = p
+        .wi_with("task", "T6", |i| i.sprint = Some(s1.to_string()))
+        .await;
     p.close(t6).await;
     let e = assert_code(
         sprints.close_sprint(&p.member_c(), p.name, s1).await,
@@ -4059,9 +5298,15 @@ async fn fr_spr_008_009_fr_rel_005_refusals_name_the_sprint_and_the_open_items()
     // FR-REL-005: open #2 and #3 named, closed #4 not; the Release stays unreleased.
     let releases = p.w.releases_unit();
     let r = p.release("1.0.0", None).await;
-    let story = p.wi_with("userstory", "US", |i| i.release = Some(r)).await;
-    let task = p.wi_with("task", "T", |i| i.release = Some(r)).await;
-    let done = p.wi_with("task", "Done", |i| i.release = Some(r)).await;
+    let story = p
+        .wi_with("userstory", "US", |i| i.release = Some(r.to_string()))
+        .await;
+    let task = p
+        .wi_with("task", "T", |i| i.release = Some(r.to_string()))
+        .await;
+    let done = p
+        .wi_with("task", "Done", |i| i.release = Some(r.to_string()))
+        .await;
     p.close(done).await;
     let e = assert_code(
         releases
@@ -4100,7 +5345,9 @@ async fn fr_cls_002_003_006_fr_kbn_014_reopen_refusals_carry_the_data_they_name(
 
     // FR-CLS-002: closed #11 under closed #10.
     let story = p.wi("userstory", "US").await;
-    let task = p.wi_with("task", "T", |i| i.parent = Some(story)).await;
+    let task = p
+        .wi_with("task", "T", |i| i.parent = Some(story.to_string()))
+        .await;
     p.close(task).await;
     p.close(story).await;
     let e = assert_code(
@@ -4118,7 +5365,7 @@ async fn fr_cls_002_003_006_fr_kbn_014_reopen_refusals_carry_the_data_they_name(
                 kind: Some("task".into()),
                 title: Some("Late".into()),
                 desc: Some("About Late".into()),
-                parent: Some(story),
+                parent: Some(story.to_string()),
                 ..Default::default()
             },
         )
@@ -4135,9 +5382,9 @@ async fn fr_cls_002_003_006_fr_kbn_014_reopen_refusals_carry_the_data_they_name(
                 p.name,
                 board.id.get(),
                 &CardMoveInput {
-                    wiid: Some(task),
-                    from: Some(col(&board, BoardColumnKind::Closed).get()),
-                    to: Some(col(&board, BoardColumnKind::Open).get()),
+                    wiid: Some(task.to_string()),
+                    from: Some(col(&board, BoardColumnKind::Closed).get().to_string()),
+                    to: Some(col(&board, BoardColumnKind::Open).get().to_string()),
                     ..Default::default()
                 },
             )
@@ -4174,14 +5421,14 @@ async fn fr_cls_002_003_006_fr_kbn_014_reopen_refusals_carry_the_data_they_name(
     let released = p.release("0.9", None).await;
     let t30 = p
         .wi_with("task", "T30", |i| {
-            i.sprint = Some(sprint);
-            i.release = Some(unreleased);
+            i.sprint = Some(sprint.to_string());
+            i.release = Some(unreleased.to_string());
         })
         .await;
     let t31 = p
         .wi_with("task", "T31", |i| {
-            i.sprint = Some(sprint);
-            i.release = Some(released);
+            i.sprint = Some(sprint.to_string());
+            i.release = Some(released.to_string());
         })
         .await;
     p.close(t30).await;
@@ -4264,7 +5511,7 @@ async fn fr_kbn_025_reorder_refusals_name_the_cards() {
             bid,
             open.get(),
             &ColumnOrderInput {
-                wiids,
+                wiids: wiids.iter().map(ToString::to_string).collect(),
                 ..ColumnOrderInput::default()
             },
         )
@@ -4325,7 +5572,7 @@ async fn fr_acc_024_role_refusals_name_the_role_and_the_least_role() {
         .id
         .get();
     let edit = CommentPatch {
-        text: Some("edited".into()),
+        text: Some(Some("edited".into())),
     };
     // A `member` editing another user's comment: `owner`.
     assert_role_refusal(
@@ -4377,7 +5624,8 @@ async fn fr_acc_024_role_refusals_name_the_role_and_the_least_role() {
                 p.name,
                 board.id.get(),
                 &BoardPatch {
-                    name: Some("Renamed".into()),
+                    name: Some(Some("Renamed".into())),
+                    base: Some(Some(board.base())),
                     ..BoardPatch::default()
                 },
             )
@@ -4412,9 +5660,9 @@ async fn fr_acc_024_role_refusals_name_the_role_and_the_least_role() {
         .update_member(
             &p.owner_c(),
             p.name,
-            p.member.get(),
+            &UserInput::from(p.member.get()),
             &planner_business_contracts::dto::MemberPatch {
-                role: Some("viewer".into()),
+                role: Some(Some("viewer".into())),
             },
         )
         .await
@@ -4443,13 +5691,13 @@ async fn fr_acc_024_role_refusals_name_the_role_and_the_least_role() {
 /// FR-PLT-010 refusal data of 2026-12-09 (testing.md Refusal data): FR-CLS-005 names the closed
 /// parent; FR-WI-024 names the closed Sprint and the released Release, both present;
 /// FR-SPR-020 / FR-REL-015 name the frozen source of a removal or move (also from a closed
-/// Sprint to a closed one) and `None` for an assignment to a frozen target, as do the bulk
-/// `failures` entries; FR-SPR-021 / FR-REL-016 name every assigned Work Item, open and closed.
+/// Sprint to a closed one) and `None` for an assignment to a frozen target, as does each
+/// Work Item refused in a bulk assignment; FR-SPR-021 / FR-REL-016 name every assigned Work Item, open and closed.
 /// Nothing changes in any refusal.
 #[tokio::test]
 async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
     use planner_business_contracts::dto::BulkAssignmentInput;
-    use planner_business_contracts::error::{BulkFailure, ErrorExtension};
+    use planner_business_contracts::error::ErrorExtension;
     let p = Proj::new().await;
     let wi = p.w.work_items_unit();
     let sprints = p.w.sprints_unit();
@@ -4496,7 +5744,7 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
             p.name,
             task,
             &WorkItemPatch {
-                parent: Some(Some(story)),
+                parent: Some(Some(story.to_string())),
                 ..WorkItemPatch::default()
             },
         )
@@ -4510,8 +5758,12 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
     let s3 = p.sprint("S3", "2026-06-01", "2026-06-14").await;
     let s4 = p.sprint("S4", "2026-06-15", "2026-06-28").await;
     let s5 = p.sprint("S5", "2026-07-01", "2026-07-14").await;
-    let t3 = p.wi_with("task", "T3", |i| i.sprint = Some(s3)).await;
-    let t3b = p.wi_with("task", "T3b", |i| i.sprint = Some(s3)).await;
+    let t3 = p
+        .wi_with("task", "T3", |i| i.sprint = Some(s3.to_string()))
+        .await;
+    let t3b = p
+        .wi_with("task", "T3b", |i| i.sprint = Some(s3.to_string()))
+        .await;
     p.close(t3).await;
     p.close(t3b).await;
     close_sprint(s3).await;
@@ -4531,7 +5783,7 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
         (outsider, Some(s3), None),
     ] {
         let change = WorkItemPatch {
-            sprint: Some(to),
+            sprint: Some(to.map(|id| id.to_string())),
             ..WorkItemPatch::default()
         };
         let e = assert_code(
@@ -4549,7 +5801,7 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
                 kind: Some("task".into()),
                 title: Some("Late".into()),
                 desc: Some("Late".into()),
-                sprint: Some(s3),
+                sprint: Some(s3.to_string()),
                 ..Default::default()
             },
         )
@@ -4557,86 +5809,61 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
         Code::SprAssignmentFrozen,
     );
     frozen(&e, None);
-    // Bulk: the same rule on each `failures` entry.
-    let e = assert_code(
+    // Bulk: the same refusal of each Work Item.
+    let of_each = |result: planner_business_contracts::dto::BulkEditResult| {
+        assert!(result.changed.is_empty() && result.unchanged.is_empty());
+        let each: Vec<_> = result
+            .refused
+            .into_iter()
+            .map(|r| (r.item.wiid, r.error))
+            .collect();
+        each
+    };
+    let named = BulkAssignmentInput {
+        wiids: Some(vec![t3.to_string()]),
+    };
+    let refused = of_each(
         sprints
-            .assign(
-                &p.member_c(),
-                p.name,
-                s4,
-                &BulkAssignmentInput {
-                    wiids: Some(vec![t3]),
-                },
-            )
-            .await,
-        Code::SprBulkRefused,
+            .assign(&p.member_c(), p.name, s4, &named)
+            .await
+            .expect("each on its own"),
     );
-    assert_eq!(
-        e.extension(),
-        Some(&ErrorExtension::Failures(vec![BulkFailure {
-            wiid: t3,
-            code: Code::SprAssignmentFrozen,
-            requirement: "FR-SPR-020",
-            frozen_source: Some(u32::from(s3)),
-        }]))
-    );
-    let e = assert_code(
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].0, t3);
+    frozen(&refused[0].1, Some(s3));
+    let named = BulkAssignmentInput {
+        wiids: Some(vec![outsider.to_string(), t3.to_string()]),
+    };
+    let refused = of_each(
         sprints
-            .assign(
-                &p.member_c(),
-                p.name,
-                s5,
-                &BulkAssignmentInput {
-                    wiids: Some(vec![outsider, t3]),
-                },
-            )
-            .await,
-        Code::SprBulkRefused,
+            .assign(&p.member_c(), p.name, s5, &named)
+            .await
+            .expect("each on its own"),
     );
-    assert_eq!(
-        e.extension(),
-        Some(&ErrorExtension::Failures(vec![
-            BulkFailure {
-                wiid: outsider,
-                code: Code::SprAssignmentFrozen,
-                requirement: "FR-SPR-020",
-                frozen_source: None,
-            },
-            BulkFailure {
-                wiid: t3,
-                code: Code::SprAssignmentFrozen,
-                requirement: "FR-SPR-020",
-                frozen_source: Some(u32::from(s3)),
-            },
-        ]))
-    );
-    let e = assert_code(
+    assert_eq!(refused.len(), 2);
+    assert_eq!(refused[0].0, outsider);
+    frozen(&refused[0].1, None);
+    assert_eq!(refused[1].0, t3);
+    frozen(&refused[1].1, Some(s3));
+    let named = BulkAssignmentInput {
+        wiids: Some(vec![t3.to_string()]),
+    };
+    let refused = of_each(
         sprints
-            .unassign(
-                &p.member_c(),
-                p.name,
-                s3,
-                &BulkAssignmentInput {
-                    wiids: Some(vec![t3]),
-                },
-            )
-            .await,
-        Code::SprBulkRefused,
+            .unassign(&p.member_c(), p.name, s3, &named)
+            .await
+            .expect("each on its own"),
     );
-    assert_eq!(
-        e.extension(),
-        Some(&ErrorExtension::Failures(vec![BulkFailure {
-            wiid: t3,
-            code: Code::SprAssignmentFrozen,
-            requirement: "FR-SPR-020",
-            frozen_source: Some(u32::from(s3)),
-        }]))
-    );
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].0, t3);
+    frozen(&refused[0].1, Some(s3));
 
     // Releases: r3 released holding #r3t; r4 unreleased.
     let r3 = p.release("3.0", None).await;
     let r4 = p.release("4.0", None).await;
-    let r3t = p.wi_with("task", "R3T", |i| i.release = Some(r3)).await;
+    let r3t = p
+        .wi_with("task", "R3T", |i| i.release = Some(r3.to_string()))
+        .await;
     p.close(r3t).await;
     release_now(r3).await;
     for (id, to, source) in [
@@ -4645,7 +5872,7 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
         (outsider, Some(r3), None),
     ] {
         let change = WorkItemPatch {
-            release: Some(to),
+            release: Some(to.map(|id| id.to_string())),
             ..WorkItemPatch::default()
         };
         let e = assert_code(
@@ -4659,27 +5886,20 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
             Some(&ErrorExtension::ReleasedRelease(source.map(u32::from)))
         );
     }
-    let e = assert_code(
+    let named = BulkAssignmentInput {
+        wiids: Some(vec![r3t.to_string()]),
+    };
+    let refused = of_each(
         releases
-            .unassign(
-                &p.member_c(),
-                p.name,
-                r3,
-                &BulkAssignmentInput {
-                    wiids: Some(vec![r3t]),
-                },
-            )
-            .await,
-        Code::RelBulkRefused,
+            .unassign(&p.member_c(), p.name, r3, &named)
+            .await
+            .expect("each on its own"),
     );
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].1.requirement(), Some("FR-REL-015"));
     assert_eq!(
-        e.extension(),
-        Some(&ErrorExtension::Failures(vec![BulkFailure {
-            wiid: r3t,
-            code: Code::RelAssignmentFrozen,
-            requirement: "FR-REL-015",
-            frozen_source: Some(u32::from(r3)),
-        }]))
+        refused[0].1.extension(),
+        Some(&ErrorExtension::ReleasedRelease(Some(u32::from(r3))))
     );
 
     // FR-WI-024: #t30 in closed s3 and unreleased r4; #t31 in closed s3 and released r3.
@@ -4688,17 +5908,19 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
     let r6 = p.release("6.0", None).await;
     let t30 = p
         .wi_with("task", "T30", |i| {
-            i.sprint = Some(s6);
-            i.release = Some(r5);
+            i.sprint = Some(s6.to_string());
+            i.release = Some(r5.to_string());
         })
         .await;
     let t31 = p
         .wi_with("task", "T31", |i| {
-            i.sprint = Some(s6);
-            i.release = Some(r6);
+            i.sprint = Some(s6.to_string());
+            i.release = Some(r6.to_string());
         })
         .await;
-    let t32 = p.wi_with("task", "T32", |i| i.release = Some(r6)).await;
+    let t32 = p
+        .wi_with("task", "T32", |i| i.release = Some(r6.to_string()))
+        .await;
     for id in [t30, t31, t32] {
         p.close(id).await;
     }
@@ -4732,14 +5954,14 @@ async fn fr_plt_010_refusals_of_2026_12_09_carry_the_data_they_name() {
     let r7 = p.release("7.0", None).await;
     let open = p
         .wi_with("task", "Open", |i| {
-            i.sprint = Some(s7);
-            i.release = Some(r7);
+            i.sprint = Some(s7.to_string());
+            i.release = Some(r7.to_string());
         })
         .await;
     let closed = p
         .wi_with("task", "Closed", |i| {
-            i.sprint = Some(s7);
-            i.release = Some(r7);
+            i.sprint = Some(s7.to_string());
+            i.release = Some(r7.to_string());
         })
         .await;
     p.close(closed).await;
@@ -4788,8 +6010,8 @@ async fn constraint_safety_nets_carry_no_member_and_are_logged_at_error() {
     let s2 = p.sprint("S2", "2026-06-15", "2026-06-28").await;
     let r1 = p.release("1.0", None).await;
     p.wi_with("task", "T", |i| {
-        i.sprint = Some(s1);
-        i.release = Some(r1);
+        i.sprint = Some(s1.to_string());
+        i.release = Some(r1.to_string());
     })
     .await;
     p.w.sprints_unit()
@@ -4857,8 +6079,8 @@ async fn constraint_safety_nets_carry_no_member_and_are_logged_at_error() {
 
 mod assignee {
     use planner_business_contracts::dto::{
-        BoardReadInput, FilterInput, MemberPatch, NewWorkItemInput, UserRef, WorkItemListInput,
-        WorkItemPatch,
+        BoardReadInput, FilterInput, MemberPatch, NewWorkItemInput, UserInput, UserRef,
+        WorkItemListInput, WorkItemPatch,
     };
 
     /// The assignee token of a filter (web-api.md W21): one user id, or no assignee.
@@ -4906,7 +6128,7 @@ mod assignee {
                     self.name,
                     wi,
                     &WorkItemPatch {
-                        assignee: Some(user.map(UserId::get)),
+                        assignee: Some(user.map(UserId::get).map(UserInput::from)),
                         ..WorkItemPatch::default()
                     },
                 )
@@ -5106,7 +6328,7 @@ mod assignee {
                     p.name,
                     wi,
                     &WorkItemPatch {
-                        assignee: Some(Some(user)),
+                        assignee: Some(Some(UserInput::from(user))),
                         ..WorkItemPatch::default()
                     },
                 )
@@ -5123,7 +6345,7 @@ mod assignee {
             kind: Some("task".to_owned()),
             title: Some("T".to_owned()),
             desc: Some("D".to_owned()),
-            assignee: Some(user),
+            assignee: Some(UserInput::from(user)),
             ..NewWorkItemInput::default()
         };
         let before =
@@ -5194,25 +6416,29 @@ mod assignee {
         p.w.role(p.id, ana, Role::Member).await;
         p.w.role(p.id, bea, Role::Member).await;
         let first = p
-            .wi_with("task", "A", |i| i.assignee = Some(ana.get()))
+            .wi_with("task", "A", |i| {
+                i.assignee = Some(UserInput::from(ana.get()));
+            })
             .await;
         let second = p
-            .wi_with("task", "B", |i| i.assignee = Some(bea.get()))
+            .wi_with("task", "B", |i| {
+                i.assignee = Some(UserInput::from(bea.get()));
+            })
             .await;
         let access = p.w.access();
         access
             .update_member(
                 &p.owner_c(),
                 p.name,
-                ana.get(),
+                &UserInput::from(ana.get()),
                 &MemberPatch {
-                    role: Some("viewer".to_owned()),
+                    role: Some(Some("viewer".to_owned())),
                 },
             )
             .await
             .expect("demote");
         access
-            .remove_member(&p.owner_c(), p.name, bea.get())
+            .remove_member(&p.owner_c(), p.name, &UserInput::from(bea.get()))
             .await
             .expect("remove");
         assert_eq!(p.assignee_of(first).await, Some(ana));
@@ -5246,17 +6472,23 @@ mod assignee {
             p.w.role(p.id, user, Role::Member).await;
         }
         let z = p
-            .wi_with("task", "Z", |i| i.assignee = Some(zed.get()))
+            .wi_with("task", "Z", |i| {
+                i.assignee = Some(UserInput::from(zed.get()));
+            })
             .await;
         let a = p
-            .wi_with("task", "A", |i| i.assignee = Some(ana.get()))
+            .wi_with("task", "A", |i| {
+                i.assignee = Some(UserInput::from(ana.get()));
+            })
             .await;
         let n = p
-            .wi_with("task", "N", |i| i.assignee = Some(anon.get()))
+            .wi_with("task", "N", |i| {
+                i.assignee = Some(UserInput::from(anon.get()));
+            })
             .await;
         let free = p.wi("task", "Free").await;
         p.w.access()
-            .remove_member(&p.owner_c(), p.name, zed.get())
+            .remove_member(&p.owner_c(), p.name, &UserInput::from(zed.get()))
             .await
             .expect("remove");
 
@@ -5360,5 +6592,178 @@ mod assignee {
             assignable.members.iter().map(|u| u.id).collect::<Vec<_>>(),
             want.iter().map(|w| w.0).collect::<Vec<_>>()
         );
+    }
+}
+
+/// FR-VIEW-104, FR-CLI-018, FR-TAG-021: in a bulk edit the assignee is a user id or an e-mail address
+/// and a tag its id or its written form, resolved after the permission check; one that names nothing
+/// refuses the whole operation, named as given. An empty id is no change, an empty text is no user.
+#[tokio::test]
+async fn fr_view_104_a_bulk_edit_takes_the_designations_of_the_web_api() {
+    use planner_business_contracts::dto::{BulkEditInput, NewTagInput, UserInput};
+    use planner_business_contracts::error::ErrorExtension;
+    let p = Proj::new().await;
+    let unit = p.w.work_items_unit();
+    let task = p.wi("task", "T").await;
+    let tag =
+        p.w.tags_unit()
+            .create_tag(
+                &p.member_c(),
+                p.name,
+                &NewTagInput {
+                    name: Some("prioridade".to_owned()),
+                    value: Some("2-alta".to_owned()),
+                    ..NewTagInput::default()
+                },
+            )
+            .await
+            .expect("tag")
+            .id
+            .get();
+    let edit = async |caller: &planner_business_contracts::caller::Caller, input: BulkEditInput| {
+        let input = BulkEditInput {
+            wiids: vec![task.to_string()],
+            ..input
+        };
+        unit.bulk_update_work_items(caller, p.name, &input).await
+    };
+    // The same tag by both designations is one tag.
+    let both = BulkEditInput {
+        add_tags: vec![tag.to_string(), "prioridade::2-alta".to_owned()],
+        ..BulkEditInput::default()
+    };
+    let result = edit(&p.member_c(), both.clone()).await.expect("tagged");
+    assert_eq!(result.changed.len(), 1);
+    let result = edit(&p.member_c(), both).await.expect("again");
+    assert_eq!((result.changed.len(), result.unchanged.len()), (0, 1));
+
+    for (field, input) in [
+        (
+            "add_tags",
+            BulkEditInput {
+                add_tags: vec!["nope".to_owned(), tag.to_string(), "999".to_owned()],
+                ..BulkEditInput::default()
+            },
+        ),
+        (
+            "remove_tags",
+            BulkEditInput {
+                remove_tags: vec!["nope".to_owned(), "999".to_owned(), "nope".to_owned()],
+                ..BulkEditInput::default()
+            },
+        ),
+    ] {
+        let error = assert_code(edit(&p.member_c(), input.clone()).await, Code::NotFound);
+        assert_eq!(error.requirement(), Some("FR-TAG-021"));
+        assert_eq!(
+            error.extension(),
+            Some(&ErrorExtension::MissingReference {
+                field,
+                given: vec!["nope".to_owned(), "999".to_owned()],
+            })
+        );
+        assert_role_refusal(
+            edit(&p.viewer_c(), input).await,
+            Some(Role::Viewer),
+            Role::Member,
+        );
+    }
+
+    let to = |user: &str| BulkEditInput {
+        assignee: Some(Some(UserInput::IdOrEmail(user.to_owned()))),
+        ..BulkEditInput::default()
+    };
+    let result = edit(&p.member_c(), to(&p.member.get().to_string())).await;
+    assert_eq!(result.expect("by id").changed.len(), 1);
+    let error = assert_code(
+        edit(&p.member_c(), to("nobody@example.com")).await,
+        Code::NotFound,
+    );
+    assert_eq!(error.requirement(), Some("FR-CLI-019"));
+    assert_role_refusal(
+        edit(&p.viewer_c(), to("nobody@example.com")).await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+    let error = assert_code(edit(&p.member_c(), to(" ")).await, Code::ValidationFailed);
+    let fields: Vec<_> = error.errors().iter().map(|e| e.field.as_ref()).collect();
+    assert_eq!(fields, ["assignee"]);
+    let error = assert_code(
+        edit(
+            &p.member_c(),
+            BulkEditInput {
+                assignee: Some(Some(UserInput::Id(String::new()))),
+                ..BulkEditInput::default()
+            },
+        )
+        .await,
+        Code::ValidationFailed,
+    );
+    let fields: Vec<_> = error.errors().iter().map(|e| e.field.as_ref()).collect();
+    assert_eq!(fields, ["changes"]);
+}
+
+/// FR-VIEW-041, FR-VIEW-047: the `parent` suggestions for a text are the Work Items that the same
+/// text selects as the free text of the filter; only `#` and digits is an id.
+#[tokio::test]
+async fn fr_view_041_the_parent_suggestions_are_those_of_the_free_text() {
+    use planner_business_contracts::dto::{FilterValue, FilterView};
+    let p = Proj::new().await;
+    let mut all = Vec::new();
+    for title in [
+        "First",
+        "Fix #abc",
+        "Fix #+2",
+        "Fix #",
+        "Fix #2 again",
+        "Sixth",
+    ] {
+        all.push(p.wi("userstory", title).await);
+    }
+    let last = *all.last().expect("the Work Items");
+    let listed = async |q: &str| -> Vec<u32> {
+        let input = WorkItemListInput {
+            filter: FilterInput {
+                pairs: vec![("search".to_owned(), q.to_owned())],
+            },
+            ..WorkItemListInput::default()
+        };
+        let unit = p.w.work_items_unit();
+        let found = unit.list_work_items(&p.viewer_c(), p.name, &input).await;
+        let views = found.expect("list").page.items;
+        views.iter().map(|view| view.item.id.get()).collect()
+    };
+    let suggested = async |q: &str| -> Vec<u32> {
+        let views = p.w.views();
+        let found = views
+            .filter_suggestions(
+                &p.viewer_c(),
+                p.name,
+                FilterView::List,
+                Some("parent"),
+                Some("eq"),
+                Some(q),
+            )
+            .await
+            .expect("suggestions");
+        let ids = found.values.iter().filter_map(|value| match value {
+            FilterValue::WorkItem(id) => Some(id.get()),
+            _ => None,
+        });
+        ids.collect()
+    };
+    for (q, want) in [
+        (format!("#{last}"), vec![last]),
+        (format!(" #{last} "), vec![last]),
+        ("#abc".to_owned(), vec![all[1]]),
+        ("#+2".to_owned(), vec![all[2]]),
+        ("#".to_owned(), all[1..5].to_vec()),
+        ("#2 ag".to_owned(), vec![all[4]]),
+        ("#0".to_owned(), Vec::new()),
+        ("#99999999999".to_owned(), Vec::new()),
+        ("fix".to_owned(), all[1..5].to_vec()),
+    ] {
+        assert_eq!(listed(&q).await, want, "the list, {q:?}");
+        assert_eq!(suggested(&q).await, want, "the suggestions, {q:?}");
     }
 }

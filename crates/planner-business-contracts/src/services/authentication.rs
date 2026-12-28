@@ -9,6 +9,8 @@
 //! value, `X-Device-Id`, CSRF field or header) and hands them over unchanged; every check on
 //! them is here (layered-architecture.md, Layer boundaries; LA23).
 
+use planner_domain::values::CliDeviceId;
+
 use crate::caller::Caller;
 use crate::dto::{
     AuthorizeInput, AuthorizeOutcome, CallerContext, CodeExchangeInput, ConsentOutcome,
@@ -58,6 +60,13 @@ pub trait IAuthenticationService: Send + Sync {
         device_id: Option<&str>,
     ) -> impl Future<Output = Result<Caller, BusinessError>> + Send;
 
+    /// The device whose login `/oauth/result` announces, from its `device_id` parameter
+    /// (FR-AUTH-013, FR-AUTH-057): `AUTH_REQUEST_INVALID` when it is missing or no `DEVICE-ID`.
+    fn login_result_device(
+        &self,
+        device_id: Option<&str>,
+    ) -> impl Future<Output = Result<CliDeviceId, BusinessError>> + Send;
+
     /// Ends the caller's session: deletes its row (security.md, Website sessions, Logout).
     /// Session only. `POST /auth/logout`.
     fn logout(&self, caller: &Caller) -> impl Future<Output = Result<(), BusinessError>> + Send;
@@ -72,7 +81,7 @@ pub trait IAuthenticationService: Send + Sync {
 
     /// Revokes one of the caller's tokens, audited `modify` `token` with the token's
     /// `DEVICE-ID`; session only (FR-AUTH-004, FR-AUTH-005, FR-AUTH-028, FR-AUD-016). Returns
-    /// the revoked token's row, with `can_revoke` false. `POST /tokens/{id}/revoke`.
+    /// the revoked token's row, with `revoked` true. `POST /tokens/{id}/revoke`.
     fn revoke_token(
         &self,
         caller: &Caller,

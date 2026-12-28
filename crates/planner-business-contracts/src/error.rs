@@ -19,6 +19,7 @@ use std::error::Error;
 use std::fmt;
 
 use planner_domain::enums::{Role, WorkItemKind};
+use planner_domain::time::UtcDate;
 
 use crate::dto::BoardColumnSummary;
 
@@ -223,8 +224,8 @@ codes! {
     KbnNameTaken => "KBN_NAME_TAKEN",
     /// FR-KBN-024.
     KbnTooManyColumns => "KBN_TOO_MANY_COLUMNS",
-    /// FR-KBN-068 (`Save` of a configuration form opened before the board changed; WEBSITE
-    /// only).
+    /// FR-KBN-068 (a change of the name or of the tag columns of a board that changed since the
+    /// configuration the request started from).
     KbnBoardChanged => "KBN_BOARD_CHANGED",
     /// FR-KBN-021 (position bound).
     KbnPositionExhausted => "KBN_POSITION_EXHAUSTED",
@@ -256,17 +257,10 @@ codes! {
     KbnSourceAmbiguous => "KBN_SOURCE_AMBIGUOUS",
     /// FR-KBN-030 (omitted source column, card in no column of the board).
     KbnCardNotOnBoard => "KBN_CARD_NOT_ON_BOARD",
-    /// FR-SPR-027 (bulk assignment or unassignment refused), with `failures`.
-    SprBulkRefused => "SPR_BULK_REFUSED",
-    /// FR-REL-024 (bulk assignment or unassignment refused), with `failures`.
-    RelBulkRefused => "REL_BULK_REFUSED",
-    /// FR-SPR-026: a `failures` code only (bulk unassignment of a Work Item not in the Sprint).
+    /// FR-SPR-026 (bulk unassignment of a Work Item that is in another Sprint).
     SprNotAssigned => "SPR_NOT_ASSIGNED",
-    /// FR-REL-023: a `failures` code only (bulk unassignment of a Work Item not in the
-    /// Release).
+    /// FR-REL-023 (bulk unassignment of a Work Item that is in another Release).
     RelNotAssigned => "REL_NOT_ASSIGNED",
-    /// FR-SPR-027, FR-REL-024: a `failures` code only (a `wiid` named more than once).
-    Repeated => "REPEATED",
 }
 
 impl fmt::Display for Code {
@@ -290,7 +284,8 @@ pub enum FieldCode {
     /// date-time format).
     Malformed,
     /// A number or position outside the allowed range, including a `limit` outside 1–200 and a
-    /// negative `offset` (FR-PLT-024).
+    /// negative `offset` (FR-PLT-024); a date outside those accepted, with `accepted`
+    /// (FR-PLT-037).
     OutOfRange,
     /// An end date earlier than its start date (FR-SPR-017).
     EndBeforeStart,
@@ -386,6 +381,26 @@ pub struct FieldError {
     /// The limit a `LIMIT_EXCEEDED` entry of the filter exceeds: 20 tokens or 50 values
     /// (FR-VIEW-044; web-api.md Errors, `limit`).
     pub limit: Option<u32>,
+    /// The dates accepted, on an `OUT_OF_RANGE` entry of a date or a date-time (FR-PLT-037;
+    /// web-api.md Errors, `accepted`).
+    pub accepted: Option<DateRange>,
+}
+
+/// The dates that a field accepts, both ends included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DateRange {
+    /// The first one.
+    pub from: UtcDate,
+    /// The last one.
+    pub to: UtcDate,
+}
+
+impl DateRange {
+    /// Those of every field that takes a date or a date-time (FR-PLT-037).
+    pub const ACCEPTED: Self = Self {
+        from: UtcDate::MIN,
+        to: UtcDate::MAX,
+    };
 }
 
 impl FieldError {
@@ -404,6 +419,7 @@ impl FieldError {
             work_items: None,
             duplicates: None,
             limit: None,
+            accepted: None,
         }
     }
 
@@ -429,6 +445,13 @@ impl FieldError {
         self
     }
 
+    /// The same error stating the dates `accepted` (`accepted`, FR-PLT-037).
+    #[must_use]
+    pub const fn with_accepted(mut self, accepted: DateRange) -> Self {
+        self.accepted = Some(accepted);
+        self
+    }
+
     /// The same error naming the cards `ids` given more than once, ascending and without
     /// repeats (`duplicates`, FR-KBN-025).
     #[must_use]
@@ -446,37 +469,18 @@ fn ascending(ids: impl IntoIterator<Item = u32>) -> Vec<u32> {
     ids
 }
 
-/// One failing Work Item of a refused bulk assignment: its `wiid` as given, the first failing
-/// reason and its requirement (web-api.md Bulk assignment; business-outputs.md).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BulkFailure {
-    /// The raw input: a `NOT_FOUND` or `REPEATED` item may not be a valid Work Item id.
-    pub wiid: u32,
-    /// The reason.
-    pub code: Code,
-    /// The requirement of the reason.
-    pub requirement: &'static str,
-    /// On a `SPR_ASSIGNMENT_FROZEN` or `REL_ASSIGNMENT_FROZEN` entry, the id of the Work Item's
-    /// current Sprint (Release) when it is closed (released) and the item would be moved or
-    /// removed out of it; `None` for an assignment to a closed (released) target, and on every
-    /// other entry. Carried as `closed_sprint` / `released_release` on the frozen entries only
-    /// (web-api.md Bulk assignment; FR-SPR-020, FR-REL-015).
-    pub frozen_source: Option<u32>,
-}
-
 /// The extension member of a refusal beyond the W2 members (web-api.md Errors).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ErrorExtension {
-    /// `failures` of `SPR_BULK_REFUSED` and `REL_BULK_REFUSED`, in first-occurrence order.
-    Failures(Vec<BulkFailure>),
     /// `columns` of `KBN_SOURCE_AMBIGUOUS`: the columns holding the card, in board order.
     Columns(Vec<BoardColumnSummary>),
     /// `child_kind` and `allowed_parent_kinds` of `WI_PARENT_NOT_ALLOWED` (FR-WI-016): the
     /// child's kind and the kinds BR-WI-014 allows as its parent, in FR-WI-001 order; empty for
     /// a kind that never has a parent (BR-WI-016).
     ParentNotAllowed {
-        /// The child's kind.
-        child_kind: WorkItemKind,
+        /// The child's kind; `None` before it is chosen, when the parent admits no child of any
+        /// kind and the kinds named are all those that admit one.
+        child_kind: Option<WorkItemKind>,
         /// The kinds allowed as its parent.
         allowed_parent_kinds: Vec<WorkItemKind>,
     },
@@ -542,16 +546,19 @@ pub enum ErrorExtension {
         /// The value as given.
         value: String,
     },
-    /// The field of a bulk edit whose value names no tag, Sprint, Release or Work Item of the
-    /// project, on `REFERENCE_NOT_FOUND` with requirement FR-VIEW-102. WEBSITE only: no problem
-    /// member.
+    /// The field of a bulk edit whose values name no tag, Sprint, Release or Work Item of the
+    /// project: `missing_tags` of `NOT_FOUND` with requirement FR-TAG-021 for the tags,
+    /// `missing_reference` of `REFERENCE_NOT_FOUND` with requirement FR-VIEW-102 for the others.
     MissingReference {
         /// The field: `add_tags`, `remove_tags`, `sprint`, `release` or `parent`.
         field: &'static str,
+        /// The values that name nothing, as given: several only for the tags.
+        given: Vec<String>,
     },
-    /// `missing_tags` of `NOT_FOUND` with requirement FR-WI-039: the tag ids given that name no
-    /// tag of the project, ascending, without repeats.
-    MissingTags(Vec<u32>),
+    /// `missing_tags` of `NOT_FOUND` with requirement FR-TAG-021, or FR-WI-039 for a creation: the
+    /// tags given, by id or by written form, that the project does not have, as given and in the
+    /// order given, without repeats.
+    MissingTags(Vec<String>),
     /// `conflicting_tags` of `TAG_NAME_CONFLICT` with requirement FR-TAG-017: the written form of
     /// every tag to apply that has the `name` of another one, in byte order.
     ConflictingTags(Vec<String>),

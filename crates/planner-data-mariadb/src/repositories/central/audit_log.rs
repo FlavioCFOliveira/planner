@@ -45,7 +45,7 @@ fn key(id: AuditEntryId) -> Result<Key, DataError> {
 /// The entry stored in `row` (LA8, DM4); `changes` NULL is `None` (TOQ-051).
 fn entity(row: &Row) -> Result<AuditEntry<PlatformAuditEntity>, DataError> {
     let t = AUDIT_LOG.table;
-    let entity = known(t, "entity", PlatformAuditEntity::from_db_str(&row.entity))?;
+    let entity = known(t, "entity", PlatformAuditEntity::from_literal(&row.entity))?;
     let changes = row
         .changes
         .as_deref()
@@ -56,7 +56,7 @@ fn entity(row: &Row) -> Result<AuditEntry<PlatformAuditEntity>, DataError> {
         datetime_ms(t, "createddt", row.createddt)?,
         stored(t, "user_id", UserId::new(row.user_id))?,
         stored(t, "deviceid", DeviceId::new(&row.deviceid))?,
-        known(t, "action", AuditAction::from_db_str(&row.action))?,
+        known(t, "action", AuditAction::from_literal(&row.action))?,
         entity,
         row.entityid,
         changes,
@@ -72,8 +72,8 @@ fn new_ref<'a>(
         createddt: new.createddt().get(),
         user_id: new.user().get(),
         deviceid: new.deviceid().as_str(),
-        action: new.action().as_db_str(),
-        entity: new.entity().as_db_str(),
+        action: new.action().as_str(),
+        entity: new.entity().as_str(),
         entityid: new.entityid(),
         changes,
     }

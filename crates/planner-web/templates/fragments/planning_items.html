@@ -7,14 +7,14 @@
 <div class="card-body">
 <div class="d-flex flex-wrap align-items-center gap-2">
 <h2 class="card-title mb-0">Progress</h2>
-<span>{{ section.closed() }}/{{ section.total() }}</span>{% if let Some(n) = section.percent() +%} <span class="text-secondary">{{ n }}%</span>{% endif %}
+<span>{{ section.closed() }}/{{ section.total() }}</span>{% if let Some(progress) = section.items.progress +%} <span class="text-secondary">{{ progress.percent }}%</span>{% endif %}
 <div class="btn-list ms-auto">
 <a class="btn btn-sm" href="{{ section.open_url() }}">Open Work Items <span class="badge ms-2">{{ section.open() }}</span></a>
 <a class="btn btn-sm" href="{{ section.closed_url() }}">Closed Work Items <span class="badge ms-2">{{ section.closed() }}</span></a>
 </div>
 </div>
-{%- if let Some(n) = section.percent() %}
-<div class="mt-3">{% call m::progress_bar(n) %}{% endcall %}</div>
+{%- if let Some(progress) = section.items.progress %}
+<div class="mt-3">{% call m::progress_bar(progress.percent) %}{% endcall %}</div>
 {%- endif %}
 </div>
 </section>
@@ -35,7 +35,7 @@
 <ul class="list-group list-group-flush">
 {%- for wi in group.items %}
 <li class="list-group-item">
-<div class="text-break"><span class="badge">{{ wi.kind.as_db_str() }}</span> <span class="text-secondary">#{{ wi.id.get() }}</span> <a href="/projects/{{ section.project.as_str() }}/workitems/{{ wi.id.get() }}">{{ wi.title.as_str() }}</a></div>
+<div class="text-break"><span class="badge">{{ wi.kind.as_str() }}</span> <span class="text-secondary">#{{ wi.id.get() }}</span> <a href="/projects/{{ section.project.as_str() }}/workitems/{{ wi.id.get() }}">{{ wi.title.as_str() }}</a></div>
 <div class="text-secondary small text-break mt-1">{% if let Some(a) = wi.assignee %}{% call m::user(a) %}{% endcall %}{% else %}No assignee{% endif %}</div>
 </li>
 {%- endfor %}

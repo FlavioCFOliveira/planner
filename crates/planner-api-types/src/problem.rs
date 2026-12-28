@@ -24,14 +24,23 @@ pub struct Problem {
     pub requirement: Option<String>,
     /// The request id (operations.md, Observability).
     pub request_id: String,
+    /// What the refusal names (web-api.md Errors, W16).
+    #[serde(flatten)]
+    pub data: ProblemData,
+    /// What a bulk edit did before the failure that ended it: present only on that failure, never
+    /// on a refusal (web-api.md Bulk edit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bulk_progress: Option<Box<crate::dto::BulkProgress>>,
+}
+
+/// The data that a refusal names, each member on its own refusals only (web-api.md Errors, W16):
+/// members of a [`Problem`], and of each Work Item refused in a bulk edit
+/// ([`crate::dto::BulkRefusal`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProblemData {
     /// The refused fields of a `VALIDATION_FAILED` refusal (web-api.md Field-error codes).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<ProblemFieldError>,
-    /// The failing Work Items of `SPR_BULK_REFUSED` and `REL_BULK_REFUSED`, in the order of
-    /// their first occurrence (web-api.md Bulk assignment): present on those problems, `[]`
-    /// included, and absent from every other (`None`; web-api.md Errors, W16).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failures: Option<Vec<ProblemBulkFailure>>,
     /// The columns holding the card of `KBN_SOURCE_AMBIGUOUS`, in board order (web-api.md Card
     /// move): present on that problem, `[]` included, and absent from every other (`None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,10 +125,14 @@ pub struct Problem {
     /// with requirement FR-VIEW-045 (web-api.md Work Item filter).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter_value: Option<ProblemFilterValue>,
-    /// The tag ids given that name no tag of the project, ascending, of `NOT_FOUND` with
-    /// requirement FR-WI-039.
+    /// The field of a bulk edit (`sprint`, `release` or `parent`) and the value as given, which
+    /// designates nothing in the project, of `REFERENCE_NOT_FOUND` with requirement FR-VIEW-102.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub missing_tags: Option<Vec<u32>>,
+    pub missing_reference: Option<ProblemFilterValue>,
+    /// The tags given, by id or by written form, that the project does not have, as given, of
+    /// `NOT_FOUND` with requirement FR-TAG-021, or FR-WI-039 for a creation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_tags: Option<Vec<String>>,
     /// The written forms of the tags to apply that have the `name` of another one, in byte order,
     /// of `TAG_NAME_CONFLICT` with requirement FR-TAG-017.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,41 +143,14 @@ pub struct Problem {
     pub conflicting_items: Option<Vec<u32>>,
 }
 
-/// `filter_value`: `{"field", "value"}` (web-api.md Errors, FR-VIEW-045).
+/// `filter_value` and `missing_reference`: `{"field", "value"}` (web-api.md Errors, FR-VIEW-045,
+/// FR-VIEW-102).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProblemFilterValue {
-    /// The filter field: `assignee`, `tag`, `sprint`, `release` or `parent`.
+    /// The field: `assignee`, `tag`, `sprint`, `release` or `parent`.
     pub field: String,
     /// The value as given.
     pub value: String,
-}
-
-/// One failing Work Item of a refused bulk assignment: `{"wiid", "code", "requirement"}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProblemBulkFailure {
-    /// The `wiid` as given.
-    pub wiid: u32,
-    /// The first failing reason.
-    pub code: String,
-    /// The requirement of the reason.
-    pub requirement: String,
-    /// On a `SPR_ASSIGNMENT_FROZEN` entry, always present: the id of the Work Item's current
-    /// Sprint when it is closed and the item would be moved or removed out of it, otherwise
-    /// `null` (`Some(None)`); absent from every other entry (`None`) (FR-SPR-020).
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::dto::present"
-    )]
-    pub closed_sprint: Option<Option<u32>>,
-    /// On a `REL_ASSIGNMENT_FROZEN` entry, as `closed_sprint`, for the Work Item's current
-    /// Release when it is released (FR-REL-015).
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::dto::present"
-    )]
-    pub released_release: Option<Option<u32>>,
 }
 
 /// One refused field: `{"field", "code", "requirement"}` (web-api.md Errors, Field-error
@@ -184,50 +170,46 @@ pub struct ProblemFieldError {
     /// The Work Items a `NOT_IN_COLUMN` entry names, ascending (FR-KBN-025, FR-KBN-031).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_items: Option<Vec<u32>>,
-    /// The cards a `REPEATED` entry of a reorder names more than once, ascending (FR-KBN-025).
+    /// The Work Items a `REPEATED` entry of a reorder (FR-KBN-025) or of a bulk edit (FR-VIEW-102)
+    /// names more than once, ascending.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicates: Option<Vec<u32>>,
-    /// The limit a `LIMIT_EXCEEDED` entry of the filter exceeds: 20 or 50 (FR-VIEW-044).
+    /// The limit a `LIMIT_EXCEEDED` entry exceeds: 20 or 50 of the filter (FR-VIEW-044), 100 Work
+    /// Items of a bulk edit (FR-VIEW-098).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+    /// The dates accepted, on an `OUT_OF_RANGE` entry of a date or a date-time (FR-PLT-037).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<ProblemDateRange>,
+}
+
+/// `accepted`: `{"from", "to"}`, two dates `YYYY-MM-DD`, both accepted (web-api.md Errors,
+/// FR-PLT-037).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProblemDateRange {
+    /// The first date accepted.
+    pub from: String,
+    /// The last date accepted.
+    pub to: String,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A problem whose members are all empty or absent, completed by each test.
-    const EMPTY_TAIL: Problem = Problem {
-        title: String::new(),
-        status: 0,
-        detail: String::new(),
-        code: String::new(),
-        requirement: None,
-        request_id: String::new(),
-        errors: Vec::new(),
-        failures: None,
-        columns: None,
-        child_kind: None,
-        allowed_parent_kinds: None,
-        open_children: None,
-        blocking_issues: None,
-        matching_users: None,
-        open_items: None,
-        active_sprint: None,
-        parent: None,
-        closed_items: None,
-        closed_sprint: None,
-        released_release: None,
-        assigned_items: None,
-        current_role: None,
-        caller_role: None,
-        required_role: None,
-        user_id: None,
-        filter_value: None,
-        missing_tags: None,
-        conflicting_tags: None,
-        conflicting_items: None,
-    };
+    /// A problem that names `data`, its texts empty.
+    fn problem(status: u16, code: &str, data: ProblemData) -> Problem {
+        Problem {
+            title: String::new(),
+            status,
+            detail: String::new(),
+            code: code.to_owned(),
+            requirement: None,
+            request_id: String::new(),
+            data,
+            bulk_progress: None,
+        }
+    }
 
     /// web-api.md Errors (W16), members of 2026-12-09: `closed_sprint` and `released_release`
     /// both present on `CLS_REOPEN_FROZEN`, `null` for the one that does not apply (FR-CLS-006);
@@ -235,13 +217,15 @@ mod tests {
     /// and an absent member stays absent.
     #[test]
     fn present_members_may_be_null_and_absent_ones_stay_absent() {
-        let frozen = Problem {
-            status: 409,
-            code: "CLS_REOPEN_FROZEN".to_owned(),
-            closed_sprint: Some(Some(2)),
-            released_release: Some(None),
-            ..EMPTY_TAIL
-        };
+        let frozen = problem(
+            409,
+            "CLS_REOPEN_FROZEN",
+            ProblemData {
+                closed_sprint: Some(Some(2)),
+                released_release: Some(None),
+                ..ProblemData::default()
+            },
+        );
         let json = serde_json::to_value(&frozen).unwrap();
         assert_eq!(json["closed_sprint"], 2);
         assert!(json["released_release"].is_null());
@@ -249,12 +233,16 @@ mod tests {
         assert!(json.get("caller_role").is_none());
         assert_eq!(serde_json::from_value::<Problem>(json).unwrap(), frozen);
         let role = Problem {
-            status: 403,
-            code: "FORBIDDEN".to_owned(),
             requirement: Some("FR-ACC-024".to_owned()),
-            caller_role: Some(None),
-            required_role: Some("member".to_owned()),
-            ..EMPTY_TAIL
+            ..problem(
+                403,
+                "FORBIDDEN",
+                ProblemData {
+                    caller_role: Some(None),
+                    required_role: Some("member".to_owned()),
+                    ..ProblemData::default()
+                },
+            )
         };
         let json = serde_json::to_value(&role).unwrap();
         assert!(json.as_object().unwrap().contains_key("caller_role"));
@@ -278,16 +266,19 @@ mod tests {
             work_items,
             duplicates,
             limit: None,
+            accepted: None,
         };
-        let problem = Problem {
-            status: 400,
-            code: "VALIDATION_FAILED".to_owned(),
-            errors: vec![
-                entry("NOT_IN_COLUMN", Some(vec![7, 8]), None),
-                entry("REPEATED", None, Some(vec![3])),
-            ],
-            ..EMPTY_TAIL
-        };
+        let problem = problem(
+            400,
+            "VALIDATION_FAILED",
+            ProblemData {
+                errors: vec![
+                    entry("NOT_IN_COLUMN", Some(vec![7, 8]), None),
+                    entry("REPEATED", None, Some(vec![3])),
+                ],
+                ..ProblemData::default()
+            },
+        );
         let json = serde_json::to_value(&problem).unwrap();
         assert_eq!(
             json["errors"],
@@ -310,15 +301,12 @@ mod tests {
             code: "WI_PARENT_NOT_ALLOWED".to_owned(),
             requirement: Some("FR-WI-016".to_owned()),
             request_id: "r".to_owned(),
-            errors: Vec::new(),
-            failures: None,
-            columns: None,
-            child_kind: Some("defect".to_owned()),
-            allowed_parent_kinds: Some(Vec::new()),
-            open_children: None,
-            blocking_issues: None,
-            matching_users: None,
-            ..EMPTY_TAIL
+            data: ProblemData {
+                child_kind: Some("defect".to_owned()),
+                allowed_parent_kinds: Some(Vec::new()),
+                ..ProblemData::default()
+            },
+            bulk_progress: None,
         };
         let json = serde_json::to_value(&problem).unwrap();
         assert_eq!(json["child_kind"], "defect");
@@ -338,15 +326,8 @@ mod tests {
             code: "NOT_FOUND".to_owned(),
             requirement: None,
             request_id: "r1".to_owned(),
-            errors: Vec::new(),
-            failures: None,
-            columns: None,
-            child_kind: None,
-            allowed_parent_kinds: None,
-            open_children: None,
-            blocking_issues: None,
-            matching_users: None,
-            ..EMPTY_TAIL
+            data: ProblemData::default(),
+            bulk_progress: None,
         };
         assert_eq!(
             serde_json::to_string(&problem).unwrap(),
@@ -363,23 +344,20 @@ mod tests {
             code: "VALIDATION_FAILED".to_owned(),
             requirement: None,
             request_id: "r2".to_owned(),
-            errors: vec![ProblemFieldError {
-                field: "limit".to_owned(),
-                code: "OUT_OF_RANGE".to_owned(),
-                requirement: "FR-PLT-024".to_owned(),
-                value: Some("201".to_owned()),
-                work_items: None,
-                duplicates: None,
-                limit: None,
-            }],
-            failures: None,
-            columns: None,
-            child_kind: None,
-            allowed_parent_kinds: None,
-            open_children: None,
-            blocking_issues: None,
-            matching_users: None,
-            ..EMPTY_TAIL
+            bulk_progress: None,
+            data: ProblemData {
+                errors: vec![ProblemFieldError {
+                    field: "limit".to_owned(),
+                    code: "OUT_OF_RANGE".to_owned(),
+                    requirement: "FR-PLT-024".to_owned(),
+                    value: Some("201".to_owned()),
+                    work_items: None,
+                    duplicates: None,
+                    limit: None,
+                    accepted: None,
+                }],
+                ..ProblemData::default()
+            },
         };
         let json = serde_json::to_string(&problem).unwrap();
         assert!(json.ends_with(
@@ -387,52 +365,75 @@ mod tests {
         ));
         assert_eq!(serde_json::from_str::<Problem>(&json).unwrap(), problem);
     }
-    /// testing.md, Unit (P, 2026-12-09): `failures` and `columns` are serialised as `[]` when
-    /// empty on their problem and are absent from every other problem.
+    /// testing.md, Unit (P, 2026-12-09): `columns` is serialised as `[]` when empty on its problem
+    /// and is absent from every other problem.
     #[test]
-    fn failures_and_columns_are_present_even_empty_and_absent_elsewhere() {
-        let bulk = Problem {
-            status: 409,
-            code: "SPR_BULK_REFUSED".to_owned(),
-            failures: Some(Vec::new()),
-            ..EMPTY_TAIL
-        };
-        let json = serde_json::to_value(&bulk).unwrap();
-        assert_eq!(json["failures"], serde_json::json!([]));
-        assert!(json.get("columns").is_none());
-        assert_eq!(serde_json::from_value::<Problem>(json).unwrap(), bulk);
-        let ambiguous = Problem {
-            status: 409,
-            code: "KBN_SOURCE_AMBIGUOUS".to_owned(),
-            columns: Some(Vec::new()),
-            ..EMPTY_TAIL
-        };
+    fn columns_are_present_even_empty_and_absent_elsewhere() {
+        let ambiguous = problem(
+            409,
+            "KBN_SOURCE_AMBIGUOUS",
+            ProblemData {
+                columns: Some(Vec::new()),
+                ..ProblemData::default()
+            },
+        );
         let json = serde_json::to_value(&ambiguous).unwrap();
         assert_eq!(json["columns"], serde_json::json!([]));
-        assert!(json.get("failures").is_none());
         assert_eq!(serde_json::from_value::<Problem>(json).unwrap(), ambiguous);
-        let other = serde_json::to_value(Problem {
-            status: 404,
-            code: "NOT_FOUND".to_owned(),
-            ..EMPTY_TAIL
-        })
-        .unwrap();
-        assert!(other.get("failures").is_none());
+        let other = problem(404, "NOT_FOUND", ProblemData::default());
+        let other = serde_json::to_value(other).unwrap();
         assert!(other.get("columns").is_none());
+        assert!(other.get("bulk_progress").is_none());
+    }
+
+    /// web-api.md, Bulk edit: the result of a bulk edit, with a Work Item refused with the data of
+    /// its refusal beside its id, and the progress of one that failed, round-trip.
+    #[test]
+    fn the_result_and_the_progress_of_a_bulk_edit_round_trip() {
+        use crate::dto::{BulkItems, BulkProgress, BulkRefusal, BulkResult};
+        let items = BulkItems {
+            changed: vec![4],
+            unchanged: vec![5],
+            replaced_tags: Vec::new(),
+            refused: vec![BulkRefusal {
+                id: 6,
+                code: "SPR_ASSIGNMENT_FROZEN".to_owned(),
+                requirement: Some("FR-SPR-020".to_owned()),
+                detail: "x".to_owned(),
+                data: ProblemData {
+                    closed_sprint: Some(None),
+                    ..ProblemData::default()
+                },
+            }],
+        };
+        let result = BulkResult {
+            outcome: "some".to_owned(),
+            items: items.clone(),
+        };
+        let json = serde_json::to_string(&result).unwrap();
+        assert_eq!(
+            json,
+            r#"{"outcome":"some","changed":[4],"unchanged":[5],"replaced_tags":[],"refused":[{"id":6,"code":"SPR_ASSIGNMENT_FROZEN","requirement":"FR-SPR-020","detail":"x","closed_sprint":null}]}"#
+        );
+        assert_eq!(serde_json::from_str::<BulkResult>(&json).unwrap(), result);
+        let failed = Problem {
+            bulk_progress: Some(Box::new(BulkProgress {
+                items,
+                failed: 7,
+                not_reached: vec![8],
+            })),
+            ..problem(500, "INTERNAL", ProblemData::default())
+        };
+        let json = serde_json::to_value(&failed).unwrap();
+        assert_eq!(json["bulk_progress"]["failed"], 7);
+        assert_eq!(json["bulk_progress"]["changed"], serde_json::json!([4]));
+        assert_eq!(serde_json::from_value::<Problem>(json).unwrap(), failed);
     }
 
     /// testing.md, Unit (P, 2026-12-09): every extension member of web-api.md Errors
-    /// round-trips, a bulk entry's `closed_sprint` / `released_release` included (present and
-    /// `null`, present with an id, absent).
+    /// round-trips.
     #[test]
     fn every_extension_member_round_trips() {
-        let entry = |code: &str, closed_sprint, released_release| ProblemBulkFailure {
-            wiid: 4,
-            code: code.to_owned(),
-            requirement: "FR-SPR-020".to_owned(),
-            closed_sprint,
-            released_release,
-        };
         let problem = Problem {
             title: "Conflict".to_owned(),
             status: 409,
@@ -440,61 +441,57 @@ mod tests {
             code: "X".to_owned(),
             requirement: Some("FR-X".to_owned()),
             request_id: "r".to_owned(),
-            errors: vec![ProblemFieldError {
-                field: "wiid".to_owned(),
-                code: "NOT_IN_COLUMN".to_owned(),
-                requirement: "FR-KBN-031".to_owned(),
-                value: Some("v".to_owned()),
-                work_items: Some(vec![1]),
-                duplicates: Some(vec![2]),
-                limit: None,
-            }],
-            failures: Some(vec![
-                entry("SPR_ASSIGNMENT_FROZEN", Some(None), None),
-                entry("SPR_ASSIGNMENT_FROZEN", Some(Some(3)), None),
-                entry("REL_ASSIGNMENT_FROZEN", None, Some(Some(5))),
-                entry("NOT_FOUND", None, None),
-            ]),
-            columns: Some(vec![crate::dto::BoardColumn {
-                id: 1,
-                kind: "open".to_owned(),
-                tag: None,
-                wip_limit: None,
-                wip_exceeded: false,
-            }]),
-            child_kind: Some("task".to_owned()),
-            allowed_parent_kinds: Some(vec!["userstory".to_owned()]),
-            open_children: Some(vec![1, 2]),
-            blocking_issues: Some(vec![3]),
-            matching_users: Some(vec![4, 9]),
-            open_items: Some(vec![5]),
-            active_sprint: Some(6),
-            parent: Some(7),
-            closed_items: Some(vec![8]),
-            closed_sprint: Some(Some(2)),
-            released_release: Some(None),
-            assigned_items: Some(vec![4, 5]),
-            current_role: Some("viewer".to_owned()),
-            caller_role: Some(Some("member".to_owned())),
-            required_role: Some("owner".to_owned()),
-            user_id: Some(35),
-            filter_value: None,
-            missing_tags: None,
-            conflicting_tags: Some(vec!["prioridade".to_owned()]),
-            conflicting_items: Some(vec![7, 9]),
+            bulk_progress: None,
+            data: ProblemData {
+                errors: vec![ProblemFieldError {
+                    field: "wiid".to_owned(),
+                    code: "NOT_IN_COLUMN".to_owned(),
+                    requirement: "FR-KBN-031".to_owned(),
+                    value: Some("v".to_owned()),
+                    work_items: Some(vec![1]),
+                    duplicates: Some(vec![2]),
+                    limit: None,
+                    accepted: Some(ProblemDateRange {
+                        from: "1000-01-01".to_owned(),
+                        to: "9999-12-31".to_owned(),
+                    }),
+                }],
+                columns: Some(vec![crate::dto::BoardColumn {
+                    id: 1,
+                    kind: "open".to_owned(),
+                    tag: None,
+                    wip_limit: None,
+                    wip_exceeded: false,
+                }]),
+                child_kind: Some("task".to_owned()),
+                allowed_parent_kinds: Some(vec!["userstory".to_owned()]),
+                open_children: Some(vec![1, 2]),
+                blocking_issues: Some(vec![3]),
+                matching_users: Some(vec![4, 9]),
+                open_items: Some(vec![5]),
+                active_sprint: Some(6),
+                parent: Some(7),
+                closed_items: Some(vec![8]),
+                closed_sprint: Some(Some(2)),
+                released_release: Some(None),
+                assigned_items: Some(vec![4, 5]),
+                current_role: Some("viewer".to_owned()),
+                caller_role: Some(Some("member".to_owned())),
+                required_role: Some("owner".to_owned()),
+                user_id: Some(35),
+                filter_value: None,
+                missing_reference: Some(ProblemFilterValue {
+                    field: "sprint".to_owned(),
+                    value: "9".to_owned(),
+                }),
+                missing_tags: None,
+                conflicting_tags: Some(vec!["prioridade".to_owned()]),
+                conflicting_items: Some(vec![7, 9]),
+            },
         };
         let json = serde_json::to_value(&problem).unwrap();
         assert_eq!(json["assigned_items"], serde_json::json!([4, 5]));
         assert_eq!(json["current_role"], "viewer");
-        assert_eq!(
-            json["failures"],
-            serde_json::json!([
-                {"wiid": 4, "code": "SPR_ASSIGNMENT_FROZEN", "requirement": "FR-SPR-020", "closed_sprint": null},
-                {"wiid": 4, "code": "SPR_ASSIGNMENT_FROZEN", "requirement": "FR-SPR-020", "closed_sprint": 3},
-                {"wiid": 4, "code": "REL_ASSIGNMENT_FROZEN", "requirement": "FR-SPR-020", "released_release": 5},
-                {"wiid": 4, "code": "NOT_FOUND", "requirement": "FR-SPR-020"}
-            ])
-        );
         assert_eq!(serde_json::from_value::<Problem>(json).unwrap(), problem);
     }
 }

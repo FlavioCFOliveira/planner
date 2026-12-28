@@ -30,7 +30,7 @@ use planner_business_contracts::dto::{
     BoardBase, BoardPatch, BoardReadInput, BoardView, CardMoveInput, CardPageInput,
     ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch, CommentView, FilterInput,
     NewBoardInput, NewColumnInput, NewCommentInput, NewSprintInput, NewTagInput, TagPatch,
-    WorkItemPatch,
+    UserInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -42,12 +42,12 @@ use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_domain::enums::BoardColumnKind;
-use planner_domain::time::UtcDateTime;
+use planner_testkit::clock::now;
 use rules_support::{
     Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, named, within,
 };
-use serde_json::json;
-use support::Method;
+use serde_json::{Value, json};
+use support::{Method, TokenFixture};
 
 // ---- helpers -------------------------------------------------------------------------------
 
@@ -76,7 +76,7 @@ async fn tag(env: &Env, name: &str) -> u16 {
 async fn apply(env: &Env, wi: u32, tag: u16) {
     env.services()
         .work_items()
-        .apply_tag(&env.member.caller, PROJECT, wi, tag)
+        .apply_tag(&env.member.caller, PROJECT, wi, &tag.to_string())
         .await
         .unwrap_or_else(|e| panic!("apply tag {tag} to {wi}: {e}"));
 }
@@ -100,7 +100,7 @@ async fn create_board(
             PROJECT,
             &NewBoardInput {
                 name: Some(name.to_owned()),
-                tags: tags.to_vec(),
+                tags: tags.iter().map(ToString::to_string).collect(),
             },
         )
         .await
@@ -133,6 +133,11 @@ async fn columns(env: &Env, board: u16) -> Vec<BoardColumnKind> {
         .iter()
         .map(|c| c.kind)
         .collect()
+}
+
+/// The configuration of `board` as it is, which a change states (FR-KBN-083).
+async fn base(env: &Env, board: u16) -> Option<Option<BoardBase>> {
+    Some(Some(view(env, board, &FilterInput::default()).await.base()))
 }
 
 /// The column id of `kind` on `board`.
@@ -190,9 +195,9 @@ async fn move_card(
             PROJECT,
             board,
             &CardMoveInput {
-                wiid: Some(wi),
-                from: Some(from),
-                to: Some(to),
+                wiid: Some(wi.to_string()),
+                from: Some(from.to_string()),
+                to: Some(to.to_string()),
                 ..Default::default()
             },
         )
@@ -209,11 +214,12 @@ async fn reorder(env: &Env, board: u16, column: u16, wiids: &[u32]) -> Result<()
             board,
             column,
             &ColumnOrderInput {
-                wiids: wiids.to_vec(),
+                wiids: wiids.iter().map(ToString::to_string).collect(),
                 ..ColumnOrderInput::default()
             },
         )
         .await
+        .map(|moved| assert_eq!(moved, None, "no card goes to an end"))
 }
 
 async fn positions(env: &Env, column: u16) -> Vec<(u32, u32)> {
@@ -257,7 +263,7 @@ async fn edit_comment(
             PROJECT,
             id,
             &CommentPatch {
-                text: text.map(str::to_owned),
+                text: text.map(|text| Some(text.to_owned())),
             },
         )
         .await
@@ -306,7 +312,7 @@ async fn fr_tag_001_to_004_007_008_012_to_015_tag_values_and_uniqueness() {
     assert_code(
         env.services()
             .tags()
-            .update_tag(&env.member.caller, PROJECT, simple, &collide)
+            .update_tag(&env.member.caller, PROJECT, &simple.to_string(), &collide)
             .await,
         Code::TagDuplicate,
     );
@@ -411,12 +417,12 @@ async fn fr_tag_009_010_fr_kbn_017_rename_and_delete_a_column_tag() {
     let other = board(&env, "Other", &[doing]).await;
 
     let rename = TagPatch {
-        name: Some("in-progress".to_owned()),
+        name: Some(Some("in-progress".to_owned())),
         ..TagPatch::default()
     };
     env.services()
         .tags()
-        .update_tag(&env.member.caller, PROJECT, doing, &rename)
+        .update_tag(&env.member.caller, PROJECT, &doing.to_string(), &rename)
         .await
         .expect("rename");
     assert_eq!(tags_of(&env, first).await, [doing]);
@@ -433,7 +439,7 @@ async fn fr_tag_009_010_fr_kbn_017_rename_and_delete_a_column_tag() {
     let since = env.audit().await.len();
     env.services()
         .tags()
-        .delete_tag(&env.member.caller, PROJECT, doing)
+        .delete_tag(&env.member.caller, PROJECT, &doing.to_string())
         .await
         .expect("delete");
     assert_eq!(tags_of(&env, first).await.len(), 0);
@@ -480,22 +486,22 @@ async fn fr_tag_011_viewer_cannot_manage_tags() {
         Code::Forbidden,
     );
     assert_code(
-        tags.update_tag(viewer, PROJECT, doing, &TagPatch::default())
+        tags.update_tag(viewer, PROJECT, &doing.to_string(), &TagPatch::default())
             .await,
         Code::Forbidden,
     );
     assert_code(
-        tags.delete_tag(viewer, PROJECT, doing).await,
+        tags.delete_tag(viewer, PROJECT, &doing.to_string()).await,
         Code::Forbidden,
     );
     assert_code(
         env.services()
             .work_items()
-            .apply_tag(viewer, PROJECT, wi, doing)
+            .apply_tag(viewer, PROJECT, wi, &doing.to_string())
             .await,
         Code::Forbidden,
     );
-    tags.get_tag(viewer, PROJECT, doing)
+    tags.get_tag(viewer, PROJECT, &doing.to_string())
         .await
         .expect("the viewer reads");
     env.stop().await;
@@ -514,11 +520,11 @@ async fn fr_cmt_002_to_006_008_011_013_br_cmt_001_comment_lifecycle() {
     let env = Env::start().await;
     let wi = env.wi("task", None).await;
     let since = env.audit().await.len();
-    let before = UtcDateTime::now();
+    let before = now();
     let created = comment(&env, &env.member.caller, wi, "PROGRESS", "did it")
         .await
         .expect("create");
-    let after = UtcDateTime::now();
+    let after = now();
     assert_eq!(created.comment.author().get(), env.member.id, "FR-CMT-011");
     assert_eq!(created.comment.wiid().get(), wi, "FR-CMT-002");
     assert!(
@@ -582,11 +588,11 @@ async fn fr_cmt_002_to_006_008_011_013_br_cmt_001_comment_lifecycle() {
         );
     }
 
-    let before = UtcDateTime::now();
+    let before = now();
     let edited = edit_comment(&env, &env.member.caller, id, Some("did it twice"))
         .await
         .expect("edit");
-    let after = UtcDateTime::now();
+    let after = now();
     assert_eq!(edited.comment.text().as_str(), "did it twice");
     let editeddt = edited.comment.editeddt().expect("FR-CMT-008");
     assert!(within(editeddt, before, after));
@@ -686,9 +692,9 @@ async fn fr_cmt_006_007_010_who_edits_and_deletes_comments() {
         .update_member(
             &env.owner.caller,
             PROJECT,
-            other.id,
+            &UserInput::from(other.id),
             &MemberPatch {
-                role: Some("viewer".to_owned()),
+                role: Some(Some("viewer".to_owned())),
             },
         )
         .await
@@ -793,7 +799,8 @@ async fn fr_kbn_001_to_006_016_022_board_columns_contents_and_configuration_righ
         Code::Forbidden,
     );
     let patch = BoardPatch {
-        tags: Some(vec![doing]),
+        tags: Some(vec![doing.to_string()]),
+        base: base(&env, delivery).await,
         ..BoardPatch::default()
     };
     let boards = env.services().boards();
@@ -816,7 +823,8 @@ async fn fr_kbn_001_to_006_016_022_board_columns_contents_and_configuration_righ
         );
         assert_eq!(error.requirement(), Some("FR-KBN-022"));
         let rename = BoardPatch {
-            name: Some(name.to_owned()),
+            name: Some(Some(name.to_owned())),
+            base: base(&env, admins).await,
             ..BoardPatch::default()
         };
         assert_code(
@@ -862,7 +870,12 @@ async fn fr_kbn_020_023_024_column_configuration() {
     assert_eq!(error.requirement(), Some("FR-KBN-020"));
     let delivery = board(&env, "Delivery", &[doing, review]).await;
     let twice = BoardPatch {
-        tags: Some(vec![doing, review, doing]),
+        tags: Some(vec![
+            doing.to_string(),
+            review.to_string(),
+            doing.to_string(),
+        ]),
+        base: base(&env, delivery).await,
         ..BoardPatch::default()
     };
     assert_code(
@@ -871,7 +884,8 @@ async fn fr_kbn_020_023_024_column_configuration() {
     );
 
     let swapped = BoardPatch {
-        tags: Some(vec![review, doing]),
+        tags: Some(vec![review.to_string(), doing.to_string()]),
+        base: base(&env, delivery).await,
         ..BoardPatch::default()
     };
     boards
@@ -895,7 +909,8 @@ async fn fr_kbn_020_023_024_column_configuration() {
     let wide = board(&env, "Wide", &many[..50]).await;
     assert_eq!(columns(&env, wide).await.len(), 52);
     let add = BoardPatch {
-        tags: Some(many.clone()),
+        tags: Some(many.clone().iter().map(ToString::to_string).collect()),
+        base: base(&env, wide).await,
         ..BoardPatch::default()
     };
     assert_code(
@@ -906,11 +921,11 @@ async fn fr_kbn_020_023_024_column_configuration() {
     env.stop().await;
 }
 
-/// FR-KBN-068, FR-KBN-071 / `KBN_BOARD_CHANGED`: the configuration form opened before `qa` was
+/// FR-KBN-068, FR-KBN-083 / `KBN_BOARD_CHANGED`: the configuration form opened before `qa` was
 /// added is refused and changes nothing; after a WIP limit or a card move it is applied; a
-/// change without a base replaces the whole list.
+/// change without a base is refused.
 #[tokio::test(flavor = "multi_thread")]
-async fn fr_kbn_068_071_a_stale_configuration_is_refused() {
+async fn fr_kbn_068_083_a_stale_configuration_is_refused() {
     let env = Env::start().await;
     let boards = env.services().boards();
     let owner = &env.owner.caller;
@@ -920,15 +935,22 @@ async fn fr_kbn_068_071_a_stale_configuration_is_refused() {
     let b = board(&env, "Delivery", &[doing]).await;
     let wi = env.wi("task", None).await;
     let save = |name: &str, base: &[u16], tags: &[u16]| BoardPatch {
-        name: Some(name.to_owned()),
-        tags: Some(tags.to_vec()),
-        base: Some(BoardBase {
-            name: "Delivery".to_owned(),
-            tags: base.to_vec(),
-        }),
+        name: Some(Some(name.to_owned())),
+        tags: Some(tags.iter().map(ToString::to_string).collect()),
+        base: Some(Some(BoardBase {
+            name: Some("Delivery".to_owned()),
+            tags: Some(base.iter().map(ToString::to_string).collect()),
+        })),
     };
     boards
-        .add_column(owner, PROJECT, b, &NewColumnInput { tag: Some(qa) })
+        .add_column(
+            owner,
+            PROJECT,
+            b,
+            &NewColumnInput {
+                tag: Some(qa.to_string()),
+            },
+        )
         .await
         .expect("another tab");
     let since = env.audit().await.len();
@@ -978,14 +1000,207 @@ async fn fr_kbn_068_071_a_stale_configuration_is_refused() {
         [OPEN, tag_column(review), tag_column(doing), CLOSED]
     );
     let whole = BoardPatch {
-        tags: Some(vec![qa]),
+        tags: Some(vec![qa.to_string()]),
         ..BoardPatch::default()
     };
-    boards
-        .update_board(owner, PROJECT, b, &whole)
+    assert_field(
+        boards.update_board(owner, PROJECT, b, &whole).await,
+        "base",
+        FieldCode::Required,
+    );
+    assert_eq!(
+        columns(&env, b).await,
+        [OPEN, tag_column(review), tag_column(doing), CLOSED]
+    );
+
+    env.stop().await;
+}
+
+/// FR-KBN-083, FR-KBN-084, FR-PLT-034, over HTTP, WEBSITE and WEB API on one board. A `PATCH` of
+/// `/api/v1` passes back the `base` of the board list or of the board read; a change of the
+/// WEBSITE since then refuses it, and the other way round, with the same code and requirement; a
+/// column added, moved or removed through one interface keeps the changes made through the other;
+/// each refusal is the same on both.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_083_084_both_interfaces_protect_the_changes_of_the_other() {
+    let env = Env::start().await;
+    let http = env.server.client();
+    let token = env.token(env.owner.id).await;
+    let session = &env.owner.session;
+    let doing = tag(&env, "doing").await;
+    let review = tag(&env, "review").await;
+    let qa = tag(&env, "qa").await;
+    let b = board(&env, "Delivery", &[doing, review]).await;
+    let web = format!("/projects/{PROJECT}/boards/{b}");
+    let api = format!("/api/v1{web}");
+    let get = async |path: &str| {
+        let (status, body) = json(
+            http.api(Method::GET, path, &token)
+                .send()
+                .await
+                .expect("GET"),
+        )
+        .await;
+        assert_eq!(status.as_u16(), 200, "{body}");
+        body
+    };
+    let send = async |method: Method, path: String, body: Option<Value>| {
+        let mut request = http.api(method, &path, &token);
+        if let Some(body) = body {
+            request = request
+                .header("content-type", "application/json")
+                .body(body.to_string());
+        }
+        json(request.send().await.expect("api")).await
+    };
+    let form = async |method: Method, path: String, fields: &[(&str, &str)]| {
+        let response = http
+            .web_form(method, &path, session, fields)
+            .header("hx-request", "true")
+            .send()
+            .await
+            .expect("web");
+        let status = response.status().as_u16();
+        (status, response.text().await.expect("body"))
+    };
+    let names = |board: &Value| -> Vec<String> {
+        board["columns"]
+            .as_array()
+            .expect("columns")
+            .iter()
+            .filter_map(|c| c["tag"]["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let id_of = |board: &Value, name: &str| {
+        board["columns"]
+            .as_array()
+            .expect("columns")
+            .iter()
+            .find(|c| c["tag"]["name"] == name)
+            .unwrap_or_else(|| panic!("no column {name}: {board}"))["id"]
+            .as_u64()
+            .expect("id")
+    };
+
+    // The board as an agent reads it, alone and in the list.
+    let read = get(&api).await;
+    let given = json!({"name": "Delivery", "tags": [doing, review]});
+    assert_eq!(read["base"], given);
+    let list = get(&format!("/api/v1/projects/{PROJECT}/boards")).await;
+    assert_eq!(list["items"][0]["base"], given);
+
+    // Someone adds `qa` on the WEBSITE: the replacement of the agent is refused.
+    let qa_text = qa.to_string();
+    let (status, text) = form(Method::POST, format!("{web}/columns"), &[("tag", &qa_text)]).await;
+    assert_eq!(status, 200, "{text}");
+    let replace = |base: &Value| json!({"tags": [review], "base": base});
+    let (status, problem) = send(Method::PATCH, api.clone(), Some(replace(&read["base"]))).await;
+    assert_problem(status, &problem, 409, "KBN_BOARD_CHANGED");
+    assert_eq!(problem["requirement"], "FR-KBN-068");
+    // Without the configuration: the refusal names it.
+    let (status, problem) = send(Method::PATCH, api.clone(), Some(json!({"tags": []}))).await;
+    assert_problem(status, &problem, 400, "VALIDATION_FAILED");
+    let required = json!([{"field": "base", "code": "REQUIRED", "requirement": "FR-KBN-083"}]);
+    assert_eq!(problem["errors"], required);
+    let (status, text) = form(Method::PATCH, web.clone(), &[("name", "Mine")]).await;
+    assert_eq!(status, 400, "{text}");
+    assert!(text.contains("FR-KBN-083"), "{text}");
+    assert_eq!(names(&get(&api).await), ["doing", "review", "qa"]);
+
+    // The columns that the agent read before `qa`: each change keeps it (FR-KBN-084).
+    let (doing_col, review_col) = (id_of(&read, "doing"), id_of(&read, "review"));
+    let place = json!({"anchor": doing_col, "place": "before"});
+    let (status, moved) = send(
+        Method::PUT,
+        format!("{api}/columns/{review_col}/place"),
+        Some(place),
+    )
+    .await;
+    assert_eq!(status.as_u16(), 200, "{moved}");
+    assert_eq!(names(&moved), ["review", "doing", "qa"]);
+    assert_eq!(moved["base"]["tags"], json!([review, doing, qa]));
+    let own = json!({"anchor": review_col, "place": "before"});
+    let (_, moved) = send(
+        Method::PUT,
+        format!("{api}/columns/{review_col}/place"),
+        Some(own),
+    )
+    .await;
+    assert_eq!(
+        names(&moved),
+        ["doing", "qa", "review"],
+        "beside itself: last"
+    );
+    let column = format!("columns/{doing_col}");
+    let (status, removed) = send(Method::DELETE, format!("{api}/{column}"), None).await;
+    assert_eq!(status.as_u16(), 200, "{removed}");
+    assert_eq!(names(&removed), ["qa", "review"]);
+
+    // Gone: the same refusal on both, for the removal and for the move.
+    let (status, problem) = send(Method::DELETE, format!("{api}/{column}"), None).await;
+    assert_problem(status, &problem, 404, "NOT_FOUND");
+    assert_eq!(problem["requirement"], "FR-KBN-070");
+    let (status, text) = form(Method::DELETE, format!("{web}/{column}"), &[]).await;
+    assert_eq!(status, 404, "{text}");
+    assert!(text.contains("FR-KBN-070"), "{text}");
+    // By written form, and refused for a tag already there or that does not exist.
+    let add = async |tag: Value| {
+        send(
+            Method::POST,
+            format!("{api}/columns"),
+            Some(json!({"tag": tag})),
+        )
         .await
-        .expect("no base");
-    assert_eq!(columns(&env, b).await, [OPEN, tag_column(qa), CLOSED]);
+    };
+    let (status, added) = add(json!("doing")).await;
+    assert_eq!(status.as_u16(), 200, "{added}");
+    assert_eq!(names(&added), ["qa", "review", "doing"]);
+    let (status, problem) = add(json!(doing)).await;
+    assert_problem(status, &problem, 409, "KBN_DUPLICATE_COLUMN");
+    let (status, problem) = add(json!("nosuch")).await;
+    assert_problem(status, &problem, 404, "NOT_FOUND");
+    assert_eq!(problem["missing_tags"], json!(["nosuch"]));
+
+    // The form of the WEBSITE was opened before the agent saves: it is refused in turn.
+    let (status, saved) = send(Method::PATCH, api.clone(), Some(replace(&added["base"]))).await;
+    assert_eq!(status.as_u16(), 200, "{saved}");
+    assert_eq!(names(&saved), ["review"]);
+    let (doing_text, review_text) = (doing.to_string(), review.to_string());
+    let stale = [
+        ("name", "Mine"),
+        ("columns", "1"),
+        ("tag", &*qa_text),
+        ("base", "1"),
+        ("base_name", "Delivery"),
+        ("base_tag", &*qa_text),
+        ("base_tag", &*review_text),
+        ("base_tag", &*doing_text),
+    ];
+    let (status, text) = form(Method::PATCH, web.clone(), &stale).await;
+    assert_eq!(status, 409, "{text}");
+    assert!(text.contains("KBN_BOARD_CHANGED"), "{text}");
+
+    // FR-KBN-016: a `member` changes no column through the WEB API either.
+    let member = env.token(env.member.id).await;
+    for (method, path, body) in [
+        (Method::PATCH, api.clone(), replace(&saved["base"])),
+        (
+            Method::POST,
+            format!("{api}/columns"),
+            json!({"tag": "nosuch"}),
+        ),
+        (Method::DELETE, format!("{api}/{column}"), Value::Null),
+    ] {
+        let mut request = http.api(method, &path, &member);
+        if !body.is_null() {
+            request = request
+                .header("content-type", "application/json")
+                .body(body.to_string());
+        }
+        let (status, problem) = json(request.send().await.expect("api")).await;
+        assert_problem(status, &problem, 403, "FORBIDDEN");
+    }
+    assert_eq!(get(&api).await["base"], saved["base"]);
 
     env.stop().await;
 }
@@ -1022,12 +1237,14 @@ async fn fr_kbn_047_048_049_070_one_column_at_a_time() {
         .expect("limit");
     env.services()
         .tags()
-        .delete_tag(owner, PROJECT, gap)
+        .delete_tag(owner, PROJECT, &gap.to_string())
         .await
         .expect("delete tag");
-    let add = |tag: u16| NewColumnInput { tag: Some(tag) };
+    let add = |tag: u16| NewColumnInput {
+        tag: Some(tag.to_string()),
+    };
     let place = |anchor: u16, place: &str| ColumnPlaceInput {
-        anchor: Some(anchor),
+        anchor: Some(anchor.to_string()),
         place: Some(place.to_owned()),
     };
 
@@ -1121,7 +1338,7 @@ async fn fr_kbn_047_048_049_070_one_column_at_a_time() {
     );
     assert_code(
         boards.add_column(owner, PROJECT, b, &add(gap)).await,
-        Code::ReferenceNotFound,
+        Code::NotFound,
     );
     assert_field(
         boards
@@ -1219,11 +1436,11 @@ async fn uc_kbn_001_fr_kbn_007_to_012_019_br_kbn_001_003_moves() {
         .expect("review → open");
     assert_eq!(tags_of(&env, wi).await, [extra], "FR-KBN-010");
 
-    let before = UtcDateTime::now();
+    let before = now();
     move_card(&env, member, b, fresh, doing_col, closed_col)
         .await
         .expect("doing → closed");
-    let after = UtcDateTime::now();
+    let after = now();
     let detail = env.get(fresh).await;
     assert_eq!(detail.tags.len(), 0, "FR-KBN-011");
     assert!(within(
@@ -1439,6 +1656,15 @@ async fn fr_kbn_015_021_025_card_order() {
         "unchanged positions"
     );
     assert_eq!(env.audit_after(since).await.len(), 0, "no entry");
+    // FR-AUD-017: nor does an order equal to the present one, of some cards or of all.
+    let all: Vec<u32> = stored.iter().map(|(wiid, _)| *wiid).collect();
+    for same in [&all[..], &all[1..3], &all[4..]] {
+        reorder(&env, delivery, review_col, same)
+            .await
+            .expect("the order it has");
+        assert_eq!(positions(&env, review_col).await, stored, "{same:?}");
+        assert_eq!(env.audit_after(since).await.len(), 0, "{same:?}");
+    }
 
     // A viewer cannot reorder.
     assert_code(
@@ -1450,7 +1676,7 @@ async fn fr_kbn_015_021_025_card_order() {
                 delivery,
                 review_col,
                 &ColumnOrderInput {
-                    wiids: vec![card_a],
+                    wiids: vec![card_a.to_string()],
                     ..ColumnOrderInput::default()
                 },
             )
@@ -1517,7 +1743,8 @@ async fn fr_kbn_015_018_board_offset_pages_and_filters() {
         let result = boards
             .column_cards(caller, PROJECT, b, doing_col, &page(offset, None))
             .await
-            .expect("page");
+            .expect("page")
+            .page;
         assert_eq!((result.items.len(), result.total), (len, 5), "{offset}");
         assert_eq!((result.limit, result.offset), (2, offset as u64));
         seen.extend(result.items.iter().map(|card| card.item.id.get()));
@@ -1527,13 +1754,14 @@ async fn fr_kbn_015_018_board_offset_pages_and_filters() {
     // The second card (ids[2]) leaves the column: the offset counts the four cards left.
     env.services()
         .work_items()
-        .remove_tag(caller, PROJECT, order[1], doing)
+        .remove_tag(caller, PROJECT, order[1], &doing.to_string())
         .await
         .expect("leave the column");
     let second = boards
         .column_cards(caller, PROJECT, b, doing_col, &page(2, None))
         .await
-        .expect("a page after a card left");
+        .expect("a page after a card left")
+        .page;
     let ids_of = |cards: &[planner_business_contracts::dto::BoardCardView]| -> Vec<u32> {
         cards.iter().map(|card| card.item.id.get()).collect()
     };
@@ -1545,7 +1773,7 @@ async fn fr_kbn_015_018_board_offset_pages_and_filters() {
         env.patch(
             wi,
             &WorkItemPatch {
-                sprint: Some(Some(sprint)),
+                sprint: Some(Some(sprint.to_string())),
                 ..WorkItemPatch::default()
             },
         )
@@ -1560,7 +1788,8 @@ async fn fr_kbn_015_018_board_offset_pages_and_filters() {
     let only = boards
         .column_cards(caller, PROJECT, b, doing_col, &page(1, Some(sprint)))
         .await
-        .expect("filtered page");
+        .expect("filtered page")
+        .page;
     assert_eq!(
         ids_of(&only.items),
         [ids[3]],
@@ -1721,7 +1950,7 @@ async fn fr_kbn_015_016_025_board_refusals_over_http() {
     let (status, body) = json(
         client
             .api(Method::PATCH, &base, &token)
-            .json(&json!({"name": "Renamed"}))
+            .json(&json!({"name": "Renamed", "base": {"name": "x", "tags": []}}))
             .send()
             .await
             .expect("PATCH board"),
@@ -1751,10 +1980,10 @@ async fn move_at(
             PROJECT,
             board,
             &CardMoveInput {
-                wiid: Some(wi),
-                from: Some(from),
-                to: Some(to),
-                anchor,
+                wiid: Some(wi.to_string()),
+                from: Some(from.to_string()),
+                to: Some(to.to_string()),
+                anchor: anchor.map(|id| id.to_string()),
                 place: place.map(str::to_owned),
             },
         )
@@ -2203,5 +2432,495 @@ async fn fr_kbn_026_card_already_in_column_refusals_and_validation() {
         "refused: nothing moved"
     );
 
+    env.stop().await;
+}
+
+/// What the board read of `board` under `filter` says of the cards of `wi`: the columns with
+/// their counts and WIP state, and for each that shows the card the one right before it.
+async fn places_read(
+    env: &Env,
+    board: u16,
+    wi: u32,
+    filter: &FilterInput,
+) -> Vec<(u16, u32, bool, Option<Option<u32>>)> {
+    view(env, board, filter)
+        .await
+        .columns
+        .iter()
+        .map(|c| {
+            let ids: Vec<u32> = c.cards.items.iter().map(|i| i.item.id.get()).collect();
+            let at = ids.iter().position(|id| *id == wi);
+            (
+                c.id.get(),
+                c.count,
+                c.wip_exceeded,
+                at.map(|i| i.checked_sub(1).map(|i| ids[i])),
+            )
+        })
+        .collect()
+}
+
+/// FR-KBN-004…006, FR-KBN-007…012, FR-KBN-019, FR-KBN-034, FR-KBN-035, FR-KBN-037, BR-KBN-003:
+/// after each kind of move, what the WEBSITE is told of the card and of the columns
+/// (`card_places`) equals the board read again, with and without a filter; the card is the one
+/// of the board read, its place included when the neighbour has the same position.
+#[tokio::test(flavor = "multi_thread")]
+async fn br_kbn_003_the_places_after_a_move_equal_the_board_read_again() {
+    let env = Env::start().await;
+    let (doing, review) = (tag(&env, "doing").await, tag(&env, "review").await);
+    let [a, b] = ["a", "b"].map(|value| tag_input("status", Some(value)));
+    let (a, b) = (
+        create_tag(&env, &a).await.expect("status::a"),
+        create_tag(&env, &b).await.expect("status::b"),
+    );
+    let main = board(&env, "Main", &[doing, review, a, b]).await;
+    let col_of = async |kind| column(&env, main, kind).await;
+    let (open, closed) = (col_of(OPEN).await, col_of(CLOSED).await);
+    let in_doing = col_of(tag_column(doing)).await;
+    let in_review = col_of(tag_column(review)).await;
+    let (in_a, in_b) = (col_of(tag_column(a)).await, col_of(tag_column(b)).await);
+    let mut others = Vec::new();
+    for tags in [vec![], vec![doing], vec![review], vec![a], vec![b], vec![]] {
+        for _ in 0..2 {
+            others.push(tagged(&env, &tags).await);
+        }
+    }
+    for wi in &others[10..] {
+        env.close(*wi).await.expect("close");
+    }
+    env.services()
+        .boards()
+        .set_wip_limit(
+            &env.owner.caller,
+            PROJECT,
+            main,
+            in_review,
+            &ColumnPatch {
+                wip_limit: Some(Some("2".to_owned())),
+            },
+        )
+        .await
+        .expect("limit");
+    let card = tagged(&env, &[doing, review, a]).await;
+    let filters = [
+        FilterInput::default(),
+        FilterInput {
+            pairs: vec![("tag".to_owned(), "doing".to_owned())],
+        },
+        FilterInput {
+            pairs: vec![("not[tag]".to_owned(), "review".to_owned())],
+        },
+    ];
+    for (from, to, anchor, shown) in [
+        // One name: `status::a` gives way to `status::b`, the other columns stay.
+        (in_a, in_b, None, vec![in_doing, in_review, in_b]),
+        (in_b, closed, Some((others[11], "before")), vec![closed]),
+        // Back to the two columns whose tags it kept, not to `open`.
+        (closed, open, None, vec![in_doing, in_review]),
+        (in_doing, open, None, vec![in_review]),
+        (
+            in_review,
+            in_doing,
+            Some((others[2], "after")),
+            vec![in_doing],
+        ),
+        (
+            in_doing,
+            in_review,
+            Some((others[4], "before")),
+            vec![in_review],
+        ),
+        (in_review, open, Some((others[1], "after")), vec![open]),
+        (open, in_a, None, vec![in_a]),
+        (in_a, closed, None, vec![closed]),
+        (closed, in_b, Some((others[8], "before")), vec![in_b]),
+    ] {
+        move_at(
+            &env,
+            main,
+            card,
+            from,
+            to,
+            anchor.map(|(wi, _)| wi),
+            anchor.map(|(_, place)| place),
+        )
+        .await
+        .expect("move");
+        for filter in &filters {
+            let places = env
+                .services()
+                .boards()
+                .card_places(&env.member.caller, PROJECT, main, card, filter)
+                .await
+                .expect("places");
+            let got: Vec<_> = places
+                .columns
+                .iter()
+                .map(|c| {
+                    (
+                        c.id.get(),
+                        c.count,
+                        c.wip_exceeded,
+                        c.place
+                            .map(|p| p.after.map(planner_domain::ids::WorkItemId::get)),
+                    )
+                })
+                .collect();
+            let read = view(&env, main, filter).await;
+            assert_eq!(
+                got,
+                places_read(&env, main, card, filter).await,
+                "{from} to {to}, {filter:?}"
+            );
+            let of_board = read
+                .columns
+                .iter()
+                .flat_map(|c| &c.cards.items)
+                .find(|c| c.item.id.get() == card);
+            assert_eq!(places.card.as_ref(), of_board, "{from} to {to}, {filter:?}");
+            assert_eq!(places.filter, read.filter);
+            if filter.pairs.is_empty() {
+                let columns: Vec<u16> = got
+                    .iter()
+                    .filter(|(.., place)| place.is_some())
+                    .map(|(id, ..)| *id)
+                    .collect();
+                assert_eq!(columns, shown, "{from} to {to}");
+            }
+        }
+    }
+    env.stop().await;
+}
+
+/// The two forms of a reorder together give one refusal on the WEBSITE and on the WEB API, and
+/// change nothing (FR-KBN-025, FR-KBN-043; layered-architecture.md, one rule for both paths).
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_043_a_mixed_reorder_is_refused_alike_on_both_paths() {
+    let env = Env::start().await;
+    let main = board(&env, "Main", &[]).await;
+    let open = column(&env, main, OPEN).await;
+    let (first, second) = (tagged(&env, &[]).await, tagged(&env, &[]).await);
+    let client = env.server.client();
+    let path = format!("/projects/{PROJECT}/boards/{main}/columns/{open}/order");
+    let token = env.token(env.member.id).await;
+    let (status, body) = json(
+        client
+            .api(Method::PUT, &format!("/api/v1{path}"), &token)
+            .json(&json!({"wiids": [second, first], "place": "start"}))
+            .send()
+            .await
+            .expect("order"),
+    )
+    .await;
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(
+        body["errors"],
+        json!([
+            {"field": "wiids", "code": "MALFORMED", "requirement": "FR-KBN-043"},
+            {"field": "wiid", "code": "REQUIRED", "requirement": "FR-KBN-043"}
+        ]),
+        "{body}"
+    );
+    let (second_text, first_text) = (second.to_string(), first.to_string());
+    let response = client
+        .web_form(
+            Method::PUT,
+            &path,
+            &env.member.session,
+            &[
+                ("wiid", second_text.as_str()),
+                ("wiid", first_text.as_str()),
+                ("place", "start"),
+            ],
+        )
+        .send()
+        .await
+        .expect("order");
+    assert_eq!(response.status().as_u16(), 400);
+    let page = response.text().await.expect("body");
+    for (field, code) in [("wiids", "MALFORMED"), ("wiid", "REQUIRED")] {
+        assert!(
+            page.contains(&format!(r#"data-field="{field}" data-code="{code}""#)),
+            "{page}"
+        );
+    }
+    assert_eq!(cards_in(&env, main, OPEN).await, [first, second]);
+    env.stop().await;
+}
+
+/// The sides and the ends that the clients show in their help (`planner_api_types::limits`) are
+/// those that the operations accept; another one is refused (FR-KBN-026, FR-KBN-043).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_places_shown_by_the_clients_are_those_accepted() {
+    use planner_api_types::limits::{CARD_SIDES, COLUMN_ENDS};
+    let env = Env::start().await;
+    let main = board(&env, "Main", &[]).await;
+    let open = column(&env, main, OPEN).await;
+    let (first, second) = (tagged(&env, &[]).await, tagged(&env, &[]).await);
+    let place = async |side: &str| {
+        let moved = CardMoveInput {
+            wiid: Some(first.to_string()),
+            to: Some(open.to_string()),
+            anchor: Some(second.to_string()),
+            place: Some(side.to_owned()),
+            ..CardMoveInput::default()
+        };
+        env.services()
+            .boards()
+            .move_card(&env.member.caller, PROJECT, main, &moved)
+            .await
+            .map(|_| ())
+    };
+    let end = async |end: &str| {
+        let order = ColumnOrderInput {
+            wiid: Some(first.to_string()),
+            place: Some(end.to_owned()),
+            ..ColumnOrderInput::default()
+        };
+        env.services()
+            .boards()
+            .reorder_column(&env.member.caller, PROJECT, main, open, &order)
+            .await
+    };
+    for side in CARD_SIDES {
+        place(side).await.unwrap_or_else(|e| panic!("{side}: {e}"));
+    }
+    for one in COLUMN_ENDS {
+        end(one).await.unwrap_or_else(|e| panic!("{one}: {e}"));
+    }
+    assert_code(place(COLUMN_ENDS[0]).await, Code::ValidationFailed);
+    assert_code(end(CARD_SIDES[0]).await, Code::ValidationFailed);
+    env.stop().await;
+}
+
+/// A tag given by its written form is that tag, by its id or not, wherever the WEB API takes one:
+/// applied, removed, on a new Work Item and in the columns of a board, and read, edited and deleted
+/// by its own address (FR-TAG-021, FR-CLI-014). A form of no tag is 404 naming it as given, after
+/// the permission check.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_tag_021_a_tag_is_named_by_id_or_by_written_form() {
+    let env = Env::start().await;
+    let scoped = create_tag(&env, &tag_input("prioridade", Some("1-critica")))
+        .await
+        .expect("create tag");
+    let simple = tag(&env, "prioridade").await;
+    let item = tagged(&env, &[]).await;
+    let client = env.server.client();
+    let base = format!("/api/v1/projects/{PROJECT}");
+    let owner = env.token(env.owner.id).await;
+    let viewer = env.token(env.viewer.id).await;
+    let send = async |method: Method, path: &str, token: &TokenFixture, body: Option<Value>| {
+        let mut request = client.api(method, &format!("{base}{path}"), token);
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        json(request.send().await.expect("request")).await
+    };
+    let form = "prioridade%3A%3A1-critica";
+
+    let (status, body) = send(
+        Method::PUT,
+        &format!("/workitems/{item}/tags/{form}"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (status.as_u16(), &body["tags"][0]["id"]),
+        (200, &json!(scoped))
+    );
+    let (status, body) = send(
+        Method::DELETE,
+        &format!("/workitems/{item}/tags/{form}"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!((status.as_u16(), &body["tags"]), (200, &json!([])));
+    let (status, body) = send(
+        Method::POST,
+        "/workitems",
+        &owner,
+        Some(json!({"kind": "task", "title": "T", "desc": "d",
+                    "tags": ["prioridade::1-critica", scoped]})),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let created = format!("/workitems/{}", body["id"]);
+    let (_, body) = send(Method::GET, &created, &viewer, None).await;
+    assert_eq!(body["tags"][0]["id"], json!(scoped));
+    assert_eq!(body["tags"].as_array().map(Vec::len), Some(1));
+    let (status, body) = send(
+        Method::POST,
+        "/boards",
+        &owner,
+        Some(json!({"name": "Named", "tags": ["prioridade", scoped]})),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let columns: Vec<&Value> = body["columns"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .filter(|column| column["kind"] == "tag")
+        .map(|column| &column["tag"]["id"])
+        .collect();
+    assert_eq!(columns, [&json!(simple), &json!(scoped)]);
+    let (status, body) = send(Method::GET, &format!("/tags/{form}"), &viewer, None).await;
+    assert_eq!((status.as_u16(), &body["id"]), (200, &json!(scoped)));
+
+    // No such tag, by id or by written form; for who may not write, the permission first.
+    for given in [
+        "prioridade::9-x",
+        "Prioridade",
+        "65000",
+        "4294967296",
+        "a b",
+    ] {
+        let segment = given.replace(' ', "%20");
+        for (method, path, body, requirement) in [
+            (
+                Method::PUT,
+                format!("/workitems/{item}/tags/{segment}"),
+                None,
+                "FR-TAG-021",
+            ),
+            (
+                Method::DELETE,
+                format!("/tags/{segment}"),
+                None,
+                "FR-TAG-021",
+            ),
+            (
+                Method::POST,
+                "/boards".to_owned(),
+                Some(json!({"name": "Other", "tags": [given]})),
+                "FR-TAG-021",
+            ),
+            (
+                Method::POST,
+                "/workitems".to_owned(),
+                Some(json!({"kind": "task", "title": "T", "desc": "d", "tags": [given]})),
+                "FR-WI-039",
+            ),
+        ] {
+            let what = format!("{method} {path} {given}");
+            let (status, problem) = send(method.clone(), &path, &owner, body.clone()).await;
+            assert_problem(status, &problem, 404, "NOT_FOUND");
+            assert_eq!(problem["requirement"], requirement, "{what}");
+            assert_eq!(problem["missing_tags"], json!([given]), "{what}");
+            let (status, problem) = send(method, &path, &viewer, body).await;
+            assert_problem(status, &problem, 403, "FORBIDDEN");
+        }
+    }
+    env.stop().await;
+}
+
+/// A WIP limit has one outcome on the WEBSITE and on the WEB API, whatever text it is given as:
+/// set, cleared, or refused by the business layer with the same code (FR-KBN-036;
+/// layered-architecture.md, one rule for both paths).
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_kbn_036_a_wip_limit_is_judged_alike_on_both_paths() {
+    let env = Env::start().await;
+    let doing = tag(&env, "doing").await;
+    let main = board(&env, "Main", &[doing]).await;
+    let col = column(&env, main, tag_column(doing)).await;
+    let client = env.server.client();
+    let path = format!("/projects/{PROJECT}/boards/{main}/columns/{col}");
+    let token = env.token(env.owner.id).await;
+    let limit = async || {
+        view(&env, main, &FilterInput::default())
+            .await
+            .columns
+            .iter()
+            .find(|c| c.id.get() == col)
+            .and_then(|c| c.wip_limit)
+            .map(planner_domain::values::WipLimit::get)
+    };
+    // (the text given, the refusal, or the limit stored)
+    for (text, want) in [
+        ("5", Ok(Some(5))),
+        (" 6 ", Ok(Some(6))),
+        ("abc", Err("MALFORMED")),
+        ("1.5", Err("MALFORMED")),
+        ("0", Err("OUT_OF_RANGE")),
+        ("65536", Err("OUT_OF_RANGE")),
+        ("-1", Err("OUT_OF_RANGE")),
+        // FR-PLT-036: digits only, as in every field that takes a number.
+        ("+5", Err("MALFORMED")),
+        ("1e2", Err("MALFORMED")),
+        ("5.0", Err("MALFORMED")),
+        ("99999999999999999999", Err("MALFORMED")),
+        ("", Ok(None)),
+    ] {
+        // The form; the JSON text; the JSON number, when it is one.
+        let number = serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .filter(serde_json::Value::is_number);
+        let requests = [Some(None), Some(Some(json!(text))), number.map(Some)];
+        for sent in requests.into_iter().flatten() {
+            let website = sent.is_none();
+            // From another limit, so that a refusal and a change can be told apart.
+            env.services()
+                .boards()
+                .set_wip_limit(
+                    &env.owner.caller,
+                    PROJECT,
+                    main,
+                    col,
+                    &ColumnPatch {
+                        wip_limit: Some(Some("9".to_owned())),
+                    },
+                )
+                .await
+                .expect("limit 9");
+            let what = format!("{text:?}, WEB API {sent:?}");
+            let (status, refusal) = if website {
+                let response = client
+                    .web_form(
+                        Method::PATCH,
+                        &path,
+                        &env.owner.session,
+                        &[("wip_limit", text)],
+                    )
+                    .send()
+                    .await
+                    .expect("form");
+                let status = response.status().as_u16();
+                let page = response.text().await.expect("body");
+                let code = page
+                    .split_once(r#"data-field="wip_limit" data-code=""#)
+                    .and_then(|(_, rest)| rest.split_once('"'))
+                    .map(|(code, _)| code.to_owned());
+                (status, code)
+            } else {
+                let (status, body) = json(
+                    client
+                        .api(Method::PATCH, &format!("/api/v1{path}"), &token)
+                        .json(&json!({"wip_limit": sent}))
+                        .send()
+                        .await
+                        .expect("body"),
+                )
+                .await;
+                if status.as_u16() == 400 {
+                    assert_eq!(body["code"], "VALIDATION_FAILED", "{what}: {body}");
+                }
+                let code = body["errors"][0]["code"].as_str().map(str::to_owned);
+                (status.as_u16(), code)
+            };
+            let stored = limit().await;
+            match want {
+                Ok(set) => {
+                    assert_eq!((status, refusal), (200, None), "{what}");
+                    assert_eq!(stored, set, "{what}");
+                }
+                Err(code) => {
+                    assert_eq!((status, refusal.as_deref()), (400, Some(code)), "{what}");
+                    assert_eq!(stored, Some(9), "{what}");
+                }
+            }
+        }
+    }
     env.stop().await;
 }

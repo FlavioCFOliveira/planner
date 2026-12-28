@@ -1,0 +1,25 @@
+{%- import "macros.html" as m -%}
+{#- The answer to a card move from the board page (architecture.md, Board page, Move): where the
+    cards of the Work Item are now, column by column, as the business layer read them. Each section
+    holds the count of the header, the line that ends a list without further cards, and, when the
+    column shows the card, the card in a list whose `data-after` is the `wiid` of the card right
+    before it, empty for the first. `planner.js` puts them on the board. -#}
+{%- let can_move = places.can_move %}
+{%- let filter = places.filter %}
+<div data-card-places>
+{%- for column in places.columns %}
+{%- let column_id = column.id.get() %}
+{%- let column_tag = crate::templates::boards::ColumnTag::of_place(column) %}
+<section data-column-id="{{ column_id }}"{% if column.wip_exceeded +%} class="is-wip-exceeded"{% endif %}>
+{% call m::column_count(column) %}{% endcall %}
+<ul data-column-end>{% call m::board_pager("", None::<u64>, column.count > 0) %}{% endcall %}</ul>
+{%- if let Some(place) = column.place %}
+{%- if let Some(card) = places.card %}
+<ul data-after="{% if let Some(wiid) = place.after %}{{ wiid.get() }}{% endif %}">
+{% include "fragments/card.html" %}
+</ul>
+{%- endif %}
+{%- endif %}
+</section>
+{%- endfor %}
+</div>

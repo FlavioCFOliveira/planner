@@ -82,7 +82,8 @@ fn ids<T: Copy, I: IntoIterator<Item = T>>(set: I, raw: impl Fn(T) -> u32) -> Au
 }
 
 /// Sorts `changes` in the order of `fields` (web-api.md Audit entries).
-fn in_field_order(fields: &[AuditField], mut changes: Vec<AuditChange>) -> Vec<AuditChange> {
+#[must_use]
+pub fn in_field_order(fields: &[AuditField], mut changes: Vec<AuditChange>) -> Vec<AuditChange> {
     changes.sort_by_key(|c| {
         fields
             .iter()
@@ -342,7 +343,7 @@ pub fn sprint(before: &Sprint, after: &Sprint) -> Vec<AuditChange> {
         AuditValue::Date,
     );
     value(&mut out, "state", before.state(), after.state(), |s| {
-        AuditValue::Literal(s.as_db_str())
+        AuditValue::Literal(s.as_str())
     });
     out
 }
@@ -422,7 +423,7 @@ pub fn user(before: &User, after: &User) -> Vec<AuditChange> {
 pub fn role(before: Role, after: Role) -> Vec<AuditChange> {
     let mut out = Vec::new();
     value(&mut out, "role", before, after, |r| {
-        AuditValue::Literal(r.as_db_str())
+        AuditValue::Literal(r.as_str())
     });
     out
 }

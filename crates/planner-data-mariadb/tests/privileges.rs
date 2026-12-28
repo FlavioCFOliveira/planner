@@ -9,7 +9,7 @@ mod schema_support;
 
 use planner_data::migrator::ISchemaMigrator;
 use planner_data::provisioner::IProjectProvisioner;
-use planner_domain::time::UtcDateTime;
+use planner_testkit::clock::now;
 use planner_testkit::mariadb::TestMariaDb;
 use schema_support::{
     TABLE_ACCESS_DENIED, config, connect, exec, migrator, project, provisioner, root, scalar,
@@ -42,7 +42,7 @@ async fn build_schemas(set: &planner_testkit::mariadb::DbSet) {
     migrator.close().await.expect("close the migrator");
     let provisioner = provisioner(&config);
     provisioner
-        .create(&project(PROJECT), UtcDateTime::now())
+        .create(&project(PROJECT), now())
         .await
         .expect("create the project database");
 }
@@ -220,10 +220,7 @@ async fn provisioner_creates_grants_revokes_and_drops_a_project_database() {
     let provisioner = provisioner(&config);
 
     // Create: the database exists and the runtime account holds its table grants.
-    provisioner
-        .create(&name, UtcDateTime::now())
-        .await
-        .expect("create");
+    provisioner.create(&name, now()).await.expect("create");
     let exists = scalar(
         &mut root,
         "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'planner_priv'",
@@ -279,10 +276,7 @@ async fn table_grants_survive_drop_database_without_revoke() {
     let mut root = root(&set).await;
     let name = project(PROJECT);
     let provisioner = provisioner(&config);
-    provisioner
-        .create(&name, UtcDateTime::now())
-        .await
-        .expect("create");
+    provisioner.create(&name, now()).await.expect("create");
     provisioner.drop_database(&name).await.expect("drop");
     assert_eq!(table_grant_rows(&mut root, PROJECT_DB).await, 13);
     provisioner.revoke_grants(&name).await.expect("revoke");

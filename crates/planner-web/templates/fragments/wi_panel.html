@@ -9,7 +9,7 @@
 {%- let p = project.name.as_str() %}
 {%- let w = view.detail.item.id.get() %}
 <div id="wi-panel-head" hx-swap-oob="innerHTML">
-<h2 class="offcanvas-title">{% call m::icon(crate::templates::boards::kind_icon(view.detail.item.kind()), "me-1") %}{% endcall %}<span class="visually-hidden">{{ view.detail.item.kind().as_db_str() }}</span> #{{ w }}</h2>
+<h2 class="offcanvas-title">{% call m::icon(crate::templates::boards::kind_icon(view.detail.item.kind()), "me-1") %}{% endcall %}<span class="visually-hidden">{{ view.detail.item.kind().as_str() }}</span> #{{ w }}</h2>
 <a class="ms-auto" href="/projects/{{ p }}/workitems/{{ w }}">Open the item page</a>
 {%- if project.can_write %}
 <div class="dropdown">
@@ -23,10 +23,10 @@
 <div class="wi-panel-content" data-panel-wiid="{{ w }}">
 <div id="wi-panel-parent-link">{% if let Some(parent) = view.parent %}<a href="/projects/{{ p }}/workitems/{{ parent.id.get() }}">{{ parent.title.as_str() +}} #{{ parent.id.get() }}</a>{% endif %}</div>
 {% include "fragments/wi_panel_main.html" %}
-{%- if let Some((closed, total)) = view.children %}
+{%- if let Some(progress) = view.children %}
 <div class="wi-panel-field">
 <div class="wi-panel-label">Children</div>
-<div class="wi-panel-value"><a href="/projects/{{ p }}/workitems/{{ w }}">{{ closed }}/{{ total }}<span class="visually-hidden"> children closed</span></a></div>
+<div class="wi-panel-value"><a href="/projects/{{ p }}/workitems/{{ w }}">{{ progress.closed }}/{{ progress.total }}<span class="visually-hidden"> children closed</span></a></div>
 </div>
 {%- endif %}
 {%- for section in PanelSection::FIELDS %}

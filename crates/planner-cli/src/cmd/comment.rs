@@ -2,14 +2,15 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand};
 use planner_api_types::dto::{CommentCreateRequest, CommentPatchRequest};
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, PageArgs, ProjectArg};
-use crate::cmd::designators;
+use crate::cmd::designators::Id32;
 use crate::exit::Exit;
+use crate::limits::{COMMENT_KIND, Choice};
 use crate::output::CliError;
 use crate::schema::{Meta, Sends};
 
@@ -28,87 +29,14 @@ pub enum CommentCommand {
     Delete(IdArgs),
 }
 
-/// A comment type, `kind` (FR-CMT-003, BR-CMT-001).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum Kind {
-    /// Something to verify or evaluate: a probable explanation or an unvalidated approach;
-    /// always requires a decision.
-    #[value(name = "HYPOTHESIS")]
-    Hypothesis,
-    /// Result of tests that were run: what happened and how.
-    #[value(name = "TEST")]
-    Test,
-    /// A fact observed or discovered during the work, backed by evidence.
-    #[value(name = "FINDING")]
-    Finding,
-    /// A choice that was made, with the alternatives considered and the justification.
-    #[value(name = "DECISION")]
-    Decision,
-    /// Concrete progress on the Work Item: what has been done since the last entry.
-    #[value(name = "PROGRESS")]
-    Progress,
-    /// A change to the Work Item's scope, requirements, priority or context; not work done.
-    #[value(name = "UPDATE")]
-    Update,
-    /// Free context or reference information (links, observations) that fits no other type.
-    #[value(name = "NOTE")]
-    Note,
-    /// An open question that needs an answer for the work to proceed correctly.
-    #[value(name = "QUESTION")]
-    Question,
-    /// Work identified for later, outside the current scope; may become a new Work Item.
-    #[value(name = "FOLLOW-UP")]
-    FollowUp,
-    /// Something currently preventing progress on this Work Item, and why.
-    #[value(name = "BLOCKER")]
-    Blocker,
-    /// Handing the Work Item over to another person: current state, context, next steps.
-    #[value(name = "HANDOFF")]
-    Handoff,
-    /// A premise accepted as true without verification so the work can proceed.
-    #[value(name = "ASSUMPTION")]
-    Assumption,
-    /// A problem that has not happened yet but may, with its impact and mitigation.
-    #[value(name = "RISK")]
-    Risk,
-    /// Result of a review of the work: what was reviewed, observations, verdict.
-    #[value(name = "REVIEW")]
-    Review,
-    /// Existing technical debt identified while working; may become a Refactoring.
-    #[value(name = "DEBT")]
-    Debt,
-}
-
-impl Kind {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Hypothesis => "HYPOTHESIS",
-            Self::Test => "TEST",
-            Self::Finding => "FINDING",
-            Self::Decision => "DECISION",
-            Self::Progress => "PROGRESS",
-            Self::Update => "UPDATE",
-            Self::Note => "NOTE",
-            Self::Question => "QUESTION",
-            Self::FollowUp => "FOLLOW-UP",
-            Self::Blocker => "BLOCKER",
-            Self::Handoff => "HANDOFF",
-            Self::Assumption => "ASSUMPTION",
-            Self::Risk => "RISK",
-            Self::Review => "REVIEW",
-            Self::Debt => "DEBT",
-        }
-    }
-}
-
 /// `comment list`.
 #[derive(Debug, Args)]
 pub struct ListArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Work Item id.
-    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
-    wi: u32,
+    #[arg(long, value_name = "ID")]
+    wi: Id32,
     #[command(flatten)]
     page: PageArgs,
 }
@@ -119,8 +47,7 @@ pub struct IdArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Comment id.
-    #[arg(value_parser = designators::comment_id)]
-    id: u32,
+    id: Id32,
 }
 
 /// The comment text: inline or from a file.
@@ -141,11 +68,11 @@ pub struct AddArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Work Item id.
-    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
-    wi: u32,
+    #[arg(long, value_name = "ID")]
+    wi: Id32,
     /// Comment type, written in upper case exactly as listed (e.g. DECISION, FOLLOW-UP).
-    #[arg(long, value_enum)]
-    kind: Kind,
+    #[arg(long, value_name = "KIND", value_parser = COMMENT_KIND)]
+    kind: Choice,
     #[command(flatten)]
     text: TextInput,
 }
@@ -157,8 +84,7 @@ pub struct EditArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Comment id.
-    #[arg(value_parser = designators::comment_id)]
-    id: u32,
+    id: Id32,
     #[command(flatten)]
     text: TextInput,
 }
@@ -184,7 +110,7 @@ pub const META: &[Meta] = &[
         output: "Comment",
         sends: Sends::WriteBody,
         codes: &["ID_SPACE_EXHAUSTED", "VALIDATION_FAILED"],
-        field_codes: &["REQUIRED", "TOO_LONG"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
     },
     Meta {
         verb: "edit",
@@ -214,40 +140,40 @@ pub(super) fn request(command: CommentCommand) -> Result<ApiRequest, CliError> {
             "projects",
             &a.project.project,
             "workitems",
-            &a.wi.to_string(),
+            &a.wi.0,
             "comments",
         ])),
-        CommentCommand::Show(a) => ApiRequest::get(&comment(&a.project, a.id)),
+        CommentCommand::Show(a) => ApiRequest::get(&comment(&a.project, &a.id)),
         CommentCommand::Add(a) => {
             let body = CommentCreateRequest {
-                kind: Some(a.kind.as_str().to_owned()),
+                kind: Some(a.kind.0),
                 text: args::text(a.text.text, a.text.text_file.as_deref())?,
             };
             ApiRequest::post(&[
                 "projects",
                 &a.project.project,
                 "workitems",
-                &a.wi.to_string(),
+                &a.wi.0,
                 "comments",
             ])
             .json(args::body(&body)?)
         }
         CommentCommand::Edit(a) => {
             let body = CommentPatchRequest {
-                text: args::text(a.text.text, a.text.text_file.as_deref())?,
+                text: args::text(a.text.text, a.text.text_file.as_deref())?.map(Some),
             };
-            ApiRequest::patch(&comment(&a.project, a.id)).json(args::body(&body)?)
+            ApiRequest::patch(&comment(&a.project, &a.id)).json(args::body(&body)?)
         }
-        CommentCommand::Delete(a) => ApiRequest::delete(&comment(&a.project, a.id)),
+        CommentCommand::Delete(a) => ApiRequest::delete(&comment(&a.project, &a.id)),
     })
 }
 
 /// `projects/{p}/comments/{id}`.
-fn comment(project: &ProjectArg, id: u32) -> [String; 4] {
+fn comment(project: &ProjectArg, Id32(id): &Id32) -> [String; 4] {
     [
         "projects".to_owned(),
         project.project.clone(),
         "comments".to_owned(),
-        id.to_string(),
+        id.clone(),
     ]
 }

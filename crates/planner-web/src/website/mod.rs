@@ -72,6 +72,7 @@
 //! | `/projects/{p}/gantt` | GET | [`views`] |
 //! | `/projects/{p}/audit` | GET | [`views`] |
 //! | `/projects/{p}/filter-values` | GET | [`views`] |
+//! | `/projects/{p}/tag-search` | GET | [`views`] |
 //! | `/users/{id}` | GET | [`identity`] |
 //! | `/users/{id}/photo` | GET | [`identity`] |
 //! | `/profile` | GET, PATCH | [`identity`] |

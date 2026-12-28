@@ -1,6 +1,6 @@
 {%- for item in projects %}
 <tr>
 <td><a href="/projects/{{ item.name.as_str() }}">{{ item.name.as_str() }}</a></td>
-<td class="text-secondary">{% if let Some(role) = item.role %}{{ role.as_db_str() }}{% else %}none{% endif %}</td>
+<td class="text-secondary">{% if let Some(role) = item.role %}{{ role.as_str() }}{% else %}none{% endif %}</td>
 </tr>
 {%- endfor %}

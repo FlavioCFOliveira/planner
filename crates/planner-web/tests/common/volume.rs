@@ -11,11 +11,11 @@
 use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, AssigneeOptions, AuditEntryView, BoardCardView, BoardView,
     CallerContext, CommentView, FilterOptions, GanttRow, GanttView, ProjectContext,
-    ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage, SprintOption, TagOptions,
-    WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView, WorkItemRowView,
-    WorkItemRowsView, WorkItemTree,
+    ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage, SprintOption,
+    TagOptions, WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView,
+    WorkItemRowView, WorkItemRowsView, WorkItemTree,
 };
-use planner_domain::entities::{Board, ProjectSettings, Tag, WorkItem};
+use planner_domain::entities::{Board, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::values::DeviceId;
@@ -55,7 +55,7 @@ pub struct Volume {
     /// 500 projects.
     pub projects: ResultPage<ReadableProject>,
     /// The Overview description.
-    pub settings: ProjectSettings,
+    pub settings: ProjectSettingsView,
     /// 10,000 open Work Items.
     pub tree: WorkItemTree,
 }
@@ -174,6 +174,8 @@ impl Volume {
                 filter: planner_business_contracts::dto::AppliedFilter::default(),
                 open: 700,
                 closed: 300,
+                all: 1_000,
+                empty: None,
             },
             assignees: AssigneeOptions {
                 members: (2..=6).map(|i| user(i, Some("Rui Costa"))).collect(),
@@ -195,11 +197,13 @@ impl Volume {
                     sprint: None,
                     release: None,
                     open_blockers: 1,
-                    children: Some((3, 10)),
+                    children: Some(crate::common::progress(3, 10)),
+                    assignee_assignable: false,
                 })
             },
             children: whole((2..=11).map(|i| crate::common::row(work_item(i))).collect()),
-            settings: ProjectSettings {
+            settings: ProjectSettingsView {
+                name: project_name("demo"),
                 desc: Some(
                     planner_domain::values::LongText::new(
                         "The planner project: planning to release.",
@@ -235,6 +239,7 @@ impl Volume {
                 ),
                 comments: 1_000,
                 changes: 0,
+                all: 1_000,
                 names: ActivityNames::default(),
             },
             board: board_view(&board_entity, &tags, &card_page, true),
@@ -304,6 +309,8 @@ fn gantt() -> GanttView {
         })
         .collect();
     GanttView {
+        sprint: None,
+        release: None,
         axis: Some(axis(date(2026, 1, 1), GANTT_DAYS)),
         rows,
         sprints: (0..50_u16)

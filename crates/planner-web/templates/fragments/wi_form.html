@@ -6,19 +6,19 @@
     (FR-VIEW-076). -#}
 <div class="modal modal-blur fade" id="wi-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="wi-dialog-title" aria-hidden="true" data-bs-backdrop="static">
 <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
-<form novalidate class="modal-content" data-dialog-step="form" hx-post="/projects/{{ project.name.as_str() }}/workitems" hx-swap="none">
+<form novalidate class="modal-content" data-dialog-step="form" hx-post="/projects/{{ options.project.as_str() }}/workitems" hx-swap="none">
 <div class="modal-header">
 <h2 class="modal-title" id="wi-dialog-title" data-dialog-title>New Work Item</h2>
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 </div>
 <div class="modal-body">
 <div data-error-box tabindex="-1"></div>
-{%- let parent_kind = self.parent_kind() %}
-{% call m::kind_field(ids, parent.is_none(), parent_kind) %}{% endcall %}
+{%- let alone = options.parent.is_none() %}
+{% call m::kind_field(ids, alone, options.kinds, alone) %}{% endcall %}
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="mb-3">
 <label class="form-label" for="{{ ids }}-title">Title</label>
-<input type="text" class="form-control" id="{{ ids }}-title" name="title" required value=""{% if parent.is_some() +%} data-dialog-focus{% endif %}>
+<input type="text" class="form-control" id="{{ ids }}-title" name="title" required value=""{% if !alone +%} data-dialog-focus{% endif %}>
 </div>
 <div class="mb-3">
 <label class="form-label" for="{{ ids }}-desc">Description</label>
@@ -27,7 +27,7 @@
 <div class="row g-3 mb-3">
 <div class="col-md-4">
 <label class="form-label" for="{{ ids }}-parent">Parent id</label>
-<input type="text" class="form-control" id="{{ ids }}-parent" name="parent" inputmode="numeric" value="{% if let Some((id, _)) = parent %}{{ id.get() }}{% endif %}">
+<input type="text" class="form-control" id="{{ ids }}-parent" name="parent" inputmode="numeric" value="{% if let Some(id) = options.parent %}{{ id.get() }}{% endif %}">
 </div>
 <div class="col-md-4">
 <label class="form-label" for="{{ ids }}-sprint">Sprint</label>
@@ -53,8 +53,8 @@
 <label class="form-label" for="{{ ids }}-assignee">Assignee</label>
 <select class="form-select" id="{{ ids }}-assignee" name="assignee">
 <option value="" selected>No assignee</option>
-{%- for u in assignees.members %}
-<option value="{{ u.id.get() }}">{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</option>
+{%- for u in options.assignees %}
+<option value="{{ u.id.get() }}">{% call m::user_name(u) %}{% endcall %}</option>
 {%- endfor %}
 </select>
 </div>

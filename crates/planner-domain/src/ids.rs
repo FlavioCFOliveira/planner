@@ -1,17 +1,16 @@
-//! Typed identifiers of the domain model (domain-model.md, database-schema.md D2).
+//! Typed identifiers of the domain model (domain-model.md).
 //!
 //! Each entity has its own id type, so ids of different entities cannot be confused at compile
-//! time. The width follows the column: `u16` for `SMALLINT UNSIGNED`; `u32` checked
-//! ≤ 16,777,215 for `MEDIUMINT UNSIGNED`; plain `u32` for `INT UNSIGNED`. Project-scoped ids are
-//! unique only within their project (BR-PRJ-001).
+//! time. An id holds two, three or four bytes: `u16`, `u32` checked ≤ [`THREE_BYTE_ID_MAX`], or
+//! plain `u32`. Project-scoped ids are unique only within their project (BR-PRJ-001).
 
 use std::error::Error;
 use std::fmt;
 
-/// Largest value of a `MEDIUMINT UNSIGNED` column (database-schema.md D2).
-pub const MEDIUMINT_UNSIGNED_MAX: u32 = 16_777_215;
+/// Largest value of an id of three bytes.
+pub const THREE_BYTE_ID_MAX: u32 = 16_777_215;
 
-/// A value above [`MEDIUMINT_UNSIGNED_MAX`] given to a `MEDIUMINT`-sized id (D2).
+/// A value above [`THREE_BYTE_ID_MAX`] given to an id of three bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IdOutOfRange {
     id_type: &'static str,
@@ -36,7 +35,7 @@ impl fmt::Display for IdOutOfRange {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} {} exceeds {MEDIUMINT_UNSIGNED_MAX} (database-schema.md D2)",
+            "{} {} exceeds {THREE_BYTE_ID_MAX}",
             self.id_type, self.value
         )
     }
@@ -67,17 +66,17 @@ macro_rules! id_full_range {
     };
 }
 
-/// Declares a `u32` id newtype checked against the `MEDIUMINT UNSIGNED` range.
-macro_rules! id_mediumint {
+/// Declares a `u32` id newtype checked against [`THREE_BYTE_ID_MAX`].
+macro_rules! id_three_bytes {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $name(u32);
 
         impl $name {
-            /// Wraps a raw id value, refusing one above [`MEDIUMINT_UNSIGNED_MAX`] (D2).
+            /// Wraps a raw id value, refusing one above [`THREE_BYTE_ID_MAX`].
             pub const fn new(value: u32) -> Result<Self, IdOutOfRange> {
-                if value <= MEDIUMINT_UNSIGNED_MAX {
+                if value <= THREE_BYTE_ID_MAX {
                     Ok(Self(value))
                 } else {
                     Err(IdOutOfRange {
@@ -87,7 +86,7 @@ macro_rules! id_mediumint {
                 }
             }
 
-            /// The raw id value (≤ [`MEDIUMINT_UNSIGNED_MAX`]).
+            /// The raw id value (≤ [`THREE_BYTE_ID_MAX`]).
             #[must_use]
             pub const fn get(self) -> u32 {
                 self.0
@@ -97,58 +96,55 @@ macro_rules! id_mediumint {
 }
 
 id_full_range!(
-    /// Id of a project (`projects.id`, `SMALLINT UNSIGNED`).
+    /// Id of a project.
     ProjectId(u16)
 );
 id_full_range!(
-    /// Id of a Sprint, unique within its project (`sprints.id`, `SMALLINT UNSIGNED`).
+    /// Id of a Sprint, unique within its project.
     SprintId(u16)
 );
 id_full_range!(
-    /// Id of a Release, unique within its project (`releases.id`, `SMALLINT UNSIGNED`).
+    /// Id of a Release, unique within its project.
     ReleaseId(u16)
 );
 id_full_range!(
-    /// Id of a Kanban board, unique within its project (`boards.id`, `SMALLINT UNSIGNED`).
+    /// Id of a Kanban board, unique within its project.
     BoardId(u16)
 );
 id_full_range!(
-    /// Id of a board column, unique within its project (`board_columns.id`, `SMALLINT UNSIGNED`).
+    /// Id of a board column, unique within its project.
     BoardColumnId(u16)
 );
 id_full_range!(
-    /// Id of a tag, unique within its project (`tags.id`, `SMALLINT UNSIGNED`).
+    /// Id of a tag, unique within its project.
     TagId(u16)
 );
-id_mediumint!(
-    /// Id of a user (`users.id`, `MEDIUMINT UNSIGNED`; FR-IDN-025).
+id_three_bytes!(
+    /// Id of a user (FR-IDN-025).
     UserId
 );
-id_mediumint!(
-    /// Id of a project role (`project_roles.id`, `MEDIUMINT UNSIGNED`).
+id_three_bytes!(
+    /// Id of a project role.
     ProjectRoleId
 );
-id_mediumint!(
-    /// Id of a CLI token (`tokens.id`, `MEDIUMINT UNSIGNED`).
+id_three_bytes!(
+    /// Id of a CLI token.
     TokenId
 );
-id_mediumint!(
-    /// Id of a Work Item, unique within its project (`work_items.id`, `MEDIUMINT UNSIGNED`;
-    /// FR-WI-003).
+id_three_bytes!(
+    /// Id of a Work Item, unique within its project (FR-WI-003).
     WorkItemId
 );
 id_full_range!(
-    /// Id of a comment, unique within its project (`comments.id`, `INT UNSIGNED`; FR-CMT-004).
+    /// Id of a comment, unique within its project (FR-CMT-004).
     CommentId(u32)
 );
 id_full_range!(
-    /// Id of a refresh credential of a `login` token (`refresh_credentials.id`, `INT UNSIGNED`;
-    /// database-schema.md D2, D29).
+    /// Id of a refresh credential of a `login` token.
     RefreshCredentialId(u32)
 );
 id_full_range!(
-    /// Id of an audit entry: `INT UNSIGNED` in project databases, `MEDIUMINT UNSIGNED` in the
-    /// central database. One type serves both logs; the central range is checked by the data
-    /// layer (LA19).
+    /// Id of an audit entry, of a project or of the platform. One type serves both logs; the
+    /// range each one stores is checked by the data layer (LA19).
     AuditEntryId(u32)
 );

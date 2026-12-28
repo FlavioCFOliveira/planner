@@ -23,10 +23,11 @@ use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
+use crate::internal::designators;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::{tags, work_item_tags};
-use crate::internal::refusal::{entity_refusal, from_op, internal, not_found};
+use crate::internal::refusal::{entity_refusal, from_op, internal};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tag_names;
 use crate::internal::tx_runner::OpError;
@@ -48,11 +49,6 @@ impl<B, D, C, R, P> TagService<B, D, C, R, P> {
             deps: ProjectDeps::new(source, clock, central, project),
         }
     }
-}
-
-/// `NOT_FOUND` for a tag id that names no tag.
-fn tag_not_found() -> BusinessError {
-    not_found("The tag does not exist.")
 }
 
 /// The requirement of a refused tag `name` or `value`: the character set (FR-TAG-012) or the
@@ -107,10 +103,12 @@ impl TagEdit {
     /// Parses a `PATCH` (FR-TAG-009).
     fn patch(patch: &TagPatch) -> Result<Self, BusinessError> {
         let mut fields = Fields::new();
-        let name = patch.name.as_deref().and_then(|n| {
-            let (result, requirement) = tag_text(TagName::new(n));
-            fields.check("name", result, requirement)
-        });
+        let name = fields
+            .not_cleared("name", patch.name.as_ref())
+            .and_then(|n| {
+                let (result, requirement) = tag_text(TagName::new(n));
+                fields.check("name", result, requirement)
+            });
         let value = match &patch.value {
             None => None,
             Some(None) => Some(None),
@@ -194,16 +192,15 @@ where
                                 desc: new.desc().cloned(),
                             }
                         }
-                        Save::Edit(id, edit) => {
-                            let mut tag = tags::get_locked::<B, P::Tags>(
-                                repositories.tags(),
+                        Save::Edit(given, edit) => {
+                            let mut tag = designators::lock_tag::<B, P>(
                                 &mut tx,
+                                repositories,
                                 name,
-                                &id,
+                                given,
                                 LockMode::Exclusive,
                             )
-                            .await?
-                            .ok_or_else(tag_not_found)?;
+                            .await?;
                             let before = tag.clone();
                             edit.apply(&mut tag);
                             if tag != before {
@@ -217,7 +214,7 @@ where
                                 .await?;
                                 audit.project_modify(
                                     ProjectAuditEntity::Tag,
-                                    u32::from(id.get()),
+                                    u32::from(tag.id.get()),
                                     changes::tag(&before, &tag),
                                 );
                             }
@@ -239,8 +236,8 @@ where
 enum Save<'a> {
     /// A new tag.
     Create(&'a NewTag),
-    /// An edit of the tag with this id.
-    Edit(TagId, &'a TagEdit),
+    /// An edit of the tag given.
+    Edit(&'a str, &'a TagEdit),
 }
 
 /// The columns `tag` defines, each with its board, by board id (Tag deletion step 1), from
@@ -275,7 +272,7 @@ async fn delete_in_tx<B, C, R, P>(
     (central, clock, repositories): (&R, &C, &P),
     caller: &Caller,
     name: &ProjectName,
-    id: TagId,
+    given: &str,
 ) -> Result<(), OpError>
 where
     B: IDataBackend,
@@ -296,15 +293,10 @@ where
     let cards = repositories.cards();
     // L3: Work Item rows before `tags`; a current read under the board lock (L7).
     let (open, _) = cards.open_and_closed::<B>(&mut *tx, name).await?;
-    tags::get_locked::<B, P::Tags>(
-        repositories.tags(),
-        &mut *tx,
-        name,
-        &id,
-        LockMode::Exclusive,
-    )
-    .await?
-    .ok_or_else(tag_not_found)?;
+    let id =
+        designators::lock_tag::<B, P>(&mut *tx, repositories, name, given, LockMode::Exclusive)
+            .await?
+            .id;
     let carrying: BTreeSet<WorkItemId> = work_item_tags::list_locked::<B, P::WorkItemTags>(
         repositories.work_item_tags(),
         &mut *tx,
@@ -412,39 +404,36 @@ where
         self.save(caller, project, Save::Create(&new)).await
     }
 
-    async fn get_tag(&self, caller: &Caller, project: &str, id: u16) -> Result<Tag, BusinessError> {
+    async fn get_tag(
+        &self,
+        caller: &Caller,
+        project: &str,
+        tag: &str,
+    ) -> Result<Tag, BusinessError> {
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        tags::get::<B, P::Tags>(
-            self.deps.project.tags(),
-            None,
-            grant.project.name(),
-            &TagId::new(id),
-        )
-        .await
-        .map_err(from_op)?
-        .ok_or_else(tag_not_found)
+        designators::tag::<B, P>(None, &*self.deps.project, grant.project.name(), tag)
+            .await
+            .map_err(from_op)
     }
 
     async fn update_tag(
         &self,
         caller: &Caller,
         project: &str,
-        id: u16,
+        tag: &str,
         patch: &TagPatch,
     ) -> Result<Tag, BusinessError> {
         let edit = TagEdit::patch(patch)?;
-        self.save(caller, project, Save::Edit(TagId::new(id), &edit))
-            .await
+        self.save(caller, project, Save::Edit(tag, &edit)).await
     }
 
     async fn delete_tag(
         &self,
         caller: &Caller,
         project: &str,
-        id: u16,
+        tag: &str,
     ) -> Result<(), BusinessError> {
         let name = project_path(project)?;
-        let id = TagId::new(id);
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
@@ -456,7 +445,7 @@ where
                     (central, clock, repositories),
                     caller,
                     name,
-                    id,
+                    tag,
                 )
                 .await;
                 (tx, result)

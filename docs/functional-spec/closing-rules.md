@@ -1,7 +1,7 @@
 ---
 title: Closing rules
 status: draft
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-28
 related: [overview.md, work-items.md, kanban-boards.md, sprints.md, releases.md, cli.md, project-views.md]
 ---
 
@@ -23,8 +23,8 @@ The rules apply wherever the action is requested: the WEBSITE, Kanban boards and
 - FR-CLS-004: IF a request would add a blocking link from an open Issue to a closed Work Item, THEN the system SHALL refuse it.
 - FR-CLS-005: IF a request would set the `parent` of an open Work Item to a closed Work Item, THEN the system SHALL refuse it. The refusal SHALL state this rule and name the `id` of the closed Work Item given as parent (FR-PLT-010). The content of the refusal was added on 2026-12-09 under the user-approved FR-PLT-010 principle.
 - FR-CLS-006: IF a request would reopen a Work Item that is assigned to a closed Sprint or to a released Release, THEN the system SHALL refuse it ([sprints.md](sprints.md), [releases.md](releases.md)). The refusal SHALL state this rule and name the `id` of the closed Sprint, the `id` of the released Release, or both when both apply (FR-PLT-010). The content of the refusal was decided by the user on 2026-12-09.
-- FR-CLS-007: IF a request would close a Work Item that is already closed, THEN the system SHALL refuse it and SHALL leave its `closeddt` unchanged (FR-WI-007). In a bulk edit on the WEBSITE, the request SHALL instead be accepted and SHALL change nothing (FR-VIEW-100).
-- FR-CLS-008: IF a request would reopen a Work Item that is open, THEN the system SHALL refuse it (FR-WI-008), except in a bulk edit on the WEBSITE, where it SHALL be accepted and SHALL change nothing (FR-VIEW-100).
+- FR-CLS-007: IF a request would close a Work Item that is already closed, THEN the system SHALL refuse it and SHALL leave its `closeddt` unchanged (FR-WI-007). In a bulk edit, on every interface, the request SHALL instead be accepted and SHALL change nothing (FR-VIEW-100).
+- FR-CLS-008: IF a request would reopen a Work Item that is open, THEN the system SHALL refuse it (FR-WI-008), except in a bulk edit, on every interface, where it SHALL be accepted and SHALL change nothing (FR-VIEW-100).
 
 ## Business Rules
 

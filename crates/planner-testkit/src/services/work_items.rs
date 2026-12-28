@@ -3,9 +3,10 @@
 use super::fake_service;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, TagApplication,
-    WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
-    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
+    ActivityInput, BulkEditFields, BulkEditInput, BulkEditResult, LinkRole, ListOrder,
+    NewWorkItemInput, TagApplication, WorkItemActivityView, WorkItemCandidates, WorkItemDetail,
+    WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch,
+    WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -65,6 +66,24 @@ fake_service! {
             project: &str => String,
             input: &BulkEditInput => BulkEditInput,
         ) -> BulkEditResult;
+        fn bulk_edit_fields(
+            caller: &Caller => Caller,
+            project: &str => String,
+            kinds: &[String] => Vec<String>,
+        ) -> BulkEditFields;
+        fn parent_candidates(
+            caller: &Caller => Caller,
+            project: &str => String,
+            kinds: &[String] => Vec<String>,
+            q: &str => String,
+        ) -> Option<WorkItemCandidates>;
+        fn link_candidates(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u32 => u32,
+            role: LinkRole => LinkRole,
+            q: &str => String,
+        ) -> Option<WorkItemCandidates>;
         fn delete_work_item(
             caller: &Caller => Caller,
             project: &str => String,
@@ -84,13 +103,13 @@ fake_service! {
             caller: &Caller => Caller,
             project: &str => String,
             id: u32 => u32,
-            tag_id: u16 => u16,
+            tag: &str => String,
         ) -> TagApplication;
         fn remove_tag(
             caller: &Caller => Caller,
             project: &str => String,
             id: u32 => u32,
-            tag_id: u16 => u16,
+            tag: &str => String,
         ) -> WorkItemDetail;
         fn add_blocking(
             caller: &Caller => Caller,
@@ -104,5 +123,14 @@ fake_service! {
             id: u32 => u32,
             blocked_id: u32 => u32,
         ) -> ();
+        itself {
+            fn list_order(&self, order: Option<&str>) -> Option<ListOrder> {
+                match order?.trim() {
+                    "asc" => Some(ListOrder::Asc),
+                    "desc" => Some(ListOrder::Desc),
+                    _ => None,
+                }
+            }
+        }
     }
 }

@@ -22,6 +22,9 @@ pub struct Mapped {
     pub code: Code,
     /// The requirement; `None` for the generic codes.
     pub requirement: Option<&'static str>,
+    /// Whether the violation is no refusal: another operation did the same at the same time, and
+    /// the one that lost runs again and finds it done (L4).
+    pub rerun: bool,
 }
 
 impl Mapped {
@@ -29,18 +32,27 @@ impl Mapped {
     pub const DUPLICATE: Self = Self {
         code: Code::Duplicate,
         requirement: None,
+        rerun: false,
+    };
+
+    /// A duplicate key of the same thing done twice at once ([`Mapped::rerun`]).
+    pub const RERUN: Self = Self {
+        rerun: true,
+        ..Self::DUPLICATE
     };
 
     /// A row still referenced, with no code of its own.
     pub const IN_USE: Self = Self {
         code: Code::InUse,
         requirement: None,
+        rerun: false,
     };
 
     /// A referenced row missing.
     pub const REFERENCE_NOT_FOUND: Self = Self {
         code: Code::ReferenceNotFound,
         requirement: None,
+        rerun: false,
     };
 
     /// The business-rule `code` of a constraint enforcing `requirement`.
@@ -49,6 +61,7 @@ impl Mapped {
         Self {
             code,
             requirement: Some(requirement),
+            rerun: false,
         }
     }
 }
@@ -90,6 +103,35 @@ impl Table {
         }
     }
 
+    /// What a row of the table is, in the words of a text the client reads.
+    #[must_use]
+    pub const fn entity(self) -> &'static str {
+        use {central::Table as C, project::Table as P};
+        match self {
+            Self::Central(C::Users) => "user",
+            Self::Central(C::Projects) => "project",
+            Self::Central(C::ProjectRoles) => "project role",
+            Self::Central(C::Tokens) => "token",
+            Self::Central(C::RefreshCredentials) => "refresh credential",
+            Self::Central(C::AuthCodes) => "login code",
+            Self::Central(C::Sessions) => "session",
+            Self::Central(C::AuditLog) | Self::Project(P::AuditLog) => "audit entry",
+            Self::Central(C::SchemaVersion) | Self::Project(P::SchemaVersion) => "schema version",
+            Self::Central(C::SchemaMigrations) | Self::Project(P::SchemaMigrations) => "migration",
+            Self::Project(P::ProjectSettings) => "project configuration",
+            Self::Project(P::Sprints) => "Sprint",
+            Self::Project(P::Releases) => "Release",
+            Self::Project(P::WorkItems) => "Work Item",
+            Self::Project(P::Blockings) => "blocking link",
+            Self::Project(P::Tags) => "tag",
+            Self::Project(P::WorkItemTags) => "tag of a Work Item",
+            Self::Project(P::Comments) => "comment",
+            Self::Project(P::Boards) => "board",
+            Self::Project(P::BoardColumns) => "board column",
+            Self::Project(P::BoardCards) => "board card",
+        }
+    }
+
     /// The database kind: `central` or `project`.
     #[must_use]
     pub const fn database(self) -> &'static str {
@@ -107,6 +149,13 @@ impl Table {
             Self::Central(t) => t.unique(constraint),
             Self::Project(t) => t.unique(constraint),
         }
+    }
+
+    /// Whether a `UNIQUE` violation of `constraint` on this table runs the operation again
+    /// ([`Mapped::rerun`]).
+    #[must_use]
+    pub fn reruns(self, constraint: &str) -> bool {
+        self.unique(constraint).is_some_and(|mapped| mapped.rerun)
     }
 
     /// The refusal of a `FOREIGN KEY` violation of `constraint` in this table's database:
@@ -244,6 +293,17 @@ mod tests {
             project::Table::from_name(n).map(Table::Project)
         }));
         assert!(missing.is_empty(), "codes without a detail: {missing:#?}");
+    }
+
+    /// L4, FR-IDN-004: two first logins of one `sub` at once are the only case.
+    #[test]
+    fn only_the_uniqueness_of_the_sub_runs_the_operation_again() {
+        let users = Table::Central(central::Table::Users);
+        assert!(users.reruns("uq_users_idp_subject"));
+        assert!(!users.reruns("PRIMARY") && !users.reruns("uq_other"));
+        for table in central::Table::ALL.iter().copied().map(Table::Central) {
+            assert!(table == users || !table.reruns("uq_users_idp_subject"));
+        }
     }
 
     #[test]

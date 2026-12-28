@@ -1,5 +1,6 @@
 //! Tests of the fakes: the contracts business tests rely on.
 
+use crate::clock::{now, now_ms};
 use planner_data::capabilities::{
     CentralScope, ICreateRepository, IDeleteRepository, IReadRepository, IUpdateRepository,
 };
@@ -16,7 +17,7 @@ use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
     IAuthCodeRepository, IBlockingRepository, IBoardCardRepository, IProjectRoleRepository,
     IRefreshCredentialRepository, ITokenRepository, IUserRepository, IWorkItemRepository,
-    IWorkItemTagRepository, ProjectFilter,
+    IWorkItemTagRepository, ProjectFilter, UserFound, UserSearch,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
@@ -25,7 +26,7 @@ use planner_domain::entities::{
 };
 use planner_domain::enums::{CommentKind, ProjectState, Role, TokenKind, WorkItemKind};
 use planner_domain::ids::{ProjectId, UserId, WorkItemId};
-use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
+use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
     CliDeviceId, CredentialHash, IdpSubject, LongText, Name200, PhotoKey, PkceChallenge,
     ProjectName, RedirectTarget, TagName, Title,
@@ -73,7 +74,7 @@ fn catalogue(migrations: u16) -> CatalogueDescription {
 async fn provisioned(data: &FakeData) -> ProjectName {
     let project = project_name();
     FakeProjectProvisioner::new(data, catalogue(2))
-        .create(&project, UtcDateTime::now())
+        .create(&project, now())
         .await
         .expect("provision");
     project
@@ -385,7 +386,7 @@ async fn tokens_credentials_and_codes_are_found_listed_revoked_and_purged() {
         .expect("user");
     let tokens = FakeTokenRepository::new(&data);
     let device = CliDeviceId::new("abcdefghijklmnopqrstuvwx").expect("device");
-    let now = UtcDateTime::now();
+    let now = now();
     let new =
         NewToken::login(user, device.clone(), CredentialHash::new([1; 32]), now).expect("token");
     let id = tokens
@@ -498,14 +499,30 @@ async fn user_search_and_admin_lock() {
         .await
         .expect("create");
     let hits = users
-        .search_by_display_name(None, "R", 10)
+        .search_by_display_name(
+            None,
+            &UserSearch {
+                term: "R",
+                active_only: true,
+                nameless_prefix: "User #",
+                limit: 10,
+            },
+        )
         .await
         .expect("search");
     assert_eq!(
         hits,
         [
-            (a, Some("alberto".to_owned())),
-            (b, Some("Bruno".to_owned()))
+            UserFound {
+                id: a,
+                name: Some("alberto".to_owned()),
+                displayname: None,
+            },
+            UserFound {
+                id: b,
+                name: Some("Bruno".to_owned()),
+                displayname: None,
+            },
         ]
     );
     let mut tx = source.begin().await.expect("begin");
@@ -526,10 +543,7 @@ async fn project_repositories_need_the_provisioned_database() {
         Err(DataError::Other(_))
     ));
     let provisioner = FakeProjectProvisioner::new(&data, catalogue(2));
-    provisioner
-        .create(&project, UtcDateTime::now())
-        .await
-        .expect("create");
+    provisioner.create(&project, now()).await.expect("create");
     let mut row = settings
         .get(None, &project, &())
         .await
@@ -616,7 +630,7 @@ async fn work_item_parent_rules_of_the_schema() {
         .await
         .expect("get")
         .expect("child");
-    stored.close(UtcDateTimeMs::now()).expect("close");
+    stored.close(now_ms()).expect("close");
     assert!(items.update(None, &project, &stored).await.expect("update"));
     let open = WorkItemQuery {
         conditions: vec![Condition::Open],
@@ -699,7 +713,7 @@ async fn work_item_deletion_cascades() {
                 CommentKind::Note,
                 LongText::new("note").expect("text"),
                 UserId::new(1).expect("id"),
-                UtcDateTime::now(),
+                now(),
             ),
         )
         .await
@@ -833,7 +847,7 @@ async fn boards_are_read_with_columns_and_cards_paged() {
 async fn migrator_records_the_migration_history() {
     let data = FakeData::new();
     let migrator = FakeSchemaMigrator::new(&data, catalogue(1), catalogue(1));
-    let at = UtcDateTime::now();
+    let at = now();
     assert_eq!(
         migrator
             .inspect(&SchemaTarget::Central)
@@ -896,7 +910,7 @@ async fn migrator_records_the_migration_history() {
 async fn closed_migrator_refuses_every_later_call() {
     let data = FakeData::new();
     let migrator = FakeSchemaMigrator::new(&data, catalogue(1), catalogue(1));
-    let at = UtcDateTime::now();
+    let at = now();
     migrator.bootstrap(at).await.expect("bootstrap");
     assert!(!migrator.is_closed());
 
@@ -937,8 +951,8 @@ async fn photo_store_keeps_files_in_memory() {
         store.read(&key).await.expect("read").as_deref(),
         Some(&b"jpeg"[..])
     );
-    assert!(store.touch(&key).await.expect("touch"));
-    store.insert(&PhotoFileName::Temporary(key), b"x", UtcDateTime::now());
+    assert!(store.touch(&key, now()).await.expect("touch"));
+    store.insert(&PhotoFileName::Temporary(key), b"x", now());
     assert_eq!(store.list().await.expect("list").len(), 2);
     assert!(
         store
@@ -946,7 +960,7 @@ async fn photo_store_keeps_files_in_memory() {
             .await
             .expect("delete")
     );
-    assert!(!store.touch(&key).await.expect("touch"));
+    assert!(!store.touch(&key, now()).await.expect("touch"));
 }
 
 #[tokio::test]

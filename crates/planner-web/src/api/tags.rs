@@ -64,21 +64,23 @@ async fn create_tag<S: IServices>(
         .create_tag(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/tags/{}", tag.id.get()),
+    api.created(
+        &project,
+        format_args!("/tags/{}", tag.id.get()),
         convert::tag(&tag),
-    ))
+    )
 }
 
-/// `GET /projects/{p}/tags/{id}`.
+/// `GET /projects/{p}/tags/{id}`: `{id}` is the id of the tag or its written form (FR-TAG-021),
+/// as in the two routes below.
 async fn get_tag<S: IServices>(
     api: Api<S>,
-    ApiPath((project, id)): ApiPath<(String, u16)>,
+    ApiPath((project, tag)): ApiPath<(String, String)>,
 ) -> ApiResult<Json<Tag>> {
     let tag = api
         .services
         .tags()
-        .get_tag(&api.caller, &project, id)
+        .get_tag(&api.caller, &project, &tag)
         .await
         .map_err(api.refused())?;
     Ok(Json(convert::tag(&tag)))
@@ -88,7 +90,7 @@ async fn get_tag<S: IServices>(
 /// clears an optional one.
 async fn update_tag<S: IServices>(
     api: Api<S>,
-    ApiPath((project, id)): ApiPath<(String, u16)>,
+    ApiPath((project, tag)): ApiPath<(String, String)>,
     ApiJson(body): ApiJson<TagPatchRequest>,
 ) -> ApiResult<Json<Tag>> {
     let patch = TagPatch {
@@ -100,7 +102,7 @@ async fn update_tag<S: IServices>(
     let tag = api
         .services
         .tags()
-        .update_tag(&api.caller, &project, id, &patch)
+        .update_tag(&api.caller, &project, &tag, &patch)
         .await
         .map_err(api.refused())?;
     Ok(Json(convert::tag(&tag)))
@@ -109,11 +111,11 @@ async fn update_tag<S: IServices>(
 /// `DELETE /projects/{p}/tags/{id}` (FR-TAG-010).
 async fn delete_tag<S: IServices>(
     api: Api<S>,
-    ApiPath((project, id)): ApiPath<(String, u16)>,
+    ApiPath((project, tag)): ApiPath<(String, String)>,
 ) -> ApiResult<impl IntoResponse> {
     api.services
         .tags()
-        .delete_tag(&api.caller, &project, id)
+        .delete_tag(&api.caller, &project, &tag)
         .await
         .map_err(api.refused())?;
     Ok(NO_CONTENT)

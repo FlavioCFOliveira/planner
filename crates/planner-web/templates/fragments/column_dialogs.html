@@ -9,7 +9,7 @@
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <input type="hidden" name="context" value="board">
 <label class="form-label" for="wip-{{ column_id }}">WIP limit</label>
-<input type="number" class="form-control" id="wip-{{ column_id }}" name="wip_limit" min="1" max="65535" step="1" inputmode="numeric" value="{% if let Some(limit) = column.wip_limit %}{{ limit.get() }}{% endif %}">
+<input type="text" class="form-control" id="wip-{{ column_id }}" name="wip_limit" inputmode="numeric" value="{% if let Some(limit) = column.wip_limit %}{{ limit.get() }}{% endif %}">
 <div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
 </form>{% endcall %}
 {% call m::dialog("remove-list", column_id, "Remove this list?", "The list leaves the board; its tag and the Work Items stay.", "Remove list", "btn-danger") %}<form novalidate id="confirm-remove-list-{{ column_id }}-form" data-board-reload="keep" hx-delete="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ column_id }}" hx-swap="none"></form>{% endcall %}

@@ -6,7 +6,8 @@
 use planner_domain::values::{
     CliDeviceId, Color, Credential, CredentialHash, CredentialKind, DeviceId, Email, IdpSubject,
     LONG_TEXT_MAX_BYTES, LongText, Name64, Name200, PhotoKey, PkceChallenge, ProjectName,
-    RedirectTarget, SessionIdHash, TagName, TagValue, Title, ValueError, ValueRule, optional_text,
+    RedirectTarget, SessionIdHash, TagName, TagValue, Title, ValueError, ValueRule, is_random_text,
+    optional_text,
 };
 
 /// The rule a refused input broke, or `None` when it was accepted.
@@ -687,4 +688,30 @@ fn value_error_display_names_type_rule_and_requirement() {
         Credential::new("plnr_").unwrap_err().to_string(),
         "Credential is malformed (SE4)"
     );
+}
+
+/// FR-AUTH-013, SE4, SE9: a device id is taken exactly as written; 43 characters of base64url.
+#[test]
+fn the_exact_forms_of_a_device_id_and_of_a_random_text() {
+    let device = rep('a', CliDeviceId::LEN);
+    assert_eq!(CliDeviceId::exact(&device).expect("exact").as_str(), device);
+    for other in [
+        format!(" {device}"),
+        format!("{device} "),
+        rep('a', 23),
+        rep('a', 25),
+        "GUI".to_owned(),
+        String::new(),
+    ] {
+        assert_eq!(CliDeviceId::exact(&other), None, "{other:?}");
+    }
+    assert!(is_random_text(&format!("{}-_9", rep('a', 40))));
+    for other in [
+        rep('a', 42),
+        rep('a', 44),
+        format!("{}=", rep('a', 42)),
+        String::new(),
+    ] {
+        assert!(!is_random_text(&other), "{other:?}");
+    }
 }

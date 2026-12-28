@@ -96,8 +96,9 @@ pub struct FieldError<'a> {
 }
 
 impl<'a> FieldError<'a> {
-    /// A field error of a `VALIDATION_FAILED` refusal, with the [`messages`](super::messages)
-    /// catalogue entry for `code`, `field` and `requirement` (A18 lookup order).
+    /// A field error of a `VALIDATION_FAILED` refusal that names no data, with the
+    /// [`messages`](super::messages) catalogue entry for `code`, `field` and `requirement` (A18
+    /// lookup order).
     #[must_use]
     pub fn new(field: &'a str, code: &'a str, requirement: Option<&'a str>) -> Self {
         Self {

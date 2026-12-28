@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use planner_business_contracts::dto::{
-    MemberPatch, NewMemberInput, ProjectSettingsPatch, ReadableProject,
+    MemberPatch, NewMemberInput, ProjectSettingsPatch, ReadableProject, UserInput,
 };
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::projects::IProjectService;
@@ -25,7 +25,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
 use super::extract::{
-    FormNumbers, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
+    Act, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
 };
 use super::render::{fragment, page, refresh, see_other};
 use crate::templates::projects::{
@@ -71,7 +71,8 @@ async fn home<S: IServices>(mut web: Web<S>) -> WebResult {
 }
 
 /// `GET /projects`: the project list page (FR-PRJ-011, FR-PRJ-012).
-async fn projects<S: IServices>(mut web: Web<S>) -> WebResult {
+async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
+    web.accept(&query, &[], &[])?;
     web.load_switcher().await?;
     let switcher = web.switcher()?;
     Ok(project_list(&web, &switcher.projects))
@@ -115,6 +116,7 @@ async fn update_settings<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, &["desc"], &[])?;
     let patch = ProjectSettingsPatch {
         desc: form.get("desc").map(|desc| Some(desc.to_owned())),
     };
@@ -167,7 +169,7 @@ async fn members<S: IServices>(
                 .list_members(&web.caller, &p, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond(&format!("/projects/{p}/members"), "", list.total) {
+    if let Some(last) = request.beyond(&web.in_project(&p, "/members")?, "", &list) {
         return Ok(last);
     }
     let project = web.project(&p).await?;
@@ -178,7 +180,7 @@ async fn members<S: IServices>(
             caller: &web.ctx,
             project: &project,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
@@ -188,30 +190,42 @@ async fn add_member<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    web.accept(&form, &["user", "role"], &[])?;
     let input = NewMemberInput {
-        user: numbers.number("user", "FR-ACC-009", form.get("user")),
+        user: form.text("user").map(UserInput::Id),
         role: form.text("role"),
     };
-    web.form_numbers(numbers)?;
     web.run(web.services.access().add_member(&web.caller, &p, &input))
         .await?;
     Ok(refresh())
 }
 
+/// The user of the path segment `{user_id}`, only digits: the WEBSITE takes no `email`
+/// (FR-IDN-026). Anything else is 400 `INVALID_REQUEST` (P6).
+fn member<S: IServices>(web: &Web<S>, segment: &str) -> Result<UserInput, WebError> {
+    segment
+        .parse::<u32>()
+        .ok()
+        .filter(|_| segment.bytes().all(|b| b.is_ascii_digit()))
+        .map(UserInput::from)
+        .ok_or_else(|| web.invalid("The user id in the path is not a valid id.".to_owned()))
+}
+
 /// `PATCH /projects/{p}/members/{user_id}` (`role`): the member's row.
 async fn update_member<S: IServices>(
-    WebPath((p, user_id)): WebPath<(String, u32)>,
+    WebPath((p, user)): WebPath<(String, String)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    let user = member(&web, &user)?;
+    web.accept(&form, &["role"], &[])?;
     let patch = MemberPatch {
-        role: form.text("role"),
+        role: form.patch_text("role"),
     };
     let member = web
         .run(
             web.services
                 .access()
-                .update_member(&web.caller, &p, user_id, &patch),
+                .update_member(&web.caller, &p, &user, &patch),
         )
         .await?;
     let project = web.project(&p).await?;
@@ -227,21 +241,18 @@ async fn update_member<S: IServices>(
 
 /// `DELETE /projects/{p}/members/{user_id}`: `HX-Refresh`.
 async fn remove_member<S: IServices>(
-    WebPath((p, user_id)): WebPath<(String, u32)>,
+    WebPath((p, user)): WebPath<(String, String)>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
-    web.run(
-        web.services
-            .access()
-            .remove_member(&web.caller, &p, user_id),
-    )
-    .await?;
+    let user = member(&web, &user)?;
+    web.run(web.services.access().remove_member(&web.caller, &p, &user))
+        .await?;
     Ok(deleted_from(
         &state.site.public_origin,
         &headers,
-        &format!("/projects/{p}/members"),
+        &web.in_project(&p, "/members")?,
     ))
 }
 
@@ -251,6 +262,7 @@ async fn user_search<S: IServices>(
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
+    web.accept(&query, &["q"], &[])?;
     let result = web
         .run(web.services.access().search_project_users(
             &web.caller,

@@ -1,0 +1,29 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div data-card-places><section data-column-id="1"><span class="board-column-count" data-column-count data-count="120"><span data-count-value>120</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span><ul data-column-end><li class="board-cards-end">Showing all Work Items</li></ul></section><section data-column-id="2" class="is-wip-exceeded"><span class="board-column-count text-danger" data-column-count data-count="120"><span data-count-value>120/1</span><span class="visually-hidden" data-wip-exceeded>WIP limit exceeded</span></span><ul data-column-end><li class="board-cards-end">Showing all Work Items</li></ul><ul data-after=""><li class="card board-card" data-wiid="10" tabindex="0" data-panel-url="/projects/demo/workitems/10/panel" aria-labelledby="card-2-10-title"><div class="card-body planner-card-body" data-wiid="10">
+<h3 class="board-card-title" id="card-2-10-title" data-card-title><a href="/projects/demo/workitems/10">Sign-in with the identity provider</a></h3>
+<div class="board-card-tags"><a href="/projects/demo/boards/1?assignee=None&#38;tag=bug" class="text-reset" data-card-tag="1" hidden><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></a><a href="/projects/demo/boards/1?assignee=None&#38;tag=bug&#38;tag=priority::high" class="text-reset" data-card-tag="2"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></a></div>
+<div class="board-card-meta">
+<span class="board-card-meta-item"><span class="icon ti ti-bulb" aria-hidden="true"></span><span class="visually-hidden">feature</span>#10</span><span class="board-card-meta-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end</span>2026-12-12</span><span class="board-card-meta-item board-card-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="user">Ana Silva</span></span>
+</div>
+</div><div class="dropdown board-card-menu">
+<button type="button" class="btn btn-action btn-sm" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Card actions"><span class="icon ti ti-dots-vertical" aria-hidden="true"></span></button>
+<div class="dropdown-menu dropdown-menu-end">
+<button type="button" class="dropdown-item" data-card-move="start">Move to start</button>
+<button type="button" class="dropdown-item" data-card-move="end">Move to end</button>
+</div>
+</div></li></ul></section><section data-column-id="3"><span class="board-column-count" data-column-count data-count="120"><span data-count-value>120/5</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span><ul data-column-end><li class="board-cards-end">Showing all Work Items</li></ul><ul data-after="7"><li class="card board-card" data-wiid="10" tabindex="0" data-panel-url="/projects/demo/workitems/10/panel" aria-labelledby="card-3-10-title"><div class="card-body planner-card-body" data-wiid="10">
+<h3 class="board-card-title" id="card-3-10-title" data-card-title><a href="/projects/demo/workitems/10">Sign-in with the identity provider</a></h3>
+<div class="board-card-tags"><a href="/projects/demo/boards/1?assignee=None&#38;tag=bug" class="text-reset" data-card-tag="1"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></a><a href="/projects/demo/boards/1?assignee=None&#38;tag=bug&#38;tag=priority::high" class="text-reset" data-card-tag="2" hidden><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></a></div>
+<div class="board-card-meta">
+<span class="board-card-meta-item"><span class="icon ti ti-bulb" aria-hidden="true"></span><span class="visually-hidden">feature</span>#10</span><span class="board-card-meta-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end</span>2026-12-12</span><span class="board-card-meta-item board-card-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="user">Ana Silva</span></span>
+</div>
+</div><div class="dropdown board-card-menu">
+<button type="button" class="btn btn-action btn-sm" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Card actions"><span class="icon ti ti-dots-vertical" aria-hidden="true"></span></button>
+<div class="dropdown-menu dropdown-menu-end">
+<button type="button" class="dropdown-item" data-card-move="start">Move to start</button>
+<button type="button" class="dropdown-item" data-card-move="end">Move to end</button>
+</div>
+</div></li></ul></section><section data-column-id="4"><span class="board-column-count" data-column-count data-count="120"><span data-count-value>120</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span><ul data-column-end><li class="board-cards-end">Showing all Work Items</li></ul></section></div>

@@ -12,10 +12,10 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
 use planner_data::repositories::{BlockingFilter, IBlockingRepository, IWorkItemRepository};
 use planner_domain::entities::{Release, Sprint, WorkItem};
-use planner_domain::enums::{SprintState, WorkItemKind};
 use planner_domain::ids::WorkItemId;
 use planner_domain::values::ProjectName;
 
+use crate::internal::assignment;
 use crate::internal::plumbing::project::{blockings, work_items};
 use crate::internal::refusal::{conflict, internal};
 use crate::internal::tx_runner::{OnTable, OpError};
@@ -120,7 +120,7 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
 
     /// The checks of a reopen of `item`, which the caller holds X, with its Sprint and Release
     /// held S: neither closed nor released (`CLS_REOPEN_FROZEN`, FR-CLS-006); S on the parent,
-    /// not closed (`CLS_PARENT_CLOSED`, FR-CLS-002); for an Issue, S on the Work Items it
+    /// not closed (`CLS_PARENT_CLOSED`, FR-CLS-002); for a kind that may block, S on the Work Items it
     /// blocks, none closed (`CLS_BLOCKS_CLOSED_ITEM`, FR-CLS-003).
     pub fn check_reopen<B>(
         &self,
@@ -136,23 +136,15 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
         K: IBlockingRepository<B> + Sync,
     {
         // FR-CLS-006: the closed Sprint, the released Release, or both.
-        let closed_sprint = sprint
-            .filter(|s| s.state() == SprintState::Closed)
-            .map(|s| u32::from(s.id.get()));
-        let released_release = release
-            .filter(|r| r.releaseddt().is_some())
-            .map(|r| u32::from(r.id.get()));
+        let frozen = assignment::frozen_in(sprint, release);
         async move {
-            if closed_sprint.is_some() || released_release.is_some() {
+            if let Some(frozen) = frozen {
                 return Err(conflict(
                     Code::ClsReopenFrozen,
                     "FR-CLS-006",
                     "The Work Item is in a closed Sprint or a released Release.",
                 )
-                .with_extension(ErrorExtension::Frozen {
-                    closed_sprint,
-                    released_release,
-                })
+                .with_extension(frozen)
                 .into());
             }
             if let Some(parent) = item.parent() {
@@ -166,7 +158,7 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
                     return Err(parent_closed(row.id).into());
                 }
             }
-            if item.kind() == WorkItemKind::Issue {
+            if item.kind().may_block() {
                 let filter = BlockingFilter {
                     involving: Some(item.id),
                 };

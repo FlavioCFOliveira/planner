@@ -17,8 +17,8 @@ use planner_data::repositories::{
     IBlockingRepository, IBoardCardRepository, IBoardRepository, ICommentRepository,
     IProjectAuditLogRepository, IProjectRepository, IProjectRoleRepository,
     IRefreshCredentialRepository, ISessionRepository, ISprintRepository, ITagRepository,
-    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, WorkItemEnds,
-    WorkItemOutline,
+    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, OutlineScope,
+    UserFound, UserSearch, WorkItemEnds, WorkItemOutline,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -302,6 +302,32 @@ where
     async move {
         repository
             .page(tx, project, column, query, offset, limit)
+            .await
+            .on(board_cards::TABLE)
+    }
+}
+
+/// `IBoardCardRepository::page_up_to`, plain read in `tx` when given: `card`, then the cards
+/// before it in its column, the nearest first, those that match `query` only.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn cards_up_to<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+    card: &'a BoardCard,
+    query: &'a WorkItemQuery,
+    limit: u16,
+) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IBoardCardRepository<B> + Sync,
+{
+    async move {
+        repository
+            .page_up_to(tx, project, card, query, limit)
             .await
             .on(board_cards::TABLE)
     }
@@ -620,7 +646,7 @@ where
     }
 }
 
-/// `IWorkItemRepository::list_outline`, plain read: the outline of every non-Issue Work Item,
+/// `IWorkItemRepository::list_outline`, plain read: the outline of every Work Item of `scope`,
 /// open and closed, in ascending id (business-outputs.md, Work Item tree).
 #[expect(
     clippy::manual_async_fn,
@@ -629,6 +655,7 @@ where
 pub fn work_item_outline<'a, B, R>(
     repository: &'a R,
     project: &'a ProjectName,
+    scope: OutlineScope<'a>,
 ) -> impl Future<Output = Result<Vec<WorkItemOutline>, OpError>> + Send + 'a
 where
     B: IDataBackend,
@@ -636,7 +663,7 @@ where
 {
     async move {
         repository
-            .list_outline(None, project)
+            .list_outline(None, project, scope)
             .await
             .on(work_items::TABLE)
     }
@@ -746,8 +773,8 @@ where
     }
 }
 
-/// `ICreateRepository::create` on `users` in `tx`; the `DataError` is returned as is, so the
-/// caller maps `uq_users_idp_subject` (FR-IDN-004).
+/// `ICreateRepository::create` on `users` in `tx`; the `DataError` is returned as is, so that the
+/// caller re-runs a login that lost to another of the same `sub` (FR-IDN-004).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
@@ -770,14 +797,15 @@ where
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
 )]
-pub fn active_emails<B, R>(
-    repository: &R,
-) -> impl Future<Output = Result<Vec<(UserId, String)>, OpError>> + Send + '_
+pub fn active_emails<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+) -> impl Future<Output = Result<Vec<(UserId, String)>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: IUserRepository<B> + Sync,
 {
-    async move { repository.list_active_emails(None).await.on(users::TABLE) }
+    async move { repository.list_active_emails(tx).await.on(users::TABLE) }
 }
 
 /// `IUserRepository::search_by_display_name`, plain read (FR-ACC-007, FR-ACC-018).
@@ -787,16 +815,15 @@ where
 )]
 pub fn search_users<'a, B, R>(
     repository: &'a R,
-    term: &'a str,
-    limit: u16,
-) -> impl Future<Output = Result<Vec<(UserId, Option<String>)>, OpError>> + Send + 'a
+    search: &'a UserSearch<'_>,
+) -> impl Future<Output = Result<Vec<UserFound>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: IUserRepository<B> + Sync,
 {
     async move {
         repository
-            .search_by_display_name(None, term, limit)
+            .search_by_display_name(None, search)
             .await
             .on(users::TABLE)
     }

@@ -39,7 +39,7 @@ fn entity(row: &base::Row) -> Result<Comment, DataError> {
     Ok(Comment::restore(
         CommentId::new(row.id),
         work_item_id(row.work_item_id)?,
-        CommentKind::from_db_str(&row.kind)
+        CommentKind::from_literal(&row.kind)
             .ok_or_else(|| mapping::unknown_literal(TABLE, "kind", &row.kind))?,
         LongText::new(&row.text).map_err(mapping::corrupt)?,
         UserId::new(row.author_id).map_err(mapping::corrupt)?,
@@ -64,7 +64,7 @@ fn row(comment: &Comment) -> base::RowRef<'_> {
     base::RowRef {
         id: comment.id.get(),
         work_item_id: comment.wiid().get(),
-        kind: comment.kind().as_db_str(),
+        kind: comment.kind().as_str(),
         text: comment.text().as_str(),
         author_id: comment.author().get(),
         createddt: comment.createddt().get(),
@@ -75,7 +75,7 @@ fn row(comment: &Comment) -> base::RowRef<'_> {
 fn new_row(new: &NewComment) -> base::NewRef<'_> {
     base::NewRef {
         work_item_id: new.wiid().get(),
-        kind: new.kind().as_db_str(),
+        kind: new.kind().as_str(),
         text: new.text().as_str(),
         author_id: new.author().get(),
         createddt: new.createddt().get(),

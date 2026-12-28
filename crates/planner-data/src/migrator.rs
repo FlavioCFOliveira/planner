@@ -16,9 +16,9 @@ use crate::error::DataError;
 /// A database the migrator works on.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SchemaTarget {
-    /// The central database `planner`; central catalogue.
+    /// The central database; central catalogue.
     Central,
-    /// The project database `planner_<project>`; project catalogue.
+    /// The database of a project; project catalogue.
     Project(ProjectName),
 }
 
@@ -146,6 +146,18 @@ pub enum StepKind {
     Dml,
 }
 
+/// What became of the work of a failed step (D20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StepUndone {
+    /// The step ran in a transaction, which was rolled back.
+    RolledBack,
+    /// The failing statement is atomic: the database reversed it.
+    StatementReversed,
+    /// The step is not transactional: what it did before the failure stays, and running it
+    /// again does no harm.
+    NotTransactional,
+}
+
 /// The failure of a migration step, with what the `migration_failed` log needs from the data
 /// layer (operations.md Migration log).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +171,8 @@ pub struct MigrationStepError {
     /// The kind of the failing step; `None` when the step is not in the catalogue (operations.md
     /// Migration log: `step_kind` is then omitted).
     pub step_kind: Option<StepKind>,
+    /// What became of the step's work; `None` when `step_kind` is.
+    pub undone: Option<StepUndone>,
     /// The SQL text of the failing statement.
     pub statement: String,
     /// The driver error code, when the database returned one.
@@ -177,8 +191,10 @@ impl fmt::Display for MigrationStepError {
             self.migration, self.step
         )?;
         match &self.database {
-            SchemaTarget::Central => f.write_str("planner")?,
-            SchemaTarget::Project(project) => write!(f, "planner_{}", project.as_str())?,
+            SchemaTarget::Central => f.write_str("the central database")?,
+            SchemaTarget::Project(project) => {
+                write!(f, "the database of project {}", project.as_str())?;
+            }
         }
         write!(f, ": {}", self.message)
     }
@@ -200,6 +216,9 @@ pub trait ISchemaMigrator<B: IDataBackend>: Send + Sync {
     /// `schema_version` and `schema_migrations`, then the row `id = 1, version = 0, step = 0`
     /// if absent, with `applieddt` = `at`.
     fn bootstrap(&self, at: UtcDateTime) -> impl Future<Output = Result<(), DataError>> + Send;
+
+    /// The name of the database `target`, for the log.
+    fn database_name(&self, target: &SchemaTarget) -> String;
 
     /// What the binary declares about the catalogue `kind` (D23).
     fn catalogue(&self, kind: CatalogueKind) -> &CatalogueDescription;
@@ -234,12 +253,7 @@ pub trait ISchemaMigrator<B: IDataBackend>: Send + Sync {
     ) -> impl Future<Output = Result<(), DataError>> + Send;
 
     /// Records the failure of `migration` (D21): `status = 'failed'` and `last_error` =
-    /// `summary`.
-    ///
-    /// # Errors
-    ///
-    /// `DataError::InvalidInput` when `summary` is longer than `last_error` holds (`TEXT`,
-    /// 65,535 bytes), before any statement (LA19). The caller truncates it beforehand.
+    /// `summary`, cut on a character boundary to what the storage holds.
     fn record_failure(
         &self,
         target: &SchemaTarget,

@@ -57,6 +57,7 @@ use planner_web::http::p2_rate_limit::RateLimits;
 use planner_web::http::p4_origin::PublicOrigin;
 use planner_web::http::p8_cookies::CookieKeys;
 use planner_web::router::WebConfig;
+use planner_web::website::oauth::{CONSENT_PATH, PASTED_CODE_PATH};
 
 use crate::config::{Config, DbAccountConfig, DbSslMode};
 
@@ -162,8 +163,6 @@ pub struct Container {
     cookie_keys: CookieKeys,
     /// `PLANNER_TRUSTED_PROXIES`.
     trusted_proxies: TrustedProxies,
-    /// The runtime pool, closed at shutdown.
-    pool: RuntimePool,
 }
 
 impl fmt::Debug for Container {
@@ -238,6 +237,7 @@ impl Container {
                 Arc::clone(&photos),
                 config.first_admin_sub.clone(),
                 config.session_absolute_timeout,
+                CONSENT_PATH.to_owned(),
             ),
             authentication: AuthenticationService::new(
                 Arc::clone(&source),
@@ -245,7 +245,7 @@ impl Container {
                 Arc::clone(&central),
                 config.session_idle_timeout,
                 config.session_absolute_timeout,
-                config.public_origin.as_str(),
+                &format!("{}{PASTED_CODE_PATH}", config.public_origin.as_str()),
             ),
             work_items: WorkItemService::new(
                 Arc::clone(&source),
@@ -321,7 +321,6 @@ impl Container {
                 config.cookie_key_previous.clone(),
             ),
             trusted_proxies: config.trusted_proxies.clone(),
-            pool,
         })
     }
 
@@ -337,16 +336,11 @@ impl Container {
         }
     }
 
-    /// The Maintenance unit: the startup sequence, the periodic parts and the guard loss.
+    /// The Maintenance unit: the startup sequence, the periodic parts, the guard loss and the
+    /// shutdown.
     #[must_use]
     pub fn maintenance(&self) -> &Maintenance {
         self.services.maintenance()
-    }
-
-    /// Closes the runtime pool: waits for the connections in use, then closes every
-    /// connection.
-    pub async fn close(&self) {
-        self.pool.close().await;
     }
 }
 

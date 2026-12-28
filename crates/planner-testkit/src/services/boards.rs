@@ -2,12 +2,14 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardView,
-    CardMoveInput, CardPageInput, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, FilterInput,
-    NewBoardInput, NewColumnInput, PageInput, RememberedBoard, ResultPage, WorkItemDetail,
+    BoardConfiguration, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardTagOptions,
+    BoardView, CardMoveInput, CardPageInput, CardPlacesView, ColumnCardsView, ColumnOrderInput,
+    ColumnPatch, ColumnPlaceInput, CreationColumn, FilterInput, NewBoardInput, NewColumnInput,
+    PageInput, RememberedBoard, ResultPage, WorkItemDetail,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
+use planner_domain::ids::WorkItemId;
 
 use super::fake_service;
 
@@ -30,23 +32,32 @@ fake_service! {
             id: u16 => u16,
             input: &BoardReadInput => BoardReadInput,
         ) -> BoardView;
-        fn board_summary(
+        fn creation_column(
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
-        ) -> BoardSummary;
+            column_id: u16 => u16,
+        ) -> CreationColumn;
         fn board_configuration(
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
-        ) -> BoardSummary;
+        ) -> BoardConfiguration;
+        fn new_board_tags(caller: &Caller => Caller, project: &str => String) -> BoardTagOptions;
         fn column_cards(
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
             column_id: u16 => u16,
             input: &CardPageInput => CardPageInput,
-        ) -> ResultPage<BoardCardView>;
+        ) -> ColumnCardsView;
+        fn card_places(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u16 => u16,
+            wiid: u32 => u32,
+            filter: &FilterInput => FilterInput,
+        ) -> CardPlacesView;
         fn update_board(
             caller: &Caller => Caller,
             project: &str => String,
@@ -58,20 +69,20 @@ fake_service! {
             project: &str => String,
             id: u16 => u16,
             input: &NewColumnInput => NewColumnInput,
-        ) -> ();
+        ) -> BoardSummary;
         fn remove_column(
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
             column_id: u16 => u16,
-        ) -> ();
+        ) -> BoardSummary;
         fn place_column(
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
             column_id: u16 => u16,
             input: &ColumnPlaceInput => ColumnPlaceInput,
-        ) -> ();
+        ) -> BoardSummary;
         fn delete_board(caller: &Caller => Caller, project: &str => String, id: u16 => u16) -> ();
         fn move_card(
             caller: &Caller => Caller,
@@ -85,7 +96,7 @@ fake_service! {
             id: u16 => u16,
             column_id: u16 => u16,
             input: &ColumnOrderInput => ColumnOrderInput,
-        ) -> ();
+        ) -> Option<WorkItemId>;
         fn set_wip_limit(
             caller: &Caller => Caller,
             project: &str => String,

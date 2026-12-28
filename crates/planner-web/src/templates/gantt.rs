@@ -28,8 +28,7 @@ pub const HEADER_HEIGHT: u32 = 44;
 /// The active filters of the Gantt chart: `sprint`, `release`; they select Work Items only
 /// (FR-VIEW-006, FR-VIEW-017).
 ///
-/// The values are the primitives of the request's query string: the presentation layer never
-/// constructs a domain id from input (LA10).
+/// The values are those the business layer read and applied (`GanttView`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GanttFilters {
     /// The Sprint filter (a Sprint id).

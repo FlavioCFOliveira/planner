@@ -3,7 +3,8 @@
 //! serde types only, shared by the server and the CLI. Rules of web-api.md Representation:
 //!
 //! * Members carry the functional field names (`kind`, `title`, `desc`, `parent`, `planstart`,
-//!   `closeddt`, `sprint`, `release`, `wiid`, `author`, …); ids are JSON numbers.
+//!   `closeddt`, `sprint`, `release`, `wiid`, `author`, …); ids are JSON numbers. A request keeps
+//!   the text of a number ([`Number`]), which the business layer reads and refuses (FR-PLT-036).
 //! * Every request type is `#[serde(deny_unknown_fields)]`: an unknown member, including a
 //!   system field (`id`, `closeddt`, `author`, `createddt`, `editeddt`; FR-WI-013, FR-CMT-011),
 //!   fails to parse and planner-web refuses it with 400 `INVALID_REQUEST`.
@@ -23,6 +24,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::pagination::Page;
+use crate::problem::ProblemData;
 
 /// Deserialises a `PATCH` member: present (value or `null`) is `Some(_)`; absent is the
 /// `#[serde(default)]` `None` (web-api.md Representation, Update). Also the members of a
@@ -132,17 +134,17 @@ pub struct Member {
 pub type MemberListResponse = Page<Member>;
 
 /// The user of a membership operation or of a Work Item `assignee`: the user `id` (a JSON
-/// number) or the user's `email` (a JSON string), which the server resolves among the active
-/// users (web-api.md W17, W20, Member designation, Work Item assignee; FR-CLI-018). Any other
-/// JSON type, and a number that does not fit an unsigned 32-bit integer, does not parse (400
-/// `INVALID_REQUEST`).
+/// number) or a text, the user's `email` or the digits of the `id`, which the server resolves
+/// among the active users (web-api.md W17, W20, Member designation, Work Item assignee;
+/// FR-CLI-018). Any other JSON type does not parse (400 `INVALID_REQUEST`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum MemberUser {
+    /// The user's `email`, compared without regard to letter case, or the `id` as text
+    /// (FR-CLI-018). First, since a [`Number`] reads a text too.
+    Text(String),
     /// The user id (FR-IDN-026).
-    Id(u32),
-    /// The user's `email`, compared without regard to letter case (FR-CLI-018).
-    Email(String),
+    Id(Number),
 }
 
 /// `POST /projects/{p}/members` (`user`, `role`) (FR-ACC-009, FR-ACC-018).
@@ -160,10 +162,19 @@ pub struct MemberCreateRequest {
 /// `PATCH /projects/{p}/members/{user_id}` (`role`) (FR-ACC-009).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct MemberPatchRequest {
     /// `owner`, `member` or `viewer`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub role: Option<Option<String>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -249,7 +260,7 @@ pub struct WorkItemCreateRequest {
     pub desc: Option<String>,
     /// The parent Work Item id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<u32>,
+    pub parent: Option<Number>,
     /// Planned start date, `YYYY-MM-DD`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planstart: Option<String>,
@@ -261,17 +272,17 @@ pub struct WorkItemCreateRequest {
     pub starteddt: Option<String>,
     /// The Sprint id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sprint: Option<u16>,
+    pub sprint: Option<Number>,
     /// The Release id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release: Option<u16>,
+    pub release: Option<Number>,
     /// The assignee: user id or `email`; absent or `null`, no assignee (FR-WI-038; W20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<MemberUser>,
-    /// The ids of the tags to apply in the same operation, each once; absent means none
-    /// (FR-WI-039; W23).
+    /// The tags to apply in the same operation, each by its id or its written form and once;
+    /// absent means none (FR-WI-039, FR-TAG-021; W23, W24).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<u32>,
+    pub tags: Vec<Number>,
 }
 
 /// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022). `kind` is accepted so that a change is
@@ -284,21 +295,36 @@ pub struct WorkItemCreateRequest {
 )]
 pub struct WorkItemPatchRequest {
     /// The kind; any change is refused (FR-WI-010).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kind: Option<Option<String>>,
     /// The title.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<Option<String>>,
     /// The description.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub desc: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub desc: Option<Option<String>>,
     /// The parent Work Item id; `null` clears it.
     #[serde(
         default,
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub parent: Option<Option<u32>>,
+    pub parent: Option<Option<Number>>,
     /// Planned start date; `null` clears it.
     #[serde(
         default,
@@ -320,20 +346,24 @@ pub struct WorkItemPatchRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub starteddt: Option<Option<String>>,
+    /// The start date-time that `starteddt` was edited from: when `starteddt` is this value without
+    /// its milliseconds, they are kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starteddt_stored: Option<String>,
     /// The Sprint id; `null` clears it.
     #[serde(
         default,
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub sprint: Option<Option<u16>>,
+    pub sprint: Option<Option<Number>>,
     /// The Release id; `null` clears it.
     #[serde(
         default,
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub release: Option<Option<u16>>,
+    pub release: Option<Option<Number>>,
     /// The assignee: user id or `email` assigns, `null` unassigns (FR-WI-028, FR-WI-034; W20).
     #[serde(
         default,
@@ -385,10 +415,19 @@ pub struct CommentCreateRequest {
 /// `PATCH /projects/{p}/comments/{id}` (FR-CMT-006, FR-CMT-008). Response: [`Comment`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct CommentPatchRequest {
     /// The text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text: Option<Option<String>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -440,8 +479,13 @@ pub struct TagCreateRequest {
 )]
 pub struct TagPatchRequest {
     /// The name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<Option<String>>,
     /// The sub-value; `null` clears it.
     #[serde(
         default,
@@ -516,8 +560,13 @@ pub struct SprintCreateRequest {
 )]
 pub struct SprintPatchRequest {
     /// The name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<Option<String>>,
     /// The goal; `null` clears it.
     #[serde(
         default,
@@ -526,11 +575,21 @@ pub struct SprintPatchRequest {
     )]
     pub goal: Option<Option<String>>,
     /// Start date.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub startdt: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub startdt: Option<Option<String>>,
     /// End date.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enddt: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub enddt: Option<Option<String>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -586,8 +645,13 @@ pub struct ReleaseCreateRequest {
 )]
 pub struct ReleasePatchRequest {
     /// The name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<Option<String>>,
     /// The description; `null` clears it.
     #[serde(
         default,
@@ -653,6 +717,23 @@ pub struct Board {
     pub name: String,
     /// `open`, the tag columns by position, `closed`.
     pub columns: Vec<BoardColumn>,
+    /// What a `PATCH` of the board passes back unchanged (FR-KBN-083).
+    pub base: BoardBase,
+}
+
+/// The configuration of a board that a change of its name or of its tag columns starts from
+/// (FR-KBN-068, FR-KBN-083): the `base` of every board returned, passed back unchanged as the
+/// `base` of a [`BoardPatchRequest`]. A response always has both members.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardBase {
+    /// The name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The ids of the tags of the tag columns, in column order; a request may also give a tag by
+    /// its written form (FR-TAG-021).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<Number>>,
 }
 
 /// `GET /projects/{p}/boards`.
@@ -707,6 +788,8 @@ pub struct BoardView {
     pub name: String,
     /// In board order: `open`, the tag columns by position, `closed`.
     pub columns: Vec<BoardViewColumn>,
+    /// What a `PATCH` of the board passes back unchanged (FR-KBN-083).
+    pub base: BoardBase,
 }
 
 /// The Sprint and Release filters of `GET /projects/{p}/gantt` (FR-VIEW-006), which takes no
@@ -714,12 +797,12 @@ pub struct BoardView {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilterQuery {
-    /// The Sprint id to filter by.
+    /// The Sprint id to filter by, as given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sprint: Option<u16>,
-    /// The Release id to filter by.
+    pub sprint: Option<String>,
+    /// The Release id to filter by, as given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release: Option<u16>,
+    pub release: Option<String>,
 }
 
 /// `POST /projects/{p}/boards` (FR-KBN-016, FR-KBN-022). Response: [`Board`].
@@ -729,22 +812,65 @@ pub struct BoardCreateRequest {
     /// The name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The tag ids of the intermediate columns, in column order; absent means none.
+    /// The tags of the intermediate columns, each by its id or its written form, in column
+    /// order; absent means none (FR-TAG-021).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<u16>,
+    pub tags: Vec<Number>,
 }
 
-/// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags) (FR-KBN-003, FR-KBN-022,
-/// FR-KBN-023). Response: [`Board`].
+/// `PATCH /projects/{p}/boards/{id}` (`name`, ordered column tags, `base`) (FR-KBN-003,
+/// FR-KBN-022, FR-KBN-023, FR-KBN-083). Response: [`Board`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
 pub struct BoardPatchRequest {
     /// The name.
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub name: Option<Option<String>>,
+    /// The tags of the intermediate columns, each by its id or its written form, in the new
+    /// column order (FR-TAG-021).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// The tag ids of the intermediate columns, in the new column order.
+    pub tags: Option<Vec<Number>>,
+    /// The `base` of the board as last read; absent is refused with `REQUIRED`, and a board that
+    /// changed since with `KBN_BOARD_CHANGED` (FR-KBN-068, FR-KBN-083).
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub base: Option<Option<BoardBase>>,
+}
+
+/// `POST /projects/{p}/boards/{id}/columns` (`tag`) (FR-KBN-084). Response: 200 [`Board`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnCreateRequest {
+    /// The tag of the new column, by its id or its written form (FR-TAG-021).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tags: Option<Vec<u16>>,
+    pub tag: Option<Number>,
+}
+
+/// `PUT /projects/{p}/boards/{id}/columns/{column_id}/place` (`anchor`, `place`) (FR-KBN-070,
+/// FR-KBN-084). Response: 200 [`Board`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnPlaceRequest {
+    /// The id of the neighbour column; the column itself, or one that is no tag column of the
+    /// board, sends the column last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Number>,
+    /// `before` or `after` the `anchor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 /// `POST /projects/{p}/boards/{id}/moves` (`wiid`, `to` column ids; optional `from`, `anchor`,
@@ -755,41 +881,155 @@ pub struct BoardPatchRequest {
 pub struct CardMoveRequest {
     /// The Work Item of the card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wiid: Option<u32>,
+    pub wiid: Option<Number>,
     /// The source column id; absent, the column of the board holding the card (FR-KBN-029).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<u16>,
+    pub from: Option<Number>,
     /// The target column id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to: Option<u16>,
+    pub to: Option<Number>,
     /// The `wiid` of the neighbour card in the target column; given with `place` or not at
     /// all (FR-KBN-026).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub anchor: Option<u32>,
+    pub anchor: Option<Number>,
     /// `before` or `after` the `anchor`; given with `anchor` or not at all (FR-KBN-026).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
 }
 
+/// `POST /projects/{p}/workitems/bulk` (W25; FR-VIEW-098…105): the Work Items, and the changes made
+/// to each. An omitted member changes nothing; `null` clears a field. Response: [`BulkResult`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(
+    clippy::option_option,
+    reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+)]
+pub struct BulkEditRequest {
+    /// The Work Items, at most 100, each once; absent or empty is refused with `REQUIRED`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wiids: Vec<Number>,
+    /// `open` or `closed`.
+    /// `null` is refused with `REQUIRED` (FR-PLT-038).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub state: Option<Option<String>>,
+    /// The assignee, a user id or an `email` (W20); `null` unassigns.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub assignee: Option<Option<MemberUser>>,
+    /// The tags to apply, each by its id or its written form (FR-TAG-021).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_tags: Vec<Number>,
+    /// The tags to remove, given as in `add_tags`; one that is in both ends removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_tags: Vec<Number>,
+    /// The Sprint id; `null` clears it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub sprint: Option<Option<Number>>,
+    /// The Release id; `null` clears it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub release: Option<Option<Number>>,
+    /// The parent Work Item id; `null` clears it.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parent: Option<Option<Number>>,
+}
+
 /// `POST /projects/{p}/sprints/{id}/assign`, `…/unassign`, `/projects/{p}/releases/{id}/assign`,
-/// `…/unassign` (W11; FR-SPR-025…029, FR-REL-022…026). Response:
-/// [`BulkAssignmentResponse`].
+/// `…/unassign` (W11; FR-SPR-025…029, FR-REL-022…026), shorter forms of the bulk edit. Response:
+/// [`BulkResult`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkAssignmentRequest {
-    /// The Work Items, in request order; absent or empty is refused with `REQUIRED`.
+    /// The Work Items, as in [`BulkEditRequest`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wiids: Option<Vec<u32>>,
+    pub wiids: Option<Vec<Number>>,
 }
 
-/// The 200 body of an applied bulk assignment: the changed and the unchanged Work Items, each
-/// in request order (web-api.md Bulk assignment).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BulkAssignmentResponse {
-    /// The Work Items whose `sprint` (`release`) changed.
+/// The 200 body of a bulk edit, a bulk assignment or a bulk unassignment that was not refused as a
+/// whole (FR-VIEW-105): each Work Item named is in exactly one of `changed`, `unchanged` and
+/// `refused`, each in request order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkResult {
+    /// `all`: every Work Item was accepted; `some`: some were, and `refused` has the others;
+    /// `none`: every one was refused, and nothing changed.
+    pub outcome: String,
+    /// What was done.
+    #[serde(flatten)]
+    pub items: BulkItems,
+}
+
+/// What a bulk edit did to the Work Items it treated.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkItems {
+    /// The Work Items changed.
     pub changed: Vec<u32>,
-    /// The Work Items already in the target of an assign, left unchanged.
+    /// The Work Items accepted and left unchanged: everything asked was already so (FR-VIEW-100).
     pub unchanged: Vec<u32>,
+    /// The Work Items of `changed` that lost a tag because it has the name of one applied
+    /// (FR-TAG-016, FR-CLI-024).
+    pub replaced_tags: Vec<ReplacedTags>,
+    /// The Work Items refused, which are unchanged.
+    pub refused: Vec<BulkRefusal>,
+}
+
+/// The tags that a bulk edit removed from a Work Item because each has the name of a tag applied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplacedTags {
+    /// The Work Item.
+    pub id: u32,
+    /// The tags removed, in ascending id.
+    pub tags: Vec<Tag>,
+}
+
+/// A Work Item refused in a bulk edit: the refusal of the same change on that Work Item alone, with
+/// the data it names (FR-VIEW-105, FR-PLT-010).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkRefusal {
+    /// The id as given, which may name no Work Item.
+    pub id: u32,
+    /// The code of the refusal, as in a problem.
+    pub code: String,
+    /// The requirement it enforces, when one applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirement: Option<String>,
+    /// One human sentence.
+    pub detail: String,
+    /// What it names.
+    #[serde(flatten)]
+    pub data: ProblemData,
+}
+
+/// What a bulk edit did before a failure, not a refusal, ended it: `bulk_progress` of that problem
+/// (web-api.md Bulk edit). Each Work Item named is in one of `changed`, `unchanged`, `refused`,
+/// `failed` and `not_reached`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkProgress {
+    /// What was done, which stays.
+    #[serde(flatten)]
+    pub items: BulkItems,
+    /// The Work Item at which it failed: read it, since its change may have been made.
+    pub failed: u32,
+    /// The Work Items not reached, which are unchanged.
+    pub not_reached: Vec<u32>,
 }
 
 /// `PUT /projects/{p}/boards/{id}/columns/{column_id}/order`: an ordered `wiid` list
@@ -799,10 +1039,10 @@ pub struct BulkAssignmentResponse {
 pub struct ColumnOrderRequest {
     /// The `wiid`s of the cards named, in their new relative order; absent is the empty array.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub wiids: Vec<u32>,
+    pub wiids: Vec<Number>,
     /// The one card of a reorder to an end, given with `place` (FR-KBN-043).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wiid: Option<u32>,
+    pub wiid: Option<Number>,
     /// `start` or `end`, given with `wiid` (FR-KBN-043).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
@@ -817,62 +1057,74 @@ pub struct ColumnOrderRequest {
     reason = "absent is refused, null clears (web-api.md Board column pages)"
 )]
 pub struct ColumnPatchRequest {
-    /// The WIP limit: a JSON number, kept as its text so that the business layer refuses one
-    /// that is not a whole number from 1 to 65,535; `null` clears it; absent is refused with
-    /// `REQUIRED`. Another JSON type is 400 `INVALID_REQUEST`.
+    /// The WIP limit: a JSON number, or its text, kept as text so that the business layer refuses
+    /// one that is not a whole number from 1 to 65,535, as it does for the WEBSITE form; `null`
+    /// or an empty text clears it; absent is refused with `REQUIRED`. Another JSON type is 400
+    /// `INVALID_REQUEST`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    pub wip_limit: Option<Option<JsonNumber>>,
+    pub wip_limit: Option<Option<Number>>,
 }
 
-/// The text of a JSON number, as received (web-api.md Board column pages: `planner-api-types`
-/// keeps the member as the text of any JSON number). An integer keeps its digits; a number with
-/// a fraction or an exponent is written as its `f64` value. Serialised back as a JSON number.
+/// The text of a JSON number, or a JSON string as received: the business layer reads it and refuses
+/// one that is not the number its field takes, naming the field (FR-PLT-036; web-api.md Field
+/// numbers), as it does with the text of a form. It is also the type of a tag, by its id or its
+/// written form (FR-TAG-021). A number with a fraction or an exponent keeps the fraction (`5.0`), so
+/// that it is not taken for the digits of an id. Any other JSON type does not parse (400
+/// `INVALID_REQUEST`).
+///
+/// Written as a JSON number when that number has the same text, else as a string: `007` stays
+/// `"007"`, so that a refusal names what was given.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JsonNumber(pub String);
+pub struct Number(pub String);
 
-impl Serialize for JsonNumber {
+impl Serialize for Number {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if let Ok(n) = self.0.parse::<u64>() {
-            serializer.serialize_u64(n)
-        } else if let Ok(n) = self.0.parse::<i64>() {
-            serializer.serialize_i64(n)
-        } else if let Ok(n) = self.0.parse::<f64>() {
-            serializer.serialize_f64(n)
-        } else {
-            Err(serde::ser::Error::custom("not a number"))
+        match self
+            .0
+            .parse::<u64>()
+            .ok()
+            .filter(|n| n.to_string() == self.0)
+        {
+            Some(n) => serializer.serialize_u64(n),
+            None => serializer.serialize_str(&self.0),
         }
     }
 }
 
-impl<'de> Deserialize<'de> for JsonNumber {
+impl<'de> Deserialize<'de> for Number {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Visitor;
+        deserializer.deserialize_any(NumberVisitor)
+    }
+}
 
-        impl serde::de::Visitor<'_> for Visitor {
-            type Value = JsonNumber;
+/// Reads a [`Number`].
+struct NumberVisitor;
 
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a number")
-            }
+impl serde::de::Visitor<'_> for NumberVisitor {
+    type Value = Number;
 
-            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<JsonNumber, E> {
-                Ok(JsonNumber(v.to_string()))
-            }
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a number or a text")
+    }
 
-            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<JsonNumber, E> {
-                Ok(JsonNumber(v.to_string()))
-            }
+    fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Number, E> {
+        Ok(Number(v.to_string()))
+    }
 
-            fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<JsonNumber, E> {
-                Ok(JsonNumber(v.to_string()))
-            }
-        }
+    fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Number, E> {
+        Ok(Number(v.to_string()))
+    }
 
-        deserializer.deserialize_any(Visitor)
+    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Number, E> {
+        Ok(Number(format!("{v:?}")))
+    }
+
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Number, E> {
+        Ok(Number(v.to_owned()))
     }
 }
 
@@ -1195,12 +1447,67 @@ mod tests {
         let cleared: WorkItemPatchRequest = serde_json::from_str(r#"{"parent":null}"#).unwrap();
         assert_eq!(cleared.parent, Some(None));
         let set: WorkItemPatchRequest = serde_json::from_str(r#"{"parent":7}"#).unwrap();
-        assert_eq!(set.parent, Some(Some(7)));
+        assert_eq!(set.parent, Some(Some(Number("7".to_owned()))));
         assert_eq!(
             serde_json::to_string(&cleared).unwrap(),
             r#"{"parent":null}"#
         );
         assert_eq!(serde_json::to_string(&omitted).unwrap(), "{}");
+    }
+
+    /// FR-PLT-036: the text of a number is kept for the business layer; a string is a number only
+    /// where the member takes a text too.
+    #[test]
+    fn numbers_keep_their_text() {
+        let read = |json: &str| serde_json::from_str::<Vec<Number>>(json).ok();
+        let numbers = |texts: &[&str]| -> Vec<Number> {
+            texts.iter().map(|t| Number((*t).to_owned())).collect()
+        };
+        assert_eq!(
+            read(r#"[5,-1,1.5,5.0,1e2,4294967296,"12"," 12 ","abc","1e2",""]"#),
+            Some(numbers(&[
+                "5",
+                "-1",
+                "1.5",
+                "5.0",
+                "100.0",
+                "4294967296",
+                "12",
+                " 12 ",
+                "abc",
+                "1e2",
+                ""
+            ]))
+        );
+        for refused in ["[true]", "[null]", "[[5]]", r#"[{"id":5}]"#] {
+            assert_eq!(read(refused), None, "{refused}");
+        }
+        // A number is written as one only when that number has the same text, so that no tag is
+        // written as another and a refusal names what was given.
+        assert_eq!(
+            serde_json::to_string(&numbers(&[
+                "5",
+                "007",
+                "-1",
+                "1.5",
+                "1e2",
+                "+5",
+                "abc",
+                "",
+                "99999999999999999999"
+            ]))
+            .unwrap(),
+            r#"[5,"007","-1","1.5","1e2","+5","abc","","99999999999999999999"]"#
+        );
+    }
+
+    /// FR-CLI-018: a number is a user id; a text is an e-mail address, or an id as text.
+    #[test]
+    fn a_user_is_a_number_or_a_text() {
+        let read = |json| serde_json::from_str::<MemberUser>(json).ok();
+        assert_eq!(read("1.5"), Some(MemberUser::Id(Number("1.5".to_owned()))));
+        assert_eq!(read(r#""7""#), Some(MemberUser::Text("7".to_owned())));
+        assert_eq!(read("true"), None);
     }
 
     #[test]

@@ -15,8 +15,18 @@ reported by `planner --version` and `planner-server --version`.
   state, assignee, tags to add and to remove, Sprint, Release and parent. Each Work Item follows
   its own rules: one that is refused does not prevent the others, stays selected and is listed with
   the reason. A parent and its children, or a blocked Work Item and the Issue that blocks it, close
-  together. At most 100 Work Items at a time. The WEB API and the CLI do not change (FR-VIEW-090 to
-  FR-VIEW-103).
+  together. At most 100 Work Items at a time (FR-VIEW-090 to FR-VIEW-103).
+- WEB API and CLI: the same bulk edit, with the same rules, `POST /api/v1/projects/{p}/workitems/bulk`
+  and `planner wi bulk-edit`. The result says whether all, some or none of the Work Items were
+  accepted, and gives those changed, those unchanged, the tags replaced and each one refused with its
+  reason (FR-VIEW-104, FR-VIEW-105, FR-CLI-024 to FR-CLI-026).
+- WEB API and CLI: adding, removing and moving a single column of a board, which keeps the changes
+  made meanwhile to the other columns: `POST …/boards/{id}/columns`,
+  `DELETE …/columns/{column_id}` and `PUT …/columns/{column_id}/place`; `planner board add-column`,
+  `remove-column` and `move-column` (FR-KBN-084).
+- WEB API: a tag can be given by its written form, `name` or `name::value`, wherever its id can
+  (FR-TAG-021).
+- WEB API and CLI: `starteddt` also takes a whole minute, `YYYY-MM-DDTHH:MM` (FR-WI-012).
 - WEBSITE: the pages of a Sprint and of a Release show every Work Item assigned to it, grouped as
   Unstarted, Ongoing and Completed with their counts, its progress, and links to its open and
   closed Work Items in the Work Item list (FR-SPR-030 to FR-SPR-037, FR-REL-027 to FR-REL-030).
@@ -30,15 +40,53 @@ reported by `planner --version` and `planner-server --version`.
 
 ### Changed
 
+#### Breaking changes of the WEB API and the CLI
+
+See also [Removed](#removed).
+
+- **Breaking (WEB API and CLI):** assigning several Work Items to a Sprint or a Release, or taking
+  them out, does what it can instead of all or nothing. The WEB API answers 200 with `outcome`
+  (`all`, `some`, `none`), `changed`, `unchanged`, `replaced_tags` and `refused`, also when Work
+  Items were refused: read `outcome`. The codes `SPR_BULK_REFUSED` and `REL_BULK_REFUSED` and the
+  member `failures` are gone. At most 100 Work Items; one named twice refuses the whole request
+  (400). Taking out a Work Item that has no Sprint or Release is accepted (FR-SPR-025 to FR-SPR-029,
+  FR-REL-022 to FR-REL-026).
+- **Breaking (CLI):** `planner sprint` and `planner release` `assign` and `unassign` end with the new
+  exit code 9 when a Work Item is refused, with `WORK_ITEMS_REFUSED` and the whole result on stderr;
+  the others stay changed. It was exit code 6, with nothing changed (FR-CLI-025).
+- **Breaking (WEB API and CLI):** a change of the name of a board, or a replacement of its tag
+  columns, states the configuration that it started from: `base` in
+  `PATCH /projects/{p}/boards/{id}`, `--base` in `planner board update`. Without it the request is
+  refused (`VALIDATION_FAILED`, `base`, `REQUIRED`); when the board changed meanwhile, too
+  (`KBN_BOARD_CHANGED`, 409, exit code 6). Every board returned gives its `base` (FR-KBN-068,
+  FR-KBN-083).
+- **Breaking (WEB API):** a tag that the project does not have is 404 `NOT_FOUND` everywhere, with
+  the new member `missing_tags`, the tags as given, as an array of texts and not of numbers. On a
+  board it was 422 `REFERENCE_NOT_FOUND`, and for an id above 65,535 it was 400 `INVALID_REQUEST`
+  (FR-TAG-021, FR-WI-039).
+- **Breaking (WEB API):** a value that is not the number its field takes is refused with
+  `VALIDATION_FAILED`, which names the field, instead of `INVALID_REQUEST`; the text of a number, such
+  as `"12"`, is accepted. `wip_limit` too, where an empty text clears the limit, and `sprint` and
+  `release` of the Gantt chart (FR-PLT-036, FR-KBN-036, FR-VIEW-006).
+- **Breaking (CLI):** the CLI sends every value as given and the server judges it: a kind, a state, a
+  role, an id or a limit that is not valid ends with `VALIDATION_FAILED` instead of `USAGE`, still with
+  exit code 2. A caller who lacks the permission is told so first, also when the tag given does not
+  exist (FR-PLT-034, FR-CLI-015).
 - **Breaking (WEBSITE, WEB API and CLI):** a Work Item has at most one tag of each name, whatever
   the value, a simple tag included. Applying `prioridade::2-alta`, adding it in a bulk edit or
   moving a card to its column removes `prioridade` or `prioridade::1-critica` in the same
-  operation, and the lists of tags show it at once. A creation or a bulk edit that names two tags
+  operation, and the lists of tags show it with no reload. A creation or a bulk edit that names two tags
   of one name, and a new name of a tag that would give a Work Item two, are refused with
   `TAG_NAME_CONFLICT`, which names the tags or the Work Items. The answer to a tag applied, and
   `planner wi tag`, give the tags removed in `replaced_tags`. Tags already stored are not changed
   until one of their name is applied (FR-TAG-005, FR-TAG-016 to FR-TAG-020, FR-KBN-019,
   FR-VIEW-101, FR-VIEW-102, FR-CLI-024).
+- **Breaking (WEB API):** `null` for a member that cannot be cleared is refused with
+  `VALIDATION_FAILED`, `REQUIRED` on that member, as an empty text is. It was ignored, with the answer of
+  a success: `kind`, `title` and `desc` of a Work Item, `text` of a comment, `name` of a tag, `name`,
+  `startdt` and `enddt` of a Sprint, `name` of a Release, `name` and `base` of a board, and `state` of
+  the bulk edit, which refuses the whole operation. A member left out still changes nothing, and `null`
+  still clears the others (FR-PLT-038, FR-VIEW-102).
 - **Breaking (WEB API):** every paged list, the cards of a board column included, is read by
   `limit` (1 to 200, default 50) and `offset` (default 0), and answers
   `{"items", "total", "limit", "offset"}`. An `offset` at or beyond `total` gives no items and
@@ -46,8 +94,29 @@ reported by `planner --version` and `planner-server --version`.
 - **Breaking (WEB API):** a `limit` that is not a whole number is refused with
   `VALIDATION_FAILED` instead of `INVALID_REQUEST`. Every refused `limit` or `offset` is an
   `errors` entry with the `value` given and the requirement FR-PLT-024.
+- **Breaking (WEB API):** a column order that gives `wiids` together with `wiid` or `place` is
+  refused with `VALIDATION_FAILED` on `wiids` instead of `INVALID_REQUEST`, as on the WEBSITE
+  (FR-KBN-043).
 - **Breaking (CLI):** every command that returns a paged list takes `--limit` and `--offset`, and
   outputs `items`, `total`, `limit` and `offset` (FR-CLI-022).
+
+#### Other changes
+
+- WEB API and WEBSITE: a query parameter that a route does not have is refused with 400
+  `INVALID_REQUEST` on every route. The WEB API ignored it on the routes that take none, and the
+  WEBSITE on some of its pages; a page also took the first of a parameter given twice, and an upload
+  of a photo any other field (FR-PLT-034, FR-PLT-035).
+- WEBSITE: the search of the board switcher always asks the server, whatever the number of boards, and
+  shows the `Recent` boards only without a search (FR-KBN-053, FR-KBN-054, FR-KBN-058).
+- WEBSITE: the search of the tag lists, in the drawer, on the Work Item page and in the bulk edit,
+  asks the server, a quarter of a second after the typing stops (FR-KBN-076, FR-VIEW-073,
+  FR-VIEW-095).
+- WEBSITE, WEB API and CLI: an Epic or a Feature sent to a closed Sprint, or an Issue sent to a
+  released Release, is refused for its kind (`SPR_KIND_NOT_ALLOWED`, `REL_KIND_NOT_ALLOWED`) in
+  every operation. The creation, the edit and the bulk edit named the closed Sprint or the released
+  Release instead (FR-SPR-011, FR-REL-007).
+- WEB API: the `detail` of `ID_SPACE_EXHAUSTED` names what cannot be created, such as "a new Work
+  Item", instead of a database table.
 - WEBSITE: on a Kanban board, the column titles are larger and bolder and start with a capital
   letter, and the Work Item titles on the cards are bold. The title of a tag column is plain text,
   no longer a coloured label: the tag's `value` when it has one, else its `name` (FR-KBN-065). A
@@ -121,6 +190,13 @@ reported by `planner --version` and `planner-server --version`.
 - Dependencies updated to their newest versions, except `tokio` (1.54.2; 1.55.0 has an open
   regression), `testcontainers` (0.28.0, tests only; a licence of 0.29 is not allowed) and `rsa`
   (0.9.10, required by `openidconnect` 4.1.0).
+- WEBSITE: a refusal names what caused it, as the WEB API does: the open children, the blocking
+  Issues, the closed Sprint, the role needed and the others, by their id (FR-PLT-010, FR-PLT-034).
+- WEBSITE, WEB API and CLI: a WIP limit is a whole number in digits, as in every other field: `+5`,
+  `1e2` and `5.0`, which were accepted, are refused with `MALFORMED`; so is a number beyond 64 bits,
+  which was `OUT_OF_RANGE` (FR-KBN-036, FR-PLT-036).
+- WEBSITE: an address with `no_assignee`, a parameter that only the WEB API ever had, is refused as an
+  unknown field of the filter; `assignee=none` is still read (FR-VIEW-036, FR-VIEW-046).
 
 ### Removed
 
@@ -131,6 +207,41 @@ reported by `planner --version` and `planner-server --version`.
 
 ### Fixed
 
+- WEBSITE: a WIP limit that is not a number, such as `5-`, is refused, and the limit stays. The browser
+  sent an empty text in its place, which removed the limit. An e-mail address of a profile is sent as
+  typed; the browser rewrote one with letters such as `ü` in its domain (FR-KBN-036, FR-PLT-034).
+- WEBSITE: the bulk edit, the deletion of a comment and the list of comments of the drawer give the
+  refusal that the WEB API gives, with the same role named, also to a user without a role and in a
+  project that does not exist (FR-PLT-034, FR-ACC-024).
+- WEBSITE: an `order` with spaces around it in the address of a list is kept by the links of its pages,
+  and the Work Item list applies it, as the WEB API does (FR-PLT-034).
+- CLI: a tab or a line break in a value that goes into an address, such as the tag of `planner wi tag`,
+  is sent, no longer removed; a number written with zeros before it, such as `007`, is named so in a
+  refusal (FR-PLT-034).
+- WEBSITE, WEB API and CLI: a date before 1000-01-01, such as `0026-12-01` for a year typed as 26, or
+  after 9999-12-31 is refused in every field that takes a date, with `VALIDATION_FAILED` and
+  `OUT_OF_RANGE`, instead of an internal error. The refusal names the field and states the dates
+  accepted, in the new member `accepted` on the WEB API and the CLI (FR-PLT-037).
+- WEBSITE: the values suggested for `parent` in the filter bar are the Work Items that the same text
+  finds in the list: `#abc` and `#+5` are searched in the titles, and only `#` and digits is an id
+  (FR-VIEW-041).
+- WEBSITE, WEB API and CLI: naming cards in the order that they already have no longer writes an entry
+  in the audit log (FR-KBN-025, FR-AUD-017).
+- WEBSITE: `New Work Item` with a parent that admits no child says which kinds admit one (FR-WI-016).
+- WEB API: the project read or changed has its own name in the answer, also when the address has spaces
+  around it, and so do the addresses given in `Location`; on the WEBSITE, those it sends the browser to.
+- WEBSITE: a column dragged beside one that someone else had removed, and a card moved while someone
+  else changed the order of the cards, stayed where they were dropped until the page was loaded again;
+  the board now takes the order that the server gives (FR-KBN-043, FR-KBN-070).
+- WEBSITE: a space after the text no longer hides a board in the board switcher (FR-KBN-054).
+- WEBSITE: a draft kept after a save no longer says that the stored text changed when the text saved
+  ended in U+FEFF or U+0085 (FR-KBN-078).
+- WEBSITE: the parts of a change in the audit log are apart: `state planned → active`, not
+  `stateplanned→active`.
+- WEBSITE: after a card is moved, the board shows what was stored: the columns that hold the card,
+  its place and its tags, and the count and WIP limit state of every column. It was wrong for a
+  Work Item with the tags of several columns, for a move out of `closed` and on a filtered board
+  (FR-KBN-004 to FR-KBN-006, FR-KBN-019, FR-KBN-034, FR-KBN-035, FR-KBN-037).
 - WEBSITE: confirmation dialogs opened in the board drawer can be used by mouse and touch, and Esc
   closes only the dialog.
 - WEBSITE: an error of a change made in the board drawer is shown in the drawer, no longer at the
@@ -160,6 +271,9 @@ reported by `planner --version` and `planner-server --version`.
 
 - WEBSITE: a cookie named `%5F%5FHost-planner_session`, which a sibling subdomain can set, is no
   longer read as the session cookie `__Host-planner_session` (`cookie` 0.18.4).
+- WEB API: a refresh credential that was already replaced revokes its token whatever the `DEVICE-ID`
+  sent with it. Sent from another device it was refused, but the token stayed active. The answer is
+  the same as before (FR-AUTH-053).
 
 ## [0.1.0] - 2026-12-09
 

@@ -20,6 +20,6 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div></span></div>
-<div class="comment-text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
 Second line of a long description.</div>
 </li>

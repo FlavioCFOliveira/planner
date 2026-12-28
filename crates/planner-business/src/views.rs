@@ -12,41 +12,41 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AppliedFilter, AssigneeOptions, BulkEditOptions, FilterField, FilterInput, FilterMode,
-    FilterOp, FilterOptions, FilterSuggestions, FilterValue, FilterView, GanttAxis,
+    AppliedFilter, AssigneeOptions, BulkEditOptions, CreationOptions, FilterField, FilterInput,
+    FilterMode, FilterOptions, FilterSuggestions, FilterValue, FilterView, GanttAxis,
     GanttFilterInput, GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint,
-    GanttView, PlanningItem, PlanningItems, PlanningTarget, ReleaseOption, SpecialValue,
-    SprintOption, TagOptions, TaskProgress, UserRef, WorkItemState, WorkItemTree, WorkItemTreeNode,
+    GanttView, PlanningItem, PlanningItems, PlanningTarget, ReleaseOption, SprintOption,
+    TagOptions, UserRef, WorkItemState, WorkItemTree, WorkItemTreeNode,
 };
 use planner_business_contracts::error::{BusinessError, FieldCode};
 use planner_business_contracts::services::views::IViewService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::{Order, PageRequest};
-use planner_data::query::{Search, WorkItemQuery};
+use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
-    AssignedTo, ProjectRoleFilter, ReleaseFilter, SprintFilter, TagFilter, WorkItemFilter,
-    WorkItemOutline,
+    AssignedTo, OutlineScope, ProjectRoleFilter, ReleaseFilter, SprintFilter, TagFilter,
+    WorkItemFilter, WorkItemOutline,
 };
 use planner_data::source::IDataSource;
-use planner_domain::entities::{Release, Sprint, WorkItem};
-use planner_domain::enums::{Role, WorkItemKind};
-use planner_domain::ids::{ProjectId, ReleaseId, SprintId, UserId, WorkItemId};
+use planner_domain::entities::{Release, Sprint, Tag, WorkItem};
+use planner_domain::enums::WorkItemKind;
+use planner_domain::ids::{ProjectId, ReleaseId, SprintId, UserId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
+use planner_domain::values::ProjectName;
 use time::Date;
 
 use crate::internal::assignee;
 use crate::internal::calls;
 use crate::internal::clock::IClock;
-use crate::internal::filter;
-use crate::internal::input::invalid_field;
-use crate::internal::outputs::user_ref;
+use crate::internal::filter::{self, LabelSearch};
+use crate::internal::input::{Fields, invalid_field, trimmed, work_item_path};
+use crate::internal::outputs::{progress, user_ref};
 use crate::internal::permission::Need;
 use crate::internal::plumbing::central::{project_roles, users};
 use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::{self, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::unit::ProjectDeps;
-use crate::work_items::{release_released, sprint_closed};
 
 /// The `Views` unit (LA2 naming: `IViewService` / `ViewService`), over the data source `D`, the
 /// clock `C`, the central repositories `R` and the project repositories `P`
@@ -80,42 +80,32 @@ where
         project: &str,
         filter: &GanttFilterInput,
     ) -> Result<GanttView, BusinessError> {
+        let mut fields = Fields::new();
+        let sprint = fields.number("sprint", filter.sprint.as_deref(), "FR-VIEW-006");
+        let release = fields.number("release", filter.release.as_deref(), "FR-VIEW-006");
+        fields.finish()?;
+        let (sprint, release) = (sprint.map(SprintId::new), release.map(ReleaseId::new));
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
         let repositories = &*self.deps.project;
         // The filters select Work Items only; every Sprint and Release is drawn whatever the
         // filters (FR-VIEW-006, FR-VIEW-017).
         let filter = WorkItemFilter {
-            sprint: filter.sprint.map(SprintId::new),
-            release: filter.release.map(ReleaseId::new),
+            sprint,
+            release,
             ..WorkItemFilter::default()
         };
         let items =
             work_items::list_all::<B, P::WorkItems>(repositories.work_items(), None, name, &filter)
                 .await
                 .map_err(from_op)?;
-        let sprints = sprints::list_all::<B, P::Sprints>(
-            repositories.sprints(),
-            None,
-            name,
-            &SprintFilter {},
-        )
-        .await
-        .map_err(from_op)?;
-        let releases = releases::list_all::<B, P::Releases>(
-            repositories.releases(),
-            None,
-            name,
-            &ReleaseFilter {},
-        )
-        .await
-        .map_err(from_op)?;
-        Ok(gantt_view(
-            items,
-            sprints,
-            releases,
-            self.deps.clock.today(),
-        ))
+        let sprints = self.sprints(name).await?;
+        let releases = self.releases(name).await?;
+        Ok(GanttView {
+            sprint,
+            release,
+            ..gantt_view(items, sprints, releases, self.deps.clock.today())
+        })
     }
 
     async fn filter_options(
@@ -126,22 +116,6 @@ where
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
         let repositories = &*self.deps.project;
-        let sprints = sprints::list_all::<B, P::Sprints>(
-            repositories.sprints(),
-            None,
-            name,
-            &SprintFilter {},
-        )
-        .await
-        .map_err(from_op)?;
-        let releases = releases::list_all::<B, P::Releases>(
-            repositories.releases(),
-            None,
-            name,
-            &ReleaseFilter {},
-        )
-        .await
-        .map_err(from_op)?;
         // FR-VIEW-034: every user assigned to a Work Item of the project, whatever their role
         // or state, former members included.
         let assigned =
@@ -156,19 +130,17 @@ where
                 .collect();
         assignee::sort_by_display(&mut assignees);
         Ok(FilterOptions {
-            sprints: sprints
+            sprints: self
+                .sprints(name)
+                .await?
                 .iter()
-                .map(|s| SprintOption {
-                    id: s.id,
-                    name: s.name().clone(),
-                })
+                .map(sprint_option)
                 .collect(),
-            releases: releases
+            releases: self
+                .releases(name)
+                .await?
                 .iter()
-                .map(|r| ReleaseOption {
-                    id: r.id,
-                    name: r.name().clone(),
-                })
+                .map(release_option)
                 .collect(),
             assignees,
         })
@@ -181,39 +153,20 @@ where
     ) -> Result<BulkEditOptions, BusinessError> {
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
-        let repositories = &*self.deps.project;
-        let sprints = sprints::list_all::<B, P::Sprints>(
-            repositories.sprints(),
-            None,
-            name,
-            &SprintFilter {},
-        )
-        .await
-        .map_err(from_op)?;
-        let releases = releases::list_all::<B, P::Releases>(
-            repositories.releases(),
-            None,
-            name,
-            &ReleaseFilter {},
-        )
-        .await
-        .map_err(from_op)?;
         Ok(BulkEditOptions {
-            sprints: sprints
+            sprints: self
+                .sprints(name)
+                .await?
                 .iter()
-                .filter(|s| !sprint_closed(Some(s)))
-                .map(|s| SprintOption {
-                    id: s.id,
-                    name: s.name().clone(),
-                })
+                .filter(|s| !s.is_closed())
+                .map(sprint_option)
                 .collect(),
-            releases: releases
+            releases: self
+                .releases(name)
+                .await?
                 .iter()
-                .filter(|r| !release_released(Some(r)))
-                .map(|r| ReleaseOption {
-                    id: r.id,
-                    name: r.name().clone(),
-                })
+                .filter(|r| !r.is_released())
+                .map(release_option)
                 .collect(),
         })
     }
@@ -224,32 +177,56 @@ where
         project: &str,
     ) -> Result<AssigneeOptions, BusinessError> {
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let central = &*self.deps.central;
-        let filter = ProjectRoleFilter {
-            project: Some(grant.project.id),
-            user: None,
-        };
-        // Every role of the project, kept when `owner` or `member` (FR-WI-030); a deactivated
-        // user holds no role (FR-IDN-012).
-        let roles =
-            project_roles::list_all::<B, R::ProjectRoles>(central.project_roles(), None, &filter)
-                .await
-                .map_err(from_op)?;
-        let mut members = Vec::new();
-        for role in roles
-            .iter()
-            .filter(|r| matches!(r.role, Role::Owner | Role::Member))
-        {
-            let user = users::get::<B, R::Users>(central.users(), None, &role.user())
-                .await
-                .map_err(from_op)?
-                .ok_or_else(|| {
-                    refusal::internal("a project role names a user without a users row")
-                })?;
-            members.push(user_ref(&user));
-        }
-        assignee::sort_by_display(&mut members);
+        let members = self.assignable_members(grant.project.id).await?;
         Ok(AssigneeOptions { members })
+    }
+
+    async fn creation_options(
+        &self,
+        caller: &Caller,
+        project: &str,
+        parent: Option<&str>,
+    ) -> Result<CreationOptions, BusinessError> {
+        let mut fields = Fields::new();
+        let parent = fields.number("parent", parent, "FR-WI-015");
+        fields.finish()?;
+        let grant = self.deps.check_read(caller, project, Need::Write).await?;
+        let name = grant.project.name();
+        let (parent, kinds) = match parent {
+            None => (None, WorkItemKind::ALL.to_vec()),
+            Some(id) => {
+                let id = work_item_path(id)?;
+                let repository = self.deps.project.work_items();
+                let kinds = work_items::get::<B, P::WorkItems>(repository, None, name, &id)
+                    .await
+                    .map_err(from_op)?
+                    .ok_or_else(refusal::work_item_not_found)?
+                    .kind()
+                    .allowed_child_kinds();
+                if kinds.is_empty() {
+                    return Err(refusal::parent_not_allowed(None));
+                }
+                (Some(id), kinds)
+            }
+        };
+        Ok(CreationOptions {
+            project: name.clone(),
+            parent,
+            kinds,
+            sprints: self
+                .sprints(name)
+                .await?
+                .iter()
+                .map(sprint_option)
+                .collect(),
+            releases: self
+                .releases(name)
+                .await?
+                .iter()
+                .map(release_option)
+                .collect(),
+            assignees: self.assignable_members(grant.project.id).await?,
+        })
     }
 
     async fn tag_options(
@@ -267,6 +244,18 @@ where
         Ok(TagOptions { tags })
     }
 
+    async fn search_tags(
+        &self,
+        caller: &Caller,
+        project: &str,
+        q: Option<&str>,
+    ) -> Result<TagOptions, BusinessError> {
+        let mut options = self.tag_options(caller, project).await?;
+        let search = LabelSearch::new(q);
+        options.tags.retain(|tag| search.finds(&tag.written()));
+        Ok(options)
+    }
+
     async fn resolve_filter(
         &self,
         caller: &Caller,
@@ -276,7 +265,7 @@ where
         mode: FilterMode,
     ) -> Result<AppliedFilter, BusinessError> {
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let parsed = filter::parse(input, view, mode)?;
+        let parsed = filter::parse(input, view, mode, caller)?;
         filter::resolve::<B, R, P>(
             None,
             (&*self.deps.central, &*self.deps.project),
@@ -317,6 +306,7 @@ where
         let ops = field.operators().to_vec();
         let Some(op_name) = op else {
             return Ok(FilterSuggestions {
+                field: Some(field),
                 ops,
                 ..FilterSuggestions::default()
             });
@@ -328,33 +318,34 @@ where
                 "FR-VIEW-036",
             ));
         };
-        let needle = q.map(str::trim).filter(|q| !q.is_empty());
         let mut values: Vec<FilterValue> = field
             .special_values()
             .iter()
             .copied()
-            .filter(|s| special_takes(*s, op))
+            .filter(|s| filter::special_allows(*s, op))
             .map(FilterValue::Special)
             .collect();
         let entities = self
-            .filter_entities(grant.project.name(), grant.project.id, field, needle)
+            .filter_entities(grant.project.name(), grant.project.id, field, trimmed(q))
             .await?;
         // The `parent` candidates already match the text, by id or by title.
-        let lowered = needle
-            .filter(|_| field != FilterField::Parent)
-            .map(str::to_lowercase);
-        let mut matching = entities.into_iter().filter(|value| {
-            lowered
-                .as_deref()
-                .is_none_or(|n| filter::label(value).to_lowercase().contains(n))
-        });
+        let search = if field == FilterField::Parent {
+            LabelSearch::default()
+        } else {
+            LabelSearch::new(q)
+        };
+        let mut matching = entities
+            .into_iter()
+            .filter(|value| search.finds(&filter::label(value)));
         values.extend(matching.by_ref().take(SUGGESTIONS));
         let more = matching.next().is_some();
         Ok(FilterSuggestions {
-            fields: Vec::new(),
-            ops: Vec::new(),
+            field: Some(field),
+            op: Some(op),
             values,
+            single: field.takes_one(op),
             more,
+            ..FilterSuggestions::default()
         })
     }
 
@@ -367,6 +358,7 @@ where
         let rows = calls::work_item_outline::<B, P::WorkItems>(
             self.deps.project.work_items(),
             grant.project.name(),
+            TREE,
         )
         .await
         .map_err(from_op)?;
@@ -415,13 +407,16 @@ where
             .await
             .map_err(from_op)?;
         let mut items = PlanningItems::default();
+        let (mut closed, mut total) = (0, 0);
         for row in rows {
+            closed += u32::from(row.closed);
             // FR-SPR-030: the state and the presence of an assignee, nothing else.
             let group = match (row.closed, row.assignee) {
                 (true, _) => &mut items.completed,
                 (false, Some(_)) => &mut items.ongoing,
                 (false, None) => &mut items.unstarted,
             };
+            total += 1;
             group.push(PlanningItem {
                 id: row.id,
                 kind: row.kind,
@@ -429,6 +424,8 @@ where
                 assignee: assignee::lookup(&users, row.assignee),
             });
         }
+        items.open = total - closed;
+        items.progress = progress(closed, total);
         Ok(items)
     }
 }
@@ -437,19 +434,24 @@ where
 // Filter suggestions
 // ---------------------------------------------------------------------------------------------
 
-/// The most entities a suggestion list holds (business-outputs.md Work Item filter).
-const SUGGESTIONS: usize = 20;
-
-/// Whether the filter bar suggests `special` with `op` (FR-VIEW-039, FR-VIEW-047).
-const fn special_takes(special: SpecialValue, op: FilterOp) -> bool {
-    match special {
-        SpecialValue::None | SpecialValue::Any => matches!(op, FilterOp::Is),
-        SpecialValue::Me => true,
-        SpecialValue::Current | SpecialValue::Unreleased | SpecialValue::Released => {
-            matches!(op, FilterOp::Is | FilterOp::IsNot)
-        }
+/// `sprint` as an option (FR-SPR-024).
+fn sprint_option(sprint: &Sprint) -> SprintOption {
+    SprintOption {
+        id: sprint.id,
+        name: sprint.name().clone(),
     }
 }
+
+/// `release` as an option (FR-REL-021).
+fn release_option(release: &Release) -> ReleaseOption {
+    ReleaseOption {
+        id: release.id,
+        name: release.name().clone(),
+    }
+}
+
+/// The most entities a suggestion list holds (business-outputs.md Work Item filter).
+const SUGGESTIONS: usize = 20;
 
 impl<B, D, C, R, P> ViewService<B, D, C, R, P>
 where
@@ -459,6 +461,58 @@ where
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
+    /// Every Sprint of the project, with a plain read.
+    async fn sprints(&self, name: &ProjectName) -> Result<Vec<Sprint>, BusinessError> {
+        sprints::list_all::<B, P::Sprints>(
+            self.deps.project.sprints(),
+            None,
+            name,
+            &SprintFilter {},
+        )
+        .await
+        .map_err(from_op)
+    }
+
+    /// Every Release of the project, with a plain read.
+    async fn releases(&self, name: &ProjectName) -> Result<Vec<Release>, BusinessError> {
+        releases::list_all::<B, P::Releases>(
+            self.deps.project.releases(),
+            None,
+            name,
+            &ReleaseFilter {},
+        )
+        .await
+        .map_err(from_op)
+    }
+
+    /// The users who may be assigned in `project` (FR-WI-030), by name to display, with plain
+    /// reads.
+    async fn assignable_members(&self, project: ProjectId) -> Result<Vec<UserRef>, BusinessError> {
+        let central = &*self.deps.central;
+        let filter = ProjectRoleFilter {
+            project: Some(project),
+            user: None,
+        };
+        let roles =
+            project_roles::list_all::<B, R::ProjectRoles>(central.project_roles(), None, &filter)
+                .await
+                .map_err(from_op)?;
+        let mut members = Vec::new();
+        for role in &roles {
+            let user = users::get::<B, R::Users>(central.users(), None, &role.user())
+                .await
+                .map_err(from_op)?
+                .ok_or_else(|| {
+                    refusal::internal("a project role names a user without a users row")
+                })?;
+            if assignee::may_be_assigned(&user, Some(role.role)) {
+                members.push(user_ref(&user));
+            }
+        }
+        assignee::sort_by_display(&mut members);
+        Ok(members)
+    }
+
     /// The users of the project's roles, every role, with plain reads (FR-ACC-001).
     async fn role_users(&self, project: ProjectId) -> Result<Vec<UserId>, BusinessError> {
         let central = &*self.deps.central;
@@ -482,7 +536,7 @@ where
     /// for a text `q`, by `#<id>` or by title.
     async fn filter_entities(
         &self,
-        name: &planner_domain::values::ProjectName,
+        name: &ProjectName,
         project: ProjectId,
         field: FilterField,
         q: Option<&str>,
@@ -511,41 +565,21 @@ where
                     tags::list_all::<B, P::Tags>(repositories.tags(), None, name, &filter)
                         .await
                         .map_err(from_op)?;
-                tags.sort_by_cached_key(filter::tag_written);
+                tags.sort_by_cached_key(Tag::written);
                 tags.into_iter().map(FilterValue::Tag).collect()
             }
-            FilterField::Sprint => sprints::list_all::<B, P::Sprints>(
-                repositories.sprints(),
-                None,
-                name,
-                &SprintFilter {},
-            )
-            .await
-            .map_err(from_op)?
-            .iter()
-            .map(|s| {
-                FilterValue::Sprint(SprintOption {
-                    id: s.id,
-                    name: s.name().clone(),
-                })
-            })
-            .collect(),
-            FilterField::Release => releases::list_all::<B, P::Releases>(
-                repositories.releases(),
-                None,
-                name,
-                &ReleaseFilter {},
-            )
-            .await
-            .map_err(from_op)?
-            .iter()
-            .map(|r| {
-                FilterValue::Release(ReleaseOption {
-                    id: r.id,
-                    name: r.name().clone(),
-                })
-            })
-            .collect(),
+            FilterField::Sprint => self
+                .sprints(name)
+                .await?
+                .iter()
+                .map(|s| FilterValue::Sprint(sprint_option(s)))
+                .collect(),
+            FilterField::Release => self
+                .releases(name)
+                .await?
+                .iter()
+                .map(|r| FilterValue::Release(release_option(r)))
+                .collect(),
             FilterField::Kind => WorkItemKind::ALL
                 .into_iter()
                 .map(FilterValue::Kind)
@@ -561,47 +595,25 @@ where
         })
     }
 
-    /// The Work Items a `parent` suggestion offers for `text`: the Work Item `#<id>` when it
-    /// exists, otherwise up to 21 Work Items whose title contains `text`, as the free text
-    /// matches (FR-VIEW-041).
+    /// The Work Items a `parent` suggestion offers for `text`: up to 21 of those that the same
+    /// text selects as the free text of the filter (FR-VIEW-041).
     async fn parent_candidates(
         &self,
-        name: &planner_domain::values::ProjectName,
+        name: &ProjectName,
         text: &str,
     ) -> Result<Vec<FilterValue>, BusinessError> {
-        let repositories = &*self.deps.project;
-        if let Some(digits) = text.strip_prefix('#') {
-            let id = digits
-                .parse::<u32>()
-                .ok()
-                .and_then(|n| WorkItemId::new(n).ok());
-            return Ok(match id {
-                Some(id)
-                    if work_items::exists::<B, P::WorkItems>(
-                        repositories.work_items(),
-                        None,
-                        name,
-                        &id,
-                    )
-                    .await
-                    .map_err(from_op)? =>
-                {
-                    vec![FilterValue::WorkItem(id)]
-                }
-                _ => Vec::new(),
-            });
-        }
-        let query = WorkItemQuery {
+        let mut query = WorkItemQuery {
             conditions: Vec::new(),
-            search: Some(Search::Title(text.to_owned())),
+            search: None,
         };
+        query.search = Some(filter::search(text, &mut query));
         let request = PageRequest {
             offset: 0,
             limit: u16::try_from(SUGGESTIONS + 1).unwrap_or(u16::MAX),
             order: Order::Asc,
         };
         Ok(calls::list_view::<B, P::WorkItems>(
-            repositories.work_items(),
+            self.deps.project.work_items(),
             None,
             name,
             &query,
@@ -808,6 +820,8 @@ pub fn gantt_view(
     // Nothing drawn: no row, no Sprint and no Release (FR-VIEW-018).
     let Extent(Some((first, last))) = extent else {
         return GanttView {
+            sprint: None,
+            release: None,
             axis: None,
             rows: Vec::new(),
             sprints: Vec::new(),
@@ -868,6 +882,8 @@ pub fn gantt_view(
     }
 
     GanttView {
+        sprint: None,
+        release: None,
         axis: Some(axis(first, last)),
         rows,
         sprints: bands,
@@ -879,19 +895,28 @@ pub fn gantt_view(
 // Work Item tree
 // ---------------------------------------------------------------------------------------------
 
-/// The longest parent chain: Task → User Story → Feature → Epic (`ck_work_items_hierarchy`).
-const MAX_LINKS: u8 = 3;
+/// What the tree reads: no Issue, which is never in it, and no title of a closed Work Item, which
+/// is never shown (FR-VIEW-021).
+const TREE: OutlineScope<'static> = OutlineScope {
+    without: &[WorkItemKind::Issue],
+    closed_titles: false,
+};
 
-/// True for the kinds whose open Work Items are root nodes (FR-VIEW-022 items 1–2); they never
-/// have a parent (BR-WI-016).
-const fn is_root_kind(kind: WorkItemKind) -> bool {
-    matches!(
-        kind,
-        WorkItemKind::Epic | WorkItemKind::Defect | WorkItemKind::Refactoring | WorkItemKind::Spike
-    )
-}
+/// The longest parent chain BR-WI-014 allows: Task → User Story → Feature → Epic.
+const MAX_LINKS: u8 = {
+    let mut longest = 0;
+    let mut i = 0;
+    while i < WorkItemKind::ALL.len() {
+        let links = WorkItemKind::ALL[i].longest_parent_chain();
+        if links > longest {
+            longest = links;
+        }
+        i += 1;
+    }
+    longest
+};
 
-/// The Work Item tree of the outline `rows`, every non-Issue Work Item, open and closed, in
+/// The Work Item tree of the outline `rows`, every Work Item of [`TREE`], open and closed, in
 /// ascending `id` (business-outputs.md, Work Item tree; FR-VIEW-021…025, BR-VIEW-001,
 /// BR-VIEW-002).
 ///
@@ -908,20 +933,13 @@ const fn is_root_kind(kind: WorkItemKind) -> bool {
 /// title.
 fn work_item_tree(rows: &[WorkItemOutline]) -> Result<WorkItemTree, &'static str> {
     let outline = Outline::new(rows)?;
-    let roots = outline.preorder(outline.top(|k| k == WorkItemKind::Epic).chain(outline.top(
-        |k| {
-            matches!(
-                k,
-                WorkItemKind::Defect | WorkItemKind::Refactoring | WorkItemKind::Spike
-            )
-        },
-    )))?;
-    let no_parent = outline.preorder(outline.top(|k| {
-        matches!(
-            k,
-            WorkItemKind::Feature | WorkItemKind::UserStory | WorkItemKind::Task
-        )
-    }))?;
+    // FR-VIEW-022: the Epics, then the other kinds that never have a parent (BR-WI-016).
+    let roots = outline.preorder(
+        outline
+            .top(|k| k == WorkItemKind::Epic)
+            .chain(outline.top(|k| k != WorkItemKind::Epic && !k.may_have_parent())),
+    )?;
+    let no_parent = outline.preorder(outline.top(WorkItemKind::may_have_parent))?;
     Ok(WorkItemTree { roots, no_parent })
 }
 
@@ -930,7 +948,8 @@ fn work_item_tree(rows: &[WorkItemOutline]) -> Result<WorkItemTree, &'static str
 struct Outline<'a> {
     rows: &'a [WorkItemOutline],
     parents: Vec<Option<usize>>,
-    progress: Vec<TaskProgress>,
+    /// The closed and all descendant Tasks.
+    tasks: Vec<(u32, u32)>,
     /// `starts[i]..starts[i + 1]` is the range of row `i`'s open children in `children`.
     starts: Vec<usize>,
     children: Vec<usize>,
@@ -952,12 +971,12 @@ impl<'a> Outline<'a> {
                     .transpose()
             })
             .collect::<Result<Vec<Option<usize>>, _>>()?;
-        let progress = task_progress(rows, &parents)?;
+        let tasks = task_counts(rows, &parents)?;
         let (starts, children) = open_children(rows, &parents)?;
         Ok(Self {
             rows,
             parents,
-            progress,
+            tasks,
             starts,
             children,
         })
@@ -984,7 +1003,7 @@ impl<'a> Outline<'a> {
             stack.push((first, 0));
             while let Some((i, depth)) = stack.pop() {
                 let row = &self.rows[i];
-                let counts = self.progress[i];
+                let (closed, total) = self.tasks[i];
                 nodes.push(WorkItemTreeNode {
                     id: row.id,
                     kind: row.kind,
@@ -993,7 +1012,7 @@ impl<'a> Outline<'a> {
                         .clone()
                         .ok_or("work item outline open row without a title")?,
                     depth,
-                    progress: (counts.total > 0).then_some(counts),
+                    progress: progress(closed, total),
                 });
                 // Reversed, so that the lowest id is popped first.
                 for &child in self.children[self.starts[i]..self.starts[i + 1]]
@@ -1008,19 +1027,13 @@ impl<'a> Outline<'a> {
     }
 }
 
-/// The Task counts of every row: each Task, open or closed, counts for each of its ancestors
+/// The closed and all Tasks under every row: each Task, open or closed, counts for each of its ancestors
 /// (FR-VIEW-025, BR-VIEW-002).
-fn task_progress(
+fn task_counts(
     rows: &[WorkItemOutline],
     parents: &[Option<usize>],
-) -> Result<Vec<TaskProgress>, &'static str> {
-    let mut progress = vec![
-        TaskProgress {
-            closed: 0,
-            total: 0
-        };
-        rows.len()
-    ];
+) -> Result<Vec<(u32, u32)>, &'static str> {
+    let mut counts = vec![(0_u32, 0_u32); rows.len()];
     for (row, parent) in rows.iter().zip(parents) {
         if row.kind != WorkItemKind::Task {
             continue;
@@ -1030,17 +1043,15 @@ fn task_progress(
         while let Some(ancestor) = at {
             links += 1;
             if links > MAX_LINKS {
-                return Err("work item outline parent chain longer than 3 links");
+                return Err("work item outline parent chain longer than the kinds admit");
             }
-            let counts = &mut progress[ancestor];
-            counts.total = counts.total.saturating_add(1);
-            if row.closed {
-                counts.closed = counts.closed.saturating_add(1);
-            }
+            let (closed, total) = &mut counts[ancestor];
+            *total = total.saturating_add(1);
+            *closed = closed.saturating_add(u32::from(row.closed));
             at = parents[ancestor];
         }
     }
-    Ok(progress)
+    Ok(counts)
 }
 
 /// The open children of every row, in ascending id (FR-VIEW-023), as a flat adjacency array:
@@ -1052,7 +1063,7 @@ fn open_children(
     let mut starts = vec![0_usize; rows.len() + 1];
     for (row, parent) in rows.iter().zip(parents) {
         let Some(parent) = *parent else { continue };
-        if is_root_kind(row.kind) {
+        if !row.kind.may_have_parent() {
             return Err("work item outline root kind with a parent");
         }
         if row.closed {
@@ -1117,7 +1128,7 @@ mod tests {
                 vec![row(1, Epic, None, true), row(2, Feature, Some(1), false)],
             ),
             (
-                "parent chain longer than 3 links",
+                "parent chain longer than the kinds admit",
                 vec![
                     row(1, Feature, Some(4), false),
                     row(2, UserStory, Some(1), false),

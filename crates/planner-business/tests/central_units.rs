@@ -14,8 +14,7 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AuthorizeInput, AuthorizeOutcome, CodeExchangeInput, ConsentOutcome, IssuedToken,
     LoginCallbackInput, MemberPatch, NewMemberInput, NewProjectInput, PageInput, PhotoInput,
-    ProfilePatch, ProjectSettingsPatch, ProjectSwitcher, ReadableProject, RefreshInput,
-    UserEmailPurpose,
+    ProfilePatch, ProjectSettingsPatch, ProjectSwitcher, ReadableProject, RefreshInput, UserInput,
 };
 use planner_business_contracts::error::{Code, ErrorKind, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -119,16 +118,16 @@ async fn tokens_of(w: &World, user: UserId) -> Vec<planner_domain::entities::Tok
         .items
 }
 
-fn new_project(name: &str, owners: Vec<u32>) -> NewProjectInput {
+fn new_project(name: &str, owners: &[u32]) -> NewProjectInput {
     NewProjectInput {
         name: Some(name.to_owned()),
-        owners,
+        owners: owners.iter().map(ToString::to_string).collect(),
     }
 }
 
 fn member_input(user: u32, role: &str) -> NewMemberInput {
     NewMemberInput {
-        user: Some(user),
+        user: Some(UserInput::from(user)),
         role: Some(role.to_owned()),
     }
 }
@@ -146,10 +145,7 @@ async fn fr_prj_005_create_project_activates_it_with_owner_roles_and_central_ent
     w.clock.set(at("2026-06-15T09:30:00"));
     let created = w
         .projects_unit()
-        .create_project(
-            &session(admin),
-            &new_project("beta", vec![b.get(), a.get()]),
-        )
+        .create_project(&session(admin), &new_project("beta", &[b.get(), a.get()]))
         .await
         .expect("create");
     assert_eq!(created.name.as_str(), "beta");
@@ -199,20 +195,20 @@ async fn fr_acc_018_create_project_with_owner_without_profile_refused_acc_no_pro
     let admin = w.user("admin", true).await;
     let unit = w.projects_unit();
     assert_rule(
-        unit.create_project(&session(admin), &new_project("beta", vec![999]))
+        unit.create_project(&session(admin), &new_project("beta", &[999]))
             .await,
         Code::AccNoProfile,
         "FR-ACC-018",
     );
     // An id beyond the users id range has no profile either.
     assert_rule(
-        unit.create_project(&session(admin), &new_project("beta", vec![16_777_216]))
+        unit.create_project(&session(admin), &new_project("beta", &[16_777_216]))
             .await,
         Code::AccNoProfile,
         "FR-ACC-018",
     );
     // Nothing was reserved: the name is still free.
-    unit.create_project(&session(admin), &new_project("beta", vec![admin.get()]))
+    unit.create_project(&session(admin), &new_project("beta", &[admin.get()]))
         .await
         .expect("name still free");
 }
@@ -223,7 +219,7 @@ async fn fr_acc_015_create_project_owners_required_and_not_repeated() {
     let admin = w.user("admin", true).await;
     let unit = w.projects_unit();
     let e = assert_field(
-        unit.create_project(&session(admin), &new_project("beta", vec![]))
+        unit.create_project(&session(admin), &new_project("beta", &[]))
             .await,
         "owners",
         FieldCode::Required,
@@ -232,14 +228,14 @@ async fn fr_acc_015_create_project_owners_required_and_not_repeated() {
     assert_field(
         unit.create_project(
             &session(admin),
-            &new_project("beta", vec![admin.get(), admin.get()]),
+            &new_project("beta", &[admin.get(), admin.get()]),
         )
         .await,
         "owners",
         FieldCode::Repeated,
     );
     assert_field(
-        unit.create_project(&session(admin), &new_project("Bad Name", vec![admin.get()]))
+        unit.create_project(&session(admin), &new_project("Bad Name", &[admin.get()]))
             .await,
         "name",
         FieldCode::Malformed,
@@ -254,7 +250,7 @@ async fn fr_acc_022_create_project_with_deactivated_owner_refused() {
     w.deactivate(gone).await;
     assert_rule(
         w.projects_unit()
-            .create_project(&session(admin), &new_project("beta", vec![gone.get()]))
+            .create_project(&session(admin), &new_project("beta", &[gone.get()]))
             .await,
         Code::AccUserDeactivated,
         "FR-ACC-022",
@@ -266,7 +262,7 @@ async fn fr_prj_006_duplicate_project_name_refused() {
     let p = Proj::new().await;
     assert_code(
         p.w.projects_unit()
-            .create_project(&p.admin_c(), &new_project("alpha", vec![p.owner.get()]))
+            .create_project(&p.admin_c(), &new_project("alpha", &[p.owner.get()]))
             .await,
         Code::Duplicate,
     );
@@ -276,7 +272,7 @@ async fn fr_prj_006_duplicate_project_name_refused() {
 async fn fr_acc_007_fr_auth_017_create_project_admin_session_only() {
     let p = Proj::new().await;
     let unit = p.w.projects_unit();
-    let input = new_project("beta", vec![p.owner.get()]);
+    let input = new_project("beta", &[p.owner.get()]);
     assert_code(
         unit.create_project(&p.owner_c(), &input).await,
         Code::Forbidden,
@@ -295,7 +291,7 @@ async fn provisioning_failure_leaves_the_project_in_provisioning_for_recovery() 
         .fail_next(DataError::Other("disk full".into()));
     assert_code(
         w.projects_unit()
-            .create_project(&session(admin), &new_project("beta", vec![admin.get()]))
+            .create_project(&session(admin), &new_project("beta", &[admin.get()]))
             .await,
         Code::Internal,
     );
@@ -643,7 +639,7 @@ async fn fr_prj_016_the_current_project_falls_back_to_the_first() {
     // The role in the remembered project removed: the first of what remains.
     let access = p.w.access();
     access
-        .remove_member(&p.admin_c(), "api", p.member.get())
+        .remove_member(&p.admin_c(), "api", &UserInput::from(p.member.get()))
         .await
         .expect("remove role");
     assert_eq!(current(Some("api")).await.as_deref(), Some("web"));
@@ -755,7 +751,7 @@ async fn fr_acc_023_membership_operations_on_a_user_id_of_no_user() {
     let entries = p.w.central_log().await.len();
     let roles = roles_of_project(&p.w, p.id).await;
     let patch = MemberPatch {
-        role: Some("member".into()),
+        role: Some(Some("member".into())),
     };
     for id in [35, 0, 16_777_216, u32::MAX] {
         let check = |e: planner_business_contracts::error::BusinessError| {
@@ -772,13 +768,13 @@ async fn fr_acc_023_membership_operations_on_a_user_id_of_no_user() {
         );
         check(
             access
-                .update_member(&p.owner_c(), p.name, id, &patch)
+                .update_member(&p.owner_c(), p.name, &UserInput::from(id), &patch)
                 .await
                 .expect_err("set role"),
         );
         check(
             access
-                .remove_member(&p.owner_c(), p.name, id)
+                .remove_member(&p.owner_c(), p.name, &UserInput::from(id))
                 .await
                 .expect_err("remove"),
         );
@@ -791,11 +787,15 @@ async fn fr_acc_023_membership_operations_on_a_user_id_of_no_user() {
                 Code::Forbidden,
             );
             assert_code(
-                access.update_member(&caller, p.name, id, &patch).await,
+                access
+                    .update_member(&caller, p.name, &UserInput::from(id), &patch)
+                    .await,
                 Code::Forbidden,
             );
             assert_code(
-                access.remove_member(&caller, p.name, id).await,
+                access
+                    .remove_member(&caller, p.name, &UserInput::from(id))
+                    .await,
                 Code::Forbidden,
             );
         }
@@ -807,7 +807,9 @@ async fn fr_acc_023_membership_operations_on_a_user_id_of_no_user() {
             Role::Owner,
         );
         assert_role_refusal(
-            access.remove_member(&p.outsider_c(), p.name, id).await,
+            access
+                .remove_member(&p.outsider_c(), p.name, &UserInput::from(id))
+                .await,
             None,
             Role::Owner,
         );
@@ -827,11 +829,16 @@ async fn fr_acc_023_membership_operations_on_a_user_id_of_no_user() {
     // An existing user who is not a member: NOT_FOUND without requirement.
     for result in [
         access
-            .update_member(&p.owner_c(), p.name, p.outsider.get(), &patch)
+            .update_member(
+                &p.owner_c(),
+                p.name,
+                &UserInput::from(p.outsider.get()),
+                &patch,
+            )
             .await
             .map(|_| ()),
         access
-            .remove_member(&p.owner_c(), p.name, p.outsider.get())
+            .remove_member(&p.owner_c(), p.name, &UserInput::from(p.outsider.get()))
             .await,
     ] {
         let e = assert_code(result, Code::NotFound);
@@ -970,9 +977,9 @@ async fn fr_acc_009_role_change_in_place_and_unchanged_role_writes_nothing() {
         .update_member(
             &p.owner_c(),
             p.name,
-            p.member.get(),
+            &UserInput::from(p.member.get()),
             &MemberPatch {
-                role: Some("viewer".into()),
+                role: Some(Some("viewer".into())),
             },
         )
         .await
@@ -997,9 +1004,9 @@ async fn fr_acc_009_role_change_in_place_and_unchanged_role_writes_nothing() {
         .update_member(
             &p.owner_c(),
             p.name,
-            p.member.get(),
+            &UserInput::from(p.member.get()),
             &MemberPatch {
-                role: Some("viewer".into()),
+                role: Some(Some("viewer".into())),
             },
         )
         .await
@@ -1016,18 +1023,23 @@ async fn fr_acc_014_last_owner_cannot_be_demoted_or_removed() {
     let p = Proj::new().await;
     let access = p.w.access();
     let demote = MemberPatch {
-        role: Some("member".into()),
+        role: Some(Some("member".into())),
     };
     assert_rule(
         access
-            .update_member(&p.owner_c(), p.name, p.owner.get(), &demote)
+            .update_member(
+                &p.owner_c(),
+                p.name,
+                &UserInput::from(p.owner.get()),
+                &demote,
+            )
             .await,
         Code::AccLastOwner,
         "FR-ACC-014",
     );
     assert_rule(
         access
-            .remove_member(&p.admin_c(), p.name, p.owner.get())
+            .remove_member(&p.admin_c(), p.name, &UserInput::from(p.owner.get()))
             .await,
         Code::AccLastOwner,
         "FR-ACC-014",
@@ -1037,15 +1049,20 @@ async fn fr_acc_014_last_owner_cannot_be_demoted_or_removed() {
         .update_member(
             &p.owner_c(),
             p.name,
-            p.member.get(),
+            &UserInput::from(p.member.get()),
             &MemberPatch {
-                role: Some("owner".into()),
+                role: Some(Some("owner".into())),
             },
         )
         .await
         .expect("promote");
     access
-        .update_member(&p.owner_c(), p.name, p.owner.get(), &demote)
+        .update_member(
+            &p.owner_c(),
+            p.name,
+            &UserInput::from(p.owner.get()),
+            &demote,
+        )
         .await
         .expect("demote self");
 }
@@ -1055,7 +1072,7 @@ async fn fr_acc_009_remove_member_deletes_the_role_with_an_entry() {
     let p = Proj::new().await;
     let access = p.w.access();
     access
-        .remove_member(&p.owner_c(), p.name, p.viewer.get())
+        .remove_member(&p.owner_c(), p.name, &UserInput::from(p.viewer.get()))
         .await
         .expect("remove");
     assert_eq!(roles_of_user(&p.w, p.viewer).await, 0);
@@ -1066,7 +1083,7 @@ async fn fr_acc_009_remove_member_deletes_the_role_with_an_entry() {
     );
     assert_code(
         access
-            .remove_member(&p.owner_c(), p.name, p.outsider.get())
+            .remove_member(&p.owner_c(), p.name, &UserInput::from(p.outsider.get()))
             .await,
         Code::NotFound,
     );
@@ -1236,9 +1253,10 @@ async fn user_with_email(w: &World, sub: &str, email: &str) -> UserId {
         .expect("create user")
 }
 
-/// FR-CLI-018…020 (web-api.md Member designation): an `email` resolves, ignoring letter case
-/// and surrounding spaces, to the one active user who has it; deactivated users never match;
-/// none is `NOT_FOUND` (FR-CLI-019), several `ACC_USER_AMBIGUOUS` naming the ids ascending.
+/// FR-CLI-018…020 (web-api.md Member designation): an `email` names, ignoring letter case and
+/// surrounding spaces, the one active user who has it, in every membership operation; deactivated
+/// users never match; none is `NOT_FOUND` (FR-CLI-019), several `ACC_USER_AMBIGUOUS` naming the ids
+/// ascending. The field validation and the permission check come first.
 #[tokio::test]
 async fn fr_cli_018_020_member_email_resolution() {
     use planner_business_contracts::error::ErrorExtension;
@@ -1249,49 +1267,60 @@ async fn fr_cli_018_020_member_email_resolution() {
     p.w.deactivate(rui).await;
     let team_a = user_with_email(&p.w, "team-a", "team@example.com").await;
     let team_b = user_with_email(&p.w, "team-b", "TEAM@example.com").await;
-    let entries = p.w.central_log().await.len();
+    let email = |text: &str| UserInput::IdOrEmail(text.to_owned());
+    let new = |text: &str, role: &str| NewMemberInput {
+        user: Some(email(text)),
+        role: Some(role.to_owned()),
+    };
+    let role = |name: &str| MemberPatch {
+        role: Some(Some(name.to_owned())),
+    };
 
-    let id = access
-        .resolve_user_email(
-            &p.owner_c(),
-            p.name,
-            "  ana@example.COM ",
-            UserEmailPurpose::Membership,
-        )
+    let added = access
+        .add_member(&p.owner_c(), p.name, &new("  ana@example.COM ", "viewer"))
         .await
-        .expect("resolved");
-    assert_eq!(id, ana.get());
-    // An administrator has the owner's rights.
-    let id = access
-        .resolve_user_email(
+        .expect("added");
+    assert_eq!(added.user.id, ana);
+    // An administrator has the owner's rights. Only digits are an id, in a text too.
+    let changed = access
+        .update_member(
             &p.admin_c(),
             p.name,
-            "ana@example.com",
-            UserEmailPurpose::Membership,
+            &email("ana@example.com"),
+            &role("member"),
         )
         .await
-        .expect("resolved");
-    assert_eq!(id, ana.get());
+        .expect("changed");
+    assert_eq!((changed.user.id, changed.role), (ana, Role::Member));
+    access
+        .remove_member(&p.owner_c(), p.name, &email(&ana.get().to_string()))
+        .await
+        .expect("removed");
+    let entries = p.w.central_log().await.len();
 
-    for email in ["rui@example.com", "nobody@example.com", ""] {
-        let e = assert_code(
+    for text in ["rui@example.com", "nobody@example.com", "+1"] {
+        for refused in [
             access
-                .resolve_user_email(&p.owner_c(), p.name, email, UserEmailPurpose::Membership)
+                .add_member(&p.owner_c(), p.name, &new(text, "member"))
+                .await
+                .map(|_| ()),
+            access
+                .update_member(&p.owner_c(), p.name, &email(text), &role("member"))
+                .await
+                .map(|_| ()),
+            access
+                .remove_member(&p.owner_c(), p.name, &email(text))
                 .await,
-            Code::NotFound,
-        );
-        assert_eq!(e.requirement(), Some("FR-CLI-019"), "{email}");
-        assert_eq!(e.detail(), "No active user has that e-mail address.");
+        ] {
+            let e = assert_code(refused, Code::NotFound);
+            assert_eq!(e.requirement(), Some("FR-CLI-019"), "{text}");
+            assert_eq!(e.detail(), "No active user has that e-mail address.");
+        }
     }
 
     let e = assert_code(
         access
-            .resolve_user_email(
-                &p.owner_c(),
-                p.name,
-                "team@example.com",
-                UserEmailPurpose::Membership,
-            )
+            .add_member(&p.owner_c(), p.name, &new("team@example.com", "member"))
             .await,
         Code::AccUserAmbiguous,
     );
@@ -1303,26 +1332,64 @@ async fn fr_cli_018_020_member_email_resolution() {
         Some(&ErrorExtension::MatchingUsers(expected))
     );
 
-    // Permission first: the same refusal whether or not the e-mail matches (FR-CLI-018).
-    for email in ["ana@example.com", "nobody@example.com", "team@example.com"] {
-        // FR-ACC-024 (W18): the role refusal names the role, or none, and `owner`.
-        assert_role_refusal(
+    for text in ["ana@example.com", "nobody@example.com", "team@example.com"] {
+        // The fields first: the same refusal whether or not the e-mail matches.
+        assert_code(
             access
-                .resolve_user_email(&p.member_c(), p.name, email, UserEmailPurpose::Membership)
+                .add_member(&p.owner_c(), p.name, &new(text, "Owner"))
                 .await,
-            Some(Role::Member),
-            Role::Owner,
+            Code::ValidationFailed,
         );
-        assert_role_refusal(
-            access
-                .resolve_user_email(&p.outsider_c(), p.name, email, UserEmailPurpose::Membership)
-                .await,
-            None,
-            Role::Owner,
-        );
+        // Then the permission (FR-CLI-018). FR-ACC-024 (W18): the role refusal names the role, or
+        // none, and `owner`.
+        for (caller, held) in [(p.member_c(), Some(Role::Member)), (p.outsider_c(), None)] {
+            assert_role_refusal(
+                access
+                    .add_member(&caller, p.name, &new(text, "member"))
+                    .await,
+                held,
+                Role::Owner,
+            );
+            assert_role_refusal(
+                access.remove_member(&caller, p.name, &email(text)).await,
+                held,
+                Role::Owner,
+            );
+        }
     }
     // Nothing was written.
     assert_eq!(p.w.central_log().await.len(), entries);
+}
+
+/// N1 of the layer audit: a member without a user is `REQUIRED` on `user`, whatever says so: the
+/// member missing, `null`, or empty as an id or as a text (FR-ACC-009, FR-PLT-034).
+#[tokio::test]
+async fn fr_acc_009_a_member_without_a_user_is_required() {
+    let p = Proj::new().await;
+    for user in [
+        None,
+        Some(UserInput::Id(String::new())),
+        Some(UserInput::IdOrEmail("  ".to_owned())),
+    ] {
+        let input = NewMemberInput {
+            user: user.clone(),
+            role: Some("member".to_owned()),
+        };
+        let e = assert_code(
+            p.w.access().add_member(&p.owner_c(), p.name, &input).await,
+            Code::ValidationFailed,
+        );
+        let fields: Vec<_> = e
+            .errors()
+            .iter()
+            .map(|f| (f.field.as_ref(), f.code, f.requirement))
+            .collect();
+        assert_eq!(
+            fields,
+            [("user", FieldCode::Required, "FR-ACC-009")],
+            "{user:?}"
+        );
+    }
 }
 
 /// FR-IDN-032: the photo of a user without one, or whose file is absent, is `IDN_NO_PHOTO`;
@@ -1940,7 +2007,11 @@ async fn architecture_photo_replacement_order_write_touch_then_commit() {
         .iter()
         .find(|f| f.name == PhotoFileName::Photo(old))
         .expect("old");
-    assert!(old_file.modified > ancient);
+    assert_eq!(
+        old_file.modified,
+        p.w.clock.now(),
+        "the instant of the business clock"
+    );
     let content =
         p.w.photos
             .read(&new_key)
@@ -2482,6 +2553,78 @@ async fn fr_auth_039_040_053_070_refresh_rotation_reuse_and_expiry() {
     );
 }
 
+/// FR-AUTH-010, FR-AUTH-040, FR-AUTH-053: a refresh credential, current or replaced, from the
+/// device of the token or from another. A replaced one revokes the token from either, once, with
+/// the audit entry of FR-AUD-016; a current one from another device changes nothing; and another
+/// device is told the same in both cases.
+#[tokio::test]
+async fn fr_auth_053_a_replaced_refresh_credential_revokes_whatever_the_device() {
+    for (replaced, device, answer, revoked) in [
+        (false, DEV, None, false),
+        (false, DEV2, Some(Code::DeviceMismatch), false),
+        (true, DEV, Some(Code::RefreshReused), true),
+        (true, DEV2, Some(Code::DeviceMismatch), true),
+    ] {
+        let what = format!("replaced {replaced}, on {device}");
+        let p = Proj::new().await;
+        let auth = p.w.authentication();
+        let first = cli_login(&p.w, &p.member_c(), DEV, "login").await;
+        let r1 = first.refresh_token.clone().expect("refresh");
+        let second = auth
+            .refresh(&refresh_input(&r1, DEV))
+            .await
+            .expect("the first refresh");
+        let r2 = second.refresh_token.clone().expect("refresh");
+        let before = token_entries(&p.w).await;
+        let sent = if replaced { &r1 } else { &r2 };
+        let result = auth.refresh(&refresh_input(sent, device)).await;
+        match answer {
+            None => drop(result.expect("refreshed")),
+            Some(code) => {
+                let error = assert_code(result, code);
+                if code == Code::DeviceMismatch {
+                    // Nothing in it tells a replaced credential from a current one.
+                    assert_eq!(error.requirement(), Some("FR-AUTH-010"), "{what}");
+                    assert_eq!(
+                        error.detail(),
+                        "The DEVICE-ID differs from the token's device.",
+                        "{what}"
+                    );
+                    assert_eq!(error.extension(), None, "{what}");
+                }
+            }
+        }
+        let token = tokens_of(&p.w, p.member).await[0].clone();
+        assert_eq!(token.revoked(), revoked, "{what}");
+        let entries = token_entries(&p.w).await.split_off(before.len());
+        let expected = if revoked {
+            vec![(
+                AuditAction::Modify,
+                token.id.get(),
+                p.member,
+                DEV.to_owned(),
+            )]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(entries, expected, "{what}");
+
+        // Presented again: refused, and the token is revoked once.
+        if revoked {
+            let again = match device {
+                DEV => Code::TokenRevoked,
+                _ => Code::DeviceMismatch,
+            };
+            assert_code(auth.refresh(&refresh_input(&r1, device)).await, again);
+            assert_code(
+                auth.refresh(&refresh_input(&r2, DEV)).await,
+                Code::TokenRevoked,
+            );
+            assert_eq!(token_entries(&p.w).await.len(), before.len() + 1, "{what}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn fr_auth_059_a_setup_token_lives_365_days_without_refresh() {
     let p = Proj::new().await;
@@ -2515,7 +2658,7 @@ async fn fr_auth_004_028_044_token_list_and_website_revocation() {
         .await
         .expect("list");
     assert_eq!(page.items.len(), 2);
-    assert!(page.items.iter().all(|v| v.can_revoke));
+    assert!(page.items.iter().all(|v| v.can_revoke && !v.revoked));
     let (login_view, setup_view) = (&page.items[0], &page.items[1]);
     assert_eq!(login_view.kind, TokenKind::Login);
     assert!(login_view.last_use.is_some());
@@ -2530,7 +2673,7 @@ async fn fr_auth_004_028_044_token_list_and_website_revocation() {
         .revoke_token(&p.member_c(), setup_view.id.get())
         .await
         .expect("revoke");
-    assert!(!view.can_revoke);
+    assert!(view.revoked && !view.can_revoke);
     assert_eq!(
         token_entries(&p.w).await.last().cloned(),
         Some((
@@ -2863,4 +3006,52 @@ async fn logout_deletes_the_session_without_an_entry() {
     auth.logout(&caller).await.expect("logout");
     assert_eq!(sessions_of(&p.w, p.member).await, 0);
     assert_empty(&p.w.central_log().await);
+}
+
+/// FR-IDN-021, FR-IDN-031: the business layer chooses the name that a search shows, as everywhere:
+/// `displayname`, else `name`, else none.
+#[tokio::test]
+async fn fr_idn_021_a_search_shows_the_name_of_the_profile() {
+    let p = Proj::new().await;
+    let set = async |user: planner_domain::ids::UserId, displayname: &str| {
+        let patch = ProfilePatch {
+            displayname: Some(Some(displayname.to_owned())),
+            ..ProfilePatch::default()
+        };
+        p.w.identity()
+            .update_own_profile(&session(user), &patch)
+            .await
+            .expect("profile")
+    };
+    let shown = async || {
+        let access = p.w.access();
+        let found = access.search_users(&p.admin_c(), "owner").await;
+        let items = found.expect("search").items;
+        items
+            .into_iter()
+            .find(|user| user.id == p.owner)
+            .expect("the owner")
+    };
+    let name = shown().await.display.expect("a name");
+    let changed = set(p.owner, "Chosen").await;
+    assert_eq!(changed.user.display.as_deref(), Some("Chosen"));
+    assert_ne!(name, "Chosen");
+    assert_eq!(shown().await, changed.user);
+}
+
+/// security.md, Pre-login cookie: the lifetime given for the cookie is that of its content.
+#[tokio::test]
+async fn security_pre_login_cookie_lives_as_long_as_its_content() {
+    let w = World::new();
+    let identity = w.identity();
+    let started = identity.login_start(None).await.expect("start");
+    let state = state_of(&started.prelogin);
+    let input = callback(&started.prelogin, Some(&state), Some("code"));
+    w.clock
+        .advance(Duration::from_secs(u64::from(started.max_age)));
+    assert_code(
+        identity.login_callback(&input).await,
+        Code::AuthLoginInvalid,
+    );
+    assert_eq!(started.max_age, 600);
 }

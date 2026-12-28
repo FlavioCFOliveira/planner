@@ -3,8 +3,8 @@
 //!
 //! Ids only, no text but the search pattern, no special value left unresolved: `Me` and
 //! `Current` never reach this type. One hand-written builder of the MariaDB data layer renders
-//! it into the conditions of `IWorkItemRepository::list_view`, `IBoardCardRepository::page`
-//! and `IBoardCardRepository::count_by_column`. It is not a generated `Filter` (R2, CG8): its
+//! it into the conditions of `IWorkItemRepository::list_view`, `IBoardCardRepository::page`,
+//! `IBoardCardRepository::page_up_to` and `IBoardCardRepository::count_by_column`. It is not a generated `Filter` (R2, CG8): its
 //! lists and repeated `EXISTS` vary in length.
 
 use planner_domain::enums::WorkItemKind;
@@ -85,6 +85,12 @@ pub enum Condition {
     ParentNone,
     /// `parent` `=` `Any`.
     ParentAny,
+    /// Another Work Item than this one (FR-VIEW-078).
+    IdNot(WorkItemId),
+    /// Not already linked as blocking this Work Item (FR-VIEW-078).
+    NotBlocking(WorkItemId),
+    /// Not already linked as blocked by this Work Item (FR-VIEW-078).
+    NotBlockedBy(WorkItemId),
     /// `state` `=` `open`: `closeddt` NULL (FR-VIEW-042).
     Open,
     /// `state` `=` `closed`: `closeddt` set (FR-VIEW-042).

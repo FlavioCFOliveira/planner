@@ -34,7 +34,9 @@
   `codes` holds, per database, table and constraint, the code and requirement of
   web-api.md Business-rule codes for the constraints that have one; every other
   `UNIQUE`/`PRIMARY` violation is `DUPLICATE` and every other foreign-key violation follows
-  web-api.md Status mapping. Read by the business-layer templates (CG7).
+  web-api.md Status mapping. `{"rerun": true}` in place of a code marks the constraint that two
+  operations doing the same thing at once violate: the one that lost runs again (L4). Read by the
+  business-layer templates (CG7).
 -#}
 
 {%- set central = {
@@ -184,6 +186,9 @@
     referenced); 1452 is REFERENCE_NOT_FOUND (web-api.md Status mapping). -#}
 {%- set codes = {
   "central": {
+    "users": {
+      "uq_users_idp_subject": {"rerun": true},
+    },
     "project_roles": {
       "uq_project_roles": {"code": "ACC_ALREADY_MEMBER", "requirement": "FR-ACC-025"},
     },

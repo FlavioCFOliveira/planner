@@ -9,24 +9,17 @@ use planner_business_contracts::dto::UserRef;
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
+use planner_data::repositories::ProjectRoleFilter;
+use planner_domain::entities::User;
 use planner_domain::enums::Role;
 use planner_domain::ids::{ProjectId, UserId};
 
 use crate::internal::calls;
-use crate::internal::outputs::user_ref;
-use crate::internal::plumbing::central::users;
-use crate::internal::refusal::{conflict, internal, not_found};
+use crate::internal::outputs::{user_label, user_ref};
+use crate::internal::plumbing::central::{project_roles, users};
+use crate::internal::refusal::{conflict, internal, no_user};
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::OpError;
-
-/// `NOT_FOUND` naming `user`, an id of no user, with `requirement` (FR-WI-031 for an
-/// assignment or creation; web-api.md Work Item assignee).
-#[must_use]
-pub fn no_user(user: u32, requirement: &'static str) -> BusinessError {
-    not_found(&format!("No user has user id {user}."))
-        .with_requirement(requirement)
-        .with_extension(ErrorExtension::UserId(user))
-}
 
 /// `WI_ASSIGNEE_INELIGIBLE` naming `user` (FR-WI-030).
 #[must_use]
@@ -40,6 +33,13 @@ pub fn ineligible(user: u32) -> BusinessError {
         ),
     )
     .with_extension(ErrorExtension::UserId(user))
+}
+
+/// Whether `user`, who holds `role` in a project, may be the assignee of its Work Items: active,
+/// with the owner or member role (FR-WI-030).
+#[must_use]
+pub const fn may_be_assigned(user: &User, role: Option<Role>) -> bool {
+    !user.is_deactivated() && matches!(role, Some(Role::Owner | Role::Member))
 }
 
 /// The eligibility of `user` as assignee of a Work Item of the project `project`, checked in
@@ -80,13 +80,37 @@ where
         LockMode::Shared,
     )
     .await?;
-    let assignable =
-        !row.is_deactivated() && role.is_some_and(|r| matches!(r.role, Role::Owner | Role::Member));
-    if assignable {
+    if may_be_assigned(&row, role.map(|r| r.role)) {
         Ok(id)
     } else {
         Err(ineligible(user).into())
     }
+}
+
+/// Whether `user`, the assignee of a Work Item of the project `project`, may still be assigned
+/// (FR-WI-030, FR-WI-033, FR-WI-034), by plain reads: what a page shows, not a check of a write.
+///
+/// # Errors
+///
+/// A data failure.
+pub async fn is_assignable<B, R>(
+    central: &R,
+    project: ProjectId,
+    user: UserId,
+) -> Result<bool, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+{
+    let filter = ProjectRoleFilter {
+        project: Some(project),
+        user: Some(user),
+    };
+    let roles =
+        project_roles::list_all::<B, R::ProjectRoles>(central.project_roles(), None, &filter)
+            .await?;
+    let row = users::get::<B, R::Users>(central.users(), None, &user).await?;
+    Ok(row.is_some_and(|row| may_be_assigned(&row, roles.first().map(|role| role.role))))
 }
 
 /// The `UserRef` of each of `ids`, each distinct user read once, by primary key, with a plain
@@ -181,11 +205,5 @@ pub fn lookup(refs: &BTreeMap<UserId, UserRef>, id: Option<UserId>) -> Option<Us
 /// `User #<id>`, ties by user id (business-outputs.md, `FilterOptions::assignees`,
 /// `AssigneeOptions::members`).
 pub fn sort_by_display(users: &mut [UserRef]) {
-    users.sort_by_cached_key(|u| {
-        let label = u
-            .display
-            .clone()
-            .unwrap_or_else(|| format!("User #{}", u.id.get()));
-        (label.to_lowercase(), u.id)
-    });
+    users.sort_by_cached_key(|u| (user_label(u).to_lowercase(), u.id));
 }

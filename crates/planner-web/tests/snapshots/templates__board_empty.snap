@@ -89,11 +89,9 @@ expression: "html::normalise(&out)"
 <button type="button" class="btn board-switcher-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Switch board"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span><span class="board-switcher-name">B</span><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
 <div class="dropdown-menu dropdown-menu-scrollable board-switcher-menu">
 <div class="board-switcher-search">
-<input type="search" class="form-control form-control-sm" data-board-search placeholder="Search boards" aria-label="Search boards" autocomplete="off">
+<input type="search" class="form-control form-control-sm" data-board-search placeholder="Search boards" aria-label="Search boards" autocomplete="off" name="q" hx-get="/projects/demo/boards/switcher?current=1" hx-trigger="input changed delay:250ms" hx-target="#board-switcher-items" hx-swap="innerHTML" hx-sync="this:replace">
 </div>
-<div id="board-switcher-items"><div data-board-group>
-<h6 class="dropdown-header">All boards</h6></div>
-<div class="dropdown-item-text text-secondary" data-board-empty>No matching boards</div></div>
+<div id="board-switcher-items"><div class="dropdown-item-text text-secondary">No matching boards</div></div>
 <div class="dropdown-divider"></div><a class="dropdown-item" href="/projects/demo/boards?all=1"><span class="icon ti ti-list-details dropdown-item-icon" aria-hidden="true"></span>All boards</a>
 </div>
 </div><form novalidate class="filter-bar" method="get" action="/projects/demo/boards/1" data-filter-bar data-filter-values-url="/projects/demo/filter-values?view=board">
@@ -109,15 +107,11 @@ expression: "html::normalise(&out)"
 </div>
 </div><div class="board d-flex gap-2 overflow-x-auto" data-project="demo" data-board-id="1"><section class="board-column bg-surface-tertiary rounded-3" data-column-id="1" aria-labelledby="col-1-title"><header class="board-column-header" id="col-1-header">
 <button type="button" class="btn btn-action" data-column-collapse aria-expanded="true" aria-controls="col-1-cards" aria-label="Collapse list" data-label-on="Expand list" data-label-off="Collapse list"><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
-<h2 class="board-column-title" id="col-1-title">Open</h2>
-<span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span>
-<div class="board-column-actions"></div>
+<h2 class="board-column-title" id="col-1-title">Open</h2><span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span><div class="board-column-actions"></div>
 </header><ul class="board-cards" id="col-1-cards" data-column-id="1"></ul>
 </section><section class="board-column bg-surface-tertiary rounded-3" data-column-id="2" aria-labelledby="col-2-title"><header class="board-column-header" id="col-2-header">
 <button type="button" class="btn btn-action" data-column-collapse aria-expanded="true" aria-controls="col-2-cards" aria-label="Collapse list" data-label-on="Expand list" data-label-off="Collapse list"><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
-<h2 class="board-column-title" id="col-2-title">Closed</h2>
-<span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span>
-<div class="board-column-actions"></div>
+<h2 class="board-column-title" id="col-2-title">Closed</h2><span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span><div class="board-column-actions"></div>
 </header><ul class="board-cards" id="col-2-cards" data-column-id="2"></ul>
 </section></div></div>
 </div>

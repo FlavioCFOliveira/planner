@@ -2,20 +2,42 @@
 //! Representation; LA13).
 //!
 //! Formatting only: functional field names, ids as numbers, enumerations as their literals,
-//! a user as `{id, display}` (FR-IDN-021, FR-IDN-031); no rule is evaluated here.
+//! a user as `{id, display}` (FR-IDN-021, FR-IDN-031); and of the numbers, the users and the tags
+//! of a request body to the text the business layer reads (LA10). No rule is evaluated here.
 
-use planner_api_types::dto::{self as api, User};
+use planner_api_types::dto::{self as api, MemberUser, Number, User};
 use planner_api_types::pagination::Page;
 use planner_business_contracts::dto::{
-    AuditEntryView, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary, BoardView,
-    BulkAssignmentResult, CommentView, GanttSpan, GanttView, ReleaseView, ResultPage, SprintView,
-    TagApplication, UserRef, WorkItemDetail, WorkItemView,
+    AuditEntryView, BoardBase, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary,
+    BoardView, CommentView, GanttSpan, GanttView, ReleaseView, ResultPage, SprintView,
+    TagApplication, UserInput, UserRef, WorkItemDetail, WorkItemView,
 };
 use planner_domain::entities::{AuditChange, AuditValue, ChangeDetail, Tag, WorkItem};
 use planner_domain::enums::ProjectAuditEntity;
 use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::WipLimit;
+
+/// The text of a number, as given.
+#[must_use]
+pub fn number(Number(text): Number) -> String {
+    text
+}
+
+/// The text of each number or tag of a list, as given.
+#[must_use]
+pub fn numbers(numbers: Vec<Number>) -> Vec<String> {
+    numbers.into_iter().map(number).collect()
+}
+
+/// The user of a request body, as given (FR-CLI-018).
+#[must_use]
+pub fn user_input(user: MemberUser) -> UserInput {
+    match user {
+        MemberUser::Id(Number(id)) => UserInput::Id(id),
+        MemberUser::Text(text) => UserInput::IdOrEmail(text),
+    }
+}
 
 /// `{"items", "total", "limit", "offset"}` of a service page, each item mapped with `item`
 /// (web-api.md Pagination; FR-PLT-025).
@@ -42,28 +64,13 @@ pub fn user(user: UserRef) -> User {
 /// A date as `YYYY-MM-DD` (W4).
 #[must_use]
 pub fn date(date: UtcDate) -> String {
-    let date = date.get();
-    format!(
-        "{:04}-{:02}-{:02}",
-        date.year(),
-        u8::from(date.month()),
-        date.day()
-    )
+    date.format()
 }
 
 /// A date-time as `YYYY-MM-DDTHH:MM:SSZ`, whole seconds (W4; web-api.md Representation).
 #[must_use]
 pub fn datetime(datetime: UtcDateTime) -> String {
-    let datetime = datetime.get();
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        datetime.year(),
-        u8::from(datetime.month()),
-        datetime.day(),
-        datetime.hour(),
-        datetime.minute(),
-        datetime.second()
-    )
+    datetime.format()
 }
 
 /// A date-time of FR-PLT-009 as `YYYY-MM-DDTHH:MM:SS.sssZ`, always three fractional digits
@@ -79,7 +86,7 @@ pub fn datetime_ms(datetime: UtcDateTimeMs) -> String {
 pub fn work_item(item: &WorkItem, assignee: Option<&UserRef>) -> api::WorkItem {
     api::WorkItem {
         id: item.id.get(),
-        kind: item.kind().as_db_str().to_owned(),
+        kind: item.kind().as_str().to_owned(),
         title: item.title.as_str().to_owned(),
         desc: item.desc.as_str().to_owned(),
         parent: item.parent().map(|parent| parent.id.get()),
@@ -139,7 +146,7 @@ pub fn comment(view: CommentView) -> api::Comment {
     api::Comment {
         id: comment.id.get(),
         wiid: comment.wiid().get(),
-        kind: comment.kind().as_db_str().to_owned(),
+        kind: comment.kind().as_str().to_owned(),
         text: comment.text().as_str().to_owned(),
         author: user(view.author),
         createddt: datetime(comment.createddt()),
@@ -158,7 +165,7 @@ pub fn sprint(view: &SprintView) -> api::Sprint {
         goal: sprint.goal().map(|goal| goal.as_str().to_owned()),
         startdt: date(sprint.startdt()),
         enddt: date(sprint.enddt()),
-        state: sprint.state().as_db_str().to_owned(),
+        state: sprint.state().as_str().to_owned(),
     }
 }
 
@@ -180,10 +187,20 @@ pub fn release(view: &ReleaseView) -> api::Release {
 pub fn board_column(column: &BoardColumnSummary) -> api::BoardColumn {
     api::BoardColumn {
         id: column.id.get(),
-        kind: column.kind.as_db_str().to_owned(),
+        kind: column.kind.as_str().to_owned(),
         tag: column.tag.as_ref().map(tag),
         wip_limit: column.wip_limit.map(WipLimit::get),
         wip_exceeded: column.wip_exceeded,
+    }
+}
+
+/// The configuration that a change of a board starts from (FR-KBN-083).
+fn board_base(base: BoardBase) -> api::BoardBase {
+    api::BoardBase {
+        name: base.name,
+        tags: base
+            .tags
+            .map(|tags| tags.into_iter().map(api::Number).collect()),
     }
 }
 
@@ -194,15 +211,7 @@ pub fn board(board: &BoardSummary) -> api::Board {
         id: board.id.get(),
         name: board.name.as_str().to_owned(),
         columns: board.columns.iter().map(board_column).collect(),
-    }
-}
-
-/// The outcome of an applied bulk assignment (web-api.md Bulk assignment).
-#[must_use]
-pub fn bulk_result(result: &BulkAssignmentResult) -> api::BulkAssignmentResponse {
-    api::BulkAssignmentResponse {
-        changed: result.changed.iter().map(|w| w.get()).collect(),
-        unchanged: result.unchanged.iter().map(|w| w.get()).collect(),
+        base: board_base(board.base()),
     }
 }
 
@@ -220,7 +229,7 @@ pub fn card(card: &BoardCardView) -> api::Card {
 fn board_view_column(column: BoardColumnView) -> api::BoardViewColumn {
     api::BoardViewColumn {
         id: column.id.get(),
-        kind: column.kind.as_db_str().to_owned(),
+        kind: column.kind.as_str().to_owned(),
         tag: column.tag.as_ref().map(tag),
         count: column.count,
         wip_limit: column.wip_limit.map(WipLimit::get),
@@ -234,6 +243,7 @@ fn board_view_column(column: BoardColumnView) -> api::BoardViewColumn {
 #[must_use]
 pub fn board_view(view: BoardView) -> api::BoardView {
     api::BoardView {
+        base: board_base(view.base()),
         id: view.id.get(),
         name: view.name.as_str().to_owned(),
         columns: view.columns.into_iter().map(board_view_column).collect(),
@@ -313,8 +323,8 @@ pub fn audit_entry(view: AuditEntryView<ProjectAuditEntity>) -> api::AuditEntry 
         createddt: datetime_ms(entry.createddt()),
         user: user(view.user),
         deviceid: entry.deviceid().as_str().to_owned(),
-        action: entry.action().as_db_str().to_owned(),
-        entity: entry.entity().as_db_str().to_owned(),
+        action: entry.action().as_str().to_owned(),
+        entity: entry.entity().as_str().to_owned(),
         entityid: entry.entityid(),
         changes: entry
             .changes()

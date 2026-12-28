@@ -8,6 +8,7 @@
 //!   parse, or carries an unknown member, is refused with 400 `INVALID_REQUEST` without calling
 //!   a service; the parser's message is the problem `detail`. A body over the route's limit
 //!   (P5) stays 413 `PAYLOAD_TOO_LARGE`.
+//! * [`Api`] refuses in the same way a query string on a route that takes none ([`QUERY_ROUTES`]).
 
 use std::sync::Arc;
 
@@ -21,12 +22,35 @@ use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{FilterInput, PageInput};
 use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::auth::ApiCaller;
 use crate::error::{ApiError, PresentationCode, PresentationRefusal, request_id_in};
 use crate::filter::{self, PageParams};
+use crate::http::p6_request_parsing::no_parameter;
 use crate::http::p7_request_id::RequestId;
+
+/// The routes, by method and template, that take a query string, read with [`ApiQuery`] or
+/// [`ApiFilterQuery`].
+pub const QUERY_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/v1/projects"),
+    ("GET", "/api/v1/projects/{p}/members"),
+    ("GET", "/api/v1/projects/{p}/user-search"),
+    ("GET", "/api/v1/projects/{p}/workitems"),
+    ("GET", "/api/v1/projects/{p}/workitems/{id}/comments"),
+    ("GET", "/api/v1/projects/{p}/tags"),
+    ("GET", "/api/v1/projects/{p}/sprints"),
+    ("GET", "/api/v1/projects/{p}/releases"),
+    ("GET", "/api/v1/projects/{p}/boards"),
+    ("GET", "/api/v1/projects/{p}/boards/{id}"),
+    (
+        "GET",
+        "/api/v1/projects/{p}/boards/{id}/columns/{column_id}/cards",
+    ),
+    ("GET", "/api/v1/projects/{p}/gantt"),
+    ("GET", "/api/v1/projects/{p}/audit"),
+];
 
 /// The result of an `/api/v1` handler.
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -46,6 +70,32 @@ impl<S> Api<S> {
     pub fn refused(&self) -> impl FnOnce(BusinessError) -> ApiError + use<S> {
         let request_id = self.request_id.clone();
         move |error| ApiError::business(error, request_id)
+    }
+
+    /// The answer that created `body`, found at `path` in the project that `project`, the text of
+    /// the request's address, names: the name in the `Location` is the business layer's.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a text that is no project name, which the operation has given before.
+    pub fn created<T>(
+        &self,
+        project: &str,
+        path: std::fmt::Arguments<'_>,
+        body: T,
+    ) -> ApiResult<Created<T>>
+    where
+        S: IServices,
+    {
+        let name = self
+            .services
+            .projects()
+            .project_name(project)
+            .map_err(self.refused())?;
+        Ok(Created::at(
+            format_args!("/projects/{}{path}", name.as_str()),
+            body,
+        ))
     }
 
     /// A 400 `INVALID_REQUEST` with `detail` (P6).
@@ -96,6 +146,8 @@ impl<S: IServices> FromRequestParts<Arc<S>> for Api<S> {
     /// wiring defect (500).
     async fn from_request_parts(parts: &mut Parts, state: &Arc<S>) -> Result<Self, Response> {
         let ApiCaller(caller) = ApiCaller::from_request_parts(parts, state).await?;
+        no_parameter(parts, QUERY_ROUTES)
+            .map_err(|detail| invalid_request(detail, &parts.extensions))?;
         Ok(Self {
             services: Arc::clone(state),
             caller,
@@ -361,7 +413,10 @@ mod tests {
 
     #[test]
     fn json_bodies_are_refused_when_malformed_unknown_or_too_large() {
-        assert_eq!(post_json(r#"{"wiids":[3,1]}"#, true).2, "[3, 1]");
+        assert_eq!(
+            post_json(r#"{"wiids":[3,1]}"#, true).2,
+            r#"[Number("3"), Number("1")]"#
+        );
         for (body, json) in [
             (r#"{"wiids":[3,1]}"#, false),
             (r#"{"wiids":[3,1],"x":0}"#, true),

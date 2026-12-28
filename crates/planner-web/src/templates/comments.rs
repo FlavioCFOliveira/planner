@@ -16,7 +16,7 @@ use planner_domain::values::ProjectName;
 
 use super::activity::ActivityAt;
 use super::filters;
-use super::pagination::{ListOrder, PageAddress, PageBlock, Swap, write_pages};
+use super::pagination::{ListAddress, ListOrder, PageAddress, PageBlock, Swap, write_pages};
 use super::work_items::ItemUrl;
 
 /// The fifteen comment types with their definitions, in the order of comments.md Comment types
@@ -116,6 +116,7 @@ impl CommentsAt {
 pub struct CommentsAddress<'a> {
     project: &'a ProjectName,
     wiid: WorkItemId,
+    order: Option<ListOrder>,
     section: bool,
 }
 
@@ -123,12 +124,17 @@ impl PageAddress for CommentsAddress<'_> {
     fn write(&self, page: u32, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let item = ItemUrl::new(self.project.as_str(), self.wiid.get());
         if self.section {
-            write_pages(f, format_args!("{item}/comments"), &[("page", page)])
+            ListAddress {
+                path: format_args!("{item}/comments"),
+                query: "",
+                order: self.order,
+            }
+            .write(page, f)
         } else {
             let item = ItemUrl {
                 activity: ActivityAt {
                     show: ActivityShow::Comments,
-                    order: ListOrder::Asc,
+                    order: self.order.unwrap_or(ListOrder::Asc),
                     page,
                 },
                 ..item
@@ -139,13 +145,14 @@ impl PageAddress for CommentsAddress<'_> {
 }
 
 /// The pagination block of the comments of the Work Item `wiid` in the drawer, `total` in all, at
-/// the page `page`.
+/// the page `page` of the order `order`, when the address has one.
 #[must_use]
 pub const fn block<'a>(
     project: &'a ProjectName,
     wiid: &WorkItemId,
     total: &u32,
     page: &u32,
+    order: &Option<ListOrder>,
 ) -> PageBlock<CommentsAddress<'a>> {
     PageBlock {
         label: "Comments pagination",
@@ -154,12 +161,14 @@ pub const fn block<'a>(
         address: CommentsAddress {
             project,
             wiid: *wiid,
+            order: *order,
             section: false,
         },
         swap: Some(Swap {
             address: CommentsAddress {
                 project,
                 wiid: *wiid,
+                order: *order,
                 section: true,
             },
             target: "comments",

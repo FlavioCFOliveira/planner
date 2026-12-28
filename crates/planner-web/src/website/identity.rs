@@ -28,7 +28,9 @@ use planner_business_contracts::services::authentication::IAuthenticationService
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::registry::IServices;
 
-use super::extract::{Fields, PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write};
+use super::extract::{
+    Act, Fields, PhotoWrite, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
+};
 use super::render::{CONTENT_SECURITY_POLICY, fragment, page};
 use crate::http::p5_body_limit::PHOTO_BODY_LIMIT;
 use crate::templates::identity::{
@@ -58,13 +60,17 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
 
 /// The profile change of a profile form: each present field is a change (empty clears it in
 /// the business layer, FR-PLT-006).
-#[must_use]
-pub fn profile_patch(form: &Fields) -> ProfilePatch {
-    ProfilePatch {
+///
+/// # Errors
+///
+/// The `INVALID_REQUEST` refusal of [`Web::accept`].
+pub fn profile_patch<S: IServices>(web: &Web<S>, form: &Fields) -> Result<ProfilePatch, WebError> {
+    web.accept(form, &["name", "email", "displayname"], &[])?;
+    Ok(ProfilePatch {
         name: form.patch_text("name"),
         email: form.patch_text("email"),
         displayname: form.patch_text("displayname"),
-    }
+    })
 }
 
 /// A response with `status`, the SE7 header and no body.
@@ -122,11 +128,12 @@ async fn profile<S: IServices>(mut web: Web<S>) -> WebResult {
 
 /// `PATCH /profile` (`name`, `email`, `displayname`): the profile fragment.
 async fn update_profile<S: IServices>(Write { web, form }: Write<S>) -> WebResult {
+    let patch = profile_patch(&web, &form)?;
     let profile = web
         .run(
             web.services
                 .identity()
-                .update_own_profile(&web.caller, &profile_patch(&form)),
+                .update_own_profile(&web.caller, &patch),
         )
         .await?;
     Ok(fragment(
@@ -169,7 +176,7 @@ async fn set_photo<S: IServices>(PhotoWrite { web, photo }: PhotoWrite<S>) -> We
 }
 
 /// `DELETE /profile/photo`: the photo fragment.
-async fn remove_photo<S: IServices>(Write { web, .. }: Write<S>) -> WebResult {
+async fn remove_photo<S: IServices>(Act(web): Act<S>) -> WebResult {
     let profile = web
         .run(web.services.identity().remove_own_photo(&web.caller))
         .await?;
@@ -193,7 +200,7 @@ async fn tokens<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> Web
                 .list_tokens(&web.caller, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond("/tokens", "", list.total) {
+    if let Some(last) = request.beyond("/tokens", "", &list) {
         return Ok(last);
     }
     web.load_switcher().await?;
@@ -202,16 +209,13 @@ async fn tokens<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> Web
         &TokensPage {
             caller: &web.ctx,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
 
 /// `POST /tokens/{id}/revoke`: the token row, revoked (FR-AUTH-004).
-async fn revoke_token<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn revoke_token<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let token = web
         .run(web.services.authentication().revoke_token(&web.caller, id))
         .await?;

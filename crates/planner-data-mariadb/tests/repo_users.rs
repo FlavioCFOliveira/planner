@@ -11,7 +11,7 @@ use planner_data::capabilities::{
     CentralScope, ICreateRepository, IReadRepository, IUpdateRepository,
 };
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{IUserRepository, UserFilter};
+use planner_data::repositories::{IUserRepository, UserFilter, UserFound, UserSearch};
 use planner_data_mariadb::repositories::central::UserRepository;
 use planner_data_mariadb::validation::{RULE_LIMIT, RULE_MAX_LENGTH};
 use planner_domain::entities::{NewUser, User};
@@ -276,7 +276,9 @@ async fn column_rules_are_checked_before_any_statement() {
         RULE_MAX_LENGTH,
     );
     assert_invalid(
-        closed.search_by_display_name(None, "ab", 0).await,
+        closed
+            .search_by_display_name(None, &search_of("ab", 0))
+            .await,
         "users",
         "limit",
         RULE_LIMIT,
@@ -290,6 +292,25 @@ async fn column_rules_are_checked_before_any_statement() {
         RULE_LIMIT,
     );
     assert_other(closed.update(None, &S, &user("n", "e")).await);
+}
+
+/// The search the business layer makes: active users only, a nameless one ordered as `User #<id>`.
+fn search_of(term: &str, limit: u16) -> UserSearch<'_> {
+    UserSearch {
+        term,
+        active_only: true,
+        nameless_prefix: "User #",
+        limit,
+    }
+}
+
+/// A user found, with `name` and without a `displayname`.
+fn named(id: UserId, name: Option<&str>) -> UserFound {
+    UserFound {
+        id,
+        name: name.map(str::to_owned),
+        displayname: None,
+    }
 }
 
 /// Creates an active user with `name` and `displayname`.
@@ -339,11 +360,11 @@ async fn user_search_follows_web_api_user_search() {
     let search = |term: &'static str| {
         let repo = repo.clone();
         async move {
-            repo.search_by_display_name(None, term, 20)
+            repo.search_by_display_name(None, &search_of(term, 20))
                 .await
                 .expect("search")
                 .into_iter()
-                .map(|(id, _)| id)
+                .map(|found| found.id)
                 .collect::<Vec<_>>()
         }
     };
@@ -370,23 +391,41 @@ async fn user_search_follows_web_api_user_search() {
     assert_eq!(search("!").await, [bang], "`!` is a literal");
     assert_eq!(search("CORP").await, [mail_only], "email is searched");
 
-    // The name to display: displayname, else name; None when both are NULL.
+    // Who may be found and how a nameless user is ordered are the caller's.
+    let everyone = repo
+        .search_by_display_name(
+            None,
+            &UserSearch {
+                active_only: false,
+                ..search_of("versao", 20)
+            },
+        )
+        .await
+        .expect("search");
+    assert_eq!(everyone.len(), 2, "the deactivated user too: {everyone:?}");
+
+    // Both names as stored: the business layer chooses the one to display (FR-IDN-021).
+    let found = |id, name: Option<&str>, displayname: Option<&str>| UserFound {
+        id,
+        name: name.map(str::to_owned),
+        displayname: displayname.map(str::to_owned),
+    };
     let rows = repo
-        .search_by_display_name(None, "jose", 20)
+        .search_by_display_name(None, &search_of("jose", 20))
         .await
         .expect("search");
     assert_eq!(
         rows,
         [
-            (wide, Some("Ｊｏｓé".to_owned())),
-            (jose, Some("José Ribeiro".to_owned()))
+            found(wide, Some("Ｊｏｓé"), None),
+            found(jose, Some("jr"), Some("José Ribeiro"))
         ]
     );
     assert_eq!(
-        repo.search_by_display_name(None, "ghost", 20)
+        repo.search_by_display_name(None, &search_of("ghost", 20))
             .await
             .expect("search"),
-        [(mail_only, None)]
+        [found(mail_only, None, None)]
     );
 }
 
@@ -403,13 +442,25 @@ async fn user_search_orders_by_display_then_id_and_honours_the_limit() {
     let beta1 = searchable(&repo, "o4", Some("Beta Team"), None, None).await;
     let nameless = searchable(&repo, "o5", None, None, Some("team@x.pt")).await;
     let ordered: Vec<UserId> = repo
-        .search_by_display_name(None, "team", 21)
+        .search_by_display_name(None, &search_of("team", 21))
         .await
         .expect("search")
         .into_iter()
-        .map(|(id, _)| id)
+        .map(|found| found.id)
         .collect();
     assert_eq!(ordered, [alpha, beta2, beta1, nameless, zeta]);
+    let first = repo
+        .search_by_display_name(
+            None,
+            &UserSearch {
+                nameless_prefix: "A nameless user ",
+                ..search_of("team", 1)
+            },
+        )
+        .await
+        .expect("search");
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].id, nameless, "ordered by the text given");
 
     // The caller's limit: 25 matches, LIMIT 21 gives 21 rows (business keeps 20 + `more`).
     for i in 0..20 {
@@ -423,19 +474,20 @@ async fn user_search_orders_by_display_then_id_and_honours_the_limit() {
         .await;
     }
     let limited = repo
-        .search_by_display_name(None, "team", 21)
+        .search_by_display_name(None, &search_of("team", 21))
         .await
         .expect("search");
     assert_eq!(limited.len(), 21);
     assert_eq!(
-        repo.search_by_display_name(None, "team", 1)
+        repo.search_by_display_name(None, &search_of("team", 1))
             .await
             .expect("search")
             .len(),
         1
     );
     assert_invalid(
-        repo.search_by_display_name(None, "team", 0).await,
+        repo.search_by_display_name(None, &search_of("team", 0))
+            .await,
         "users",
         "limit",
         RULE_LIMIT,
@@ -468,16 +520,16 @@ async fn user_search_orders_a_nameless_user_as_user_hash_id() {
     );
 
     let rows = repo
-        .search_by_display_name(None, "s89", 21)
+        .search_by_display_name(None, &search_of("s89", 21))
         .await
         .expect("search");
     assert_eq!(
         rows,
         [
-            (nameless, None),
-            (homonym, Some(homonym_name)),
-            (vasco, Some("Vasco".to_owned())),
-            (zita, Some("Zita".to_owned())),
+            named(nameless, None),
+            named(homonym, Some(&homonym_name)),
+            named(vasco, Some("Vasco")),
+            named(zita, Some("Zita")),
         ],
         "nameless before the tie of the same text, ties by id, display stays None"
     );
@@ -539,9 +591,9 @@ async fn mediumint_ids_above_255_round_trip() {
     );
     env.rollback(tx).await;
     assert_eq!(
-        repo.search_by_display_name(None, "big", 5)
+        repo.search_by_display_name(None, &search_of("big", 5))
             .await
             .expect("search"),
-        [(a, Some("Big A".to_owned())), (b, Some("Big B".to_owned()))]
+        [named(a, Some("Big A")), named(b, Some("Big B"))]
     );
 }

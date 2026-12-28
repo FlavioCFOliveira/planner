@@ -6,7 +6,7 @@ expression: "html::normalise(&out)"
 <div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div>
 <div>
 <h3 class="alert-heading">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</h3>
-<div class="alert-description">
+<div class="alert-description text-break">
 <p>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</p><ul class="alert-list"><li data-field="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;" data-code="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;" data-requirement="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;"><span class="field">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span>: <span class="message">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></li><li data-field="enddt" data-code="END_BEFORE_START" data-requirement="FR-SPR-017"><span class="field">enddt</span>: <span class="message">The end date must be on or after the start date.</span></li></ul><p class="text-secondary mb-0">Request id: <code class="request-id">8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a</code></p>
 </div>
 </div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div>

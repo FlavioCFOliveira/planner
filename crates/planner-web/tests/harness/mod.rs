@@ -52,7 +52,7 @@ use planner_web::http::p8_cookies::CookieKeys;
 use planner_web::router::{WebConfig, router};
 use tower::ServiceExt as _;
 
-use crate::common::World;
+use crate::common::{World, comment_list};
 
 /// `PLANNER_PUBLIC_URL` of every test router.
 pub const PUBLIC_URL: &str = "https://planner.example";
@@ -528,7 +528,6 @@ pub fn script_all(s: &FakeServices, w: &World) {
     a.add_member.set_default(Ok(w.member.clone()));
     a.update_member.set_default(Ok(w.member.clone()));
     a.remove_member.set_default(Ok(()));
-    a.resolve_user_email.set_default(Ok(3));
     a.search_project_users.set_default(Ok(w.search.clone()));
     a.search_users.set_default(Ok(w.search.clone()));
     a.grant_admin.set_default(Ok(w.admin_user.clone()));
@@ -570,6 +569,10 @@ pub fn script_all(s: &FakeServices, w: &World) {
     wi.update_work_item.set_default(Ok(w.detail.clone()));
     wi.bulk_update_work_items
         .set_default(Ok(w.bulk_result.clone()));
+    wi.bulk_edit_fields.set_default(Ok(w.bulk_fields.clone()));
+    wi.parent_candidates
+        .set_default(Ok(Some(w.parents.clone())));
+    wi.link_candidates.set_default(Ok(Some(w.links.clone())));
     wi.delete_work_item.set_default(Ok(()));
     wi.close_work_item.set_default(Ok(w.detail.clone()));
     wi.reopen_work_item.set_default(Ok(w.detail.clone()));
@@ -582,12 +585,14 @@ pub fn script_all(s: &FakeServices, w: &World) {
     wi.remove_blocking.set_default(Ok(()));
 
     let c = s.comments();
-    c.list_comments.set_default(Ok(w.comments.clone()));
+    c.list_comments
+        .set_default(Ok(comment_list(w.comments.clone())));
     c.create_comment.set_default(Ok(w.comment_view.clone()));
     c.get_comment.set_default(Ok(w.comment_view.clone()));
     c.edit_comment_form.set_default(Ok(w.comment_view.clone()));
     c.update_comment.set_default(Ok(w.comment_view.clone()));
-    c.delete_comment.set_default(Ok(()));
+    c.delete_comment
+        .set_default(Ok(w.comment_view.comment.wiid()));
 
     let t = s.tags();
     t.list_tags.set_default(Ok(w.tags.clone()));
@@ -623,16 +628,32 @@ pub fn script_all(s: &FakeServices, w: &World) {
             filter: planner_business_contracts::dto::AppliedFilter::default(),
             ..w.board_view.clone()
         }));
-    b.board_configuration.set_default(Ok(w.board.clone()));
-    b.board_summary.set_default(Ok(w.board.clone()));
-    b.column_cards.set_default(Ok(w.column_cards.clone()));
+    b.board_configuration
+        .set_default(Ok(planner_business_contracts::dto::BoardConfiguration {
+            board: w.board.clone(),
+            tags: w.board_tags.clone(),
+        }));
+    b.new_board_tags.set_default(Ok(w.new_board_tags.clone()));
+    let tag_column = w.board.columns.iter().find(|c| c.tag.is_some());
+    b.creation_column
+        .set_default(Ok(planner_business_contracts::dto::CreationColumn {
+            column: tag_column.expect("a tag column").clone(),
+            kinds: planner_domain::enums::WorkItemKind::ALL.to_vec(),
+        }));
+    b.column_cards
+        .set_default(Ok(planner_business_contracts::dto::ColumnCardsView {
+            page: w.column_cards.clone(),
+            filter: planner_business_contracts::dto::AppliedFilter::default(),
+            can_move: true,
+        }));
+    b.card_places.set_default(Ok(w.places.clone()));
     b.update_board.set_default(Ok(w.board.clone()));
     b.delete_board.set_default(Ok(()));
-    b.add_column.set_default(Ok(()));
-    b.remove_column.set_default(Ok(()));
-    b.place_column.set_default(Ok(()));
+    b.add_column.set_default(Ok(w.board.clone()));
+    b.remove_column.set_default(Ok(w.board.clone()));
+    b.place_column.set_default(Ok(w.board.clone()));
     b.move_card.set_default(Ok(w.detail.clone()));
-    b.reorder_column.set_default(Ok(()));
+    b.reorder_column.set_default(Ok(None));
     b.set_wip_limit.set_default(Ok(w.board.clone()));
     b.board_switcher
         .set_default(Ok(w.board_view.switcher.clone()));
@@ -643,14 +664,21 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.gantt.set_default(Ok(w.gantt.clone()));
     v.filter_options.set_default(Ok(w.options.clone()));
     v.tag_options.set_default(Ok(w.tag_options.clone()));
+    v.search_tags.set_default(Ok(w.tag_options.clone()));
     v.bulk_edit_options.set_default(Ok(w.bulk_options.clone()));
     v.assignee_options
         .set_default(Ok(w.assignee_options.clone()));
+    v.creation_options.set_default(Ok(w.creation.clone()));
     v.work_item_tree.set_default(Ok(w.tree.clone()));
     v.planning_items.set_default(Ok(w.planning_items.clone()));
     v.resolve_filter
         .set_default(Ok(planner_business_contracts::dto::AppliedFilter::default()));
-    v.filter_suggestions.set_default(Ok(w.suggestions.clone()));
+    // Without a field, the fields of the view.
+    v.filter_suggestions
+        .set_default(Ok(planner_business_contracts::dto::FilterSuggestions {
+            fields: planner_business_contracts::dto::FilterField::ALL.to_vec(),
+            ..planner_business_contracts::dto::FilterSuggestions::default()
+        }));
 
     let au = s.audit();
     au.project_audit.set_default(Ok(w.project_audit.clone()));
@@ -757,6 +785,13 @@ impl IAuthenticationService for SlowAuthentication {
             tokio::time::sleep(delay).await;
             answer.await
         }
+    }
+
+    fn login_result_device(
+        &self,
+        device_id: Option<&str>,
+    ) -> impl Future<Output = Result<CliDeviceId, BusinessError>> + Send {
+        self.inner.login_result_device(device_id)
     }
 
     fn logout(&self, caller: &Caller) -> impl Future<Output = Result<(), BusinessError>> + Send {

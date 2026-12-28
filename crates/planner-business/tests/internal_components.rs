@@ -16,7 +16,7 @@ use planner_business::internal::audit_writer::AuditWriter;
 use planner_business::internal::cards::{MAX_POSITION, first_position, target_columns};
 use planner_business::internal::constraints::{self, Table};
 use planner_business::internal::input::{
-    Fields, page_request, parse_date, parse_date_time, project_path, user_path,
+    Fields, list_order, page_request, parse_date_time, project_path, user_path,
 };
 use planner_business::internal::outputs::{admin_user_view, profile_view, user_card, user_ref};
 use planner_business::internal::permission::{
@@ -25,7 +25,7 @@ use planner_business::internal::permission::{
 use planner_business::internal::photo;
 use planner_business::internal::refusal::{entity_refusal, require_session};
 use planner_business::internal::tx_runner::{MAX_RETRIES, OpError, TxRunner, map_data_error};
-use planner_business_contracts::dto::{NewWorkItemInput, PageInput, WorkItemPatch};
+use planner_business_contracts::dto::{ListOrder, NewWorkItemInput, PageInput, WorkItemPatch};
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::releases::IReleaseService as _;
 use planner_business_contracts::services::sprints::ISprintService as _;
@@ -38,6 +38,7 @@ use planner_domain::enums::{
     AuditAction, PlatformAuditEntity, ProjectAuditEntity, Role, SprintState, WorkItemKind,
 };
 use planner_domain::ids::{BoardColumnId, BoardId, TagId, UserId};
+use planner_domain::time::UtcDate;
 use planner_domain::values::{DeviceId, IdpSubject, Name200, ProjectName};
 use planner_testkit::fakes::FakeBackend;
 use support::*;
@@ -135,6 +136,10 @@ impl planner_data::source::IDataSource<FakeBackend> for CountingSource {
 
     async fn ping(&self) -> Result<(), DataError> {
         self.inner.ping().await
+    }
+
+    async fn close(&self) {
+        self.inner.close().await;
     }
 }
 
@@ -247,6 +252,8 @@ async fn la22_id_space_exhausted_maps_to_id_space_exhausted() {
         Code::IdSpaceExhausted,
     );
     assert_eq!(error.kind(), ErrorKind::Internal);
+    assert_eq!(error.detail(), "No id is left for a new user.");
+    assert_eq!(error.requirement(), None);
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
 
@@ -953,7 +960,9 @@ fn fr_auth_017_require_session_refuses_a_token_caller_with_forbidden() {
 async fn br_cls_001_close_refused_with_open_children() {
     let p = Proj::new().await;
     let story = p.wi("userstory", "Story").await;
-    let _task = p.wi_with("task", "Task", |i| i.parent = Some(story)).await;
+    let _task = p
+        .wi_with("task", "Task", |i| i.parent = Some(story.to_string()))
+        .await;
     let wi = p.w.work_items_unit();
     assert_rule(
         wi.close_work_item(&p.member_c(), p.name, story).await,
@@ -985,7 +994,9 @@ async fn br_cls_002_close_refused_when_blocked_by_an_open_issue() {
 async fn fr_cls_002_reopen_and_create_refused_under_a_closed_parent() {
     let p = Proj::new().await;
     let story = p.wi("userstory", "Story").await;
-    let task = p.wi_with("task", "Task", |i| i.parent = Some(story)).await;
+    let task = p
+        .wi_with("task", "Task", |i| i.parent = Some(story.to_string()))
+        .await;
     p.close(task).await;
     p.close(story).await;
     let wi = p.w.work_items_unit();
@@ -998,7 +1009,7 @@ async fn fr_cls_002_reopen_and_create_refused_under_a_closed_parent() {
         kind: Some("task".into()),
         title: Some("Late".into()),
         desc: Some("d".into()),
-        parent: Some(story),
+        parent: Some(story.to_string()),
         ..Default::default()
     };
     assert_rule(
@@ -1047,7 +1058,7 @@ async fn fr_cls_005_open_item_cannot_get_a_closed_parent() {
     p.close(story).await;
     let task = p.wi("task", "Task").await;
     let patch = WorkItemPatch {
-        parent: Some(Some(story)),
+        parent: Some(Some(story.to_string())),
         ..Default::default()
     };
     assert_rule(
@@ -1064,8 +1075,12 @@ async fn fr_cls_006_reopen_refused_in_closed_sprint_or_released_release() {
     let p = Proj::new().await;
     let sprint = p.sprint("S1", "2026-06-01", "2026-06-14").await;
     let release = p.release("R1", None).await;
-    let in_sprint = p.wi_with("task", "A", |i| i.sprint = Some(sprint)).await;
-    let in_release = p.wi_with("task", "B", |i| i.release = Some(release)).await;
+    let in_sprint = p
+        .wi_with("task", "A", |i| i.sprint = Some(sprint.to_string()))
+        .await;
+    let in_release = p
+        .wi_with("task", "B", |i| i.release = Some(release.to_string()))
+        .await;
     p.close(in_sprint).await;
     p.close(in_release).await;
     let sprints = p.w.sprints_unit();
@@ -1198,6 +1213,28 @@ fn page(
         offset: offset.map(str::to_owned),
         order: order.map(str::to_owned),
     })
+    .map(|asked| asked.request)
+}
+
+/// The order given comes back as read, for the addresses of the other pages, the spaces around it
+/// aside; one that is not given is not made up (FR-PLT-034).
+#[test]
+fn the_order_given_is_part_of_the_page_asked_for() {
+    for (order, given, applied) in [
+        (None, None, Order::Asc),
+        (Some("asc"), Some(ListOrder::Asc), Order::Asc),
+        (Some("desc"), Some(ListOrder::Desc), Order::Desc),
+        (Some(" desc\t"), Some(ListOrder::Desc), Order::Desc),
+    ] {
+        let asked = page_request(&PageInput {
+            order: order.map(str::to_owned),
+            ..PageInput::default()
+        })
+        .expect("accepted");
+        assert_eq!((asked.given, asked.order), (given, applied), "{order:?}");
+        assert_eq!(order.and_then(list_order), given, "{order:?}");
+    }
+    assert_eq!(list_order("DESC"), None);
 }
 
 #[test]
@@ -1264,9 +1301,9 @@ fn fr_plt_024_page_request_refusals_name_the_value() {
 
 #[test]
 fn representation_dates_and_date_times() {
-    assert!(parse_date("2026-02-28").is_some());
-    assert!(parse_date("2026-02-29").is_none(), "impossible date");
-    assert!(parse_date("2026-2-28").is_none());
+    assert!(UtcDate::parse("2026-02-28").is_some());
+    assert!(UtcDate::parse("2026-02-29").is_none(), "impossible date");
+    assert!(UtcDate::parse("2026-2-28").is_none());
     assert!(parse_date_time("2026-06-15T10:00:00").is_some());
     assert!(parse_date_time("2026-06-15T10:00:00Z").is_some());
     assert!(
@@ -1277,6 +1314,7 @@ fn representation_dates_and_date_times() {
         parse_date_time("2026-06-15T10:00:00+01:00").is_none(),
         "offset"
     );
+    assert!(parse_date_time("2026-06-15T10:00:00ZZ").is_none());
 }
 
 #[test]
@@ -1306,6 +1344,121 @@ fn la22_fields_gather_every_refused_field_in_one_validation_failed() {
             ("enddt".into(), FieldCode::Required, "FR-PLT-006"),
         ]
     );
+}
+
+/// FR-PLT-037: every kind of date input accepts the dates of the constants, both included in full,
+/// and refuses any other as `OUT_OF_RANGE`, stating them; an offset stays refused as before.
+#[test]
+fn fr_plt_037_every_date_input_accepts_the_same_dates() {
+    use planner_business_contracts::error::{DateRange, FieldError};
+
+    type Read = fn(&mut Fields, &str) -> bool;
+    let dates: [(&str, Read); 3] = [
+        ("date", |f, t| f.date("x", Some(t), "FR-X-001").is_some()),
+        ("required_date", |f, t| {
+            f.required_date("x", Some(t), "FR-X-001", "FR-X-001")
+                .is_some()
+        }),
+        ("patch_date", |f, t| {
+            f.patch_date("x", Some(&Some(t.to_owned())), "FR-X-001")
+                .is_some()
+        }),
+    ];
+    let date_times: [(&str, Read); 4] = [
+        ("date_time", |f, t| {
+            f.date_time("x", Some(t), "FR-X-001").is_some()
+        }),
+        ("patch_date_time", |f, t| {
+            f.patch_date_time("x", Some(&Some(t.to_owned())), "FR-X-001")
+                .is_some()
+        }),
+        ("date_time_ms", |f, t| {
+            f.date_time_ms("x", Some(t), "FR-X-001").is_some()
+        }),
+        ("patch_date_time_ms", |f, t| {
+            f.patch_date_time_ms("x", Some(&Some(t.to_owned())), "FR-X-001")
+                .is_some()
+        }),
+    ];
+    let outside = || {
+        vec![
+            FieldError::new("x", FieldCode::OutOfRange, "FR-PLT-037")
+                .with_accepted(DateRange::ACCEPTED),
+        ]
+    };
+    let malformed = |requirement| vec![FieldError::new("x", FieldCode::Malformed, requirement)];
+    let check = |(kind, read): (&str, Read), text: &str, want: Vec<FieldError>| {
+        let mut fields = Fields::new();
+        assert_eq!(read(&mut fields, text), want.is_empty(), "{kind} {text}");
+        let got = fields
+            .finish()
+            .map_or_else(|e| e.errors().to_vec(), |()| Vec::new());
+        assert_eq!(got, want, "{kind} {text}");
+    };
+    for (date, want) in [
+        ("0000-01-01", outside()),
+        ("0026-12-01", outside()),
+        ("0999-12-31", outside()),
+        ("1000-01-01", Vec::new()),
+        ("9999-12-31", Vec::new()),
+        // What a date control of a browser sends for a year of more digits.
+        ("10000-01-01", outside()),
+        ("275760-09-13", outside()),
+        ("10000-02-29", outside()),
+        ("10000-02-30", malformed("FR-X-001")),
+        ("02026-12-01", malformed("FR-X-001")),
+        ("-0001-12-01", malformed("FR-X-001")),
+    ] {
+        for one in dates {
+            check(one, date, want.clone());
+        }
+        for one in date_times {
+            for time in ["T00:00:00Z", "T23:59:59"] {
+                check(one, &format!("{date}{time}"), want.clone());
+            }
+        }
+        for one in &date_times[2..] {
+            check(*one, &format!("{date}T23:59:59.999Z"), want.clone());
+        }
+    }
+    for one in &date_times[2..] {
+        for text in ["1000-01-01T00:30:00+01:00", "9999-12-31T23:30:00-01:00"] {
+            check(*one, text, malformed("FR-WI-026"));
+        }
+    }
+}
+
+/// FR-KBN-024: the refusal states the limit of the domain.
+#[test]
+fn fr_kbn_024_the_refusal_states_the_limit_applied() {
+    use planner_domain::entities::{EntityError, MAX_TAG_COLUMNS};
+    let refusal =
+        planner_business::internal::refusal::entity_refusal(EntityError::BoardTooManyTagColumns);
+    assert_eq!(refusal.code(), Code::KbnTooManyColumns);
+    assert_eq!(
+        refusal.detail(),
+        format!("A board has at most {MAX_TAG_COLUMNS} tag columns.")
+    );
+}
+
+/// FR-ACC-012, DM1: the subject of the first administrator is checked here, with the text that the
+/// operator reads.
+#[test]
+fn fr_acc_012_the_first_administrator_is_checked_by_the_business_layer() {
+    use planner_business::identity::first_admin_subject;
+    const REASON: &str = "is not an OIDC subject (1-255 printable ASCII characters, no space at \
+                          either end; DM1)";
+    assert_eq!(
+        first_admin_subject("0b9f6c1e").map(|s| s.as_str().to_owned()),
+        Ok("0b9f6c1e".to_owned())
+    );
+    for text in ["", " a", "a ", "\u{e9}", &"x".repeat(256)] {
+        assert_eq!(
+            first_admin_subject(text).map_err(|reason| reason == REASON),
+            Err(true),
+            "{text:?}"
+        );
+    }
 }
 
 #[test]

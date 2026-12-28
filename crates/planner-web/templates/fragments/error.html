@@ -3,13 +3,14 @@
     `alert-danger alert-dismissible`, at `@tabler/core@1.8.0`; architecture.md Error display,
     A18). Heading and message come from the catalogue (Error messages), never from `detail`;
     `status`, `code` and `requirement` are carried in `data-` attributes, never shown; each
-    field entry is moved next to its control by `planner.js`. The error page has no close
+    field entry is moved next to its control by `planner.js`. The data named follows the message
+    (`names`); a value given may be one long word, which breaks. The error page has no close
     button. -#}
 <div class="alert alert-danger{% if self.dismissible() +%} alert-dismissible{% endif %}" role="alert" data-status="{{ status }}" data-code="{{ code }}"{% if let Some(req) = requirement +%} data-requirement="{{ req }}"{% endif %}>
 <div class="alert-icon">{% call m::icon("alert-circle", "alert-icon") %}{% endcall %}</div>
 <div>
 <h3 class="alert-heading">{{ heading }}</h3>
-<div class="alert-description">
+<div class="alert-description text-break">
 <p>{{ message }}</p>
 {%- if !fields.is_empty() %}
 <ul class="alert-list">

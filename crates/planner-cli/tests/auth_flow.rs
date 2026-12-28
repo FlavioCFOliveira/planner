@@ -1083,8 +1083,9 @@ fn closed_stdout_pipe_exits_quietly() {
 }
 
 /// rmp #208: the requests of the F1–F8 commands on the wire, and their outputs passed through
-/// unchanged: the moved Work Item on stdout, a bulk refusal with its `failures` and an ambiguous
-/// move with its `columns` on stderr (cli.md, Output; web-api.md W10–W13).
+/// unchanged: the moved Work Item on stdout, the result of a bulk operation on stdout, or on stderr
+/// with exit 9 when it refused a Work Item (FR-CLI-025), and an ambiguous move with its `columns`
+/// on stderr (cli.md, Output; web-api.md W10–W13).
 #[test]
 fn f1_f8_commands_on_the_wire() {
     let fake = Fake::start();
@@ -1123,7 +1124,9 @@ fn f1_f8_commands_on_the_wire() {
         "/api/v1/projects/p1/workitems?kind=task&kind=defect&state=closed&search=login+form"
     );
 
-    let done = json!({"changed": [5], "unchanged": [4]});
+    let done = json!({
+        "outcome": "all", "changed": [5], "unchanged": [4], "replaced_tags": [], "refused": [],
+    });
     fake.push(200, &done);
     let out = sandbox.run(
         &[
@@ -1153,19 +1156,21 @@ fn f1_f8_commands_on_the_wire() {
     );
 
     let refused = json!({
-        "title": "Conflict", "status": 409, "detail": "x", "code": "REL_BULK_REFUSED",
-        "requirement": "FR-REL-024",
-        "failures": [{"wiid": 9, "code": "REL_NOT_ASSIGNED", "requirement": "FR-REL-023"}],
+        "outcome": "none", "changed": [], "unchanged": [], "replaced_tags": [],
+        "refused": [{"id": 9, "code": "REL_NOT_ASSIGNED", "requirement": "FR-REL-023", "detail": "x"}],
     });
-    fake.push(409, &refused);
+    fake.push(200, &refused);
     let out = sandbox.run(
         &["release", "unassign", "--project", "p1", "3", "--wi", "9"],
         &env,
     );
-    assert_eq!(out.status.code(), Some(6));
+    assert_eq!(out.status.code(), Some(9));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     let mut expected = refused.clone();
-    expected["exit"] = json!(6);
+    expected["title"] = json!("Work Items refused");
+    expected["detail"] = json!("Every Work Item was refused; nothing changed.");
+    expected["code"] = json!("WORK_ITEMS_REFUSED");
+    expected["exit"] = json!(9);
     assert_eq!(json_line(&out.stderr), expected);
     let seen = fake.take();
     assert_eq!(seen[0].target, "/api/v1/projects/p1/releases/3/unassign");
@@ -1254,12 +1259,11 @@ fn tag(id: u16, name: &str, value: Option<&str>) -> Value {
     json!({"id": id, "name": name, "value": value, "color": null, "desc": null})
 }
 
-/// FR-CLI-014, FR-CLI-015 (cli.md, Tag arguments, C17): a written form is resolved from the
-/// tag listing, by pages of 200 until every one matched; the command then carries the ids; a
-/// form that matches no tag is the local `NOT_FOUND` (exit 5, no status) naming `planner tag
-/// list`, and the command is not sent; a refused listing is reported as that response.
+/// FR-CLI-014, FR-CLI-015 (cli.md, Tag arguments, C17): a tag is sent as given, without reading the
+/// tag list; the 404 of a tag that does not exist gets a `detail` naming the tags of the refusal and
+/// `planner tag list`; another refusal keeps the server's.
 #[test]
-fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
+fn fr_cli_014_015_a_tag_is_sent_as_given_and_its_404_names_the_tag_list() {
     let fake = Fake::start();
     let sandbox = Sandbox::new(fake.url());
     let env = [
@@ -1267,56 +1271,126 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
         ("PLANNER_DEVICE_ID", SETUP_DEVICE),
     ];
 
-    // One page holds the match: the listing stops there although more follow.
-    fake.push(
-        200,
-        &json!({"items": [tag(3, "bug", None), tag(12, "prioridade", Some("1-critica"))],
-                "total": 450, "limit": 200, "offset": 0}),
-    );
     let detail = json!({"id": 5, "tags": []});
-    fake.push(200, &detail);
-    let out = sandbox.run(
-        &[
-            "wi",
-            "tag",
-            "--project",
-            "p1",
-            "5",
-            "--tag",
-            "prioridade::1-critica",
-        ],
-        &env,
-    );
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(json_line(&out.stdout), detail);
-    let seen = fake.take();
-    assert_eq!(seen.len(), 2);
-    assert_eq!(
-        (seen[0].method.as_str(), seen[0].target.as_str()),
-        ("GET", "/api/v1/projects/p1/tags?limit=200")
-    );
-    assert_eq!(
-        (seen[1].method.as_str(), seen[1].target.as_str()),
-        ("PUT", "/api/v1/projects/p1/workitems/5/tags/12")
-    );
+    for (tag, segment) in [
+        ("prioridade::1-critica", "prioridade%3A%3A1-critica"),
+        ("12", "12"),
+        ("70000", "70000"),
+    ] {
+        fake.push(200, &detail);
+        let out = sandbox.run(&["wi", "tag", "--project", "p1", "5", "--tag", tag], &env);
+        assert_eq!(out.status.code(), Some(0), "{tag}");
+        assert_eq!(json_line(&out.stdout), detail);
+        let seen = fake.take();
+        assert_eq!(seen.len(), 1, "no listing is sent");
+        assert_eq!(
+            (seen[0].method.as_str(), seen[0].target.as_str()),
+            (
+                "PUT",
+                format!("/api/v1/projects/p1/workitems/5/tags/{segment}").as_str()
+            )
+        );
+    }
 
-    // An id alone sends no listing.
-    fake.push(200, &detail);
-    let out = sandbox.run(
-        &["wi", "untag", "--project", "p1", "5", "--tag", "12"],
-        &env,
-    );
-    assert_eq!(out.status.code(), Some(0));
-    let seen = fake.take();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].target, "/api/v1/projects/p1/workitems/5/tags/12");
+    // No such tag, for each command that takes one.
+    for (args, requirement) in [
+        (
+            &["wi", "untag", "--project", "p1", "5", "--tag", "9-x"][..],
+            "FR-TAG-021",
+        ),
+        (&["tag", "show", "--project", "p1", "9-x"], "FR-TAG-021"),
+        (
+            &[
+                "board",
+                "create",
+                "--project",
+                "p1",
+                "--name",
+                "Flow",
+                "--column-tag",
+                "bug",
+                "--column-tag",
+                "9-x",
+            ],
+            "FR-TAG-021",
+        ),
+        (
+            &[
+                "wi",
+                "create",
+                "--project",
+                "p1",
+                "--kind",
+                "task",
+                "--title",
+                "t",
+                "--desc",
+                "d",
+                "--tag",
+                "9-x",
+            ],
+            "FR-WI-039",
+        ),
+    ] {
+        fake.push(
+            404,
+            &json!({"title": "Not Found", "status": 404, "detail": "x", "code": "NOT_FOUND",
+                    "requirement": requirement, "request_id": "r1", "missing_tags": ["9-x"]}),
+        );
+        let out = sandbox.run(args, &env);
+        assert_eq!(out.status.code(), Some(5), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+        let problem = json_line(&out.stderr);
+        assert_eq!(
+            problem["detail"],
+            "No tag of project p1 is written 9-x; run planner tag list --project p1 for the valid \
+             tags.",
+            "{args:?}"
+        );
+        assert_eq!(
+            (&problem["status"], &problem["missing_tags"]),
+            (&json!(404), &json!(["9-x"]))
+        );
+        assert_eq!(fake.take().len(), 1, "{args:?}");
+    }
 
-    // Two pages; ids and written forms mixed keep their order.
+    // A project that does not exist keeps the server's detail.
+    fake.push(
+        404,
+        &json!({"title": "Not Found", "status": 404, "detail": "The project does not exist.",
+                "code": "NOT_FOUND", "request_id": "r9"}),
+    );
+    let out = sandbox.run(&["tag", "show", "--project", "nope", "bug"], &env);
+    assert_eq!(out.status.code(), Some(5));
+    assert_eq!(
+        json_line(&out.stderr)["detail"],
+        "The project does not exist."
+    );
+    fake.take();
+
+    // A value that leaves no address is a usage failure, nothing sent.
+    for tag in ["", ".."] {
+        let out = sandbox.run(&["wi", "tag", "--project", "p1", "5", "--tag", tag], &env);
+        assert_eq!(out.status.code(), Some(2), "{tag:?}");
+        assert_eq!(json_line(&out.stderr)["code"], "USAGE", "{tag:?}");
+        assert!(fake.take().is_empty(), "{tag:?}: nothing sent");
+    }
+}
+
+/// FR-VIEW-040, FR-CLI-014 (cli.md, Tag arguments, Filter): a tag id of a filter option is replaced
+/// by its written form, read from the tag listing by pages of 200 until it is found; an id of no tag
+/// is the local `NOT_FOUND` (exit 5, no status) and the command is not sent; a refused listing is
+/// reported as that response.
+#[test]
+fn fr_view_040_a_tag_id_of_a_filter_is_sent_as_its_written_form() {
+    let fake = Fake::start();
+    let sandbox = Sandbox::new(fake.url());
+    let env = [
+        ("PLANNER_TOKEN", SETUP),
+        ("PLANNER_DEVICE_ID", SETUP_DEVICE),
+    ];
+    let page = json!({"items": [], "total": 0, "limit": 50, "offset": 0});
+
     fake.push(
         200,
         &json!({"items": [tag(1, "bug", None)], "total": 201, "limit": 200, "offset": 0}),
@@ -1326,61 +1400,42 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
         &json!({"items": [tag(9, "status", Some("doing"))], "total": 201, "limit": 200,
                 "offset": 200}),
     );
-    let board = json!({"id": 2, "name": "Flow", "columns": []});
-    fake.push(201, &board);
-    let out = sandbox.run(
-        &[
-            "board",
-            "create",
+    fake.push(200, &page);
+    let filter = |id| {
+        [
+            "wi",
+            "list",
             "--project",
             "p1",
-            "--name",
-            "Flow",
-            "--column-tag",
+            "--tag",
             "bug",
-            "--column-tag",
-            "4",
-            "--column-tag",
-            "status::doing",
-        ],
-        &env,
-    );
+            "--or-tag",
+            id,
+        ]
+    };
+    let out = sandbox.run(&filter("09"), &env);
     assert_eq!(
         out.status.code(),
         Some(0),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let seen = fake.take();
-    assert_eq!(seen.len(), 3);
-    assert_eq!(seen[0].target, "/api/v1/projects/p1/tags?limit=200");
+    let targets: Vec<String> = fake.take().into_iter().map(|r| r.target).collect();
     assert_eq!(
-        seen[1].target,
-        "/api/v1/projects/p1/tags?limit=200&offset=200"
-    );
-    assert_eq!(
-        serde_json::from_str::<Value>(&seen[2].body).unwrap(),
-        json!({"name": "Flow", "tags": [1, 4, 9]})
+        targets,
+        [
+            "/api/v1/projects/p1/tags?limit=200",
+            "/api/v1/projects/p1/tags?limit=200&offset=200",
+            "/api/v1/projects/p1/workitems?tag=bug&or%5Btag%5D=status%3A%3Adoing",
+        ]
     );
 
-    // No match: local NOT_FOUND, exit 5, no status, the command not sent. A total of exactly one
-    // page (`offset` + 200 ≥ `total`) ends the listing.
+    // No match. A total of exactly one page (`offset` + 200 ≥ `total`) ends the listing.
     fake.push(
         200,
         &json!({"items": [tag(3, "bug", None)], "total": 200, "limit": 200, "offset": 0}),
     );
-    let out = sandbox.run(
-        &[
-            "wi",
-            "untag",
-            "--project",
-            "p1",
-            "5",
-            "--tag",
-            "prioridade::9-x",
-        ],
-        &env,
-    );
+    let out = sandbox.run(&filter("9"), &env);
     assert_eq!(out.status.code(), Some(5));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     assert_eq!(
@@ -1389,49 +1444,26 @@ fn fr_cli_014_015_tag_written_forms_are_resolved_from_the_listing() {
     );
     let problem = json_line(&out.stderr);
     assert_eq!(problem["code"], "NOT_FOUND");
-    assert_eq!(problem["exit"], 5);
-    assert_eq!(
-        problem["detail"],
-        "No tag of project p1 is written prioridade::9-x; run planner tag list --project p1 \
-         for the valid tags."
-    );
-    assert_eq!(fake.take().len(), 1, "only the listing was sent");
-
-    // A scoped tag's name alone: the detail lists its scoped forms (FR-CLI-015).
-    fake.push(
-        200,
-        &json!({"items": [tag(4, "ht2prio", Some("low")), tag(5, "ht2prio", Some("high")),
-                          tag(6, "other", None)], "total": 3, "limit": 200, "offset": 0}),
-    );
-    let out = sandbox.run(
-        &["wi", "tag", "--project", "p1", "5", "--tag", "ht2prio"],
-        &env,
-    );
-    assert_eq!(out.status.code(), Some(5));
-    let problem = json_line(&out.stderr);
     assert_eq!(problem["title"], "Not Found", "the server's title");
     assert_eq!(
         problem["detail"],
-        "No tag of project p1 is written ht2prio; run planner tag list --project p1 for the \
-         valid tags. ht2prio is the name of scoped tags only; write one of: ht2prio::high, \
-         ht2prio::low."
+        "No tag of project p1 is written 9; run planner tag list --project p1 for the valid tags."
     );
     assert_eq!(fake.take().len(), 1, "only the listing was sent");
 
-    // A refused listing: that response (status 404, exit 5); the command is not sent.
+    // A refused listing: that response; the command is not sent.
     fake.push(
         404,
         &json!({"title": "Not Found", "status": 404, "detail": "The project does not exist.",
                 "code": "NOT_FOUND", "request_id": "r9"}),
     );
-    let out = sandbox.run(&["tag", "show", "--project", "nope", "bug"], &env);
+    let out = sandbox.run(&filter("9"), &env);
     assert_eq!(out.status.code(), Some(5));
     let problem = json_line(&out.stderr);
     assert_eq!(
-        (&problem["status"], &problem["exit"]),
-        (&json!(404), &json!(5))
+        (&problem["status"], &problem["request_id"]),
+        (&json!(404), &json!("r9"))
     );
-    assert_eq!(problem["request_id"], "r9");
     assert_eq!(fake.take().len(), 1);
 }
 
@@ -1549,7 +1581,12 @@ fn fr_cli_018_020_member_emails_and_idn_no_photo_on_the_wire() {
          search --project p1 --q <text> to find the user id."
     );
 
-    // An empty value can match no user: a usage failure, nothing sent.
+    // An empty value is sent in a body and the server refuses it; in a path it leaves no address, a
+    // usage failure with nothing sent.
+    fake.push_raw(
+        400,
+        r#"{"title":"Bad Request","status":400,"detail":"x","code":"VALIDATION_FAILED","request_id":"r6"}"#,
+    );
     let out = sandbox.run(
         &[
             "member",
@@ -1563,6 +1600,13 @@ fn fr_cli_018_020_member_emails_and_idn_no_photo_on_the_wire() {
         ],
         &env,
     );
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(json_line(&out.stderr)["code"], "VALIDATION_FAILED");
+    assert_eq!(
+        serde_json::from_str::<Value>(&fake.take()[0].body).unwrap(),
+        json!({"user": "", "role": "member"})
+    );
+    let out = sandbox.run(&["member", "remove", "--project", "p1", "--user", ""], &env);
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(json_line(&out.stderr)["code"], "USAGE");
     assert!(fake.take().is_empty(), "nothing sent");

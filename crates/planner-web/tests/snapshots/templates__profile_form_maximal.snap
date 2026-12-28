@@ -14,7 +14,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="mb-3">
 <label class="form-label" for="profile-email">E-mail</label>
-<input type="email" class="form-control" id="profile-email" name="email" autocomplete="email" value="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;">
+<input type="text" class="form-control" id="profile-email" name="email" inputmode="email" autocomplete="email" value="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;">
 </div>
 <div>
 <label class="form-label" for="profile-displayname">Display name</label>

@@ -77,6 +77,15 @@ const fn row(card: &BoardCard) -> base::RowRef {
     }
 }
 
+/// The card and the Work Item of a row that joins both.
+fn card_and_item(row: &MySqlRow) -> Result<(BoardCard, WorkItem), DataError> {
+    let card = <base::Row as sqlx::FromRow<'_, MySqlRow>>::from_row(row)
+        .map_err(crate::error_map::map_error)?;
+    let item = <wi_base::Row as sqlx::FromRow<'_, MySqlRow>>::from_row(row)
+        .map_err(crate::error_map::map_error)?;
+    Ok((entity(&card)?, work_items::entity(&item)?))
+}
+
 /// Checks a column id parameter against `board_cards.column_id` (R7, LA19).
 fn check_column(column: BoardColumnId) -> Result<(), DataError> {
     validation::check(
@@ -352,15 +361,41 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
             .bind(limit)
             .bind(offset);
         let rows = run!(statement, fetch_all, tx, self.pool)?;
-        rows.iter()
-            .map(|row| {
-                let card = <base::Row as sqlx::FromRow<'_, MySqlRow>>::from_row(row)
-                    .map_err(crate::error_map::map_error)?;
-                let item = <wi_base::Row as sqlx::FromRow<'_, MySqlRow>>::from_row(row)
-                    .map_err(crate::error_map::map_error)?;
-                Ok((entity(&card)?, work_items::entity(&item)?))
-            })
-            .collect()
+        rows.iter().map(card_and_item).collect()
+    }
+
+    async fn page_up_to(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        card: &BoardCard,
+        query: &WorkItemQuery,
+        limit: u16,
+    ) -> Result<Vec<(BoardCard, WorkItem)>, DataError> {
+        validation::check_limit(&validation::project::BOARD_CARDS, limit)?;
+        row(card).validate()?;
+        let db = project_database(project);
+        let conditions = work_item_query::render(query, &db)?;
+        // As `page`, read backwards: `position` bounds the range of the column in
+        // `ix_board_cards_order`, and the second condition leaves out the cards of the same
+        // position that come after this one.
+        let statement = sqlx::query(AssertSqlSafe(format!(
+            "SELECT t.`column_id`, t.`work_item_id`, t.`position`, {} \
+             FROM {db}.`board_cards` AS t \
+             JOIN {db}.`work_items` AS w ON w.`id` = t.`work_item_id` \
+             WHERE t.`column_id` = ? AND t.`position` <= ? \
+             AND (t.`position` < ? OR t.`work_item_id` <= ?){} \
+             ORDER BY t.`position` DESC, t.`work_item_id` DESC LIMIT ?",
+            work_items::COLUMNS,
+            conditions.sql
+        )))
+        .bind(card.column().get())
+        .bind(card.position())
+        .bind(card.position())
+        .bind(card.wiid().get());
+        let statement = bind_all!(statement, &conditions.binds).bind(limit);
+        let rows = run!(statement, fetch_all, tx, self.pool)?;
+        rows.iter().map(card_and_item).collect()
     }
 
     async fn count_by_column(

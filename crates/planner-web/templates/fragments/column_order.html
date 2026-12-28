@@ -1,0 +1,7 @@
+{#- The answer to the drag of a column (architecture.md, Board page, Column drag): the columns of the
+    board in the order the business layer gives, which `planner.js` gives the page. -#}
+<ol data-column-order>
+{%- for column in columns %}
+<li data-column-id="{{ column.id.get() }}"></li>
+{%- endfor %}
+</ol>

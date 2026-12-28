@@ -10,7 +10,7 @@ expression: "html::normalise(&out)"
 <form novalidate id="admin-project-add" class="mb-3" hx-post="/admin/projects" hx-swap="none">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <label class="form-label" for="admin-project-name">Name</label>
-<input type="text" class="form-control" id="admin-project-name" name="name" required pattern="[a-z][a-z0-9_]{0,49}" autocomplete="off">
+<input type="text" class="form-control" id="admin-project-name" name="name" required autocomplete="off">
 </form><div class="mb-3">
 <label class="form-label" for="admin-project-owner-search">Owners: find a user</label>
 <input type="search" class="form-control" id="admin-project-owner-search" name="q" data-error-for="owners" autocomplete="off" hx-get="/admin/user-search" hx-trigger="input changed delay:300ms" hx-target="#admin-project-owner-results">

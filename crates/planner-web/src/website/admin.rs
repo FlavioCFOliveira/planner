@@ -33,7 +33,7 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::extract::{
-    FormNumbers, PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
+    Act, PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
 };
 use super::identity::profile_patch;
 use super::render::{fragment, page, refresh};
@@ -90,7 +90,7 @@ async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> W
                 .list_projects(&web.caller, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond("/admin/projects", "", list.total) {
+    if let Some(last) = request.beyond("/admin/projects", "", &list) {
         return Ok(last);
     }
     web.load_switcher().await?;
@@ -99,19 +99,18 @@ async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> W
         &AdminProjectsPage {
             caller: &web.ctx,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
 
 /// `POST /admin/projects` (`name`, repeated `owner`): `HX-Refresh`.
 async fn create_project<S: IServices>(Write { web, form }: Write<S>) -> WebResult {
-    let mut numbers = FormNumbers::new();
+    web.accept(&form, &["name"], &[OWNER_FIELD])?;
     let input = NewProjectInput {
         name: form.text("name"),
-        owners: numbers.numbers("owners", "FR-ACC-015", form.all(OWNER_FIELD)),
+        owners: form.texts(OWNER_FIELD),
     };
-    web.form_numbers(numbers)?;
     web.run(web.services.projects().create_project(&web.caller, &input))
         .await?;
     Ok(refresh())
@@ -134,7 +133,7 @@ async fn delete_project<S: IServices>(
     WebPath(p): WebPath<String>,
     State(state): State<WebState<S>>,
     headers: HeaderMap,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     web.run(web.services.projects().delete_project(&web.caller, &p))
         .await?;
@@ -147,6 +146,7 @@ async fn delete_project<S: IServices>(
 
 /// `GET /admin/user-search` (`q`): the results, as checkboxes of the project create form.
 async fn user_search<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
+    web.accept(&query, &["q"], &[])?;
     let result = web
         .run(
             web.services
@@ -175,7 +175,7 @@ async fn users<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebR
                 .list_users(&web.caller, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond("/admin/users", "", list.total) {
+    if let Some(last) = request.beyond("/admin/users", "", &list) {
         return Ok(last);
     }
     web.load_switcher().await?;
@@ -184,7 +184,7 @@ async fn users<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebR
         &AdminUsersPage {
             caller: &web.ctx,
             page: &list,
-            at: request.at,
+            at: request.at(&list),
         },
     ))
 }
@@ -215,11 +215,12 @@ async fn update_user<S: IServices>(
     WebPath(id): WebPath<u32>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    let patch = profile_patch(&web, &form)?;
     let profile = web
         .run(
             web.services
                 .identity()
-                .update_user_profile(&web.caller, id, &profile_patch(&form)),
+                .update_user_profile(&web.caller, id, &patch),
         )
         .await?;
     Ok(fragment(
@@ -274,10 +275,7 @@ async fn set_photo<S: IServices>(
 }
 
 /// `DELETE /admin/users/{id}/photo`: the photo fragment.
-async fn remove_photo<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn remove_photo<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let profile = web
         .run(web.services.identity().remove_user_photo(&web.caller, id))
         .await?;
@@ -296,10 +294,7 @@ fn user_row<S: IServices>(web: &Web<S>, view: &AdminUserView) -> Response {
 }
 
 /// `POST /admin/users/{id}/deactivate`: the user row.
-async fn deactivate<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn deactivate<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let view = web
         .run(web.services.identity().deactivate_user(&web.caller, id))
         .await?;
@@ -307,10 +302,7 @@ async fn deactivate<S: IServices>(
 }
 
 /// `POST /admin/users/{id}/reactivate`: the user row.
-async fn reactivate<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn reactivate<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let view = web
         .run(web.services.identity().reactivate_user(&web.caller, id))
         .await?;
@@ -318,10 +310,7 @@ async fn reactivate<S: IServices>(
 }
 
 /// `PUT /admin/users/{id}/admin`: the user row.
-async fn grant_admin<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn grant_admin<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let view = web
         .run(web.services.access().grant_admin(&web.caller, id))
         .await?;
@@ -329,10 +318,7 @@ async fn grant_admin<S: IServices>(
 }
 
 /// `DELETE /admin/users/{id}/admin`: the user row.
-async fn remove_admin<S: IServices>(
-    WebPath(id): WebPath<u32>,
-    Write { web, .. }: Write<S>,
-) -> WebResult {
+async fn remove_admin<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
     let view = web
         .run(web.services.access().remove_admin(&web.caller, id))
         .await?;
@@ -349,7 +335,7 @@ async fn audit<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebR
                 .platform_audit(&web.caller, &request.input),
         )
         .await?;
-    if let Some(last) = request.beyond("/admin/audit", "", entries.total) {
+    if let Some(last) = request.beyond("/admin/audit", "", &entries) {
         return Ok(last);
     }
     web.load_switcher().await?;
@@ -359,7 +345,7 @@ async fn audit<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebR
             caller: &web.ctx,
             project: None,
             page: &entries,
-            at: request.at,
+            at: request.at(&entries),
         },
     ))
 }
