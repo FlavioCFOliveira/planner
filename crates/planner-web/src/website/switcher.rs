@@ -22,22 +22,22 @@
 //! | `/projects/{p}/audit` | project page | `/projects/{q}/audit` |
 //! | `/`, `/projects`, `/profile`, `/tokens`, `/admin/projects`, `/admin/users`, `/admin/users/{id}`, `/admin/audit` | outside any project | `/projects/{q}` |
 //!
-//! A request is a full-page request when it is a `GET` of a row's route that is not an htmx
-//! rows request: the handlers answer an htmx request carrying a non-empty `after` with the rows
-//! fragment ("Load more"), any other `GET` of these routes with the page. For a full-page
+//! A request is a full-page request when it is a `GET` of a row's route: the handlers always
+//! answer it with the page (web-api.md WEBSITE routes, Pages). For a full-page
 //! request, [`super::extract::Web`] asks `IProjectService::project_switcher` once, with the
 //! page's project on a project page and the raw remembered-project cookie elsewhere, and
 //! [`remember_project`] writes the cookie on a 200 project page. No target carries a query
 //! string (FR-PRJ-020); every target is a level-R `GET` page without role, which every project
 //! of the project list grants, so FR-PRJ-021's fallback is reached by no target today.
 
-use axum::extract::{MatchedPath, Query, Request};
+use std::sync::{Arc, OnceLock};
+
+use axum::extract::{MatchedPath, Request};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use planner_domain::values::ProjectName;
 
-use super::extract::is_htmx;
 use crate::http::p8_cookies;
 
 /// One row of the route table: a route that answers with a full page.
@@ -111,33 +111,15 @@ impl PageRoute {
 }
 
 /// The row of a full-page request: a `GET` of a route of [`PAGE_ROUTES`] (`route`, the
-/// request's [`MatchedPath`]) that is not an htmx
-/// rows request (an htmx request with a non-empty `after`, answered with the rows fragment).
+/// request's [`MatchedPath`]), each always answered with the page (web-api.md WEBSITE routes,
+/// Pages).
 #[must_use]
-pub fn full_page(
-    method: &Method,
-    headers: &axum::http::HeaderMap,
-    uri: &Uri,
-    route: Option<&str>,
-) -> Option<PageRoute> {
-    if method != Method::GET {
-        return None;
+pub fn full_page(method: &Method, route: Option<&str>) -> Option<PageRoute> {
+    if method == Method::GET {
+        page_route(route?)
+    } else {
+        None
     }
-    let row = page_route(route?)?;
-    if is_htmx(headers) && has_after(uri) {
-        return None;
-    }
-    Some(row)
-}
-
-/// True when the query string carries a non-empty `after`, as the handlers read it.
-fn has_after(uri: &Uri) -> bool {
-    Query::<Vec<(String, String)>>::try_from_uri(uri).is_ok_and(|Query(pairs)| {
-        pairs
-            .iter()
-            .find(|(name, _)| name == "after")
-            .is_some_and(|(_, value)| !value.trim().is_empty())
-    })
 }
 
 /// The `{p}` segment of a project page's path, `/projects/{p}…`, as the request carries it.
@@ -149,27 +131,32 @@ pub fn page_project(uri: &Uri) -> Option<&str> {
         .filter(|segment| !segment.is_empty())
 }
 
+/// The project that a project page shows, `ProjectContext::name` as the business layer gave it to
+/// the handler ([`super::extract::Web::project`]).
+#[derive(Debug, Clone, Default)]
+pub struct ShownProject(Arc<OnceLock<ProjectName>>);
+
+impl ShownProject {
+    /// Records `name`; a page shows one project, so the first one stays.
+    pub fn set(&self, name: &ProjectName) {
+        self.0.get_or_init(|| name.clone());
+    }
+}
+
 /// P8: writes the remembered-project cookie on every 200 full-page response of a project page,
 /// with the page's project (security.md, Remembered-project cookie, Written). A 200 render
 /// proves the user may open the page (FR-PRJ-015). Fragments, error responses and pages
 /// outside any project write none; the write renews `Max-Age` each time (FR-PRJ-014).
-pub async fn remember_project(request: Request, next: Next) -> Response {
-    let project = full_page(
-        request.method(),
-        request.headers(),
-        request.uri(),
-        request
-            .extensions()
-            .get::<MatchedPath>()
-            .map(MatchedPath::as_str),
-    )
-    .filter(|row| row.project_page)
-    .and_then(|_| page_project(request.uri()))
-    // The value is written only when it is exactly a valid project name, the page's
-    // `ProjectContext.name` of a 200 response.
-    .and_then(|p| ProjectName::new(p).ok().filter(|name| name.as_str() == p));
+pub async fn remember_project(mut request: Request, next: Next) -> Response {
+    let route = request.extensions().get::<MatchedPath>();
+    let shown = full_page(request.method(), route.map(MatchedPath::as_str))
+        .filter(|row| row.project_page)
+        .map(|_| ShownProject::default());
+    if let Some(shown) = &shown {
+        request.extensions_mut().insert(shown.clone());
+    }
     let mut response = next.run(request).await;
-    if let Some(name) = project
+    if let Some(name) = shown.as_ref().and_then(|shown| shown.0.get())
         && response.status() == StatusCode::OK
         && let Ok(value) =
             HeaderValue::from_str(&p8_cookies::remember_project(name.as_str()).to_string())
@@ -182,7 +169,6 @@ pub async fn remember_project(request: Request, next: Next) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::HeaderMap;
 
     #[test]
     fn every_row_maps_as_web_api_md_lists() {
@@ -237,21 +223,11 @@ mod tests {
     }
 
     #[test]
-    fn rows_requests_are_not_full_pages() {
-        let uri = |s: &str| s.parse::<Uri>().unwrap();
-        let mut htmx = HeaderMap::new();
-        htmx.insert("hx-request", HeaderValue::from_static("true"));
-        let plain = HeaderMap::new();
-        assert!(has_after(&uri("/x?after=3")));
-        assert!(!has_after(&uri("/x?after=")));
-        assert!(!has_after(&uri("/x?sprint=2")));
-        assert!(!has_after(&uri("/x")));
+    fn a_full_page_is_a_get_of_a_page_route() {
         let route = Some("/projects/{p}/workitems");
-        let get = Method::GET;
-        assert!(full_page(&get, &plain, &uri("/projects/a/workitems?after=3"), route).is_some());
-        assert!(full_page(&get, &htmx, &uri("/projects/a/workitems"), route).is_some());
-        assert!(full_page(&get, &htmx, &uri("/projects/a/workitems?after=3"), route).is_none());
-        assert!(full_page(&Method::POST, &plain, &uri("/projects/a/workitems"), route).is_none());
-        assert!(full_page(&get, &plain, &uri("/projects/a/workitems"), None).is_none());
+        assert!(full_page(&Method::GET, route).is_some());
+        assert!(full_page(&Method::POST, route).is_none());
+        assert!(full_page(&Method::GET, Some("/projects/{p}/workitems/new")).is_none());
+        assert!(full_page(&Method::GET, None).is_none());
     }
 }

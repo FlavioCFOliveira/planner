@@ -10,7 +10,7 @@ use planner_data::repositories::{
     AuthCodeFilter, CentralAuditLogFilter, IAuthCodeRepository, ICentralAuditLogRepository,
     IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository, ISessionRepository,
     ITokenRepository, IUserRepository, ProjectFilter, ProjectRoleFilter, RefreshCredentialFilter,
-    SessionFilter, TokenFilter, UserFilter,
+    SessionFilter, TokenFilter, UserFilter, UserFound, UserSearch,
 };
 use planner_domain::entities::{
     AuditEntry, AuthCode, NewAuditEntry, NewAuthCode, NewProject, NewProjectRole,
@@ -54,10 +54,6 @@ impl View for FakeUserRepository {
 
     fn key(id: &UserId) -> UserId {
         *id
-    }
-
-    fn id(key: &UserId) -> UserId {
-        *key
     }
 
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<(UserId, User)>, DataError> {
@@ -168,46 +164,47 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
     async fn search_by_display_name(
         &self,
         tx: Option<&mut Tx<'_>>,
-        term: &str,
-        limit: u16,
-    ) -> Result<Vec<(UserId, Option<String>)>, DataError> {
+        search: &UserSearch<'_>,
+    ) -> Result<Vec<UserFound>, DataError> {
         self.faults.check()?;
-        check_limit(Self::TABLE, limit)?;
-        let term = term.to_lowercase();
+        check_limit(Self::TABLE, search.limit)?;
+        let term = search.term.to_lowercase();
         self.data.read(tx, |state| {
             let contains =
                 |value: Option<&str>| value.is_some_and(|v| v.to_lowercase().contains(&term));
-            let mut hits: Vec<(String, UserId, Option<String>)> = state
+            let mut hits: Vec<(String, UserFound)> = state
                 .central
                 .users
                 .rows
                 .values()
-                .filter(|u| !u.is_deactivated())
+                .filter(|u| !search.active_only || !u.is_deactivated())
                 .filter(|u| {
                     contains(u.name())
                         || contains(u.displayname.as_ref().map(Name200::as_str))
                         || contains(u.email())
                 })
                 .map(|u| {
-                    let display = u
+                    let found = UserFound {
+                        id: u.id,
+                        name: u.name().map(str::to_owned),
+                        displayname: u.displayname.as_ref().map(|d| d.as_str().to_owned()),
+                    };
+                    // A user without a name sorts by the caller's text and the id (web-api.md
+                    // User search; FR-ACC-020, FR-IDN-030), lower-cased like the other keys.
+                    let order = found
                         .displayname
-                        .as_ref()
-                        .map(|d| d.as_str().to_owned())
-                        .or_else(|| u.name().map(str::to_owned));
-                    // A user without a name sorts as `User #<id>` (web-api.md User search;
-                    // FR-ACC-020, FR-IDN-030), lower-cased like the other keys.
-                    let order = display
                         .clone()
-                        .unwrap_or_else(|| format!("User #{}", u.id.get()))
+                        .or_else(|| found.name.clone())
+                        .unwrap_or_else(|| format!("{}{}", search.nameless_prefix, u.id.get()))
                         .to_lowercase();
-                    (order, u.id, display)
+                    (order, found)
                 })
                 .collect();
-            hits.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+            hits.sort_by(|a, b| (&a.0, a.1.id).cmp(&(&b.0, b.1.id)));
             Ok(hits
                 .into_iter()
-                .take(usize::from(limit))
-                .map(|(_, id, display)| (id, display))
+                .take(usize::from(search.limit))
+                .map(|(_, found)| found)
                 .collect())
         })
     }
@@ -269,10 +266,6 @@ impl View for FakeProjectRepository {
 
     fn key(id: &ProjectId) -> ProjectId {
         *id
-    }
-
-    fn id(key: &ProjectId) -> ProjectId {
-        *key
     }
 
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<(ProjectId, Project)>, DataError> {
@@ -409,10 +402,6 @@ impl View for FakeProjectRoleRepository {
 
     fn key(id: &ProjectRoleId) -> ProjectRoleId {
         *id
-    }
-
-    fn id(key: &ProjectRoleId) -> ProjectRoleId {
-        *key
     }
 
     fn rows(
@@ -617,10 +606,6 @@ impl View for FakeTokenRepository {
         *id
     }
 
-    fn id(key: &TokenId) -> TokenId {
-        *key
-    }
-
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<(TokenId, Token)>, DataError> {
         Ok(clone_rows(&state.central.tokens.rows))
     }
@@ -724,7 +709,7 @@ fn token_revoked(token: &Token) -> Token {
     revoked
 }
 
-/// The view of the active tokens of one user at one instant, for the keyset token list.
+/// The view of the active tokens of one user at one instant, for the token list.
 struct ActiveTokensOf {
     user: UserId,
     now: UtcDateTime,
@@ -743,10 +728,6 @@ impl View for ActiveTokensOf {
 
     fn key(id: &TokenId) -> TokenId {
         *id
-    }
-
-    fn id(key: &TokenId) -> TokenId {
-        *key
     }
 
     fn rows(state: &State, scope: &ActiveTokensOf) -> Result<Vec<(TokenId, Token)>, DataError> {
@@ -788,8 +769,8 @@ impl ITokenRepository<FakeBackend> for FakeTokenRepository {
         tx: Option<&mut Tx<'_>>,
         user: UserId,
         now: UtcDateTime,
-        page: &PageRequest<TokenId>,
-    ) -> Result<Page<Token, TokenId>, DataError> {
+        page: &PageRequest,
+    ) -> Result<Page<Token>, DataError> {
         self.faults.check()?;
         self.data.read(tx, |state| {
             super::view::list::<ActiveTokensOf>(state, &ActiveTokensOf { user, now }, &(), page)
@@ -865,10 +846,6 @@ impl View for FakeRefreshCredentialRepository {
 
     fn key(id: &RefreshCredentialId) -> RefreshCredentialId {
         *id
-    }
-
-    fn id(key: &RefreshCredentialId) -> RefreshCredentialId {
-        *key
     }
 
     fn rows(
@@ -1030,10 +1007,6 @@ impl View for FakeAuthCodeRepository {
         *id.as_bytes()
     }
 
-    fn id(key: &[u8; 32]) -> CredentialHash {
-        CredentialHash::new(*key)
-    }
-
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<([u8; 32], AuthCode)>, DataError> {
         Ok(clone_rows(&state.central.auth_codes.rows))
     }
@@ -1183,10 +1156,6 @@ impl View for FakeSessionRepository {
 
     fn key(id: &SessionIdHash) -> [u8; 32] {
         *id.as_bytes()
-    }
-
-    fn id(key: &[u8; 32]) -> SessionIdHash {
-        SessionIdHash::new(*key)
     }
 
     fn rows(state: &State, _: &CentralScope) -> Result<Vec<([u8; 32], Session)>, DataError> {
@@ -1352,10 +1321,6 @@ impl View for FakeCentralAuditLogRepository {
 
     fn key(id: &AuditEntryId) -> AuditEntryId {
         *id
-    }
-
-    fn id(key: &AuditEntryId) -> AuditEntryId {
-        *key
     }
 
     fn rows(

@@ -1,0 +1,6 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div data-board-group>
+<h6 class="dropdown-header">All boards</h6><a class="dropdown-item active" aria-current="true" href="/projects/demo/boards/1?assignee=None&#38;tag=bug">Development</a><a class="dropdown-item" href="/projects/demo/boards/2?assignee=None&#38;tag=bug">Support</a></div>

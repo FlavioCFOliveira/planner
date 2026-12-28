@@ -32,9 +32,9 @@ fn kinds(board: &Board) -> Vec<(BoardColumnKind, Option<u8>)> {
         .collect()
 }
 
-fn page(after: Option<BoardId>, limit: u16, order: Order) -> PageRequest<BoardId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -177,17 +177,17 @@ async fn read_create_update_delete_with_columns() {
 
     // Pages, each board with its columns.
     let first = repo
-        .list(None, &p, &BoardFilter {}, &page(None, 2, Order::Asc))
+        .list(None, &p, &BoardFilter {}, &page(0, 2, Order::Asc))
         .await
         .expect("page");
     assert_eq!(
         first.items.iter().map(|b| b.id).collect::<Vec<_>>(),
         [b1, b2]
     );
-    assert_eq!(first.next, Some(b2));
+    assert_eq!(first.total, 3);
     assert_eq!(first.items[0], after);
     let desc = repo
-        .list(None, &p, &BoardFilter {}, &page(None, 5, Order::Desc))
+        .list(None, &p, &BoardFilter {}, &page(0, 5, Order::Desc))
         .await
         .expect("page");
     assert_eq!(
@@ -197,11 +197,11 @@ async fn read_create_update_delete_with_columns() {
             .collect::<Vec<_>>(),
         [(b3, 3), (b2, 2), (b1, 5)]
     );
-    assert_eq!(desc.next, None);
+    assert_eq!(desc.total, 3);
     let closed = BoardRepository::new(env.closed_pool().await);
     for r in [&repo, &closed] {
         assert_invalid(
-            r.list(None, &p, &BoardFilter {}, &page(None, 0, Order::Asc))
+            r.list(None, &p, &BoardFilter {}, &page(0, 0, Order::Asc))
                 .await,
             "boards",
             "limit",
@@ -232,7 +232,7 @@ async fn read_create_update_delete_with_columns() {
                 &p,
                 &BoardColumnFilter { board: Some(b3) },
                 &PageRequest {
-                    after: None,
+                    offset: 0,
                     limit: 10,
                     order: Order::Asc,
                 },
@@ -263,7 +263,7 @@ async fn aggregate_reads_without_a_transaction_end_their_read_only_transaction()
             .is_none()
     );
     let listed = repo
-        .list(None, &p, &BoardFilter {}, &page(None, 5, Order::Asc))
+        .list(None, &p, &BoardFilter {}, &page(0, 5, Order::Asc))
         .await
         .expect("list");
     assert_eq!(listed.items, [got]);

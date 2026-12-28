@@ -1,0 +1,82 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div id="wi-panel-head" hx-swap-oob="innerHTML">
+<h2 class="offcanvas-title"><span class="icon ti ti-bulb me-1" aria-hidden="true"></span><span class="visually-hidden">feature</span> #10</h2>
+<a class="ms-auto" href="/projects/demo/workitems/10">Open the item page</a><div class="dropdown">
+<button type="button" class="btn btn-action btn-sm" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Work Item actions"><span class="icon ti ti-dots-vertical" aria-hidden="true"></span></button>
+<div class="dropdown-menu dropdown-menu-end">
+<button type="button" class="dropdown-item text-danger" data-bs-toggle="modal" data-bs-target="#confirm-workitem-delete-10">Delete</button>
+</div>
+</div></div>
+<div class="wi-panel-content" data-panel-wiid="10">
+<div id="wi-panel-parent-link"><a href="/projects/demo/workitems/2">Identity and access #2</a></div><section class="wi-panel-section" id="wi-panel-main" data-panel-section="main">
+<h3 id="wi-panel-name" data-stored="title">Sign-in with the identity provider</h3><div class="d-flex flex-wrap align-items-center gap-2 mb-3"><span class="badge bg-green-lt">Open</span><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-workitem-close-10"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button><div class="modal modal-blur fade" id="confirm-workitem-close-10" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-workitem-close-10-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-workitem-close-10-title">Close this Work Item?</h3><div class="text-secondary">The Work Item is closed.</div><form novalidate id="confirm-workitem-close-10-form" hx-post="/projects/demo/workitems/10/close" hx-target="#wi-panel-main" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"><input type="hidden" name="drawer" value="1">
+</form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-workitem-close-10-form" class="btn btn-success w-100">Close</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/panel/main?edit=1" hx-target="#wi-panel-main" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit<span class="visually-hidden"> title and description</span></button></div><div class="alert alert-warning">
+<div class="alert-icon"><span class="icon ti ti-lock alert-icon" aria-hidden="true"></span></div>
+<div><a class="alert-link" href="/projects/demo/workitems/10">Blocked by 2 open Issues</a></div>
+</div><div class="desc" data-stored="desc">Users sign in through OIDC.</div></section><div class="wi-panel-field">
+<div class="wi-panel-label">Children</div>
+<div class="wi-panel-value"><a href="/projects/demo/workitems/10">1/3<span class="visually-hidden"> children closed</span></a></div>
+</div><div class="wi-panel-field" id="wi-panel-assignee" data-panel-section="assignee"><label class="wi-panel-label" for="wi-panel-assignee-value">Assignee</label>
+<div class="wi-panel-value">
+<select class="form-select" id="wi-panel-assignee-value" name="assignee" data-autosave data-saved="2" hx-patch="/projects/demo/workitems/10" hx-swap="none" hx-sync="queue last" hx-vals='{"drawer":"1"}'>
+<option value="">None</option><option value="2" selected>Ana Silva</option><option value="3">Rui Costa</option></select>
+</div></div><div class="wi-panel-field" id="wi-panel-tags" data-panel-section="tags" hx-sync="queue all"><div class="wi-panel-label">Tags</div>
+<div class="wi-panel-value"><div class="badges-list" id="wi-panel-tags-shown"><span data-panel-tag="1"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></span></div><button type="button" class="btn btn-sm mt-2" data-tags-toggle aria-expanded="false" aria-controls="wi-panel-tags-list">Edit tags</button>
+<div class="wi-panel-tags-list mt-2" id="wi-panel-tags-list" role="group" aria-label="Tags of the project" hidden>
+<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search data-url="/projects/demo/tag-search"><label class="form-check"><input type="checkbox" class="form-check-input" data-tag-url="/projects/demo/workitems/10/tags/1" value="1" checked><span class="form-check-label"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></span></label><label class="form-check"><input type="checkbox" class="form-check-input" data-tag-url="/projects/demo/workitems/10/tags/2" value="2"><span class="form-check-label"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></span></label><label class="form-check"><input type="checkbox" class="form-check-input" data-tag-url="/projects/demo/workitems/10/tags/3" value="3"><span class="form-check-label"><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span></span></label><p class="text-secondary mb-0" data-tags-empty hidden>No tags match</p>
+</div></div></div><div class="wi-panel-field" id="wi-panel-planend" data-panel-section="planend"><div class="wi-panel-label">Planned end</div>
+<div class="wi-panel-value"><span>2026-12-12</span><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/panel/planend?edit=1" hx-target="#wi-panel-planend" hx-swap="outerHTML">Edit<span class="visually-hidden"> Planned end</span></button></div></div><div class="wi-panel-field" id="wi-panel-sprint" data-panel-section="sprint"><label class="wi-panel-label" for="wi-panel-sprint-value">Sprint</label>
+<div class="wi-panel-value">
+<select class="form-select" id="wi-panel-sprint-value" name="sprint" data-autosave data-saved="" hx-patch="/projects/demo/workitems/10" hx-swap="none" hx-sync="queue last" hx-vals='{"drawer":"1"}'>
+<option value="" selected>None</option><option value="3">Sprint 3</option><option value="2">Sprint 2</option></select>
+</div></div><div class="wi-panel-field" id="wi-panel-release" data-panel-section="release"><label class="wi-panel-label" for="wi-panel-release-value">Release</label>
+<div class="wi-panel-value">
+<select class="form-select" id="wi-panel-release-value" name="release" data-autosave data-saved="1" hx-patch="/projects/demo/workitems/10" hx-swap="none" hx-sync="queue last" hx-vals='{"drawer":"1"}'>
+<option value="">None</option><option value="1" selected>1.0.0</option><option value="2">0.9.0</option></select>
+</div></div><details class="wi-panel-more">
+<summary>More details</summary><div class="wi-panel-field" id="wi-panel-planstart" data-panel-section="planstart"><div class="wi-panel-label">Planned start</div>
+<div class="wi-panel-value"><span>2026-12-01</span><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/panel/planstart?edit=1" hx-target="#wi-panel-planstart" hx-swap="outerHTML">Edit<span class="visually-hidden"> Planned start</span></button></div></div><div class="wi-panel-field" id="wi-panel-starteddt" data-panel-section="starteddt"><div class="wi-panel-label">Started</div>
+<div class="wi-panel-value"><span>2026-12-01 09:00:00 UTC</span><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/panel/starteddt?edit=1" hx-target="#wi-panel-starteddt" hx-swap="outerHTML">Edit<span class="visually-hidden"> Started</span></button></div></div><div class="wi-panel-field" id="wi-panel-parent" data-panel-section="parent"><div class="wi-panel-label">Parent</div>
+<div class="wi-panel-value"><a href="/projects/demo/workitems/2">Identity and access #2</a><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/panel/parent?edit=1" hx-target="#wi-panel-parent" hx-swap="outerHTML">Edit<span class="visually-hidden"> Parent</span></button></div></div></details>
+<section class="card mb-3 comments" id="comments" hx-get="/projects/demo/workitems/10/comments" hx-trigger="load" hx-swap="outerHTML">
+<div class="card-header">
+<h2 class="card-title">Comments</h2>
+</div>
+<div class="card-body text-secondary">Loading comments… <button type="button" class="btn btn-sm" data-comments-retry hidden>Try again</button></div>
+</section><div class="modal modal-blur fade" id="confirm-workitem-delete-10" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-workitem-delete-10-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-workitem-delete-10-title">Delete this Work Item?</h3><div class="text-secondary">The Work Item is deleted.</div><form novalidate id="confirm-workitem-delete-10-form" hx-delete="/projects/demo/workitems/10?drawer=1" hx-swap="none" data-panel-delete></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-workitem-delete-10-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div>

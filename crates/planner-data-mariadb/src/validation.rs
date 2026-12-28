@@ -372,7 +372,8 @@ fn check_length(ty: ColumnType, chars: usize, bytes: usize) -> Result<(), &'stat
     }
 }
 
-/// Whether `year` is within the `DATE` / `DATETIME` range.
+/// Whether `year` is within the `DATE` / `DATETIME` range: the guard of this storage. The rule of
+/// the dates that a field accepts is the business layer's (FR-PLT-037); a test compares both.
 fn in_date_range(year: i32) -> bool {
     (1000..=9999).contains(&year)
 }
@@ -625,6 +626,17 @@ pub(crate) mod project_checks {
         holds((row.kind == "tag") == row.tag_id.is_some(), "tag_id")
     }
 
+    /// `ck_board_columns_wip`: `wip_limit IS NULL OR (kind = 'tag' AND wip_limit >= 1)` (D33).
+    pub(crate) fn ck_board_columns_wip(
+        row: &board_columns::CheckRow<'_>,
+    ) -> Result<(), &'static str> {
+        holds(
+            row.wip_limit
+                .is_none_or(|limit| row.kind == "tag" && limit >= 1),
+            "wip_limit",
+        )
+    }
+
     /// `ck_project_settings_single`: `id = 1`.
     pub(crate) fn ck_project_settings_single(
         row: &project_settings::CheckRow<'_>,
@@ -708,6 +720,20 @@ mod tests {
     use crate::repositories::base::central::{schema_version, users};
     use crate::repositories::base::project::{blockings, board_columns, tags, work_items};
 
+    /// FR-PLT-037, LA19: the guard of the storage and the rule of the business layer admit the same
+    /// years, whole.
+    #[test]
+    fn the_storage_holds_the_dates_that_the_business_layer_accepts() {
+        use planner_domain::time::UtcDate;
+        for year in 0..=9999 {
+            for day in ["01-01", "12-31"] {
+                let date = UtcDate::parse(&format!("{year:04}-{day}")).expect("a date");
+                assert_eq!(in_date_range(year), date.is_accepted(), "{year}-{day}");
+            }
+        }
+        assert!(!in_date_range(UtcDate::MAX.get().year() + 1));
+    }
+
     /// `result` as text: "ok" or the error, for comparisons.
     fn outcome(result: Result<(), DataError>) -> String {
         result.map_or_else(|e| format!("{e:?}"), |()| "ok".to_owned())
@@ -750,6 +776,7 @@ mod tests {
             closeddt: None,
             sprint_id: None,
             release_id: None,
+            assignee_id: None,
         }
     }
 
@@ -1058,6 +1085,7 @@ mod tests {
             kind: "open",
             tag_id: None,
             position: Some(1),
+            wip_limit: None,
         };
         assert_eq!(
             outcome(column.validate()),

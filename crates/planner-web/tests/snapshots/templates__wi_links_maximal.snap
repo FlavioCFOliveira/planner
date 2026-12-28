@@ -1,0 +1,105 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="card wi-page-links" id="links" data-item-part>
+<div class="card-header">
+<h2 class="card-title">Blocking links</h2><div class="card-actions"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/links/new" hx-target="#links-form-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>Add<span class="visually-hidden"> blocking link</span></button></div></div><div data-form-slot id="links-form-slot"></div><div class="wi-links-group">
+<div class="wi-links-group-title" id="links-blocked_by">Blocked by</div><ul class="wi-rows" aria-labelledby="links-blocked_by"><li class="wi-row" data-wiid="1"><div class="wi-row-body" data-wiid="1">
+<div class="wi-row-main">
+<h3 class="wi-row-title" id="wi-blocker-1-title" data-card-title><span class="icon ti ti-alert-octagon" aria-hidden="true"></span><span class="visually-hidden">issue</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h3>
+<div class="wi-row-info">
+<span class="wi-row-item">#1</span><span class="wi-row-tags"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?tag=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" class="text-reset" data-card-tag="1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFE;border-color:#FFFFFE"><span class="planner-tag-name" style="background-color:#FFFFFE;color:#000000">tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></a></span></div>
+</div>
+<div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">No assignee</span></span>
+</div>
+</div><button type="button" class="btn btn-action" data-link-remove data-bs-toggle="modal" data-bs-target="#confirm-link-blocked_by-1" aria-label="Remove the link with #1 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-link-blocked_by-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-link-blocked_by-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-link-blocked_by-1-title">Remove this blocking link?</h3><div class="text-secondary">Both Work Items stay as they are.</div><form novalidate id="confirm-link-blocked_by-1-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/1/blocks/110?shown=110&#38;place=page" hx-target="#links" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-link-blocked_by-1-form" class="btn btn-danger w-100">Remove</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></li><li class="wi-row" data-wiid="2"><div class="wi-row-body is-closed" data-wiid="2">
+<div class="wi-row-main">
+<h3 class="wi-row-title" id="wi-blocker-2-title" data-card-title><span class="icon ti ti-alert-octagon" aria-hidden="true"></span><span class="visually-hidden">issue</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h3>
+<div class="wi-row-info">
+<span class="wi-row-item">#2</span><span class="wi-row-tags"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?tag=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" class="text-reset" data-card-tag="1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFE;border-color:#FFFFFE"><span class="planner-tag-name" style="background-color:#FFFFFE;color:#000000">tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></a></span></div>
+</div>
+<div class="wi-row-meta"><span class="wi-row-item"><span class="badge bg-secondary-lt">Closed</span></span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">No assignee</span></span>
+</div>
+</div><button type="button" class="btn btn-action" data-link-remove data-bs-toggle="modal" data-bs-target="#confirm-link-blocked_by-2" aria-label="Remove the link with #2 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-link-blocked_by-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-link-blocked_by-2-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-link-blocked_by-2-title">Remove this blocking link?</h3><div class="text-secondary">Both Work Items stay as they are.</div><form novalidate id="confirm-link-blocked_by-2-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/2/blocks/110?shown=110&#38;place=page" hx-target="#links" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-link-blocked_by-2-form" class="btn btn-danger w-100">Remove</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></li></ul></div><div class="wi-links-group">
+<div class="wi-links-group-title" id="links-blocks">Blocks</div><ul class="wi-rows" aria-labelledby="links-blocks"><li class="wi-row" data-wiid="3"><div class="wi-row-body" data-wiid="3">
+<div class="wi-row-main">
+<h3 class="wi-row-title" id="wi-blocked-3-title" data-card-title><span class="icon ti ti-alert-octagon" aria-hidden="true"></span><span class="visually-hidden">issue</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/3">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h3>
+<div class="wi-row-info">
+<span class="wi-row-item">#3</span><span class="wi-row-tags"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?tag=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" class="text-reset" data-card-tag="1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFE;border-color:#FFFFFE"><span class="planner-tag-name" style="background-color:#FFFFFE;color:#000000">tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></a></span></div>
+</div>
+<div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">No assignee</span></span>
+</div>
+</div><button type="button" class="btn btn-action" data-link-remove data-bs-toggle="modal" data-bs-target="#confirm-link-blocks-3" aria-label="Remove the link with #3 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-link-blocks-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-link-blocks-3-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-link-blocks-3-title">Remove this blocking link?</h3><div class="text-secondary">Both Work Items stay as they are.</div><form novalidate id="confirm-link-blocks-3-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/3?shown=110&#38;place=page" hx-target="#links" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-link-blocks-3-form" class="btn btn-danger w-100">Remove</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></li><li class="wi-row" data-wiid="16777215"><div class="wi-row-body is-closed" data-wiid="16777215">
+<div class="wi-row-main">
+<h3 class="wi-row-title" id="wi-blocked-16777215-title" data-card-title><span class="icon ti ti-alert-octagon" aria-hidden="true"></span><span class="visually-hidden">issue</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/16777215">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h3>
+<div class="wi-row-info">
+<span class="wi-row-item">#16777215</span><span class="wi-row-tags"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?tag=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv" class="text-reset" data-card-tag="1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFE;border-color:#FFFFFE"><span class="planner-tag-name" style="background-color:#FFFFFE;color:#000000">tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></a></span></div>
+</div>
+<div class="wi-row-meta"><span class="wi-row-item"><span class="badge bg-secondary-lt">Closed</span></span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">No assignee</span></span>
+</div>
+</div><button type="button" class="btn btn-action" data-link-remove data-bs-toggle="modal" data-bs-target="#confirm-link-blocks-16777215" aria-label="Remove the link with #16777215 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-link-blocks-16777215" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-link-blocks-16777215-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-link-blocks-16777215-title">Remove this blocking link?</h3><div class="text-secondary">Both Work Items stay as they are.</div><form novalidate id="confirm-link-blocks-16777215-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/blocks/16777215?shown=110&#38;place=page" hx-target="#links" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-link-blocks-16777215-form" class="btn btn-danger w-100">Remove</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></li></ul></div></section>

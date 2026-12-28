@@ -7,16 +7,16 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use planner_api_types::dto::{
-    BulkAssignmentRequest, BulkAssignmentResponse, Sprint, SprintCreateRequest, SprintListResponse,
+    BulkAssignmentRequest, BulkResult, Sprint, SprintCreateRequest, SprintListResponse,
     SprintPatchRequest,
 };
 use planner_api_types::pagination::PageQuery;
-use planner_business_contracts::dto::{BulkAssignmentInput, NewSprintInput, SprintPatch};
+use planner_business_contracts::dto::{NewSprintInput, SprintPatch};
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::sprints::ISprintService;
 
-use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
+use super::{bulk, convert};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -40,13 +40,13 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         .route("/projects/{p}/sprints/{id}/close", post(close_sprint::<S>))
 }
 
-/// `GET /projects/{p}/sprints` (`after`, `limit`, `order`) (FR-SPR-002).
+/// `GET /projects/{p}/sprints` (`limit`, `offset`, `order`) (FR-SPR-002).
 async fn list_sprints<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<SprintListResponse>> {
-    let page = api.page_input::<u16>(query)?;
+    let page = page_input(query);
     let sprints = api
         .services
         .sprints()
@@ -74,10 +74,11 @@ async fn create_sprint<S: IServices>(
         .create_sprint(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/sprints/{}", sprint.sprint.id.get()),
+    api.created(
+        &project,
+        format_args!("/sprints/{}", sprint.sprint.id.get()),
         convert::sprint(&sprint),
-    ))
+    )
 }
 
 /// `GET /projects/{p}/sprints/{id}`.
@@ -157,36 +158,34 @@ async fn close_sprint<S: IServices>(
     Ok(Json(convert::sprint(&sprint)))
 }
 
-/// `POST /projects/{p}/sprints/{id}/assign` (`{"wiids": [...]}`): the bulk assignment, 200
-/// `{"changed", "unchanged"}` (FR-SPR-025…029; W11).
+/// `POST /projects/{p}/sprints/{id}/assign` (`{"wiids": [...]}`): the bulk assignment
+/// (FR-SPR-025…029; W11).
 async fn assign<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u16)>,
     ApiJson(body): ApiJson<BulkAssignmentRequest>,
-) -> ApiResult<Json<BulkAssignmentResponse>> {
-    let input = BulkAssignmentInput { wiids: body.wiids };
+) -> ApiResult<Json<BulkResult>> {
     let result = api
         .services
         .sprints()
-        .assign(&api.caller, &project, id, &input)
+        .assign(&api.caller, &project, id, &bulk::assignment(body))
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::bulk_result(&result)))
+    bulk::answer(&api, result)
 }
 
-/// `POST /projects/{p}/sprints/{id}/unassign` (`{"wiids": [...]}`): the bulk unassignment,
-/// 200 `{"changed", "unchanged"}` (FR-SPR-025…029; W11).
+/// `POST /projects/{p}/sprints/{id}/unassign` (`{"wiids": [...]}`): the bulk
+/// unassignment (FR-SPR-025…029; W11).
 async fn unassign<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u16)>,
     ApiJson(body): ApiJson<BulkAssignmentRequest>,
-) -> ApiResult<Json<BulkAssignmentResponse>> {
-    let input = BulkAssignmentInput { wiids: body.wiids };
+) -> ApiResult<Json<BulkResult>> {
     let result = api
         .services
         .sprints()
-        .unassign(&api.caller, &project, id, &input)
+        .unassign(&api.caller, &project, id, &bulk::assignment(body))
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::bulk_result(&result)))
+    bulk::answer(&api, result)
 }

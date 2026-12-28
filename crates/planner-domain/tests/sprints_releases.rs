@@ -300,3 +300,41 @@ fn fr_rel_019_dm5_a_released_release_is_frozen_and_not_released_again() {
     }
     assert_eq!(r, released);
 }
+
+/// FR-SPR-007, FR-SPR-022, FR-SPR-023, FR-REL-019, FR-REL-020: what the state allows, as the flags
+/// say it, is what the methods accept.
+#[test]
+fn what_the_state_allows_is_what_the_methods_accept() {
+    for state in STATES {
+        let s = sprint(state);
+        let closed = state == SprintState::Closed;
+        assert_eq!(s.is_closed(), closed, "{state:?}");
+        assert_eq!(s.can_delete(), !closed, "{state:?}");
+        assert_eq!(s.can_edit(), s.clone().rename(name("S")).is_ok());
+        assert_eq!(s.can_edit(), s.clone().set_goal(None).is_ok());
+        assert_eq!(s.can_edit(), s.clone().set_dates(date(1), date(2)).is_ok());
+        assert_eq!(s.can_activate(), s.clone().activate().is_ok());
+        assert_eq!(s.can_close(), s.clone().close().is_ok());
+        assert_eq!(
+            (s.can_edit(), s.can_activate(), s.can_close()),
+            (
+                !closed,
+                state == SprintState::Planned,
+                state == SprintState::Active
+            )
+        );
+    }
+    for released in [None, Some(date(3))] {
+        let r = release(released);
+        assert_eq!(r.is_released(), released.is_some());
+        assert_eq!(r.can_delete(), released.is_none());
+        assert_eq!(r.can_edit(), r.clone().rename(name("R")).is_ok());
+        assert_eq!(r.can_edit(), r.clone().set_desc(None).is_ok());
+        assert_eq!(r.can_edit(), r.clone().set_plandt(None).is_ok());
+        assert_eq!(r.can_release(), r.clone().release(date(4)).is_ok());
+        assert_eq!(
+            (r.can_edit(), r.can_release()),
+            (released.is_none(), released.is_none())
+        );
+    }
+}

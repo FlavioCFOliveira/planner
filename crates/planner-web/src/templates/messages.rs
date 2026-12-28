@@ -8,11 +8,23 @@
 //! closed set of web-api.md Field-error codes has a generic entry; an unknown code reads
 //! [`UNKNOWN_CODE`] (A18).
 
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use planner_business_contracts::dto::{
+    MAX_BULK_ITEMS, MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS,
+};
+use planner_domain::entities::MAX_TAG_COLUMNS;
+use planner_domain::values::{
+    CliDeviceId, Email, LONG_TEXT_MAX_BYTES, Name64, Name200, ProjectName, TagName, TagValue,
+    Title, WipLimit,
+};
+
 /// The message of a field error whose `code` is not in the closed set (A18).
 pub const UNKNOWN_CODE: &str = "This value was refused.";
 
 /// One catalogue entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct FieldMessage {
     /// The field error's `code` (web-api.md Errors).
     code: &'static str,
@@ -21,172 +33,245 @@ struct FieldMessage {
     /// The field error's `requirement`; `None` matches any requirement.
     requirement: Option<&'static str>,
     /// The message shown.
-    text: &'static str,
+    text: Cow<'static, str>,
 }
 
 /// An entry for `code` on any field.
-const fn generic(code: &'static str, text: &'static str) -> FieldMessage {
+fn generic(code: &'static str, text: impl Into<Cow<'static, str>>) -> FieldMessage {
     FieldMessage {
         code,
         field: None,
         requirement: None,
-        text,
+        text: text.into(),
     }
 }
 
 /// An entry for `code` on `field`, whatever the requirement.
-const fn on(code: &'static str, field: &'static str, text: &'static str) -> FieldMessage {
+fn on(code: &'static str, field: &'static str, text: impl Into<Cow<'static, str>>) -> FieldMessage {
     FieldMessage {
         code,
         field: Some(field),
         requirement: None,
-        text,
+        text: text.into(),
     }
 }
 
 /// An entry for `code` on `field` citing `requirement`.
-const fn cited(
+fn cited(
     code: &'static str,
     field: &'static str,
     requirement: &'static str,
-    text: &'static str,
+    text: impl Into<Cow<'static, str>>,
 ) -> FieldMessage {
     FieldMessage {
         code,
         field: Some(field),
         requirement: Some(requirement),
-        text,
+        text: text.into(),
     }
 }
 
 const DATE: &str = "Enter a date as YYYY-MM-DD.";
 const FROM_LIST: &str = "Choose a value from the list.";
 const WORK_ITEM_ID: &str = "Enter a Work Item id (a whole number above 0).";
+const PAGE_START: &str = "Enter a whole number of at least 0.";
 const COLUMN_ID: &str = "Enter a column id (a whole number above 0).";
-const AT_MOST_200: &str = "Use at most 200 characters.";
-const AT_MOST_64: &str = "Use at most 64 characters.";
-const AT_MOST_50: &str = "Use at most 50 characters.";
-const DEVICE_ID: &str = "Enter exactly 24 letters or digits.";
-const LONG_TEXT: &str = "The text is too long: the limit is 16,777,215 bytes.";
-const TAG_TEXT: &str = "Use 1 to 50 characters: lower-case letters, digits, _ or -.";
 const DROP_POSITION: &str = "The drop position is incomplete.";
 
-/// The rows of architecture.md Field messages, one entry per field and requirement.
-const FIELD_MESSAGES: &[FieldMessage] = &[
-    generic("REQUIRED", "Enter a value."),
-    on("REQUIRED", "kind", "Choose a kind."),
-    on("REQUIRED", "role", "Choose a role."),
-    on("REQUIRED", "user", "Choose a user."),
-    on("REQUIRED", "owners", "Choose at least one owner."),
-    on("REQUIRED", "anchor", DROP_POSITION),
-    on("REQUIRED", "place", DROP_POSITION),
-    generic("TOO_LONG", "The value is too long."),
-    on("TOO_LONG", "title", AT_MOST_200),
-    cited("TOO_LONG", "name", "FR-SPR-024", AT_MOST_200),
-    cited("TOO_LONG", "name", "FR-REL-021", AT_MOST_200),
-    cited("TOO_LONG", "name", "FR-KBN-022", AT_MOST_200),
-    on("TOO_LONG", "displayname", AT_MOST_200),
-    cited("TOO_LONG", "name", "FR-IDN-022", AT_MOST_64),
-    on("TOO_LONG", "email", AT_MOST_64),
-    cited("TOO_LONG", "name", "FR-TAG-014", AT_MOST_50),
-    cited("TOO_LONG", "value", "FR-TAG-014", AT_MOST_50),
-    cited("TOO_LONG", "name", "FR-PRJ-005", AT_MOST_50),
-    on("TOO_LONG", "deviceid", DEVICE_ID),
-    on("TOO_LONG", "desc", LONG_TEXT),
-    on("TOO_LONG", "goal", LONG_TEXT),
-    on("TOO_LONG", "text", LONG_TEXT),
-    on("TOO_LONG", "photo", "Choose a file of at most 2 MiB."),
-    generic("TOO_SHORT", "Enter at least 2 characters."),
-    generic("MALFORMED", "Check the format of this value."),
-    cited("MALFORMED", "name", "FR-TAG-012", TAG_TEXT),
-    cited("MALFORMED", "name", "FR-TAG-014", TAG_TEXT),
-    cited("MALFORMED", "value", "FR-TAG-012", TAG_TEXT),
-    cited("MALFORMED", "value", "FR-TAG-014", TAG_TEXT),
-    cited(
-        "MALFORMED",
-        "name",
-        "FR-PRJ-005",
-        "Start with a lower-case letter, then use up to 49 lower-case letters, digits or _.",
-    ),
-    on("MALFORMED", "deviceid", DEVICE_ID),
-    on("MALFORMED", "email", "Enter a valid e-mail address."),
-    on("MALFORMED", "color", "Choose a colour."),
-    on("MALFORMED", "planstart", DATE),
-    on("MALFORMED", "planend", DATE),
-    on("MALFORMED", "startdt", DATE),
-    on("MALFORMED", "enddt", DATE),
-    on("MALFORMED", "plandt", DATE),
-    on("MALFORMED", "releaseddt", DATE),
-    on(
-        "MALFORMED",
-        "starteddt",
-        "Enter a UTC date and time as YYYY-MM-DDTHH:MM:SS.",
-    ),
-    on("MALFORMED", "kind", FROM_LIST),
-    on("MALFORMED", "role", FROM_LIST),
-    on("MALFORMED", "order", FROM_LIST),
-    on("MALFORMED", "place", FROM_LIST),
-    on("MALFORMED", "sprint", FROM_LIST),
-    on("MALFORMED", "release", FROM_LIST),
-    on("MALFORMED", "user", FROM_LIST),
-    on("MALFORMED", "owners", FROM_LIST),
-    on("MALFORMED", "tags", FROM_LIST),
-    on("MALFORMED", "parent", WORK_ITEM_ID),
-    on("MALFORMED", "wiid", WORK_ITEM_ID),
-    on("MALFORMED", "anchor", WORK_ITEM_ID),
-    on("MALFORMED", "from", COLUMN_ID),
-    on("MALFORMED", "to", COLUMN_ID),
-    generic("OUT_OF_RANGE", "The value is outside the allowed range."),
-    on("OUT_OF_RANGE", "limit", "Use a page size of at most 200."),
-    on(
-        "OUT_OF_RANGE",
-        "after",
-        "This page position is out of range. Start again from the first page.",
-    ),
-    on(
-        "OUT_OF_RANGE",
-        "tags",
-        "A column position is outside the board.",
-    ),
-    generic(
-        "END_BEFORE_START",
-        "The end date must be on or after the start date.",
-    ),
-    generic("REPEATED", "An entry is given more than once."),
-    on("REPEATED", "owners", "An owner is chosen more than once."),
-    on("REPEATED", "wiid", "A card is named more than once."),
-    generic(
-        "NOT_A_PERMUTATION",
-        "Name each tag column of the board exactly once.",
-    ),
-    generic("NOT_IN_COLUMN", "A card named is not in this column."),
-    generic("NOT_SETTABLE", "This value cannot be set here."),
-    on(
-        "NOT_SETTABLE",
-        "releaseddt",
-        "The release date is set only by releasing the Release.",
-    ),
-];
+/// "Use at most `limit` characters."
+fn at_most(limit: usize) -> String {
+    format!("Use at most {limit} characters.")
+}
+
+/// `number` with a comma between its groups of three digits.
+fn grouped(number: usize) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+/// The rows of architecture.md Field messages, one entry per field and requirement. A limit in a
+/// text is that of the business layer.
+static FIELD_MESSAGES: LazyLock<Vec<FieldMessage>> = LazyLock::new(field_messages);
+
+/// [`FIELD_MESSAGES`], built once.
+#[allow(clippy::too_many_lines, reason = "one table, one row per message")]
+fn field_messages() -> Vec<FieldMessage> {
+    let page_limit = format!("Enter a whole number from 1 to {MAX_PAGE_LIMIT}.");
+    let wip_limit = format!(
+        "Enter a whole number from 1 to {}.",
+        grouped(usize::from(WipLimit::MAX))
+    );
+    let device_id = format!("Enter exactly {} letters or digits.", CliDeviceId::LEN);
+    let long_text = format!(
+        "The text is too long: the limit is {} bytes.",
+        grouped(LONG_TEXT_MAX_BYTES)
+    );
+    let tag_text = format!(
+        "Use 1 to {} characters: lower-case letters, digits, _ or -.",
+        TagName::MAX
+    );
+    vec![
+        generic("REQUIRED", "Enter a value."),
+        on("REQUIRED", "kind", "Choose a kind."),
+        on("REQUIRED", "role", "Choose a role."),
+        on("REQUIRED", "user", "Choose a user."),
+        on("REQUIRED", "owners", "Choose at least one owner."),
+        on("REQUIRED", "tags", "Choose a tag."),
+        on("REQUIRED", "wiids", "Select at least one Work Item."),
+        on("REQUIRED", "changes", "Choose at least one change."),
+        on("REQUIRED", "anchor", DROP_POSITION),
+        on("REQUIRED", "place", DROP_POSITION),
+        generic("TOO_LONG", "The value is too long."),
+        on("TOO_LONG", "title", at_most(Title::MAX)),
+        cited("TOO_LONG", "name", "FR-SPR-024", at_most(Name200::MAX)),
+        cited("TOO_LONG", "name", "FR-REL-021", at_most(Name200::MAX)),
+        cited("TOO_LONG", "name", "FR-KBN-022", at_most(Name200::MAX)),
+        on("TOO_LONG", "displayname", at_most(Name200::MAX)),
+        cited("TOO_LONG", "name", "FR-IDN-022", at_most(Name64::MAX)),
+        on("TOO_LONG", "email", at_most(Email::MAX)),
+        cited("TOO_LONG", "name", "FR-TAG-014", at_most(TagName::MAX)),
+        cited("TOO_LONG", "value", "FR-TAG-014", at_most(TagValue::MAX)),
+        cited("TOO_LONG", "name", "FR-PRJ-005", at_most(ProjectName::MAX)),
+        on("TOO_LONG", "deviceid", device_id.clone()),
+        on("TOO_LONG", "desc", long_text.clone()),
+        on("TOO_LONG", "goal", long_text.clone()),
+        on("TOO_LONG", "text", long_text.clone()),
+        on(
+            "TOO_LONG",
+            "photo",
+            format!("Choose a file of at most {} MiB.", MAX_PHOTO_BYTES >> 20),
+        ),
+        generic(
+            "TOO_SHORT",
+            format!("Enter at least {MIN_SEARCH_CHARS} characters."),
+        ),
+        generic("MALFORMED", "Check the format of this value."),
+        cited("MALFORMED", "name", "FR-TAG-012", tag_text.clone()),
+        cited("MALFORMED", "name", "FR-TAG-014", tag_text.clone()),
+        cited("MALFORMED", "value", "FR-TAG-012", tag_text.clone()),
+        cited("MALFORMED", "value", "FR-TAG-014", tag_text.clone()),
+        cited(
+            "MALFORMED",
+            "name",
+            "FR-PRJ-005",
+            format!(
+                "Start with a lower-case letter, then use up to {} lower-case letters, digits or _.",
+                ProjectName::MAX - 1
+            ),
+        ),
+        on("MALFORMED", "deviceid", device_id.clone()),
+        on("MALFORMED", "email", "Enter a valid e-mail address."),
+        on("MALFORMED", "color", "Choose a colour."),
+        on("MALFORMED", "planstart", DATE),
+        on("MALFORMED", "planend", DATE),
+        on("MALFORMED", "startdt", DATE),
+        on("MALFORMED", "enddt", DATE),
+        on("MALFORMED", "plandt", DATE),
+        on("MALFORMED", "releaseddt", DATE),
+        on(
+            "MALFORMED",
+            "starteddt",
+            "Enter a UTC date and time as YYYY-MM-DDTHH:MM:SS.",
+        ),
+        on("MALFORMED", "kind", FROM_LIST),
+        on("MALFORMED", "role", FROM_LIST),
+        on("MALFORMED", "order", FROM_LIST),
+        on("MALFORMED", "place", FROM_LIST),
+        on("MALFORMED", "sprint", FROM_LIST),
+        on("MALFORMED", "release", FROM_LIST),
+        on("MALFORMED", "user", FROM_LIST),
+        on("MALFORMED", "owners", FROM_LIST),
+        on("MALFORMED", "tags", FROM_LIST),
+        on("MALFORMED", "assignee", FROM_LIST),
+        on("MALFORMED", "state", FROM_LIST),
+        on("MALFORMED", "add_tags", FROM_LIST),
+        on("MALFORMED", "remove_tags", FROM_LIST),
+        on("MALFORMED", "parent", WORK_ITEM_ID),
+        on("MALFORMED", "wiid", WORK_ITEM_ID),
+        on("MALFORMED", "anchor", WORK_ITEM_ID),
+        cited("MALFORMED", "anchor", "FR-KBN-070", COLUMN_ID),
+        on("MALFORMED", "from", COLUMN_ID),
+        on("MALFORMED", "to", COLUMN_ID),
+        on("MALFORMED", "limit", page_limit.clone()),
+        on("MALFORMED", "offset", PAGE_START),
+        generic("OUT_OF_RANGE", "The value is outside the allowed range."),
+        on("OUT_OF_RANGE", "limit", page_limit.clone()),
+        on("OUT_OF_RANGE", "offset", PAGE_START),
+        on(
+            "OUT_OF_RANGE",
+            "tags",
+            "A column position is outside the board.",
+        ),
+        generic(
+            "END_BEFORE_START",
+            "The end date must be on or after the start date.",
+        ),
+        generic("REPEATED", "An entry is given more than once."),
+        on("REPEATED", "owners", "An owner is chosen more than once."),
+        on("REPEATED", "wiid", "A card is named more than once."),
+        on("REPEATED", "wiids", "A Work Item is given more than once."),
+        generic(
+            "NOT_A_PERMUTATION",
+            "Name each tag column of the board exactly once.",
+        ),
+        generic("NOT_IN_COLUMN", "A card named is not in this column."),
+        generic("NOT_SETTABLE", "This value cannot be set here."),
+        on(
+            "NOT_SETTABLE",
+            "releaseddt",
+            "The release date is set only by releasing the Release.",
+        ),
+        on(
+            "NOT_SETTABLE",
+            "wip_limit",
+            "Only a tag column can have a WIP limit.",
+        ),
+        on("MALFORMED", "wip_limit", wip_limit.clone()),
+        on("OUT_OF_RANGE", "wip_limit", wip_limit.clone()),
+        generic("UNKNOWN_FIELD", "This filter field does not exist here."),
+        generic(
+            "OPERATOR_NOT_ALLOWED",
+            "This filter does not take that operator or value.",
+        ),
+        generic("SINGLE_VALUE", "This filter takes one value only."),
+        generic(
+            "LIMIT_EXCEEDED",
+            "The filter has too many conditions or values.",
+        ),
+        on(
+            "LIMIT_EXCEEDED",
+            "wiids",
+            format!("A bulk edit takes at most {MAX_BULK_ITEMS} Work Items. Select fewer."),
+        ),
+    ]
+}
 
 /// The message of a field error with `code` on `field` citing `requirement` (A18 lookup
 /// order); [`UNKNOWN_CODE`] when the catalogue has no entry for `code`.
 #[must_use]
 pub fn field_message(code: &str, field: &str, requirement: Option<&str>) -> &'static str {
-    lookup(FIELD_MESSAGES, code, field, requirement).unwrap_or(UNKNOWN_CODE)
+    lookup(&FIELD_MESSAGES, code, field, requirement).unwrap_or(UNKNOWN_CODE)
 }
 
 /// [`field_message`] over `entries`, `None` without an entry for `code`.
-fn lookup(
-    entries: &[FieldMessage],
+fn lookup<'m>(
+    entries: &'m [FieldMessage],
     code: &str,
     field: &str,
     requirement: Option<&str>,
-) -> Option<&'static str> {
+) -> Option<&'m str> {
     let find = |field: Option<&str>, requirement: Option<&str>| {
         entries
             .iter()
             .find(|e| e.code == code && e.field == field && e.requirement == requirement)
-            .map(|e| e.text)
+            .map(|e| e.text.as_ref())
     };
     requirement
         .and_then(|requirement| find(Some(field), Some(requirement)))
@@ -232,7 +317,7 @@ pub const FALLBACK_4XX: &str = "The request was refused.";
 /// The message of the generic codes and of every business-rule code: (`code`, `requirement`,
 /// text); a row with a requirement applies to that requirement (architecture.md Error
 /// messages, Business-rule messages).
-const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
+const FIXED_MESSAGES: &[ErrorMessage<&str>] = &[
     // Generic codes.
     (
         "VALIDATION_FAILED",
@@ -274,6 +359,21 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "NOT_FOUND",
         None,
         "This item was not found. It may have been deleted, or you may not have access to it.",
+    ),
+    (
+        "NOT_FOUND",
+        Some("FR-KBN-070"),
+        "This column is no longer on the board. Reload the page to see the board as it is now.",
+    ),
+    (
+        "NOT_FOUND",
+        Some("UC-KBN-001"),
+        "This column is no longer on the board. Reload the page to see the board as it is now.",
+    ),
+    (
+        "NOT_FOUND",
+        Some("FR-KBN-025"),
+        "This column is no longer on the board. Reload the page to see the board as it is now.",
     ),
     (
         "DUPLICATE",
@@ -401,6 +501,11 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "This Work Item belongs to a closed Sprint or a released Release, so it cannot be deleted.",
     ),
     (
+        "WI_ASSIGNEE_INELIGIBLE",
+        None,
+        "Only an owner or member of this project can be assigned. Choose another user, or No assignee.",
+    ),
+    (
         "SPR_INVALID_TRANSITION",
         None,
         "A Sprint can only go from planned to active, and from active to closed.",
@@ -501,9 +606,24 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "A tag with this name and value already exists in this project.",
     ),
     (
+        "TAG_NAME_CONFLICT",
+        Some("FR-TAG-017"),
+        "A Work Item can have only one tag of each name, whatever the value. Choose one tag of each name.",
+    ),
+    (
+        "TAG_NAME_CONFLICT",
+        Some("FR-TAG-018"),
+        "A Work Item can have only one tag of each name, whatever the value. With this name, some Work Items would have two.",
+    ),
+    (
         "KBN_DUPLICATE_COLUMN",
         None,
         "A tag can be a column of a board only once.",
+    ),
+    (
+        "KBN_BOARD_CHANGED",
+        None,
+        "This board has changed since you opened this form, so nothing was saved. Reload the page, then make your changes again.",
     ),
     (
         "KBN_NAME_TAKEN",
@@ -511,19 +631,9 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
         "Another board in this project already has this name. Letter case and accents are ignored.",
     ),
     (
-        "KBN_TOO_MANY_COLUMNS",
-        None,
-        "A board can have at most 50 tag columns.",
-    ),
-    (
         "KBN_POSITION_EXHAUSTED",
         None,
         "This column has no room for another card. Reorder its cards by hand, then try again.",
-    ),
-    (
-        "BOARD_CURSOR_STALE",
-        None,
-        "The board changed while it was loading. Reload the page.",
     ),
     (
         "ACC_ALREADY_MEMBER",
@@ -573,6 +683,25 @@ const ERROR_MESSAGES: &[(&str, Option<&str>, &str)] = &[
     ),
 ];
 
+/// A `code`, its requirement and its message.
+type ErrorMessage<T> = (&'static str, Option<&'static str>, T);
+
+/// The catalogue of the alerts, built once: [`FIXED_MESSAGES`] and those that hold a limit of the
+/// business layer.
+static ERROR_MESSAGES: LazyLock<Vec<ErrorMessage<Cow<'static, str>>>> = LazyLock::new(|| {
+    FIXED_MESSAGES
+        .iter()
+        .map(|&(code, requirement, text)| (code, requirement, Cow::Borrowed(text)))
+        .chain([(
+            "KBN_TOO_MANY_COLUMNS",
+            None,
+            Cow::Owned(format!(
+                "A board can have at most {MAX_TAG_COLUMNS} tag columns."
+            )),
+        )])
+        .collect()
+});
+
 /// The message of the alert of a refusal with `code`, `requirement` and `status`
 /// (architecture.md Error messages): the row of `code` and `requirement`, else the first row
 /// of `code`, else the fallback of the status class.
@@ -588,7 +717,7 @@ pub fn error_message(code: &str, requirement: Option<&str>, status: u16) -> &'st
             } else {
                 FALLBACK_4XX
             },
-            |(_, _, text)| text,
+            |(_, _, text)| text.as_ref(),
         )
 }
 
@@ -612,6 +741,14 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
         "name",
         None,
     ),
+    (
+        "TAG_NAME_CONFLICT",
+        "PATCH",
+        "/projects/{p}/tags/{id}",
+        "name",
+        None,
+    ),
+    ("TAG_NAME_CONFLICT", "POST", BULK, "add_tags", None),
     (
         "SPR_NAME_TAKEN",
         "POST",
@@ -669,6 +806,13 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        "KBN_DUPLICATE_COLUMN",
+        "POST",
+        "/projects/{p}/boards/{id}/columns",
+        "tags",
+        None,
+    ),
+    (
         "KBN_TOO_MANY_COLUMNS",
         "POST",
         "/projects/{p}/boards",
@@ -679,6 +823,13 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
         "KBN_TOO_MANY_COLUMNS",
         "PATCH",
         "/projects/{p}/boards/{id}",
+        "tags",
+        None,
+    ),
+    (
+        "KBN_TOO_MANY_COLUMNS",
+        "POST",
+        "/projects/{p}/boards/{id}/columns",
         "tags",
         None,
     ),
@@ -734,6 +885,21 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
     ("REL_ASSIGNMENT_FROZEN", "POST", WORK_ITEMS, "release", None),
     ("REL_ASSIGNMENT_FROZEN", "PATCH", WORK_ITEM, "release", None),
     (
+        "WI_ASSIGNEE_INELIGIBLE",
+        "POST",
+        WORK_ITEMS,
+        "assignee",
+        None,
+    ),
+    (
+        "WI_ASSIGNEE_INELIGIBLE",
+        "PATCH",
+        WORK_ITEM,
+        "assignee",
+        None,
+    ),
+    ("WI_ASSIGNEE_INELIGIBLE", "POST", BULK, "assignee", None),
+    (
         "REL_DATE_IN_FUTURE",
         "POST",
         "/projects/{p}/releases/{id}/release",
@@ -745,6 +911,24 @@ const FIELD_BOUND: &[(&str, &str, &str, &str, Option<&str>)] = &[
 const BLOCKS: &str = "/projects/{p}/workitems/{id}/blocks/{blocked_id}";
 const WORK_ITEMS: &str = "/projects/{p}/workitems";
 const WORK_ITEM: &str = "/projects/{p}/workitems/{id}";
+const BULK: &str = "/projects/{p}/workitems/bulk";
+
+/// The entry of a bulk edit refused because the value of `field` does not exist in the project
+/// (`ErrorExtension::MissingReference`, FR-VIEW-102; architecture.md Field-bound refusals).
+#[must_use]
+pub fn missing_reference(field: &'static str) -> Bound {
+    Bound {
+        field,
+        message: match field {
+            "sprint" => "This Sprint no longer exists. Choose another.",
+            "release" => "This Release no longer exists. Choose another.",
+            "parent" => "This Work Item no longer exists. Choose another.",
+            _ => {
+                "One of these tags no longer exists. Reload the page to see the tags as they are now."
+            }
+        },
+    }
+}
 
 /// The entry of a business-rule refusal with `code` and `requirement` on the WEBSITE route
 /// `method` `route` when the code is field-bound there (architecture.md Field-bound
@@ -789,6 +973,10 @@ mod tests {
             FieldCode::NotAPermutation => "Name each tag column of the board exactly once.",
             FieldCode::NotInColumn => "A card named is not in this column.",
             FieldCode::NotSettable => "This value cannot be set here.",
+            FieldCode::UnknownField => "This filter field does not exist here.",
+            FieldCode::OperatorNotAllowed => "This filter does not take that operator or value.",
+            FieldCode::SingleValue => "This filter takes one value only.",
+            FieldCode::LimitExceeded => "The filter has too many conditions or values.",
         }
     }
 
@@ -798,7 +986,11 @@ mod tests {
             let entry = FIELD_MESSAGES
                 .iter()
                 .find(|e| e.code == code.as_str() && e.field.is_none());
-            assert_eq!(entry.map(|e| e.text), Some(generic_of(*code)), "{code}");
+            assert_eq!(
+                entry.map(|e| e.text.as_ref()),
+                Some(generic_of(*code)),
+                "{code}"
+            );
             assert_eq!(
                 field_message(code.as_str(), "zz-other", Some("FR-X-001")),
                 generic_of(*code)
@@ -836,6 +1028,55 @@ mod tests {
             "owners",
             Some("FR-ACC-015"),
             "Choose at least one owner.",
+        ),
+        ("REQUIRED", "tags", Some("FR-KBN-048"), "Choose a tag."),
+        (
+            "REQUIRED",
+            "wiids",
+            Some("FR-VIEW-102"),
+            "Select at least one Work Item.",
+        ),
+        (
+            "REQUIRED",
+            "changes",
+            Some("FR-VIEW-102"),
+            "Choose at least one change.",
+        ),
+        (
+            "REPEATED",
+            "wiids",
+            Some("FR-VIEW-102"),
+            "A Work Item is given more than once.",
+        ),
+        (
+            "LIMIT_EXCEEDED",
+            "wiids",
+            Some("FR-VIEW-098"),
+            "A bulk edit takes at most 100 Work Items. Select fewer.",
+        ),
+        (
+            "MALFORMED",
+            "state",
+            Some("FR-VIEW-095"),
+            "Choose a value from the list.",
+        ),
+        (
+            "MALFORMED",
+            "add_tags",
+            Some("FR-TAG-005"),
+            "Choose a value from the list.",
+        ),
+        (
+            "MALFORMED",
+            "remove_tags",
+            Some("FR-TAG-005"),
+            "Choose a value from the list.",
+        ),
+        (
+            "MALFORMED",
+            "anchor",
+            Some("FR-KBN-070"),
+            "Enter a column id (a whole number above 0).",
         ),
         (
             "REQUIRED",
@@ -1042,6 +1283,12 @@ mod tests {
         ),
         (
             "MALFORMED",
+            "assignee",
+            Some("FR-WI-028"),
+            "Choose a value from the list.",
+        ),
+        (
+            "MALFORMED",
             "parent",
             Some("FR-WI-015"),
             "Enter a Work Item id (a whole number above 0).",
@@ -1079,14 +1326,26 @@ mod tests {
         (
             "OUT_OF_RANGE",
             "limit",
-            Some("W3"),
-            "Use a page size of at most 200.",
+            Some("FR-PLT-024"),
+            "Enter a whole number from 1 to 200.",
+        ),
+        (
+            "MALFORMED",
+            "limit",
+            Some("FR-PLT-024"),
+            "Enter a whole number from 1 to 200.",
         ),
         (
             "OUT_OF_RANGE",
-            "after",
-            Some("W3"),
-            "This page position is out of range. Start again from the first page.",
+            "offset",
+            Some("FR-PLT-024"),
+            "Enter a whole number of at least 0.",
+        ),
+        (
+            "MALFORMED",
+            "offset",
+            Some("FR-PLT-024"),
+            "Enter a whole number of at least 0.",
         ),
         (
             "OUT_OF_RANGE",
@@ -1147,7 +1406,7 @@ mod tests {
 
     #[test]
     fn no_message_shows_a_code() {
-        for entry in FIELD_MESSAGES {
+        for entry in FIELD_MESSAGES.iter() {
             for code in FieldCode::ALL {
                 assert!(!entry.text.contains(code.as_str()), "{entry:?}");
             }
@@ -1170,14 +1429,11 @@ mod tests {
         "REFRESH_INVALID",
         "REFRESH_REUSED",
         "REFRESH_EXPIRED",
-        // Bulk assignment is WEB API and CLI only (FR-SPR-029, FR-REL-026); the WEBSITE move
+        // Bulk unassignment is WEB API and CLI only (FR-SPR-029, FR-REL-026); the WEBSITE move
         // always names its source column, so the inferred-source refusals are API only
-        // (web-api.md WEBSITE routes, `…/moves`). The `failures` codes are never a problem code.
-        "SPR_BULK_REFUSED",
-        "REL_BULK_REFUSED",
+        // (web-api.md WEBSITE routes, `…/moves`).
         "SPR_NOT_ASSIGNED",
         "REL_NOT_ASSIGNED",
-        "REPEATED",
         "KBN_SOURCE_AMBIGUOUS",
         "KBN_CARD_NOT_ON_BOARD",
         // An `email` designation is CLI only (web-api.md Member designation, WEBSITE row), and
@@ -1304,6 +1560,24 @@ mod tests {
             Some("FR-PRJ-010"),
             404,
             "This item was not found. It may have been deleted, or you may not have access to it.",
+        ),
+        (
+            "NOT_FOUND",
+            Some("FR-KBN-070"),
+            404,
+            "This column is no longer on the board. Reload the page to see the board as it is now.",
+        ),
+        (
+            "NOT_FOUND",
+            Some("UC-KBN-001"),
+            404,
+            "This column is no longer on the board. Reload the page to see the board as it is now.",
+        ),
+        (
+            "NOT_FOUND",
+            Some("FR-KBN-025"),
+            404,
+            "This column is no longer on the board. Reload the page to see the board as it is now.",
         ),
         (
             "DUPLICATE",
@@ -1472,6 +1746,12 @@ mod tests {
             "This Work Item belongs to a closed Sprint or a released Release, so it cannot be deleted.",
         ),
         (
+            "WI_ASSIGNEE_INELIGIBLE",
+            None,
+            409,
+            "Only an owner or member of this project can be assigned. Choose another user, or No assignee.",
+        ),
+        (
             "SPR_INVALID_TRANSITION",
             None,
             409,
@@ -1592,10 +1872,28 @@ mod tests {
             "A tag with this name and value already exists in this project.",
         ),
         (
+            "TAG_NAME_CONFLICT",
+            Some("FR-TAG-017"),
+            409,
+            "A Work Item can have only one tag of each name, whatever the value. Choose one tag of each name.",
+        ),
+        (
+            "TAG_NAME_CONFLICT",
+            Some("FR-TAG-018"),
+            409,
+            "A Work Item can have only one tag of each name, whatever the value. With this name, some Work Items would have two.",
+        ),
+        (
             "KBN_DUPLICATE_COLUMN",
             None,
             409,
             "A tag can be a column of a board only once.",
+        ),
+        (
+            "KBN_BOARD_CHANGED",
+            None,
+            409,
+            "This board has changed since you opened this form, so nothing was saved. Reload the page, then make your changes again.",
         ),
         (
             "KBN_NAME_TAKEN",
@@ -1614,12 +1912,6 @@ mod tests {
             None,
             409,
             "This column has no room for another card. Reorder its cards by hand, then try again.",
-        ),
-        (
-            "BOARD_CURSOR_STALE",
-            None,
-            409,
-            "The board changed while it was loading. Reload the page.",
         ),
         (
             "ACC_ALREADY_MEMBER",
@@ -1709,6 +2001,18 @@ mod tests {
     const BOUND: &[(&str, &str, &str, &str)] = &[
         ("TAG_DUPLICATE", "POST", "/projects/{p}/tags", "name"),
         ("TAG_DUPLICATE", "PATCH", "/projects/{p}/tags/{id}", "name"),
+        (
+            "TAG_NAME_CONFLICT",
+            "PATCH",
+            "/projects/{p}/tags/{id}",
+            "name",
+        ),
+        (
+            "TAG_NAME_CONFLICT",
+            "POST",
+            "/projects/{p}/workitems/bulk",
+            "add_tags",
+        ),
         ("SPR_NAME_TAKEN", "POST", "/projects/{p}/sprints", "name"),
         (
             "SPR_NAME_TAKEN",
@@ -1740,6 +2044,12 @@ mod tests {
             "KBN_DUPLICATE_COLUMN",
             "PATCH",
             "/projects/{p}/boards/{id}",
+            "tags",
+        ),
+        (
+            "KBN_DUPLICATE_COLUMN",
+            "POST",
+            "/projects/{p}/boards/{id}/columns",
             "tags",
         ),
         (
@@ -1858,6 +2168,12 @@ mod tests {
             "tags",
         ),
         (
+            "KBN_TOO_MANY_COLUMNS",
+            "POST",
+            "/projects/{p}/boards/{id}/columns",
+            "tags",
+        ),
+        (
             "ACC_USER_DEACTIVATED",
             "POST",
             "/projects/{p}/members",
@@ -1870,6 +2186,24 @@ mod tests {
             "PATCH",
             "/projects/{p}/members/{user_id}",
             "role",
+        ),
+        (
+            "WI_ASSIGNEE_INELIGIBLE",
+            "POST",
+            "/projects/{p}/workitems",
+            "assignee",
+        ),
+        (
+            "WI_ASSIGNEE_INELIGIBLE",
+            "PATCH",
+            "/projects/{p}/workitems/{id}",
+            "assignee",
+        ),
+        (
+            "WI_ASSIGNEE_INELIGIBLE",
+            "POST",
+            "/projects/{p}/workitems/bulk",
+            "assignee",
         ),
     ];
 
@@ -1914,6 +2248,7 @@ mod tests {
                 "/projects/{p}/sprints/{id}/activate",
             ),
             ("DUPLICATE", "POST", "/projects/{p}/tags"),
+            ("TAG_NAME_CONFLICT", "POST", "/projects/{p}/workitems"),
             ("TAG_DUPLICATE", "PUT", "/api/v1/projects/{p}/tags"),
         ] {
             assert_eq!(

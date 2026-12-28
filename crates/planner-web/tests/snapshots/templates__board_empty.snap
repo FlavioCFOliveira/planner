@@ -10,10 +10,10 @@ expression: "html::normalise(&out)"
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
 <title>B - demo - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/tabler-1.8.0.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
-<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}' data-user="1">
 <a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
 <div class="page">
-<header class="navbar navbar-expand-md d-print-none">
+<header class="navbar navbar-expand-md d-print-none" data-focus-hide>
 <div class="container-xl">
 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
 <span class="navbar-toggler-icon"></span>
@@ -34,16 +34,13 @@ expression: "html::normalise(&out)"
 <a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
 <a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form novalidate method="post" action="/auth/logout">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="dropdown-item"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
-</form>
+<button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#confirm-signout-session"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
 </div>
 </div>
 </div>
 </div>
 </header>
-<div class="navbar-expand-md">
+<div class="navbar-expand-md" data-focus-hide>
 <div class="collapse navbar-collapse" id="navbar-menu">
 <div class="navbar">
 <div class="container-xl">
@@ -54,7 +51,7 @@ expression: "html::normalise(&out)"
 <a class="nav-link" href="/projects/demo"><span class="nav-link-icon"><span class="icon ti ti-home" aria-hidden="true"></span></span><span class="nav-link-title">Overview</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/demo/workitems"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
+<a class="nav-link" href="/projects/demo/workitems?state=open&amp;order=desc"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
 </li>
 <li class="nav-item active">
 <a class="nav-link" href="/projects/demo/boards" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span></span><span class="nav-link-title">Boards</span></a>
@@ -84,41 +81,88 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 <div class="page-wrapper">
-<main id="content" class="d-flex flex-column flex-fill"><div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">demo</div>
-<h1 class="page-title">B</h1>
-</div></div>
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-body">
+<div class="container-fluid">
+<div id="errors" tabindex="-1"></div><h1 class="visually-hidden">B</h1>
+<div class="board-topbar">
+<div class="dropdown" data-board-switcher>
+<button type="button" class="btn board-switcher-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Switch board"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span><span class="board-switcher-name">B</span><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
+<div class="dropdown-menu dropdown-menu-scrollable board-switcher-menu">
+<div class="board-switcher-search">
+<input type="search" class="form-control form-control-sm" data-board-search placeholder="Search boards" aria-label="Search boards" autocomplete="off" name="q" hx-get="/projects/demo/boards/switcher?current=1" hx-trigger="input changed delay:250ms" hx-target="#board-switcher-items" hx-swap="innerHTML" hx-sync="this:replace">
 </div>
-</div><div class="page-body">
-<div class="container-xl">
-<div id="errors" tabindex="-1"></div><form novalidate class="card card-body mb-3" method="get" action="/projects/demo/boards/1">
-<div class="row g-2 align-items-end">
-<div class="col-sm-auto">
-<label class="form-label" for="board-filter-sprint">Sprint</label>
-<select class="form-select" id="board-filter-sprint" name="sprint">
-<option value="">Any</option></select>
+<div id="board-switcher-items"><div class="dropdown-item-text text-secondary">No matching boards</div></div>
+<div class="dropdown-divider"></div><a class="dropdown-item" href="/projects/demo/boards?all=1"><span class="icon ti ti-list-details dropdown-item-icon" aria-hidden="true"></span>All boards</a>
 </div>
-<div class="col-sm-auto">
-<label class="form-label" for="board-filter-release">Release</label>
-<select class="form-select" id="board-filter-release" name="release">
-<option value="">Any</option></select>
+</div><form novalidate class="filter-bar" method="get" action="/projects/demo/boards/1" data-filter-bar data-filter-values-url="/projects/demo/filter-values?view=board">
+<div class="form-control filter-bar-box"><span class="icon ti ti-search" aria-hidden="true"></span><span class="filter-tokens" data-filter-tokens></span>
+<span class="tag filter-token filter-token-pending" data-filter-pending hidden><span class="filter-token-field" data-filter-pending-field></span><span class="filter-token-op" data-filter-pending-op></span></span>
+<input type="text" class="filter-bar-input" name="search" value="" data-filter-input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="filter-menu" aria-label="Search or filter results" autocomplete="off" placeholder="Search or filter results">
+<div class="dropdown-menu filter-bar-menu" id="filter-menu" role="listbox" data-filter-menu></div>
 </div>
-<div class="col-sm-auto">
+<a class="btn btn-icon" href="/projects/demo/boards/1" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
 <button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
+<button type="reset" class="btn">Cancel</button>
+</form><div class="btn-list"><button type="button" class="btn btn-icon" data-board-focus aria-pressed="false" aria-label="Focus mode"><span class="icon ti ti-maximize" aria-hidden="true"></span></button>
 </div>
-</div>
-</form><div class="row flex-nowrap overflow-x-auto board"><section class="col-12 col-md-6 col-lg board-column">
-<h2 class="mb-3">open</h2>
-<ul class="row row-cards list-unstyled mb-4 board-cards" data-column-id="1"></ul>
-</section><section class="col-12 col-md-6 col-lg board-column">
-<h2 class="mb-3">closed</h2>
-<ul class="row row-cards list-unstyled mb-4 board-cards" data-column-id="2"></ul>
+</div><div class="board d-flex gap-2 overflow-x-auto" data-project="demo" data-board-id="1"><section class="board-column bg-surface-tertiary rounded-3" data-column-id="1" aria-labelledby="col-1-title"><header class="board-column-header" id="col-1-header">
+<button type="button" class="btn btn-action" data-column-collapse aria-expanded="true" aria-controls="col-1-cards" aria-label="Collapse list" data-label-on="Expand list" data-label-off="Collapse list"><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
+<h2 class="board-column-title" id="col-1-title">Open</h2><span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span><div class="board-column-actions"></div>
+</header><ul class="board-cards" id="col-1-cards" data-column-id="1"></ul>
+</section><section class="board-column bg-surface-tertiary rounded-3" data-column-id="2" aria-labelledby="col-2-title"><header class="board-column-header" id="col-2-header">
+<button type="button" class="btn btn-action" data-column-collapse aria-expanded="true" aria-controls="col-2-cards" aria-label="Collapse list" data-label-on="Expand list" data-label-off="Collapse list"><span class="icon ti ti-chevron-down" aria-hidden="true"></span></button>
+<h2 class="board-column-title" id="col-2-title">Closed</h2><span class="board-column-count" data-column-count data-count="0"><span data-count-value>0</span><span class="visually-hidden" data-wip-exceeded hidden>WIP limit exceeded</span></span><div class="board-column-actions"></div>
+</header><ul class="board-cards" id="col-2-cards" data-column-id="2"></ul>
 </section></div></div>
 </div>
 </main>
+</div>
+</div><div class="modal modal-blur fade" id="confirm-signout-session" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-signout-session-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-signout-session-title">Sign out?</h3>
+<div class="text-secondary">Your session on this browser ends.</div>
+<form novalidate id="confirm-signout-session-form" method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+</form>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-signout-session-form" class="btn btn-primary w-100">Sign out</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-label="Work Item" data-bs-scroll="true" data-bs-backdrop="false">
+<div class="offcanvas-header">
+<div class="d-flex flex-fill align-items-center gap-2 me-2" id="wi-panel-head" data-panel-head><h2 class="offcanvas-title">Work Item</h2></div>
+<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+</div>
+<div class="mx-3" data-error-box tabindex="-1"></div>
+<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
+<template data-panel-loading><div class="wi-panel-skeleton placeholder-glow" role="status"><span class="visually-hidden">Loading the Work Item…</span><span class="placeholder col-9"></span><span class="placeholder col-4"></span><span class="placeholder col-12"></span><span class="placeholder col-12"></span><span class="placeholder col-7"></span></div></template>
+<template data-panel-failed><div class="alert alert-danger" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">Could not show this Work Item</h3><div class="alert-description" data-panel-failed-text>No answer from the server. Check your connection and try again.</div><button type="button" class="btn btn-sm mt-2" data-panel-retry>Try again</button></div></div></template><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-panel-discard-title">Discard unsaved text?</h3>
+<div class="text-secondary">This browser could not keep a draft. The text you did not save will be lost.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Keep editing</button></div>
+<div class="col"><button type="button" class="btn btn-danger w-100" data-panel-discard-confirm>Discard</button></div>
+</div>
+</div>
+</div>
+</div>
 </div>
 </div>
 </body>

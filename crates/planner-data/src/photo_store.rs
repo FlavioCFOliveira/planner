@@ -44,9 +44,13 @@ pub trait IPhotoStore: Send + Sync {
         key: &PhotoKey,
     ) -> impl Future<Output = Result<Option<Vec<u8>>, DataError>> + Send;
 
-    /// Sets the modification time of the file `<key>` to now. Returns false when the file is
+    /// Sets the modification time of the file `<key>` to `at`. Returns false when the file is
     /// absent.
-    fn touch(&self, key: &PhotoKey) -> impl Future<Output = Result<bool, DataError>> + Send;
+    fn touch(
+        &self,
+        key: &PhotoKey,
+        at: UtcDateTime,
+    ) -> impl Future<Output = Result<bool, DataError>> + Send;
 
     /// Every file named `<key>` or `<key>.tmp`, with its modification time. Other file names are
     /// skipped.

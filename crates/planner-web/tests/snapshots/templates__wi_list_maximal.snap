@@ -10,10 +10,10 @@ expression: "html::normalise(&out)"
 <meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
 <title>Work Items - px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/tabler-1.8.0.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
-<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}'>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}' data-user="1">
 <a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
 <div class="page">
-<header class="navbar navbar-expand-md d-print-none">
+<header class="navbar navbar-expand-md d-print-none" data-focus-hide>
 <div class="container-xl">
 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
 <span class="navbar-toggler-icon"></span>
@@ -34,16 +34,13 @@ expression: "html::normalise(&out)"
 <a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
 <a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form novalidate method="post" action="/auth/logout">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" class="dropdown-item"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
-</form>
+<button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#confirm-signout-session"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
 </div>
 </div>
 </div>
 </div>
 </header>
-<div class="navbar-expand-md">
+<div class="navbar-expand-md" data-focus-hide>
 <div class="collapse navbar-collapse" id="navbar-menu">
 <div class="navbar">
 <div class="container-xl">
@@ -54,7 +51,7 @@ expression: "html::normalise(&out)"
 <a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z"><span class="nav-link-icon"><span class="icon ti ti-home" aria-hidden="true"></span></span><span class="nav-link-title">Overview</span></a>
 </li>
 <li class="nav-item active">
-<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
+<a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?state=open&amp;order=desc" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-list-details" aria-hidden="true"></span></span><span class="nav-link-title">Work Items</span></a>
 </li>
 <li class="nav-item">
 <a class="nav-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/boards"><span class="nav-link-icon"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span></span><span class="nav-link-title">Boards</span></a>
@@ -97,160 +94,172 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 <div class="page-wrapper">
-<main id="content" class="d-flex flex-column flex-fill"><div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</div>
-<h1 class="page-title">Work Items</h1>
-</div><div class="col-auto ms-auto d-print-none">
-<div class="btn-list">
-<button type="button" class="btn btn-primary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/new" hx-target="#wi-form-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New Work Item</button>
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-body">
+<div class="container-fluid">
+<div id="errors" tabindex="-1"></div><h1 class="visually-hidden">Work Items</h1>
+<div class="board-topbar wi-list-topbar">
+<nav class="wi-list-states" aria-label="State" data-wi-states><a class="btn active" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" aria-current="page">Open <span class="badge">1000</span></a><a class="btn" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=closed&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc">Closed <span class="badge">200</span></a><a class="btn" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc">All <span class="badge">1200</span></a></nav><form novalidate class="filter-bar" method="get" action="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems" data-filter-bar data-filter-values-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/filter-values?view=list"><input type="hidden" name="order" value="desc">
+<div class="form-control filter-bar-box"><span class="icon ti ti-search" aria-hidden="true"></span><span class="filter-tokens" data-filter-tokens><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Assignee</span><span class="filter-token-op">=</span><span class="filter-token-value"><span class="user">User #35</span></span><input type="hidden" name="assignee" value="35"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter Assignee = User #35"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Assignee</span><span class="filter-token-op">!=</span><span class="filter-token-value">Me</span><input type="hidden" name="not[assignee]" value="Me"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter Assignee != Me"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Assignee</span><span class="filter-token-op">!=</span><span class="filter-token-value"><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span><input type="hidden" name="not[assignee]" value="1"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter Assignee != &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Tag</span><span class="filter-token-op">||</span><span class="filter-token-value"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFE;border-color:#FFFFFE"><span class="planner-tag-name" style="background-color:#FFFFFE;color:#000000">tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></span><input type="hidden" name="or[tag]" value="tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter Tag || tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Tag</span><span class="filter-token-op">||</span><span class="filter-token-value"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFD;border-color:#FFFFFD"><span class="planner-tag-name" style="background-color:#FFFFFD;color:#000000">tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFD">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></span><input type="hidden" name="or[tag]" value="tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter Tag || tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Tag</span><span class="filter-token-op">||</span><span class="filter-token-value"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFC;border-color:#FFFFFC"><span class="planner-tag-name" style="background-color:#FFFFFC;color:#000000">tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFC">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></span><input type="hidden" name="or[tag]" value="tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter Tag || tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Release</span><span class="filter-token-op">!=</span><span class="filter-token-value">Released</span><input type="hidden" name="not[release]" value="Released"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter Release != Released"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Kind</span><span class="filter-token-op">||</span><span class="filter-token-value">defect</span><input type="hidden" name="or[kind]" value="defect"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter Kind || defect"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Kind</span><span class="filter-token-op">||</span><span class="filter-token-value">issue</span><input type="hidden" name="or[kind]" value="issue"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter Kind || issue"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">Parent</span><span class="filter-token-op">=</span><span class="filter-token-value">#99</span><input type="hidden" name="parent" value="99"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter Parent = #99"></a></span><span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">State</span><span class="filter-token-op">=</span><span class="filter-token-value">open</span><input type="hidden" name="state" value="open"><a class="btn-close" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" data-filter-remove aria-label="Remove filter State = open"></a></span></span>
+<span class="tag filter-token filter-token-pending" data-filter-pending hidden><span class="filter-token-field" data-filter-pending-field></span><span class="filter-token-op" data-filter-pending-op></span></span>
+<input type="text" class="filter-bar-input" name="search" value="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;" data-filter-input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="filter-menu" aria-label="Search or filter results" autocomplete="off" placeholder="Search or filter results">
+<div class="dropdown-menu filter-bar-menu" id="filter-menu" role="listbox" data-filter-menu></div>
 </div>
-</div></div>
-</div>
-</div><div class="page-body">
-<div class="container-xl">
-<div id="errors" tabindex="-1"></div><form novalidate class="card card-body mb-3" method="get" action="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems">
-<div class="row g-2 align-items-end">
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-sprint">Sprint</label>
-<select class="form-select" id="wi-filter-sprint" name="sprint">
-<option value="">Any</option><option value="3">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="2" selected>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="1">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option></select>
-</div>
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-release">Release</label>
-<select class="form-select" id="wi-filter-release" name="release">
-<option value="">Any</option><option value="2">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option><option value="1" selected>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</option></select>
-</div>
-<div class="col-sm-auto">
-<label class="form-label" for="wi-filter-parent">Parent</label>
-<input type="text" class="form-control" id="wi-filter-parent" name="parent" inputmode="numeric" value="99">
-</div>
-<div class="col-sm-auto">
+<a class="btn btn-icon" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?order=desc" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
 <button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
+<button type="reset" class="btn">Cancel</button>
+</form><div class="btn-list"><a class="btn" data-wi-order="desc" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=asc" aria-label="Order: newest first. Show oldest first"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Newest first</a><button type="button" class="btn" data-bulk-open><span class="icon ti ti-pencil" aria-hidden="true"></span>Bulk edit</button>
+<button type="button" class="btn btn-primary" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/new" hx-target="#wi-dialog-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New Work Item</button></div>
+</div><div id="wi-dialog-slot" data-dialog-slot></div><div class="wi-list-area">
+<section class="card wi-list" data-wi-list data-project="px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z" aria-label="Work Items"><div class="wi-bulk-bar">
+<label class="form-check"><input type="checkbox" class="form-check-input" autocomplete="off" data-bulk-all><span class="form-check-label">Select all</span></label>
+<span class="text-secondary" role="status">1000 total · <span data-bulk-count>0</span> selected</span>
+</div><ul class="wi-rows" id="wi-rows"><li class="wi-row" data-wiid="101" tabindex="0" data-panel-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101/panel" aria-labelledby="wi-row-101-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="101" aria-label="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" autocomplete="off" data-bulk-item="task"></label><div class="wi-row-body" data-wiid="101">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-101-title" data-card-title><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#101</span><span class="wi-row-item"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535" class="text-reset"><span class="icon ti ti-run" aria-hidden="true"></span><span class="visually-hidden">Sprint </span>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></span><span class="wi-row-item text-danger"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-01 overdue</span><span class="wi-row-tags"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;tag=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" class="text-reset" data-card-tag="1"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFE;border-color:#FFFFFE"><span class="planner-tag-name" style="background-color:#FFFFFE;color:#000000">tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFE">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></a><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;tag=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" class="text-reset" data-card-tag="2"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#FFFFFD;border-color:#FFFFFD"><span class="planner-tag-name" style="background-color:#FFFFFD;color:#000000">tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#FFFFFD">vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv</span></span></a></span></div>
 </div>
+<div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item text-danger"><span class="icon ti ti-lock" aria-hidden="true"></span><span class="visually-hidden">Open Issues that block it: </span>2</span><span class="wi-row-item wi-row-assignee"><span class="avatar avatar-xs" style="background-image:url(/users/1/photo)"></span><span class="visually-hidden">Assignee </span><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
 </div>
-</form><div id="wi-form-slot"></div><div class="card">
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Id</th><th>Kind</th><th>Title</th><th>Parent</th><th>Sprint</th><th>Release</th><th>Planned start</th><th>Planned end</th><th>State</th><th>Closed</th></tr></thead>
-<tbody id="wi-rows"><tr>
-<td class="text-secondary">#101</td>
-<td><span class="badge">task</span></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td class="text-secondary">2026-12-20</td>
-<td class="text-secondary">2026-12-01</td>
-<td><span class="badge bg-green-lt">open</span></td>
-<td class="text-secondary"></td>
-</tr><tr>
-<td class="text-secondary">#102</td>
-<td><span class="badge">task</span></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td class="text-secondary">2026-12-20</td>
-<td class="text-secondary">2026-12-01</td>
-<td><span class="badge bg-secondary-lt">closed</span></td>
-<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
-</tr><tr>
-<td class="text-secondary">#103</td>
-<td><span class="badge">task</span></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/103">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td class="text-secondary">2026-12-20</td>
-<td class="text-secondary">2026-12-01</td>
-<td><span class="badge bg-green-lt">open</span></td>
-<td class="text-secondary"></td>
-</tr><tr>
-<td class="text-secondary">#104</td>
-<td><span class="badge">task</span></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/104">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td class="text-secondary">2026-12-20</td>
-<td class="text-secondary">2026-12-01</td>
-<td><span class="badge bg-secondary-lt">closed</span></td>
-<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
-</tr><tr>
-<td class="text-secondary">#105</td>
-<td><span class="badge">task</span></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/105">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td class="text-secondary">2026-12-20</td>
-<td class="text-secondary">2026-12-01</td>
-<td><span class="badge bg-green-lt">open</span></td>
-<td class="text-secondary"></td>
-</tr><tr>
-<td class="text-secondary">#106</td>
-<td><span class="badge">task</span></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/106">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td class="text-secondary">2026-12-20</td>
-<td class="text-secondary">2026-12-01</td>
-<td><span class="badge bg-secondary-lt">closed</span></td>
-<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
-</tr><tr>
-<td class="text-secondary">#107</td>
-<td><span class="badge">task</span></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/107">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td class="text-secondary">2026-12-20</td>
-<td class="text-secondary">2026-12-01</td>
-<td><span class="badge bg-green-lt">open</span></td>
-<td class="text-secondary"></td>
-</tr><tr>
-<td class="text-secondary">#108</td>
-<td><span class="badge">task</span></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/108">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td class="text-secondary">2026-12-20</td>
-<td class="text-secondary">2026-12-01</td>
-<td><span class="badge bg-secondary-lt">closed</span></td>
-<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
-</tr><tr>
-<td class="text-secondary">#109</td>
-<td><span class="badge">task</span></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/109">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/99">#99</a> userstory</td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535">#65535</a></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/65535">#65535</a></td>
-<td class="text-secondary">2026-12-20</td>
-<td class="text-secondary">2026-12-01</td>
-<td><span class="badge bg-green-lt">open</span></td>
-<td class="text-secondary"></td>
-</tr><tr>
-<td class="text-secondary">#110</td>
-<td><span class="badge">issue</span></td>
-<td><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></td>
-<td></td>
-<td></td>
-<td></td>
-<td class="text-secondary">2026-12-20</td>
-<td class="text-secondary">2026-12-01</td>
-<td><span class="badge bg-secondary-lt">closed</span></td>
-<td class="text-secondary">2026-12-01 00:00:00 UTC</td>
-</tr><tr class="pager"><td colspan="10"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?sprint=2&#38;release=1&#38;parent=99" hx-vals='{"after": "110"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr></tbody>
-</table>
+</div></li><li class="wi-row" data-wiid="102" tabindex="0" data-panel-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102/panel" aria-labelledby="wi-row-102-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="102" aria-label="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" autocomplete="off" data-bulk-item="task"></label><div class="wi-row-body is-closed" data-wiid="102">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-102-title" data-card-title><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/102">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#102</span><span class="wi-row-item"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535" class="text-reset"><span class="icon ti ti-run" aria-hidden="true"></span><span class="visually-hidden">Sprint </span>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></span><span class="wi-row-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-01</span></div>
 </div>
-</div></div>
+<div class="wi-row-meta"><span class="wi-row-item"><span class="badge bg-secondary-lt">Closed</span></span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">Assignee </span><span class="user">User #9</span></span>
+</div>
+</div></li><li class="wi-row" data-wiid="103" tabindex="0" data-panel-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/103/panel" aria-labelledby="wi-row-103-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="103" aria-label="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" autocomplete="off" data-bulk-item="task"></label><div class="wi-row-body" data-wiid="103">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-103-title" data-card-title><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/103">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#103</span><span class="wi-row-item"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535" class="text-reset"><span class="icon ti ti-run" aria-hidden="true"></span><span class="visually-hidden">Sprint </span>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></span><span class="wi-row-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-01</span></div>
+</div>
+<div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">No assignee</span></span>
+</div>
+</div></li><li class="wi-row" data-wiid="104" tabindex="0" data-panel-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/104/panel" aria-labelledby="wi-row-104-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="104" aria-label="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" autocomplete="off" data-bulk-item="task"></label><div class="wi-row-body is-closed" data-wiid="104">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-104-title" data-card-title><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/104">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#104</span><span class="wi-row-item"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535" class="text-reset"><span class="icon ti ti-run" aria-hidden="true"></span><span class="visually-hidden">Sprint </span>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></span><span class="wi-row-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-01</span></div>
+</div>
+<div class="wi-row-meta"><span class="wi-row-item"><span class="badge bg-secondary-lt">Closed</span></span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">Assignee </span><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
+</div>
+</div></li><li class="wi-row" data-wiid="105" tabindex="0" data-panel-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/105/panel" aria-labelledby="wi-row-105-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="105" aria-label="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" autocomplete="off" data-bulk-item="task"></label><div class="wi-row-body" data-wiid="105">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-105-title" data-card-title><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/105">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#105</span><span class="wi-row-item"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535" class="text-reset"><span class="icon ti ti-run" aria-hidden="true"></span><span class="visually-hidden">Sprint </span>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></span><span class="wi-row-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-01</span></div>
+</div>
+<div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">Assignee </span><span class="user">User #9</span></span>
+</div>
+</div></li><li class="wi-row" data-wiid="106" tabindex="0" data-panel-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/106/panel" aria-labelledby="wi-row-106-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="106" aria-label="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" autocomplete="off" data-bulk-item="task"></label><div class="wi-row-body is-closed" data-wiid="106">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-106-title" data-card-title><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/106">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#106</span><span class="wi-row-item"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535" class="text-reset"><span class="icon ti ti-run" aria-hidden="true"></span><span class="visually-hidden">Sprint </span>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></span><span class="wi-row-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-01</span></div>
+</div>
+<div class="wi-row-meta"><span class="wi-row-item"><span class="badge bg-secondary-lt">Closed</span></span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">No assignee</span></span>
+</div>
+</div></li><li class="wi-row" data-wiid="107" tabindex="0" data-panel-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/107/panel" aria-labelledby="wi-row-107-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="107" aria-label="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" autocomplete="off" data-bulk-item="task"></label><div class="wi-row-body" data-wiid="107">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-107-title" data-card-title><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/107">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#107</span><span class="wi-row-item"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535" class="text-reset"><span class="icon ti ti-run" aria-hidden="true"></span><span class="visually-hidden">Sprint </span>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></span><span class="wi-row-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-01</span></div>
+</div>
+<div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">Assignee </span><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
+</div>
+</div></li><li class="wi-row" data-wiid="108" tabindex="0" data-panel-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/108/panel" aria-labelledby="wi-row-108-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="108" aria-label="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" autocomplete="off" data-bulk-item="task"></label><div class="wi-row-body is-closed" data-wiid="108">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-108-title" data-card-title><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/108">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#108</span><span class="wi-row-item"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535" class="text-reset"><span class="icon ti ti-run" aria-hidden="true"></span><span class="visually-hidden">Sprint </span>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></span><span class="wi-row-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-01</span></div>
+</div>
+<div class="wi-row-meta"><span class="wi-row-item"><span class="badge bg-secondary-lt">Closed</span></span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">Assignee </span><span class="user">User #9</span></span>
+</div>
+</div></li><li class="wi-row" data-wiid="109" tabindex="0" data-panel-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/109/panel" aria-labelledby="wi-row-109-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="109" aria-label="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" autocomplete="off" data-bulk-item="task"></label><div class="wi-row-body" data-wiid="109">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-109-title" data-card-title><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/109">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#109</span><span class="wi-row-item"><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/65535" class="text-reset"><span class="icon ti ti-run" aria-hidden="true"></span><span class="visually-hidden">Sprint </span>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></span><span class="wi-row-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-01</span></div>
+</div>
+<div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">No assignee</span></span>
+</div>
+</div></li><li class="wi-row" data-wiid="110" tabindex="0" data-panel-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/panel" aria-labelledby="wi-row-110-title"><label class="wi-row-check"><input type="checkbox" class="form-check-input" form="wi-bulk-form" name="wiid" value="110" aria-label="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" autocomplete="off" data-bulk-item="issue"></label><div class="wi-row-body is-closed" data-wiid="110">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-110-title" data-card-title><span class="icon ti ti-alert-octagon" aria-hidden="true"></span><span class="visually-hidden">issue</span> <a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#110</span><span class="wi-row-item"><span class="icon ti ti-calendar" aria-hidden="true"></span><span class="visually-hidden">Planned end </span>2026-12-01</span></div>
+</div>
+<div class="wi-row-meta"><span class="wi-row-item"><span class="badge bg-secondary-lt">Closed</span></span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">Assignee </span><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></span>
+</div>
+</div></li></ul><div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">1000 records, 20 pages</p>
+<nav class="ms-auto" aria-label="Pagination">
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc&#38;page=9" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc" aria-label="Page 1">1</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc&#38;page=9" aria-label="Page 9">9</a></li><li class="page-item active"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc&#38;page=10" aria-label="Page 10" aria-current="page">10</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc&#38;page=11" aria-label="Page 11">11</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc&#38;page=20" aria-label="Page 20">20</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems?assignee=35&#38;not%5Bassignee%5D=Me&#38;not%5Bassignee%5D=1&#38;or%5Btag%5D=tag-01-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-02-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;or%5Btag%5D=tag-03-nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn::vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv&#38;not%5Brelease%5D=Released&#38;or%5Bkind%5D=defect&#38;or%5Bkind%5D=issue&#38;parent=99&#38;state=open&#38;search=%22%27%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E&#38;order=desc&#38;page=11" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+</div></section><form novalidate class="card wi-bulk" id="wi-bulk-form" aria-label="Bulk edit" data-wi-bulk data-fields-url="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/bulk" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/bulk" hx-target="#wi-bulk-result" hidden>
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<div class="card-header"><h2 class="card-title">Bulk edit</h2></div>
+<div class="wi-bulk-body">
+<div data-error-box tabindex="-1"></div>
+<div id="wi-bulk-result" tabindex="-1"></div>
+<div data-bulk-body></div>
+</div>
+<div class="card-footer wi-bulk-actions">
+<span class="text-secondary" role="status" data-bulk-busy></span>
+<button type="button" class="btn" data-bulk-cancel>Cancel</button>
+<button type="submit" class="btn btn-primary" disabled>Update selected</button>
+</div><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">It is not known whether the changes were applied. Check your connection, then look at the list before you try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></form></div><div class="visually-hidden" role="status" data-item-status></div></div>
 </div>
 </main>
+</div>
+</div><div class="modal modal-blur fade" id="confirm-signout-session" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-signout-session-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-signout-session-title">Sign out?</h3>
+<div class="text-secondary">Your session on this browser ends.</div>
+<form novalidate id="confirm-signout-session-form" method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+</form>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-signout-session-form" class="btn btn-primary w-100">Sign out</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-label="Work Item" data-bs-scroll="true" data-bs-backdrop="false">
+<div class="offcanvas-header">
+<div class="d-flex flex-fill align-items-center gap-2 me-2" id="wi-panel-head" data-panel-head><h2 class="offcanvas-title">Work Item</h2></div>
+<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+</div>
+<div class="mx-3" data-error-box tabindex="-1"></div>
+<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
+<template data-panel-loading><div class="wi-panel-skeleton placeholder-glow" role="status"><span class="visually-hidden">Loading the Work Item…</span><span class="placeholder col-9"></span><span class="placeholder col-4"></span><span class="placeholder col-12"></span><span class="placeholder col-12"></span><span class="placeholder col-7"></span></div></template>
+<template data-panel-failed><div class="alert alert-danger" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">Could not show this Work Item</h3><div class="alert-description" data-panel-failed-text>No answer from the server. Check your connection and try again.</div><button type="button" class="btn btn-sm mt-2" data-panel-retry>Try again</button></div></div></template><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-panel-discard-title">Discard unsaved text?</h3>
+<div class="text-secondary">This browser could not keep a draft. The text you did not save will be lost.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Keep editing</button></div>
+<div class="col"><button type="button" class="btn btn-danger w-100" data-panel-discard-confirm>Discard</button></div>
+</div>
+</div>
+</div>
+</div>
 </div>
 </div>
 </body>

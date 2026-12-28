@@ -1,0 +1,22 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="modal modal-blur fade" id="board-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="board-dialog-title" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal-dialog modal-sm modal-dialog-centered modal-dialog-scrollable">
+<form novalidate class="modal-content column-new" data-dialog-step="form" data-board-reload="end" hx-post="/projects/demo/boards/1/columns" hx-swap="none">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<div class="modal-header">
+<h2 class="modal-title" id="board-dialog-title" data-dialog-title>Create list</h2>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+</div>
+<div class="modal-body">
+<div data-error-box tabindex="-1"></div>
+<label class="form-label" for="column-new-tag">Tag of the new list</label><button type="button" class="form-select tag-picker" id="column-new-tag" value="" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="column-new-tag-list" aria-label="Tag of the new list, No tags available" aria-disabled="true" aria-required="true" data-dialog-focus data-error-for="tags" data-tag-picker data-label="Tag of the new list" data-prompt="Choose a tag" data-none="No tags available">No tags available</button><input type="hidden" id="column-new-tag-value" name="tag" value=""><div class="dropdown-menu tag-picker-list" id="column-new-tag-list" popover="manual" role="listbox" aria-label="Tag of the new list"></div><div class="form-hint mt-2">The list is added after the last list of the board.</div>
+</div>
+<div class="modal-footer">
+<button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
+<button type="submit" class="btn btn-primary">Create list</button>
+</div>
+</form>
+</div><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div>

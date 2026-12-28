@@ -12,9 +12,9 @@
   * `mutable`: the columns `update` writes (R6, LA27): those a domain method of
     domain-model.md changes. Empty when `caps` has no U.
   * `filter`: the conditions of `list` and `list_locked` (R2), one per field of the
-    `<Table>Filter` struct of planner-data (or a column form of one: `kinds` of `work_items`
-    is the comma-separated list of the kind literals, `title` the escaped `LIKE` pattern, and
-    the state filter the two flags). A condition is either
+    `<Table>Filter` struct of planner-data. The view filter of the Work Item list and the
+    board card pages is not a generated filter: it is the hand-written Work Item query
+    (layered-architecture.md Work Item query). A condition is either
       {"field": f, "column": c}            -- t.`c` = ?, typed as column c, or
       {"field": f, "sql": s, "binds": n, "type_table": tt, "type_column": tc}
                                            -- s holds n `?`, each bound to the field,
@@ -34,7 +34,9 @@
   `codes` holds, per database, table and constraint, the code and requirement of
   web-api.md Business-rule codes for the constraints that have one; every other
   `UNIQUE`/`PRIMARY` violation is `DUPLICATE` and every other foreign-key violation follows
-  web-api.md Status mapping. Read by the business-layer templates (CG7).
+  web-api.md Status mapping. `{"rerun": true}` in place of a code marks the constraint that two
+  operations doing the same thing at once violate: the one that lost runs again (L4). Read by the
+  business-layer templates (CG7).
 -#}
 
 {%- set central = {
@@ -114,17 +116,11 @@
     "repository": "IWorkItemRepository",
     "caps": "RCUD",
     "mutable": ["title", "description", "parent_id", "parent_kind", "planstart", "planend",
-                "starteddt", "closeddt", "sprint_id", "release_id"],
+                "starteddt", "closeddt", "sprint_id", "release_id", "assignee_id"],
     "filter": [
       {"field": "sprint", "column": "sprint_id"},
       {"field": "release", "column": "release_id"},
       {"field": "parent", "column": "parent_id"},
-      {"field": "kinds", "sql": "FIND_IN_SET(t.`kind`, ?) > 0", "binds": 1,
-       "type_column": "description"},
-      {"field": "title", "sql": "t.`title` COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!'",
-       "binds": 1, "type_column": "description"},
-      {"field": "open_only", "flag": "t.`closeddt` IS NULL"},
-      {"field": "closed_only", "flag": "t.`closeddt` IS NOT NULL"},
     ],
   },
   "blockings": {
@@ -166,7 +162,7 @@
   "board_columns": {
     "repository": "IBoardColumnRepository",
     "caps": "RCUD",
-    "mutable": ["position"],
+    "mutable": ["position", "wip_limit"],
     "filter": [{"field": "board", "column": "board_id"}],
   },
   "board_cards": {
@@ -176,10 +172,6 @@
     "filter": [
       {"field": "column", "column": "column_id"},
       {"field": "wiid", "column": "work_item_id"},
-      {"field": "sprint", "binds": 1, "type_table": "work_items", "type_column": "sprint_id",
-       "sql": "EXISTS (SELECT 1 FROM {db}.`work_items` AS w WHERE w.`id` = t.`work_item_id` AND w.`sprint_id` = ?)"},
-      {"field": "release", "binds": 1, "type_table": "work_items", "type_column": "release_id",
-       "sql": "EXISTS (SELECT 1 FROM {db}.`work_items` AS w WHERE w.`id` = t.`work_item_id` AND w.`release_id` = ?)"},
     ],
   },
   "audit_log": {
@@ -194,6 +186,9 @@
     referenced); 1452 is REFERENCE_NOT_FOUND (web-api.md Status mapping). -#}
 {%- set codes = {
   "central": {
+    "users": {
+      "uq_users_idp_subject": {"rerun": true},
+    },
     "project_roles": {
       "uq_project_roles": {"code": "ACC_ALREADY_MEMBER", "requirement": "FR-ACC-025"},
     },

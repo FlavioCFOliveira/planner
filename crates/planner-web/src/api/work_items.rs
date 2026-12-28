@@ -1,4 +1,4 @@
-//! `/projects/{p}/workitems[/{id}]`, `…/close`, `…/reopen`, `…/tags/{tag_id}` and
+//! `/projects/{p}/workitems[/{id}]`, `…/bulk` ([`bulk`]), `…/close`, `…/reopen`, `…/tags/{tag_id}` and
 //! `…/blocks/{blocked_id}`: token clients maintain Work Items, their state, tags and blocking
 //! links (FR-WI-*, FR-CLS-*, FR-TAG-005, FR-TAG-006, FR-VIEW-002, FR-VIEW-006).
 //!
@@ -11,7 +11,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use planner_api_types::dto::{
-    WorkItem, WorkItemCreateRequest, WorkItemDetail, WorkItemListQuery, WorkItemListResponse,
+    TagApplication, WorkItem, WorkItemCreateRequest, WorkItemDetail, WorkItemListResponse,
     WorkItemPatchRequest,
 };
 use planner_business_contracts::dto::{
@@ -20,8 +20,9 @@ use planner_business_contracts::dto::{
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::work_items::IWorkItemService;
 
-use super::convert;
-use super::extract::{Api, ApiJson, ApiMultiQuery, ApiPath, ApiResult, Created, NO_CONTENT};
+use super::extract::{Api, ApiFilterQuery, ApiJson, ApiPath, ApiResult, Created, NO_CONTENT};
+use super::{bulk, convert};
+use crate::filter::API_LIST_KEYS;
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -30,6 +31,7 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
             "/projects/{p}/workitems",
             get(list_work_items::<S>).post(create_work_item::<S>),
         )
+        .route("/projects/{p}/workitems/bulk", post(bulk::edit::<S>))
         .route(
             "/projects/{p}/workitems/{id}",
             get(get_work_item::<S>)
@@ -54,36 +56,36 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/workitems` (`sprint`, `release`, `parent`, `kind` repeatable, `title`,
-/// `state`, `after`, `limit`, `order`) (FR-VIEW-002, FR-VIEW-006, FR-VIEW-028…033; W10).
+/// `GET /projects/{p}/workitems` (the filter of web-api.md Work Item filter, W21; `limit`,
+/// `offset`, `order`) (FR-VIEW-002, FR-VIEW-035…046). The filter as applied is not returned:
+/// `/api/v1` returns the page only (business-outputs.md Work Item filter).
 async fn list_work_items<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
-    ApiMultiQuery(query): ApiMultiQuery<WorkItemListQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<WorkItemListResponse>> {
+    let (filter, page) = api.split(query, API_LIST_KEYS)?;
     let input = WorkItemListInput {
-        sprint: query.sprint,
-        release: query.release,
-        parent: query.parent,
-        kinds: query.kind,
-        title: query.title,
-        state: query.state,
+        filter,
         page: PageInput {
-            after: query.after,
-            limit: query.limit,
-            order: query.order,
+            limit: page.limit,
+            offset: page.offset,
+            order: page.order,
         },
     };
-    let items = api
+    let view = api
         .services
         .work_items()
         .list_work_items(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(items, |item| convert::work_item(&item))))
+    Ok(Json(convert::page(view.page, |item| {
+        convert::work_item_view(&item)
+    })))
 }
 
-/// `POST /projects/{p}/workitems` (FR-WI-002…005).
+/// `POST /projects/{p}/workitems` (FR-WI-002…005, FR-WI-038, FR-WI-039): `tags`, the tags
+/// applied in the same operation (W23), by id or by written form (FR-TAG-021).
 async fn create_work_item<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
@@ -93,23 +95,26 @@ async fn create_work_item<S: IServices>(
         kind: body.kind,
         title: body.title,
         desc: body.desc,
-        parent: body.parent,
+        parent: body.parent.map(convert::number),
         planstart: body.planstart,
         planend: body.planend,
         starteddt: body.starteddt,
-        sprint: body.sprint,
-        release: body.release,
+        sprint: body.sprint.map(convert::number),
+        release: body.release.map(convert::number),
+        assignee: body.assignee.map(convert::user_input),
+        tags: convert::numbers(body.tags),
     };
-    let item = api
+    let view = api
         .services
         .work_items()
         .create_work_item(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/workitems/{}", item.id.get()),
-        convert::work_item(&item),
-    ))
+    api.created(
+        &project,
+        format_args!("/workitems/{}", view.item.id.get()),
+        convert::work_item_view(&view),
+    )
 }
 
 /// `GET /projects/{p}/workitems/{id}`.
@@ -127,7 +132,7 @@ async fn get_work_item<S: IServices>(
 }
 
 /// `PATCH /projects/{p}/workitems/{id}` (FR-WI-022): an omitted member is unchanged, `null`
-/// clears an optional one.
+/// clears an optional one; `assignee` assigns (id or `email`) or unassigns (`null`) (W20).
 async fn update_work_item<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u32)>,
@@ -137,12 +142,14 @@ async fn update_work_item<S: IServices>(
         kind: body.kind,
         title: body.title,
         desc: body.desc,
-        parent: body.parent,
+        parent: body.parent.map(|id| id.map(convert::number)),
         planstart: body.planstart,
         planend: body.planend,
         starteddt: body.starteddt,
-        sprint: body.sprint,
-        release: body.release,
+        starteddt_stored: body.starteddt_stored,
+        sprint: body.sprint.map(|id| id.map(convert::number)),
+        release: body.release.map(|id| id.map(convert::number)),
+        assignee: body.assignee.map(|user| user.map(convert::user_input)),
     };
     let detail = api
         .services
@@ -194,29 +201,30 @@ async fn reopen_work_item<S: IServices>(
     Ok(Json(convert::work_item_detail(&detail)))
 }
 
-/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}` (FR-TAG-005, FR-TAG-006).
+/// `PUT /projects/{p}/workitems/{id}/tags/{tag_id}` (FR-TAG-005, FR-TAG-006, FR-TAG-016): the
+/// tag by its id or its written form (FR-TAG-021).
 async fn apply_tag<S: IServices>(
     api: Api<S>,
-    ApiPath((project, id, tag_id)): ApiPath<(String, u32, u16)>,
-) -> ApiResult<Json<WorkItemDetail>> {
-    let detail = api
+    ApiPath((project, id, tag)): ApiPath<(String, u32, String)>,
+) -> ApiResult<Json<TagApplication>> {
+    let application = api
         .services
         .work_items()
-        .apply_tag(&api.caller, &project, id, tag_id)
+        .apply_tag(&api.caller, &project, id, &tag)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::work_item_detail(&detail)))
+    Ok(Json(convert::tag_application(&application)))
 }
 
 /// `DELETE /projects/{p}/workitems/{id}/tags/{tag_id}` (FR-TAG-005).
 async fn remove_tag<S: IServices>(
     api: Api<S>,
-    ApiPath((project, id, tag_id)): ApiPath<(String, u32, u16)>,
+    ApiPath((project, id, tag)): ApiPath<(String, u32, String)>,
 ) -> ApiResult<Json<WorkItemDetail>> {
     let detail = api
         .services
         .work_items()
-        .remove_tag(&api.caller, &project, id, tag_id)
+        .remove_tag(&api.caller, &project, id, &tag)
         .await
         .map_err(api.refused())?;
     Ok(Json(convert::work_item_detail(&detail)))

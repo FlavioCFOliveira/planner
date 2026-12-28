@@ -15,11 +15,11 @@
 //!
 //! What the fakes honour:
 //!
-//! * The capability semantics of `planner-data`: keyset pagination with `after`, `limit`,
-//!   `order` and `next` (R1), `limit` = 0 refused with `InvalidInput` (LA19), `Option` returns,
-//!   `exists`, `update`/`delete` returning false when no row has the id, locking reads and
-//!   specific lists in ascending primary key (R5), `update` writing only the mutable columns of
-//!   the entity it is given (R6, LA27).
+//! * The capability semantics of `planner-data`: pagination by `offset`, `limit` and `order`
+//!   with the `total` (R1), `list_all` (R8), `limit` = 0 refused with `InvalidInput` (LA19),
+//!   `Option` returns, `exists`, `update`/`delete` returning false when no row has the id,
+//!   locking reads and specific lists in ascending primary key (R5), `update` writing only the
+//!   mutable columns of the entity it is given (R6, LA27).
 //! * The constraints of database-schema.md that a business test can trip: `PRIMARY` and
 //!   `UNIQUE` keys (`UniqueViolation`), foreign keys (`ForeignKeyViolation` with
 //!   [`ForeignKeyKind::Missing`] on a write, [`ForeignKeyKind::Referenced`] on a `RESTRICT`
@@ -58,6 +58,7 @@ mod view;
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use planner_data::backend::IDataBackend;
@@ -271,9 +272,32 @@ pub(crate) use fake_common;
 pub struct FakeDataSource {
     data: FakeData,
     faults: Faults,
+    closed: Arc<AtomicBool>,
 }
 
-fake_common!(FakeDataSource);
+impl FakeDataSource {
+    /// A source of transactions on `data`.
+    #[must_use]
+    pub fn new(data: &FakeData) -> Self {
+        Self {
+            data: data.clone(),
+            faults: Faults::default(),
+            closed: Arc::default(),
+        }
+    }
+
+    /// Queues `error`: the next call of this fake (any method) returns it instead of running.
+    /// Several queued errors are returned by successive calls.
+    pub fn fail_next(&self, error: DataError) {
+        self.faults.push(error);
+    }
+
+    /// Whether `close` has been called on this source or a clone of it.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+}
 
 impl IDataSource<FakeBackend> for FakeDataSource {
     async fn begin(&self) -> Result<FakeTx, DataError> {
@@ -309,6 +333,10 @@ impl IDataSource<FakeBackend> for FakeDataSource {
     /// `Ok(())`, or the error queued with `fail_next`.
     async fn ping(&self) -> Result<(), DataError> {
         self.faults.check()
+    }
+
+    async fn close(&self) {
+        self.closed.store(true, Ordering::Release);
     }
 }
 

@@ -1,32 +1,71 @@
 {%- import "macros.html" as m -%}
-<div class="card mb-3 board-config">
-<form novalidate class="board-form" hx-patch="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-target="closest .board-config" hx-swap="outerHTML">
+{#- The configuration dialog of a board (FR-KBN-066 to FR-KBN-069; architecture.md, Board page,
+    Form dialogs), loaded into a `[data-dialog-slot]` and shown by `planner.js`. Two steps, one
+    shown at a time: the form, and the confirmation of the deletion (FR-PLT-019), whose Cancel
+    goes back to the form as the user left it. `columns` states that the `tag` fields are
+    the whole list of tag columns, also when there is none. `base`, `base_name` and `base_tag` are the board
+    the form was opened with, which no script changes: the server refuses a save when the board
+    has changed since (FR-KBN-068). -#}
+<div class="modal modal-blur fade" id="board-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="board-dialog-title" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down">
+<form novalidate class="modal-content board-form" data-dialog-step="form" data-board-reload="keep" hx-patch="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<div class="card-header">
-<h2 class="card-title">Configure the board</h2>
+<input type="hidden" name="context" value="board">
+<input type="hidden" name="columns" value="1">
+<input type="hidden" name="base" value="1">
+<input type="hidden" name="base_name" value="{{ board.name.as_str() }}">
+{%- for column in board.columns %}
+{%- if let Some(tag_id) = column.kind.tag_id() %}
+<input type="hidden" name="base_tag" value="{{ tag_id.get() }}">
+{%- endif %}
+{%- endfor %}
+<div class="modal-header">
+<h2 class="modal-title" id="board-dialog-title" data-dialog-title>Configure the board</h2>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 </div>
-<div class="card-body">
+<div class="modal-body">
+<div data-error-box tabindex="-1"></div>
 <div class="mb-3">
 <label class="form-label" for="board-config-name-{{ board.id.get() }}">Name</label>
 <input type="text" class="form-control" id="board-config-name-{{ board.id.get() }}" name="name" required value="{{ board.name.as_str() }}">
 </div>
-<h3 class="card-title">Columns</h3>
+<h3 class="card-title mb-1">Columns</h3>
+{% call m::tag_col_hint() %}{% endcall %}
 <div class="text-secondary mb-2">open</div>
 <ol class="list-group mb-2 board-config-columns" data-tag-cols>
 {%- for column in board.columns %}
-{%- if let Some(tag_id) = column.kind.tag_id() %}
-<li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="{{ tag_id.get() }}">{% for t in tags.tags %}{% if column.kind.tag_id().as_ref() == Some(t.id) %}{% call m::tag(t) %}{% endcall %}{% endif %}{% endfor %}{% call m::tag_col_buttons() %}{% endcall %}</li>
+{%- if let Some(t) = column.tag %}
+{% call m::tag_col_item(t) %}{% endcall %}
 {%- endif %}
 {%- endfor %}
 </ol>
 <div class="text-secondary mb-3">closed</div>
-{% call m::tag_col_add(tags.tags) %}{% endcall %}
+{% call m::tag_col_add(tags) %}{% endcall %}
 </div>
-<div class="card-footer text-end">
+<div class="modal-footer">
+<button type="button" class="btn btn-ghost-danger me-auto" data-dialog-show="delete">Delete this board</button>
+<button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
 <button type="submit" class="btn btn-primary">Save</button>
 </div>
 </form>
-<div class="card-footer">
-{% call m::confirm("board", board.id.get(), "Delete this board", "Delete this board?", "The board and its columns are deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-swap="none">Delete</button>{% endcall %}
+<div class="modal-content" data-dialog-step="delete" hidden>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4">
+<div class="text-start" data-error-box tabindex="-1"></div>
+{% call m::icon("alert-triangle", "mb-2 text-danger icon-lg") %}{% endcall %}
+<h3 id="board-dialog-delete-title" data-dialog-title>Delete this board?</h3>
+<div class="text-secondary">The board and its columns are deleted.</div>
 </div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" class="btn w-100" data-dialog-show="form">Cancel</button></div>
+<div class="col"><button type="button" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}" hx-swap="none">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+{% call m::no_answer("") %}{% endcall %}
 </div>

@@ -36,7 +36,11 @@
 </select>
 </div>
 <div class="col-sm-auto">
+<div class="btn-list">
 <button type="submit" class="btn">{% call m::icon("filter", "") %}{% endcall %}Filter</button>
+{#- A reset gives back the rendered values, the filter of the URL, with no request (FR-PLT-017). -#}
+<button type="reset" class="btn">Cancel</button>
+</div>
 </div>
 </div>
 </form>

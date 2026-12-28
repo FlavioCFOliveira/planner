@@ -1,5 +1,6 @@
 //! Tests of the fakes: the contracts business tests rely on.
 
+use crate::clock::{now, now_ms};
 use planner_data::capabilities::{
     CentralScope, ICreateRepository, IDeleteRepository, IReadRepository, IUpdateRepository,
 };
@@ -12,11 +13,11 @@ use planner_data::migrator::{
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
+use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
-    BoardCardFilter, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
-    IProjectRoleRepository, IRefreshCredentialRepository, ITokenRepository, IUserRepository,
-    IWorkItemRepository, IWorkItemTagRepository, ProjectFilter, UserFilter, WorkItemFilter,
-    WorkItemState,
+    IAuthCodeRepository, IBlockingRepository, IBoardCardRepository, IProjectRoleRepository,
+    IRefreshCredentialRepository, ITokenRepository, IUserRepository, IWorkItemRepository,
+    IWorkItemTagRepository, ProjectFilter, UserFound, UserSearch,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
@@ -25,7 +26,7 @@ use planner_domain::entities::{
 };
 use planner_domain::enums::{CommentKind, ProjectState, Role, TokenKind, WorkItemKind};
 use planner_domain::ids::{ProjectId, UserId, WorkItemId};
-use planner_domain::time::{UtcDateTime, UtcDateTimeMs};
+use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
     CliDeviceId, CredentialHash, IdpSubject, LongText, Name200, PhotoKey, PkceChallenge,
     ProjectName, RedirectTarget, TagName, Title,
@@ -33,9 +34,9 @@ use planner_domain::values::{
 
 use super::*;
 
-fn page<K>(after: Option<K>, limit: u16, order: Order) -> PageRequest<K> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -73,7 +74,7 @@ fn catalogue(migrations: u16) -> CatalogueDescription {
 async fn provisioned(data: &FakeData) -> ProjectName {
     let project = project_name();
     FakeProjectProvisioner::new(data, catalogue(2))
-        .create(&project, UtcDateTime::now())
+        .create(&project, now())
         .await
         .expect("provision");
     project
@@ -90,76 +91,82 @@ fn work_item(kind: WorkItemKind, parent: Option<ParentRef>) -> NewWorkItem {
         None,
         None,
         None,
+        None,
     )
     .expect("work item")
 }
 
+/// testing.md Pagination tests, Data: each interval of a filtered list, the total whatever the
+/// interval, both orders, beyond the end, an empty list and the refusal of `limit` = 0.
 #[tokio::test]
-async fn keyset_pagination_follows_r1() {
+async fn pagination_follows_r1() {
     let data = FakeData::new();
-    let users = FakeUserRepository::new(&data);
+    let projects = FakeProjectRepository::new(&data);
+    let filter = ProjectFilter {
+        state: Some(ProjectState::Active),
+    };
+    let list = async |offset, limit, order| {
+        let page = projects
+            .list(None, &CentralScope, &filter, &page(offset, limit, order))
+            .await?;
+        let ids: Vec<ProjectId> = page.items.iter().map(|p| p.id).collect();
+        Ok::<_, DataError>((ids, page.total))
+    };
+    assert_eq!(list(0, 2, Order::Asc).await.expect("list"), (vec![], 0));
+
+    // Five active projects, each followed by one that does not match the filter.
     let mut ids = Vec::new();
-    for i in 0..5 {
-        ids.push(
-            users
-                .create(None, &CentralScope, &new_user(&format!("u{i}"), false))
+    for i in 0..10 {
+        let name = ProjectName::new(&format!("p{i}")).expect("project name");
+        let id = projects
+            .create(None, &CentralScope, &NewProject::new(name))
+            .await
+            .expect("create");
+        if i % 2 == 0 {
+            let mut project = projects
+                .get(None, &CentralScope, &id)
                 .await
-                .expect("create"),
-        );
+                .expect("get")
+                .expect("present");
+            project.activate().expect("activate");
+            projects
+                .update(None, &CentralScope, &project)
+                .await
+                .expect("update");
+            ids.push(id);
+        }
     }
-    let first = users
-        .list(
-            None,
-            &CentralScope,
-            &UserFilter {},
-            &page(None, 2, Order::Asc),
-        )
-        .await
-        .expect("list");
-    assert_eq!(
-        first.items.iter().map(|u| u.id).collect::<Vec<_>>(),
-        ids[..2]
-    );
-    assert_eq!(first.next, Some(ids[1]));
-    let last = users
-        .list(
-            None,
-            &CentralScope,
-            &UserFilter {},
-            &page(Some(ids[3]), 2, Order::Asc),
-        )
-        .await
-        .expect("list");
-    assert_eq!(last.items.len(), 1);
-    assert_eq!(last.next, None);
-    let desc = users
-        .list(
-            None,
-            &CentralScope,
-            &UserFilter {},
-            &page(Some(ids[2]), 5, Order::Desc),
-        )
-        .await
-        .expect("list");
-    assert_eq!(
-        desc.items.iter().map(|u| u.id).collect::<Vec<_>>(),
-        [ids[1], ids[0]]
-    );
-    let refused = users
-        .list(
-            None,
-            &CentralScope,
-            &UserFilter {},
-            &page(None, 0, Order::Asc),
-        )
-        .await;
+    let mut reversed = ids.clone();
+    reversed.reverse();
+    for (order, all) in [(Order::Asc, &ids), (Order::Desc, &reversed)] {
+        assert_eq!(
+            list(0, 2, order).await.expect("list"),
+            (all[..2].to_vec(), 5)
+        );
+        assert_eq!(
+            list(2, 2, order).await.expect("list"),
+            (all[2..4].to_vec(), 5)
+        );
+        assert_eq!(
+            list(4, 2, order).await.expect("list"),
+            (all[4..].to_vec(), 5)
+        );
+        assert_eq!(list(5, 2, order).await.expect("list"), (vec![], 5));
+        assert_eq!(list(u64::MAX, 2, order).await.expect("list"), (vec![], 5));
+    }
     assert!(matches!(
-        refused,
+        list(0, 0, Order::Asc).await,
         Err(DataError::InvalidInput {
             column: "limit",
             ..
         })
     ));
+
+    let every = projects
+        .list_all(None, &CentralScope, &filter)
+        .await
+        .expect("list_all");
+    assert_eq!(every.iter().map(|p| p.id).collect::<Vec<_>>(), ids);
 }
 
 #[tokio::test]
@@ -186,7 +193,7 @@ async fn update_and_delete_report_absent_rows() {
         state: Some(ProjectState::Active),
     };
     let active = projects
-        .list(None, &CentralScope, &filter, &page(None, 10, Order::Asc))
+        .list(None, &CentralScope, &filter, &page(0, 10, Order::Asc))
         .await
         .expect("list");
     assert_eq!(active.items, [project.clone()]);
@@ -379,7 +386,7 @@ async fn tokens_credentials_and_codes_are_found_listed_revoked_and_purged() {
         .expect("user");
     let tokens = FakeTokenRepository::new(&data);
     let device = CliDeviceId::new("abcdefghijklmnopqrstuvwx").expect("device");
-    let now = UtcDateTime::now();
+    let now = now();
     let new =
         NewToken::login(user, device.clone(), CredentialHash::new([1; 32]), now).expect("token");
     let id = tokens
@@ -399,7 +406,7 @@ async fn tokens_credentials_and_codes_are_found_listed_revoked_and_purged() {
         .expect("present");
     assert_eq!((token.id, token.kind()), (id, TokenKind::Login));
     let active = tokens
-        .list_active_of_user(None, user, now, &page(None, 10, Order::Asc))
+        .list_active_of_user(None, user, now, &page(0, 10, Order::Asc))
         .await
         .expect("list");
     assert_eq!(active.items.len(), 2);
@@ -492,14 +499,30 @@ async fn user_search_and_admin_lock() {
         .await
         .expect("create");
     let hits = users
-        .search_by_display_name(None, "R", 10)
+        .search_by_display_name(
+            None,
+            &UserSearch {
+                term: "R",
+                active_only: true,
+                nameless_prefix: "User #",
+                limit: 10,
+            },
+        )
         .await
         .expect("search");
     assert_eq!(
         hits,
         [
-            (a, Some("alberto".to_owned())),
-            (b, Some("Bruno".to_owned()))
+            UserFound {
+                id: a,
+                name: Some("alberto".to_owned()),
+                displayname: None,
+            },
+            UserFound {
+                id: b,
+                name: Some("Bruno".to_owned()),
+                displayname: None,
+            },
         ]
     );
     let mut tx = source.begin().await.expect("begin");
@@ -520,10 +543,7 @@ async fn project_repositories_need_the_provisioned_database() {
         Err(DataError::Other(_))
     ));
     let provisioner = FakeProjectProvisioner::new(&data, catalogue(2));
-    provisioner
-        .create(&project, UtcDateTime::now())
-        .await
-        .expect("create");
+    provisioner.create(&project, now()).await.expect("create");
     let mut row = settings
         .get(None, &project, &())
         .await
@@ -610,14 +630,14 @@ async fn work_item_parent_rules_of_the_schema() {
         .await
         .expect("get")
         .expect("child");
-    stored.close(UtcDateTimeMs::now()).expect("close");
+    stored.close(now_ms()).expect("close");
     assert!(items.update(None, &project, &stored).await.expect("update"));
-    let open = WorkItemFilter {
-        state: Some(WorkItemState::Open),
-        ..WorkItemFilter::default()
+    let open = WorkItemQuery {
+        conditions: vec![Condition::Open],
+        search: None,
     };
     let listed = items
-        .list(None, &project, &open, &page(None, 10, Order::Asc))
+        .list_view(None, &project, &open, &page(0, 10, Order::Asc))
         .await
         .expect("list");
     assert_eq!(
@@ -693,7 +713,7 @@ async fn work_item_deletion_cascades() {
                 CommentKind::Note,
                 LongText::new("note").expect("text"),
                 UserId::new(1).expect("id"),
-                UtcDateTime::now(),
+                now(),
             ),
         )
         .await
@@ -785,33 +805,30 @@ async fn boards_are_read_with_columns_and_cards_paged() {
         .renumber(None, &project, open, &[wiids[2], wiids[0], wiids[1]])
         .await
         .expect("renumber");
-    let filter = BoardCardFilter::default();
-    let first = cards
-        .page_after(None, &project, open, &filter, None, 2)
-        .await
-        .expect("page");
-    assert_eq!(
-        first
-            .items
-            .iter()
-            .map(|(c, _)| c.wiid())
-            .collect::<Vec<_>>(),
-        [wiids[2], wiids[0]]
-    );
-    assert_eq!(first.next, Some(wiids[0]));
-    let rest = cards
-        .page_after(None, &project, open, &filter, first.next, 2)
-        .await
-        .expect("page");
-    assert_eq!(
-        rest.items.iter().map(|(c, _)| c.wiid()).collect::<Vec<_>>(),
-        [wiids[1]]
-    );
-    assert_eq!(rest.next, None);
-    let stale = cards
-        .page_after(None, &project, ids[1], &filter, Some(wiids[0]), 2)
-        .await;
-    assert!(matches!(stale, Err(DataError::NotFound)));
+    let filter = WorkItemQuery::default();
+    let order = [wiids[2], wiids[0], wiids[1]];
+    for (offset, expected) in [
+        (0, &order[..2]),
+        (2, &order[2..]),
+        (3, &[]),
+        (u64::MAX, &[]),
+    ] {
+        let page = cards
+            .page(None, &project, open, &filter, offset, 2)
+            .await
+            .expect("page");
+        assert_eq!(
+            page.iter().map(|(c, _)| c.wiid()).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    assert!(matches!(
+        cards.page(None, &project, open, &filter, 0, 0).await,
+        Err(DataError::InvalidInput {
+            column: "limit",
+            ..
+        })
+    ));
 
     // CASCADE from boards to columns and cards.
     assert!(boards.delete(None, &project, &board).await.expect("delete"));
@@ -830,7 +847,7 @@ async fn boards_are_read_with_columns_and_cards_paged() {
 async fn migrator_records_the_migration_history() {
     let data = FakeData::new();
     let migrator = FakeSchemaMigrator::new(&data, catalogue(1), catalogue(1));
-    let at = UtcDateTime::now();
+    let at = now();
     assert_eq!(
         migrator
             .inspect(&SchemaTarget::Central)
@@ -893,7 +910,7 @@ async fn migrator_records_the_migration_history() {
 async fn closed_migrator_refuses_every_later_call() {
     let data = FakeData::new();
     let migrator = FakeSchemaMigrator::new(&data, catalogue(1), catalogue(1));
-    let at = UtcDateTime::now();
+    let at = now();
     migrator.bootstrap(at).await.expect("bootstrap");
     assert!(!migrator.is_closed());
 
@@ -934,8 +951,8 @@ async fn photo_store_keeps_files_in_memory() {
         store.read(&key).await.expect("read").as_deref(),
         Some(&b"jpeg"[..])
     );
-    assert!(store.touch(&key).await.expect("touch"));
-    store.insert(&PhotoFileName::Temporary(key), b"x", UtcDateTime::now());
+    assert!(store.touch(&key, now()).await.expect("touch"));
+    store.insert(&PhotoFileName::Temporary(key), b"x", now());
     assert_eq!(store.list().await.expect("list").len(), 2);
     assert!(
         store
@@ -943,7 +960,7 @@ async fn photo_store_keeps_files_in_memory() {
             .await
             .expect("delete")
     );
-    assert!(!store.touch(&key).await.expect("touch"));
+    assert!(!store.touch(&key, now()).await.expect("touch"));
 }
 
 #[tokio::test]

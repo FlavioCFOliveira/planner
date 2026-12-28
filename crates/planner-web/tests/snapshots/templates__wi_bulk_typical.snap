@@ -1,0 +1,61 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<fieldset data-bulk-fields disabled>
+<legend class="visually-hidden">Changes to the selected Work Items</legend>
+<div hidden data-bulk-admitted data-url="/projects/demo/workitems/bulk/fields" hx-sync="replace"></div>
+<p class="text-secondary" data-bulk-hint>Select Work Items in the list to change them.</p>
+<div class="mb-3">
+<label class="form-label" for="wi-bulk-state">State</label>
+<select class="form-select" id="wi-bulk-state" name="state" autocomplete="off">
+<option value="" selected>No change</option>
+<option value="open">Open</option>
+<option value="closed">Closed</option>
+</select>
+</div>
+<div class="mb-3">
+<label class="form-label" for="wi-bulk-assignee">Assignee</label>
+<select class="form-select" id="wi-bulk-assignee" name="assignee" autocomplete="off">
+<option value="" selected>No change</option>
+<option value="none">Unassigned</option><option value="2">Ana Silva</option><option value="3">Rui Costa</option></select>
+</div><div class="mb-3">
+<div class="form-label" id="wi-bulk-add_tags-label">Add tags</div>
+<button type="button" class="form-select wi-bulk-tags" id="wi-bulk-add_tags" data-tags-toggle aria-expanded="false" aria-controls="wi-bulk-add_tags-list" aria-labelledby="wi-bulk-add_tags-label wi-bulk-add_tags" data-error-for="add_tags">No change</button>
+<div class="wi-panel-tags-list mt-2" id="wi-bulk-add_tags-list" role="group" aria-labelledby="wi-bulk-add_tags-label" hidden data-bulk-tags="add_tags">
+<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search data-url="/projects/demo/tag-search"><label class="form-check"><input type="checkbox" class="form-check-input" name="add_tags" value="1" autocomplete="off"><span class="form-check-label"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></span></label><label class="form-check"><input type="checkbox" class="form-check-input" name="add_tags" value="2" autocomplete="off"><span class="form-check-label"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></span></label><label class="form-check"><input type="checkbox" class="form-check-input" name="add_tags" value="3" autocomplete="off"><span class="form-check-label"><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span></span></label><p class="text-secondary mb-0" data-tags-empty hidden>No tags match</p>
+</div>
+</div><div class="mb-3">
+<div class="form-label" id="wi-bulk-remove_tags-label">Remove tags</div>
+<button type="button" class="form-select wi-bulk-tags" id="wi-bulk-remove_tags" data-tags-toggle aria-expanded="false" aria-controls="wi-bulk-remove_tags-list" aria-labelledby="wi-bulk-remove_tags-label wi-bulk-remove_tags" data-error-for="remove_tags">No change</button>
+<div class="wi-panel-tags-list mt-2" id="wi-bulk-remove_tags-list" role="group" aria-labelledby="wi-bulk-remove_tags-label" hidden data-bulk-tags="remove_tags">
+<input type="search" class="form-control mb-2" placeholder="Search tags" aria-label="Search tags" autocomplete="off" data-tags-search data-url="/projects/demo/tag-search"><label class="form-check"><input type="checkbox" class="form-check-input" name="remove_tags" value="1" autocomplete="off"><span class="form-check-label"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></span></label><label class="form-check"><input type="checkbox" class="form-check-input" name="remove_tags" value="2" autocomplete="off"><span class="form-check-label"><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></span></label><label class="form-check"><input type="checkbox" class="form-check-input" name="remove_tags" value="3" autocomplete="off"><span class="form-check-label"><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span></span></label><p class="text-secondary mb-0" data-tags-empty hidden>No tags match</p>
+</div>
+</div><div class="mb-3">
+<label class="form-label" for="wi-bulk-sprint">Sprint</label>
+<select class="form-select" id="wi-bulk-sprint" name="sprint" autocomplete="off" aria-describedby="wi-bulk-sprint-why">
+<option value="" selected>No change</option>
+<option value="none">No Sprint</option><option value="3">Sprint 3</option><option value="2">Sprint 2</option></select>
+<div class="form-hint" id="wi-bulk-sprint-why" hidden></div>
+</div>
+<div class="mb-3">
+<label class="form-label" for="wi-bulk-release">Release</label>
+<select class="form-select" id="wi-bulk-release" name="release" autocomplete="off" aria-describedby="wi-bulk-release-why">
+<option value="" selected>No change</option>
+<option value="none">No Release</option><option value="1">1.0.0</option><option value="2">0.9.0</option></select>
+<div class="form-hint" id="wi-bulk-release-why" hidden></div>
+</div>
+<div>
+<label class="form-label" for="wi-bulk-parent">Parent</label>
+<select class="form-select" id="wi-bulk-parent" name="parent" autocomplete="off" aria-describedby="wi-bulk-parent-why">
+<option value="" selected>No change</option>
+<option value="none">No parent</option>
+<option value="find">Find a Work Item…</option>
+</select>
+<div class="form-hint" id="wi-bulk-parent-why" hidden></div>
+<div class="mt-2" data-bulk-find hidden>
+<input type="search" class="form-control" name="q" placeholder="Title or #id" aria-label="Find the parent" autocomplete="off" data-bulk-search hx-get="/projects/demo/workitems/bulk/parents" hx-trigger="input delay:300ms" hx-target="#wi-bulk-parents">
+<div class="mt-2" id="wi-bulk-parents" aria-live="polite"></div>
+</div>
+</div>
+</fieldset>

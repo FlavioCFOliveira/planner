@@ -10,8 +10,8 @@
 //           from `open` to the tag column; close and reopen it; read a seeded Work Item;
 //           create, activate and close a Sprint; create and release a Release; delete the
 //           Work Item
-//   list:   a Work Item page, a seeded Work Item's comments, the audit log (newest first),
-//           the board
+//   list:   a Work Item page at a random offset, a seeded Work Item's comments, the audit log
+//           (newest first), the board
 //
 // Uniform load (NFR-PERF-006): the VUs do not walk the cycle in lockstep. Each VU starts at its
 // own offset in the cycle, drawn by a seeded PRNG (OFFSET_SEED) as a random permutation of a
@@ -131,7 +131,7 @@ const STEPS = [
   ['simple', 'tag_apply', (s) => ['PUT',
     `/workitems/${s.wi}/tags/${M.label_tag}`, null]],
   ['list', 'workitem_list', () => ['GET',
-    `/workitems?limit=50&after=${randomId(M.work_items) - 1}`, null]],
+    `/workitems?limit=50&offset=${randomId(M.work_items) - 1}`, null]],
   ['simple', 'card_move', (s) => ['POST', `/boards/${M.board}/moves`, {
     wiid: s.wi, from: M.columns.open, to: M.columns.doing,
   }]],

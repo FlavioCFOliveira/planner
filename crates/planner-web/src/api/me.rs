@@ -38,7 +38,7 @@ async fn me<S: IServices>(api: Api<S>) -> ApiResult<axum::Json<MeResponse>> {
         },
         token: MeToken {
             id: view.token.id.get(),
-            kind: view.token.kind.as_db_str().to_owned(),
+            kind: view.token.kind.as_str().to_owned(),
             deviceid: view.token.deviceid.as_str().to_owned(),
             issueddt: convert::datetime(view.token.issueddt),
             refresheddt: convert::datetime(view.token.refresheddt),

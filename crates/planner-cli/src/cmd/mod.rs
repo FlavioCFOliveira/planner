@@ -4,7 +4,7 @@
 //! takes the parsed verb and a [`Context`], and returns the exit code of a printed outcome or
 //! a [`CliError`] (printed by `main` through `output`).
 
-mod args;
+pub mod args;
 pub mod audit;
 pub mod auth;
 pub mod board;
@@ -22,8 +22,8 @@ pub mod tag;
 pub mod user;
 pub mod wi;
 
-use std::cell::RefCell;
-use std::fmt::Write as _;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use clap::Subcommand;
@@ -38,8 +38,8 @@ use crate::exit::Exit;
 use crate::login::CLIENT_ID;
 use crate::output::{self, CliError, CredentialKind, DetailRewrite, ErrorCode};
 use crate::utc;
-use designators::TagArg;
 use planner_api_types::dto::Tag;
+use planner_api_types::limits;
 use planner_api_types::pagination::Page;
 
 /// The nouns of `planner <noun> <verb>` (C2).
@@ -181,6 +181,8 @@ pub struct Context {
     /// The `detail` texts written on a matching failure (cli.md, User arguments); the first
     /// that matches applies.
     rewrites: RefCell<Vec<DetailRewrite>>,
+    /// Whether the request is that of a bulk operation ([`Context::call_bulk`]).
+    bulk: Cell<bool>,
 }
 
 impl Context {
@@ -197,6 +199,7 @@ impl Context {
             device_id,
             login,
             rewrites: RefCell::new(Vec::new()),
+            bulk: Cell::new(false),
         })
     }
 
@@ -206,85 +209,59 @@ impl Context {
         self.rewrites.borrow_mut().push(rewrite);
     }
 
-    /// The tag ids of `tags`, in order (cli.md, Tag arguments; C17, FR-CLI-014, FR-CLI-015): an
-    /// id as it is; written forms resolved from `GET /projects/{project}/tags`, read by pages
-    /// of 200 until every written form matched or `next` is `null`. Without a written form no
-    /// request is sent. A failed listing is printed and its exit code returned as `Err`.
+    /// The written forms of the tags `ids`, only digits each, for the tag filter options, which send
+    /// a written form (cli.md, Tag arguments, Filter; FR-VIEW-040): the project's tag list is read
+    /// page by page until every id has matched or the list ends; no request without an id. An id of
+    /// no tag fails with the local `NOT_FOUND` (exit 5), whose detail names `planner tag list`.
+    /// `Ok(Err(exit))` when a tag listing request fails, its failure already reported.
     ///
-    /// Errors: a written form that matches no tag of the project (exit 5, local `NOT_FOUND`,
-    /// FR-CLI-015), the command's request then not being sent; those of
-    /// [`Context::authorised`].
-    pub fn resolve_tags(
+    /// Errors: a local failure of a tag listing request, or the local `NOT_FOUND`.
+    pub fn tag_written_forms(
         &self,
         project: &str,
-        tags: &[TagArg],
-    ) -> Result<Result<Vec<u16>, Exit>, CliError> {
-        let mut wanted: Vec<&str> = Vec::new();
-        for tag in tags {
-            if let TagArg::Written(text) = tag
-                && !wanted.contains(&text.as_str())
-            {
-                wanted.push(text);
-            }
-        }
-        let mut found: Vec<(String, u16)> = Vec::new();
-        // The scoped forms `name::value` of a wanted text that is a scoped tag's name alone,
-        // named by the failure when that text matches no tag.
-        let mut scoped: Vec<String> = Vec::new();
-        let mut after: Option<String> = None;
-        while !wanted.iter().all(|w| found.iter().any(|(f, _)| f == w)) {
+        ids: &BTreeSet<&str>,
+    ) -> Result<Result<BTreeMap<String, String>, Exit>, CliError> {
+        let mut found: BTreeMap<String, String> = BTreeMap::new();
+        let mut offset: Option<u64> = None;
+        while found.len() < ids.len() {
             let request = ApiRequest::get(&["projects", project, "tags"])
-                .query("limit", TAG_PAGE)
-                .query_opt("after", after.as_deref());
-            let page = match self.authorised(|api, bearer| {
-                let response = api.send(&request, bearer)?;
-                Ok(if Exit::from_http(response.status) == Exit::Success {
-                    Sent::Done(response)
-                } else {
-                    Sent::Failed(response)
-                })
-            })? {
+                .query("limit", limits::PAGE_LIMIT_MAX)
+                .query_opt("offset", offset);
+            let page = match self.send(&request)? {
                 Ok(response) => tag_page(&response.body)?,
                 Err(exit) => return Ok(Err(exit)),
             };
             for tag in page.items {
-                let written = match &tag.value {
-                    Some(value) => format!("{}::{value}", tag.name),
-                    None => tag.name.clone(),
-                };
-                if wanted.contains(&written.as_str()) {
-                    found.push((written, tag.id));
-                } else if tag.value.is_some() && wanted.contains(&tag.name.as_str()) {
-                    scoped.push(written);
+                let id = tag.id.to_string();
+                for given in ids
+                    .iter()
+                    .filter(|given| given.trim_start_matches('0') == id)
+                {
+                    let written = match &tag.value {
+                        Some(value) => format!("{}::{value}", tag.name),
+                        None => tag.name.clone(),
+                    };
+                    found.insert((*given).to_owned(), written);
                 }
             }
-            after = match page.next {
-                Some(serde_json::Value::Null) | None => break,
-                Some(serde_json::Value::String(next)) => Some(next),
-                Some(next) => Some(next.to_string()),
-            };
+            offset = next_tag_offset(offset, page.total);
+            if offset.is_none() {
+                break;
+            }
         }
-        let unmatched: Vec<&str> = wanted
+        let missing: Vec<&str> = ids
             .iter()
             .copied()
-            .filter(|w| !found.iter().any(|(f, _)| f == w))
+            .filter(|id| !found.contains_key(*id))
             .collect();
-        if !unmatched.is_empty() {
-            return Err(CliError::new(
+        if missing.is_empty() {
+            Ok(Ok(found))
+        } else {
+            Err(CliError::new(
                 ErrorCode::NotFound,
-                tag_not_found_detail(project, &unmatched, &scoped),
-            ));
+                args::tag_not_found_detail(project, &missing),
+            ))
         }
-        Ok(Ok(tags
-            .iter()
-            .map(|tag| match tag {
-                TagArg::Id(id) => *id,
-                TagArg::Written(text) => found
-                    .iter()
-                    .find(|(f, _)| f == text)
-                    .map_or(0, |(_, id)| *id),
-            })
-            .collect()))
     }
 
     /// The `DEVICE-ID` of this device.
@@ -375,6 +352,7 @@ impl Context {
                         &r.body,
                         CredentialKind::SetupToken,
                         &self.rewrites.borrow(),
+                        self.bulk.get(),
                     )?)),
                 }
             }
@@ -411,6 +389,7 @@ impl Context {
                     &response.body,
                     CredentialKind::Login,
                     &self.rewrites.borrow(),
+                    self.bulk.get(),
                 )?))
             }
         }
@@ -436,23 +415,43 @@ impl Context {
     /// Sends `request` and prints the outcome: on 2xx the body unchanged on stdout, otherwise
     /// the problem on stderr; returns the exit code of the status.
     pub fn call(&self, request: &ApiRequest) -> Result<Exit, CliError> {
-        let outcome = self.authorised(|api, bearer| {
+        match self.send(request)? {
+            Ok(response) => output::emit_api_response(response.status, &response.body),
+            Err(exit) => Ok(exit),
+        }
+    }
+
+    /// Sends `request`, that of a bulk operation, and prints the outcome (FR-CLI-025): the result
+    /// as [`output::emit_bulk_result`], or the problem on stderr, which says that the effect is not
+    /// known when the server gave no answer.
+    pub fn call_bulk(&self, request: &ApiRequest) -> Result<Exit, CliError> {
+        self.bulk.set(true);
+        match self.send(request).map_err(CliError::of_bulk)? {
+            Ok(response) => output::emit_bulk_result(&response.body),
+            Err(exit) => Ok(exit),
+        }
+    }
+
+    /// Sends `request` with the run's credential: the 2xx response, or the exit code of a printed
+    /// failure, as [`Context::authorised`].
+    ///
+    /// Errors: those of [`ApiRequest::check_address`] and of [`Context::authorised`].
+    fn send(&self, request: &ApiRequest) -> Result<Result<ApiResponse, Exit>, CliError> {
+        request.check_address()?;
+        self.authorised(|api, bearer| {
             let response = api.send(request, bearer)?;
             Ok(if Exit::from_http(response.status) == Exit::Success {
                 Sent::Done(response)
             } else {
                 Sent::Failed(response)
             })
-        })?;
-        match outcome {
-            Ok(response) => output::emit_api_response(response.status, &response.body),
-            Err(exit) => Ok(exit),
-        }
+        })
     }
 
     /// Sends `request` for a binary resource (the user photo): on 2xx streams the body into
     /// `dest` and prints `{"path": "<dest>"}`; otherwise prints the problem.
     pub fn download(&self, request: &ApiRequest, dest: &Path) -> Result<Exit, CliError> {
+        request.check_address()?;
         let outcome = self.authorised(|api, bearer| {
             Ok(match api.download(request, bearer, dest)? {
                 None => Sent::Done(()),
@@ -466,47 +465,21 @@ impl Context {
     }
 }
 
-/// The page size of the tag listing read to resolve tag written forms (cli.md, Tag
-/// arguments).
-const TAG_PAGE: u32 = 200;
+/// The offset of the page of the tag listing after the one at `offset` (`None`: the first), or
+/// `None` when that page reached `total` (cli.md, Tag arguments, Resolution).
+fn next_tag_offset(offset: Option<u64>, total: u32) -> Option<u64> {
+    let next = offset.unwrap_or(0) + u64::from(limits::PAGE_LIMIT_MAX);
+    (next < u64::from(total)).then_some(next)
+}
 
-/// A page of the tag listing: `next` kept as JSON, the CLI passing it back as `after`.
-fn tag_page(body: &[u8]) -> Result<Page<Tag, serde_json::Value>, CliError> {
+/// A page of the tag listing.
+fn tag_page(body: &[u8]) -> Result<Page<Tag>, CliError> {
     serde_json::from_slice(body).map_err(|e| {
         CliError::new(
             ErrorCode::Network,
             format!("the tag listing of the server is not a page of tags: {e}"),
         )
     })
-}
-
-/// The `detail` of a tag written form that matches no tag (cli.md, Tag arguments; FR-CLI-015):
-/// the `unmatched` forms, then, for a form that is only the name of scoped tags, those tags'
-/// written forms (`scoped`, `name::value`), so that the agent can write one of them.
-fn tag_not_found_detail(project: &str, unmatched: &[&str], scoped: &[String]) -> String {
-    let mut detail = format!(
-        "No tag of project {project} is written {}; run planner tag list --project {project} \
-         for the valid tags.",
-        unmatched.join(", ")
-    );
-    for name in unmatched {
-        let mut forms: Vec<&str> = scoped
-            .iter()
-            .map(String::as_str)
-            .filter(|form| form.split_once("::").is_some_and(|(n, _)| n == *name))
-            .collect();
-        if forms.is_empty() {
-            continue;
-        }
-        forms.sort_unstable();
-        forms.dedup();
-        let _ = write!(
-            detail,
-            " {name} is the name of scoped tags only; write one of: {}.",
-            forms.join(", ")
-        );
-    }
-    detail
 }
 
 /// The `detail` of the `TOKEN_INVALID` failure of a `PLANNER_TOKEN` that is not a well-formed
@@ -622,29 +595,6 @@ pub fn refresh_locked(
 mod tests {
     use super::*;
 
-    /// A scoped tag written without its value: the not-found detail lists its scoped forms
-    /// (FR-CLI-015).
-    #[test]
-    fn fr_cli_015_scoped_name_alone_lists_its_scoped_forms() {
-        let scoped = vec![
-            "ht2prio::low".to_owned(),
-            "ht2prio::high".to_owned(),
-            "other::x".to_owned(),
-        ];
-        let detail = tag_not_found_detail("p1", &["ht2prio", "nosuch"], &scoped);
-        assert_eq!(
-            detail,
-            "No tag of project p1 is written ht2prio, nosuch; run planner tag list --project p1 \
-             for the valid tags. ht2prio is the name of scoped tags only; write one of: \
-             ht2prio::high, ht2prio::low."
-        );
-        assert_eq!(
-            tag_not_found_detail("p1", &["nosuch"], &[]),
-            "No tag of project p1 is written nosuch; run planner tag list --project p1 for the \
-             valid tags."
-        );
-    }
-
     /// A malformed setup token is named as such, with the expected prefix.
     #[test]
     fn not_a_setup_token_names_the_expected_form() {
@@ -660,7 +610,12 @@ mod tests {
 
 /// Helpers of the request-building tests of the noun modules.
 #[cfg(test)]
+mod parity_tests;
+
+#[cfg(test)]
 pub mod testing {
+    use std::collections::BTreeMap;
+
     use reqwest::Url;
 
     use super::Command;
@@ -671,19 +626,19 @@ pub mod testing {
         crate::try_parse_from(args.iter().copied()).map(|cli| cli.command)
     }
 
-    /// The `/api/v1` requests a parsed command sends, its tag arguments taken as resolved:
-    /// none for a local command and for the `auth` commands, whose requests are their own.
+    /// The `/api/v1` requests a parsed command sends, without the listing that resolves the tag ids
+    /// of a filter: none for a local command and for the `auth` commands, whose requests are their own.
     pub fn requests_of(command: Command) -> Vec<ApiRequest> {
         let one = |r: Result<ApiRequest, crate::output::CliError>| vec![r.expect("request")];
         match command {
             Command::Project(c) => one(super::project::request(c)),
             Command::Member(c) => one(super::member::request(c)),
-            Command::Wi(c) => one(super::wi::request(c, &[12])),
+            Command::Wi(c) => one(super::wi::request(c, &BTreeMap::new())),
             Command::Comment(c) => one(super::comment::request(c)),
-            Command::Tag(c) => one(super::tag::request(c, Some(12))),
+            Command::Tag(c) => one(super::tag::request(c)),
             Command::Sprint(c) => one(super::sprint::request(c)),
             Command::Release(c) => one(super::release::request(c)),
-            Command::Board(c) => one(super::board::request(c, vec![12])),
+            Command::Board(c) => one(super::board::request(c, &BTreeMap::new())),
             Command::Gantt(c) => vec![super::gantt::request(c)],
             Command::Audit(c) => vec![super::audit::request(c)],
             Command::User(c) => vec![super::user::request(c)],

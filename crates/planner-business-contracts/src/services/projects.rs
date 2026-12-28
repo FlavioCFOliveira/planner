@@ -3,13 +3,12 @@
 //! functional-spec/multi-project.md: create, delete, settings; the readable projects by name,
 //! the project switcher and `ProjectContext` (business-outputs.md, Caller and projects).
 
-use planner_domain::entities::ProjectSettings;
 use planner_domain::values::ProjectName;
 
 use crate::caller::Caller;
 use crate::dto::{
-    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSwitcher,
-    ReadableProject, ResultPage,
+    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSettingsView,
+    ProjectSwitcher, ReadableProject, ResultPage,
 };
 use crate::error::BusinessError;
 
@@ -21,15 +20,13 @@ pub trait IProjectService: Send + Sync {
     /// The projects the caller can read: for an administrator every project, otherwise those
     /// where the caller holds a role; for a token, further limited to its grants (FR-PRJ-001,
     /// FR-ACC-006, FR-ACC-007; security.md, Authorisation). Ordered by project name, ascending
-    /// (`order=desc` reverses it), and paged by name: `after` is a project name, exclusive,
-    /// that need not name an existing project; one that does not match FR-PRJ-005 is refused
-    /// with `VALIDATION_FAILED`, field `after`, `MALFORMED`, requirement W3 (FR-PRJ-011;
-    /// web-api.md Project listing). Serves `/api/v1/projects` and `/admin/projects`.
+    /// (`order=desc` reverses it); `total` counts the projects of that list only (FR-PRJ-011,
+    /// FR-PLT-025; web-api.md Project listing). Serves `/api/v1/projects` and `/admin/projects`.
     fn list_projects(
         &self,
         caller: &Caller,
-        page: &PageInput<String>,
-    ) -> impl Future<Output = Result<ResultPage<ReadableProject, ProjectName>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<ReadableProject>, BusinessError>> + Send;
 
     /// The WEBSITE project switcher: the caller's project list, unpaged, in the order of
     /// [`IProjectService::list_projects`], and the current project: `remembered` when it parses
@@ -72,12 +69,18 @@ pub trait IProjectService: Send + Sync {
         project: &str,
     ) -> impl Future<Output = Result<ProjectContext, BusinessError>> + Send;
 
-    /// The project settings: its description (FR-PRJ-010). `GET /projects/{p}`.
+    /// The name of the project that `project`, the text of an address, names (FR-PRJ-005): what an
+    /// application writes in the addresses of its answers. It reads nothing and says nothing of
+    /// the project's existence; a text that is no name is refused with `NOT_FOUND`, as by every
+    /// operation.
+    fn project_name(&self, project: &str) -> Result<ProjectName, BusinessError>;
+
+    /// The project name and settings: its description (FR-PRJ-010). `GET /projects/{p}`.
     fn get_settings(
         &self,
         caller: &Caller,
         project: &str,
-    ) -> impl Future<Output = Result<ProjectSettings, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<ProjectSettingsView, BusinessError>> + Send;
 
     /// Edits the project description; `owner` or administrator; audited in the project log
     /// only (FR-PRJ-010, FR-ACC-008, FR-AUD-015). `PATCH /projects/{p}`.
@@ -86,7 +89,7 @@ pub trait IProjectService: Send + Sync {
         caller: &Caller,
         project: &str,
         patch: &ProjectSettingsPatch,
-    ) -> impl Future<Output = Result<ProjectSettings, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<ProjectSettingsView, BusinessError>> + Send;
 
     /// Refused unless the caller is an administrator with a session (FR-PRJ-008, FR-ACC-010,
     /// FR-AUTH-047). Serves the project create form, `GET /admin/projects/new`.

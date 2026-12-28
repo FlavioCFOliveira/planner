@@ -1,17 +1,22 @@
-//! OIDC login, WEBSITE session, CSRF and pre-login cookie tests against Keycloak 26.8.2
-//! (testing.md › Integration tests: OIDC, Sessions, Pre-login cookie; security.md SE1–SE3,
-//! OIDC login, Pre-login cookie, First administrator, WEBSITE sessions, CSRF).
+//! OIDC login, WEBSITE session, CSRF and pre-login cookie tests against the resoc identity
+//! provider 0.2.0 (testing.md › Integration tests: OIDC, Sessions, Pre-login cookie;
+//! security.md SE1–SE3, OIDC login, Pre-login cookie, First administrator, WEBSITE sessions,
+//! CSRF).
 //!
-//! The real server runs in process (`support`) with its OIDC configuration pointed at the
-//! Keycloak test container of `planner-testkit` (the development realm
-//! `dev/keycloak/planner-realm.json`), with discovery or with explicit endpoints, and
-//! `PLANNER_PUBLIC_URL` = `https://localhost:8443`, the origin of the realm's redirect URI.
-//! A browser is played by HTTP clients that follow no redirect: `GET /auth/login` on the
-//! server (303 to the authorization endpoint, pre-login cookie set), `GET` of the
-//! authorization URL at Keycloak (its login form), `POST` of the credentials (302 to
-//! `https://localhost:8443/auth/callback?state=…&code=…`), then `GET /auth/callback` on the
-//! server with that query and the pre-login cookie. Each login starts from a browser without
-//! Keycloak cookies, so Keycloak always asks for the credentials.
+//! The real server runs in process (`support`) with its OIDC configuration pointed at the `IdP`
+//! test containers of `planner-testkit` (the test seed `dev/idp/seed.sql`), with
+//! discovery (the seed's client, ES256 ID tokens) or with explicit endpoints (the test client
+//! `EXPLICIT_CLIENT_ID`, ES256 ID tokens, or `EXPLICIT_RS256_CLIENT_ID`, RS256), and `PLANNER_PUBLIC_URL` = `https://localhost:8443`,
+//! the origin of the clients' redirect URI. A browser is played by HTTP clients that follow no
+//! redirect: `GET /auth/login` on the server (303 to the authorization endpoint, pre-login
+//! cookie set), `GET` of the authorization URL at the `IdP` (303 to its sign-in page, the request
+//! kept under a handle), `GET` of the sign-in page, `POST /login` of the credentials (303 back
+//! to the kept request), `GET` of the kept request: the consent page on an account's first
+//! login (its form posted with `decision=allow`, 303), the redirect at once once the consent
+//! is stored, to `https://localhost:8443/auth/callback?code=…&state=…&iss=…`; then
+//! `GET /auth/callback` on the server with that query and the pre-login cookie. Each login
+//! starts from a browser without `IdP` cookies, so the `IdP` always asks for the credentials. The
+//! `IdP`'s `POST`s pass its CSRF origin check with `Origin` = the issuer.
 //!
 //! Time-dependent cases write backdated rows or seal a pre-login payload whose expiry is an
 //! offset from the real UTC time (T10); no clock is injected.
@@ -35,7 +40,7 @@ use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::registry::IServices;
 use planner_domain::values::IdpSubject;
 use planner_testkit::fixtures::{CentralEntry, UserRow};
-use planner_testkit::keycloak::{self, ADMIN1, ANA, BRUNO, LONG_NAME, RealmUser, TestKeycloak};
+use planner_testkit::idp::{self, ADMIN1, ANA, BRUNO, IdpAccount, LONG_NAME, TestIdp};
 use planner_web::http::p4_origin::PublicOrigin;
 use planner_web::http::p8_cookies::{LOGIN_COOKIE, SESSION_COOKIE};
 use reqwest::Url;
@@ -74,34 +79,54 @@ enum Metadata {
     ExplicitWithUserInfo,
     /// Explicit authorization, token and JWKS endpoints, no `UserInfo`.
     ExplicitWithoutUserInfo,
+    /// Explicit authorization, token, JWKS and `UserInfo` endpoints, with the client whose ID
+    /// tokens are RS256 instead of ES256.
+    ExplicitRs256WithUserInfo,
 }
 
-/// Starts a server that logs in through `kc` with `metadata`; `PLANNER_FIRST_ADMIN_SUB` is
-/// `admin1`'s subject, the pre-login key is [`current_key`], and the login and
+/// Starts a server that logs in through `provider` with `metadata`; `PLANNER_FIRST_ADMIN_SUB`
+/// is `admin1`'s subject, the pre-login key is [`current_key`], and the login and
 /// failed-authentication buckets are wide enough for the logins of one test (P2 is not under
 /// test here). `configure` changes the result further.
+///
+/// With discovery the client is the seed's, whose ID tokens are ES256, an algorithm the
+/// discovery document lists. With explicit endpoints there is no metadata to list algorithms,
+/// and the server accepts every asymmetric algorithm of FR-IDN-024: the client is the test
+/// client whose ID tokens are ES256, the `IdP`'s default ([`idp::EXPLICIT_CLIENT_ID`]), or the
+/// one whose ID tokens are RS256 ([`idp::EXPLICIT_RS256_CLIENT_ID`]).
 async fn oidc_server(
-    kc: &TestKeycloak,
+    provider: &TestIdp,
     metadata: Metadata,
     configure: impl FnOnce(&mut Config),
 ) -> TestServer {
-    let issuer = kc.issuer();
-    let endpoints = match metadata {
-        Metadata::Discovery => None,
-        Metadata::ExplicitWithUserInfo | Metadata::ExplicitWithoutUserInfo => Some(OidcEndpoints {
-            authorization: kc.authorization_endpoint(),
-            token: kc.token_endpoint(),
-            jwks: kc.jwks_uri(),
-            userinfo: (metadata == Metadata::ExplicitWithUserInfo).then(|| kc.userinfo_endpoint()),
-        }),
+    let issuer = provider.issuer();
+    let (endpoints, client_id, client_secret) = match metadata {
+        Metadata::Discovery => (None, idp::CLIENT_ID, idp::CLIENT_SECRET),
+        Metadata::ExplicitWithUserInfo
+        | Metadata::ExplicitWithoutUserInfo
+        | Metadata::ExplicitRs256WithUserInfo => (
+            Some(OidcEndpoints {
+                authorization: provider.authorization_endpoint(),
+                token: provider.token_endpoint(),
+                jwks: provider.jwks_uri(),
+                userinfo: (metadata != Metadata::ExplicitWithoutUserInfo)
+                    .then(|| provider.userinfo_endpoint()),
+            }),
+            if metadata == Metadata::ExplicitRs256WithUserInfo {
+                idp::EXPLICIT_RS256_CLIENT_ID
+            } else {
+                idp::EXPLICIT_CLIENT_ID
+            },
+            idp::EXPLICIT_CLIENT_SECRET,
+        ),
     };
     TestServer::start_with(move |config| {
         config.public_origin =
-            PublicOrigin::from_url(keycloak::PUBLIC_URL).expect("the realm's public origin");
+            PublicOrigin::from_url(idp::PUBLIC_URL).expect("the clients' public origin");
         config.oidc = OidcConfig {
             issuer,
-            client_id: keycloak::CLIENT_ID.to_owned(),
-            client_secret: keycloak::CLIENT_SECRET.to_owned(),
+            client_id: client_id.to_owned(),
+            client_secret: client_secret.to_owned(),
             endpoints,
         };
         config.first_admin_sub = IdpSubject::new(ADMIN1.subject).expect("subject");
@@ -182,8 +207,8 @@ async fn assert_login_page(response: Response) {
     assert!(body.contains("href=\"/auth/login\""), "{body}");
 }
 
-/// The browser's side at Keycloak: its cookies, kept by hand (the workspace's `reqwest` has
-/// no cookie store).
+/// The browser's side at the `IdP`: its cookies, kept by hand (the workspace's `reqwest` has no
+/// cookie store).
 struct IdpBrowser {
     http: reqwest::Client,
     cookies: Vec<(String, String)>,
@@ -227,59 +252,170 @@ impl IdpBrowser {
             .join("; ")
     }
 
-    /// Opens `authorization_url`, submits `user`'s credentials on Keycloak's login form, and
-    /// returns where Keycloak redirects the browser.
-    async fn sign_in(&mut self, authorization_url: &str, user: RealmUser) -> Url {
-        let page = self
-            .http
-            .get(authorization_url)
-            .send()
-            .await
-            .expect("GET the authorization URL");
-        self.keep(&page);
-        let status = page.status();
-        let html = page.text().await.expect("login form");
-        assert_eq!(status, StatusCode::OK, "{html}");
-        let action = form_action(&html);
-
-        let mut request = self
-            .http
-            .post(action)
-            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(support::form_urlencoded(&[
-                ("username", user.username),
-                ("password", user.password),
-                ("credentialId", ""),
-            ]));
+    /// `method` of `url` with the kept cookies (and, for a form, `Origin` = the `IdP`'s origin,
+    /// which its CSRF origin check requires); the response's cookies are kept.
+    async fn send(&mut self, method: Method, url: &Url, form: Option<String>) -> reqwest::Response {
+        let mut request = self.http.request(method.clone(), url.clone());
         if !self.cookies.is_empty() {
             request = request.header(COOKIE, self.cookie_header());
         }
-        let submitted = request.send().await.expect("POST the credentials");
-        self.keep(&submitted);
-        assert_eq!(
-            submitted.status(),
-            StatusCode::FOUND,
-            "Keycloak accepts {}'s credentials",
-            user.username
+        if let Some(body) = form {
+            request = request
+                .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(ORIGIN, url.origin().ascii_serialization())
+                .body(body);
+        }
+        let response = request
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{method} {url}: {e}"));
+        self.keep(&response);
+        response
+    }
+
+    /// Opens `authorization_url`, signs `account` in on the `IdP`'s sign-in form, allows the
+    /// consent page when the `IdP` shows it, and returns where the `IdP` redirects the browser.
+    async fn sign_in(&mut self, authorization_url: &str, account: IdpAccount) -> Url {
+        let authorization = Url::parse(authorization_url).expect("an absolute authorization URL");
+        // The request is kept under a handle; the browser is sent to the sign-in page.
+        let kept = self.send(Method::GET, &authorization, None).await;
+        let sign_in_page = redirect_target(&authorization, &kept, "the sign-in redirect");
+        let page = self.send(Method::GET, &sign_in_page, None).await;
+        let status = page.status();
+        let html = page.text().await.expect("sign-in page");
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let form = form_of(&html, "/login");
+        let (_, return_to) = hidden_fields(form)
+            .into_iter()
+            .find(|(name, _)| name == "return_to")
+            .unwrap_or_else(|| panic!("return_to on the sign-in form: {form}"));
+
+        let login = authorization.join("/login").expect("the sign-in URL");
+        let body = support::form_urlencoded(&[
+            ("return_to", return_to.as_str()),
+            ("email", account.email),
+            ("password", account.password),
+        ]);
+        let submitted = self.send(Method::POST, &login, Some(body)).await;
+        let resume = redirect_target(
+            &login,
+            &submitted,
+            &format!("{}'s sign-in", account.username),
         );
-        let to = submitted
-            .headers()
-            .get(LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .expect("Keycloak's redirect")
-            .to_owned();
-        Url::parse(&to).expect("an absolute redirect")
+
+        // Back to the kept request: the consent page, or the redirect once consent is stored.
+        let resumed = self.send(Method::GET, &resume, None).await;
+        let to = if resumed.status() == StatusCode::OK {
+            let html = resumed.text().await.expect("consent page");
+            let mut fields = hidden_fields(form_of(&html, "/authorize/consent"));
+            fields.push(("decision".to_owned(), "allow".to_owned()));
+            let pairs: Vec<(&str, &str)> = fields
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            let consent = authorization
+                .join("/authorize/consent")
+                .expect("the consent URL");
+            let allowed = self
+                .send(
+                    Method::POST,
+                    &consent,
+                    Some(support::form_urlencoded(&pairs)),
+                )
+                .await;
+            redirect_target(&consent, &allowed, "the consent's redirect")
+        } else {
+            redirect_target(&resume, &resumed, "the kept request's redirect")
+        };
+        assert_eq!(
+            query_value(&to, "iss").as_deref(),
+            Some(authorization.origin().ascii_serialization().as_str()),
+            "the authorization response names the issuer (RFC 9207): {to}"
+        );
+        to
     }
 }
 
-/// The `action` of Keycloak's login form (`id="kc-form-login"`), HTML entities decoded.
-fn form_action(html: &str) -> String {
-    let form = html
-        .find("id=\"kc-form-login\"")
-        .unwrap_or_else(|| panic!("Keycloak's login form: {html}"));
-    let start = form + html[form..].find("action=\"").expect("form action") + "action=\"".len();
-    let end = start + html[start..].find('"').expect("end of the form action");
-    html[start..end].replace("&amp;", "&")
+/// The target of the redirect `response` answers to a request of `base`, checked to be the
+/// `IdP`'s `303 See Other` (its sign-in, kept-request and consent answers); `what` names it in
+/// the failure message.
+fn redirect_target(base: &Url, response: &reqwest::Response, what: &str) -> Url {
+    assert_eq!(
+        response.status(),
+        StatusCode::SEE_OTHER,
+        "{what}: {response:?}"
+    );
+    let to = response
+        .headers()
+        .get(LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_else(|| panic!("{what}: no Location"));
+    base.join(to).expect("a valid redirect target")
+}
+
+/// The HTML of the form of `html` whose `action` is `action`, up to its end.
+fn form_of<'h>(html: &'h str, action: &str) -> &'h str {
+    let marker = format!("action=\"{action}\"");
+    let start = html
+        .find(&marker)
+        .unwrap_or_else(|| panic!("a form posting to {action}: {html}"));
+    let end = start + html[start..].find("</form>").expect("the end of the form");
+    &html[start..end]
+}
+
+/// The `(name, value)` of every `<input type="hidden">` of `form`, HTML entities decoded.
+fn hidden_fields(form: &str) -> Vec<(String, String)> {
+    let marker = "<input type=\"hidden\" name=\"";
+    let mut fields = Vec::new();
+    let mut rest = form;
+    while let Some(at) = rest.find(marker) {
+        rest = &rest[at + marker.len()..];
+        let name_end = rest.find('"').expect("end of the name");
+        let name = decode_entities(&rest[..name_end]);
+        rest = &rest[name_end..];
+        let value_at = rest.find("value=\"").expect("a value") + "value=\"".len();
+        rest = &rest[value_at..];
+        let value_end = rest.find('"').expect("end of the value");
+        fields.push((name, decode_entities(&rest[..value_end])));
+        rest = &rest[value_end..];
+    }
+    fields
+}
+
+/// `text` with the HTML character references the `IdP`'s templates write decoded: the five
+/// named ones and numeric ones (`&#38;`, `&#x26;`).
+fn decode_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(end) = rest.find(';') else { break };
+        let entity = &rest[1..end];
+        let decoded = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+                .map(|hex| u32::from_str_radix(hex, 16))
+                .or_else(|| entity.strip_prefix('#').map(str::parse::<u32>))
+                .and_then(Result::ok)
+                .and_then(char::from_u32),
+        };
+        if let Some(c) = decoded {
+            out.push(c);
+            rest = &rest[end + 1..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A login started at the server: the sealed pre-login cookie and the authorization URL.
@@ -326,15 +462,19 @@ async fn start(server: &TestServer) -> Started {
     }
 }
 
-/// Signs `user` in at Keycloak for `started`; returns the query of the redirect to
+/// Signs `account` in at the `IdP` for `started`; returns the query of the redirect to
 /// `https://localhost:8443/auth/callback`, as the browser would present it to the server.
-async fn authorize(started: &Started, user: RealmUser) -> String {
-    let back = IdpBrowser::new()
-        .sign_in(started.authorization_url.as_str(), user)
-        .await;
+async fn authorize(started: &Started, account: IdpAccount) -> String {
+    authorize_at(started.authorization_url.as_str(), started, account).await
+}
+
+/// [`authorize`] with `authorization_url` instead of `started`'s (the same request, with a
+/// parameter added by the test).
+async fn authorize_at(authorization_url: &str, started: &Started, account: IdpAccount) -> String {
+    let back = IdpBrowser::new().sign_in(authorization_url, account).await;
     assert_eq!(
         format!("{}{}", back.origin().ascii_serialization(), back.path()),
-        format!("{}/auth/callback", keycloak::PUBLIC_URL),
+        format!("{}/auth/callback", idp::PUBLIC_URL),
         "{back}"
     );
     assert_eq!(query_value(&back, "state"), Some(started.state()));
@@ -374,10 +514,10 @@ fn logged_in(response: &Response) -> LoggedIn {
     }
 }
 
-/// The whole login of `user`: start, Keycloak, callback.
-async fn login(server: &TestServer, user: RealmUser) -> LoggedIn {
+/// The whole login of `account`: start, the `IdP`, callback.
+async fn login(server: &TestServer, account: IdpAccount) -> LoggedIn {
     let started = start(server).await;
-    let query = authorize(&started, user).await;
+    let query = authorize(&started, account).await;
     let response = callback(server, Some(&started.prelogin), &query).await;
     logged_in(&response)
 }
@@ -507,14 +647,14 @@ fn unix_now() -> i64 {
 /// planner offers no credential form of its own.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_idn_001_002_024_login_redirects_to_the_provider_with_pkce() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
 
     let first = start(&server).await;
     let url = &first.authorization_url;
     assert_eq!(
         format!("{}{}", url.origin().ascii_serialization(), url.path()),
-        kc.authorization_endpoint()
+        provider.authorization_endpoint()
     );
     let param = |name: &str| query_value(url, name).unwrap_or_else(|| panic!("{name} in {url}"));
     assert_eq!(param("response_type"), "code");
@@ -522,10 +662,10 @@ async fn fr_idn_001_002_024_login_redirects_to_the_provider_with_pkce() {
     for scope in ["openid", "profile", "email"] {
         assert!(scopes.iter().any(|s| s == scope), "{scopes:?}");
     }
-    assert_eq!(param("client_id"), keycloak::CLIENT_ID);
+    assert_eq!(param("client_id"), idp::CLIENT_ID);
     assert_eq!(
         param("redirect_uri"),
-        format!("{}/auth/callback", keycloak::PUBLIC_URL)
+        format!("{}/auth/callback", idp::PUBLIC_URL)
     );
     assert_eq!(param("code_challenge_method"), "S256");
     for name in ["state", "nonce", "code_challenge"] {
@@ -559,7 +699,7 @@ async fn fr_idn_001_002_024_login_redirects_to_the_provider_with_pkce() {
         .client()
         .request(Method::POST, "/auth/login")
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body("username=ana&password=ana-pass")
+        .body("username=ana&password=ana-dev-password")
         .send()
         .await
         .expect("POST /auth/login");
@@ -576,8 +716,8 @@ async fn fr_idn_001_002_024_login_redirects_to_the_provider_with_pkce() {
 /// administrator, even when no administrator exists (FR-ACC-012).
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_idn_017_004_first_login_creates_the_profile() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     assert!(user_row(&server, ANA.subject).await.is_none());
 
     let first = login(&server, ANA).await;
@@ -585,7 +725,7 @@ async fn fr_idn_017_004_first_login_creates_the_profile() {
         .await
         .expect("the profile is created");
     assert_eq!(row.name.as_deref(), ANA.name);
-    assert_eq!(row.email.as_deref(), ANA.email);
+    assert_eq!(row.email.as_deref(), Some(ANA.email));
     assert_eq!(row.displayname, None);
     assert!(!row.is_admin);
     assert!(!row.is_deactivated);
@@ -639,12 +779,14 @@ async fn fr_idn_017_004_first_login_creates_the_profile() {
     server.stop().await;
 }
 
-/// FR-IDN-023, FR-IDN-004: a 70-code-point `name` is truncated to its first 64 code points;
-/// the absent `email` stays NULL; neither blocks the login.
+/// FR-IDN-023, FR-IDN-004: a 70-code-point `name` is truncated to its first 64 code points
+/// and does not block the login. (An absent `email`, which this `IdP` never omits from
+/// `UserInfo`, is covered with explicit endpoints and no `UserInfo` below, and in the Identity
+/// unit's tests.)
 #[tokio::test(flavor = "multi_thread")]
-async fn fr_idn_023_long_name_truncated_to_64_and_absent_email_null() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+async fn fr_idn_023_long_name_truncated_to_64() {
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
 
     let session = login(&server, LONG_NAME).await;
     let row = user_row(&server, LONG_NAME.subject)
@@ -655,7 +797,7 @@ async fn fr_idn_023_long_name_truncated_to_64_and_absent_email_null() {
     let expected: String = long.chars().take(64).collect();
     assert_eq!(row.name.as_deref(), Some(expected.as_str()));
     assert_eq!(row.name.as_deref().map(|n| n.chars().count()), Some(64));
-    assert_eq!(row.email, None);
+    assert_eq!(row.email.as_deref(), Some(LONG_NAME.email));
     assert_eq!(
         page(&server, &session.session, "/").await.status(),
         StatusCode::OK
@@ -668,8 +810,8 @@ async fn fr_idn_023_long_name_truncated_to_64_and_absent_email_null() {
 /// again: a name changed in planner and a cleared e-mail survive the next login.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_idn_005_profile_not_read_again_after_creation() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
 
     login(&server, BRUNO).await;
     let created = user_row(&server, BRUNO.subject).await.expect("the profile");
@@ -682,7 +824,7 @@ async fn fr_idn_005_profile_not_read_again_after_creation() {
     let after = user_row(&server, BRUNO.subject).await.expect("the profile");
     assert_eq!(after.id, created.id);
     assert_eq!(after.name.as_deref(), Some("Bruno C."));
-    assert_eq!(after.email.as_deref(), BRUNO.email);
+    assert_eq!(after.email.as_deref(), Some(BRUNO.email));
     assert_eq!(
         actions_by(&user_entries(&server, created.id).await, created.id),
         ["create"]
@@ -692,11 +834,12 @@ async fn fr_idn_005_profile_not_read_again_after_creation() {
 }
 
 /// FR-IDN-024, SE1 step 1: with explicit endpoints (authorization, token, JWKS, `UserInfo`)
-/// and no discovery, the login completes and the profile takes the `UserInfo` claims.
+/// and no discovery, the login with an ID Token signed with ES256 by a key of the configured
+/// JWKS completes and the profile takes the `UserInfo` claims.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_idn_024_explicit_endpoints_with_userinfo() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::ExplicitWithUserInfo, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::ExplicitWithUserInfo, |_| {}).await;
 
     let started = start(&server).await;
     assert_eq!(
@@ -705,13 +848,32 @@ async fn fr_idn_024_explicit_endpoints_with_userinfo() {
             started.authorization_url.origin().ascii_serialization(),
             started.authorization_url.path()
         ),
-        kc.authorization_endpoint()
+        provider.authorization_endpoint()
     );
     let query = authorize(&started, BRUNO).await;
     let session = logged_in(&callback(&server, Some(&started.prelogin), &query).await);
     let row = user_row(&server, BRUNO.subject).await.expect("the profile");
     assert_eq!(row.name.as_deref(), BRUNO.name);
-    assert_eq!(row.email.as_deref(), BRUNO.email);
+    assert_eq!(row.email.as_deref(), Some(BRUNO.email));
+    assert_eq!(
+        page(&server, &session.session, "/").await.status(),
+        StatusCode::OK
+    );
+
+    server.stop().await;
+}
+
+/// FR-IDN-024: with explicit endpoints, an ID Token signed with RS256 by a key of the
+/// configured JWKS is accepted as well: the asymmetric set is not limited to the `IdP`'s default.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_idn_024_explicit_endpoints_accept_an_rs256_id_token() {
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::ExplicitRs256WithUserInfo, |_| {}).await;
+
+    let session = login(&server, BRUNO).await;
+    let row = user_row(&server, BRUNO.subject).await.expect("the profile");
+    assert_eq!(row.name.as_deref(), BRUNO.name);
+    assert_eq!(row.email.as_deref(), Some(BRUNO.email));
     assert_eq!(
         page(&server, &session.session, "/").await.status(),
         StatusCode::OK
@@ -721,16 +883,54 @@ async fn fr_idn_024_explicit_endpoints_with_userinfo() {
 }
 
 /// FR-IDN-024, FR-IDN-023, SE1 step 5: with explicit endpoints and no `UserInfo` endpoint,
-/// `name` and `email` come from the ID Token claims.
+/// `name` and `email` come from the ID Token claims. This `IdP` releases them in the ID Token
+/// only when the authorization request asks for them with the `claims` parameter (OIDC Core
+/// 1.0 §5.5), which the server never sends: the browser adds it to the server's authorization
+/// URL, so the ID Token the server receives carries both claims.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_idn_023_024_explicit_endpoints_without_userinfo_use_id_token_claims() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::ExplicitWithoutUserInfo, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::ExplicitWithoutUserInfo, |_| {}).await;
 
-    login(&server, ANA).await;
+    let started = start(&server).await;
+    let mut with_claims = started.authorization_url.clone();
+    with_claims
+        .query_pairs_mut()
+        .append_pair("claims", r#"{"id_token":{"name":null,"email":null}}"#);
+    let query = authorize_at(with_claims.as_str(), &started, ANA).await;
+    let session = logged_in(&callback(&server, Some(&started.prelogin), &query).await);
     let row = user_row(&server, ANA.subject).await.expect("the profile");
     assert_eq!(row.name.as_deref(), ANA.name);
-    assert_eq!(row.email.as_deref(), ANA.email);
+    assert_eq!(row.email.as_deref(), Some(ANA.email));
+    assert_eq!(
+        page(&server, &session.session, "/").await.status(),
+        StatusCode::OK
+    );
+
+    server.stop().await;
+}
+
+/// FR-IDN-023, FR-IDN-004, FR-IDN-024: with explicit endpoints and no `UserInfo` endpoint, an
+/// ID Token without `name` and `email` (this `IdP`'s, when the request asks for no claim) creates
+/// the profile with both NULL; the absent claims do not block the login.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_idn_023_024_explicit_endpoints_without_userinfo_absent_claims_stay_null() {
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::ExplicitWithoutUserInfo, |_| {}).await;
+
+    let session = login(&server, BRUNO).await;
+    let row = user_row(&server, BRUNO.subject).await.expect("the profile");
+    assert_eq!(row.name, None);
+    assert_eq!(row.email, None);
+    assert!(!row.is_admin);
+    assert_eq!(
+        actions_by(&user_entries(&server, row.id).await, row.id),
+        ["create"]
+    );
+    assert_eq!(
+        page(&server, &session.session, "/").await.status(),
+        StatusCode::OK
+    );
 
     server.stop().await;
 }
@@ -739,8 +939,8 @@ async fn fr_idn_023_024_explicit_endpoints_without_userinfo_use_id_token_claims(
 /// `IDN_DEACTIVATED`; no session is created and the pre-login cookie is expired.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_idn_014_deactivated_user_refused_at_login() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     let id = server
         .insert_user(&NewUser::new(ANA.subject).deactivated())
         .await;
@@ -768,8 +968,8 @@ async fn fr_idn_014_deactivated_user_refused_at_login() {
 /// from `GUI` with one `createddt`.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_acc_012_first_administrator_at_first_login() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
 
     let session = login(&server, ADMIN1).await;
     let row = user_row(&server, ADMIN1.subject)
@@ -795,8 +995,8 @@ async fn fr_acc_012_first_administrator_at_first_login() {
 /// audited as one `modify` `user` by that user from `GUI`.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_acc_012_first_administrator_at_a_later_login() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     let id = server.user(ADMIN1.subject).await;
     assert!(
         !user_row(&server, ADMIN1.subject)
@@ -824,8 +1024,8 @@ async fn fr_acc_012_first_administrator_at_a_later_login() {
 /// treatment: its first login creates a plain profile, and a later login leaves it so.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_acc_017_configured_user_has_no_special_treatment_once_an_admin_exists() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     server.admin("another-admin").await;
 
     login(&server, ADMIN1).await;
@@ -852,8 +1052,8 @@ async fn fr_acc_017_configured_user_has_no_special_treatment_once_an_admin_exist
 /// rule, so it does not become administrator even with no administrator in the platform.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_acc_012_idn_014_deactivated_first_administrator_refused_before_the_rule() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     let id = server
         .insert_user(&NewUser::new(ADMIN1.subject).deactivated())
         .await;
@@ -879,8 +1079,8 @@ async fn fr_acc_012_idn_014_deactivated_first_administrator_refused_before_the_r
 /// and the locking read of the administrators).
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_acc_012_concurrent_first_logins_of_the_first_administrator() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
 
     let a = start(&server).await;
     let b = start(&server).await;
@@ -914,8 +1114,8 @@ async fn fr_acc_012_concurrent_first_logins_of_the_first_administrator() {
 /// `modify` entry, and both logins succeed.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_acc_012_concurrent_later_logins_of_the_first_administrator() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     let id = server.user(ADMIN1.subject).await;
 
     let a = start(&server).await;
@@ -948,8 +1148,8 @@ async fn fr_acc_012_concurrent_later_logins_of_the_first_administrator() {
 /// 401 with the login page and the row is deleted.
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions_idle_timeout_with_backdated_rows() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     let session = login(&server, ANA).await.session;
 
     let mut fixtures = server.fixtures().await;
@@ -988,8 +1188,8 @@ async fn sessions_idle_timeout_with_backdated_rows() {
 /// ago, a page answers 401 with the login page and the row is deleted.
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions_absolute_timeout_with_backdated_rows() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     let session = login(&server, ANA).await.session;
 
     let mut fixtures = server.fixtures().await;
@@ -1020,12 +1220,12 @@ async fn sessions_absolute_timeout_with_backdated_rows() {
 /// old cookie then gets the login page.
 #[tokio::test(flavor = "multi_thread")]
 async fn sessions_logout_303_and_row_gone() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     let session = login(&server, ANA).await.session;
     let token = csrf_token(&server, &session).await;
 
-    let response = logout(&server, &session, Some(keycloak::PUBLIC_URL), Some(&token)).await;
+    let response = logout(&server, &session, Some(idp::PUBLIC_URL), Some(&token)).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(location(&response), "/");
     let expired = set_cookie(&response, SESSION_COOKIE).expect("the cookie is expired");
@@ -1050,8 +1250,8 @@ async fn sessions_logout_303_and_row_gone() {
 /// page, and a new login is refused with 403 `IDN_DEACTIVATED`.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_idn_014_deactivation_deletes_sessions() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     let first = login(&server, ANA).await.session;
     let second = login(&server, ANA).await.session;
     let ana = user_row(&server, ANA.subject).await.expect("the profile");
@@ -1090,15 +1290,15 @@ async fn fr_idn_014_deactivation_deletes_sessions() {
 /// survives each refusal; with both, it passes.
 #[tokio::test(flavor = "multi_thread")]
 async fn csrf_missing_or_wrong_token_and_missing_or_foreign_origin_rejected() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
     let session = login(&server, ANA).await.session;
     let token = csrf_token(&server, &session).await;
     let other_session = login(&server, BRUNO).await.session;
     let other_token = csrf_token(&server, &other_session).await;
     assert_ne!(token, other_token);
     let wrong = "A".repeat(43);
-    let public = Some(keycloak::PUBLIC_URL);
+    let public = Some(idp::PUBLIC_URL);
 
     let cases: [(&str, Option<&str>, Option<&str>); 6] = [
         ("missing token", public, None),
@@ -1140,7 +1340,7 @@ async fn csrf_missing_or_wrong_token_and_missing_or_foreign_origin_rejected() {
         .client()
         .request(Method::POST, "/auth/logout")
         .header(COOKIE, format!("{SESSION_COOKIE}={session}"))
-        .header(ORIGIN, keycloak::PUBLIC_URL)
+        .header(ORIGIN, idp::PUBLIC_URL)
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(support::form_urlencoded(&[("csrf_token", &token)]))
         .send()
@@ -1166,8 +1366,8 @@ async fn csrf_missing_or_wrong_token_and_missing_or_foreign_origin_rejected() {
 /// change alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn prelogin_cookie_tampered_absent_or_mismatched_refused() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
 
     let started = start(&server).await;
     for attribute in [
@@ -1253,8 +1453,8 @@ async fn prelogin_cookie_tampered_absent_or_mismatched_refused() {
 /// payload with an expiry a minute ahead completes the login.
 #[tokio::test(flavor = "multi_thread")]
 async fn prelogin_cookie_expired_refused() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
 
     let started = start(&server).await;
     let payload = unseal(&current_key(), &started.prelogin).expect("the server's key opens it");
@@ -1288,8 +1488,8 @@ async fn prelogin_cookie_expired_refused() {
 /// no session (security.md › Pre-login cookie, Single use).
 #[tokio::test(flavor = "multi_thread")]
 async fn prelogin_cookie_reused_refused() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
 
     let started = start(&server).await;
     let query = authorize(&started, ANA).await;
@@ -1312,8 +1512,8 @@ async fn prelogin_cookie_reused_refused() {
 /// tests, Pre-login cookie: "reused cookies refused").
 #[tokio::test(flavor = "multi_thread")]
 async fn prelogin_cookie_reused_with_a_fresh_code_refused() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |_| {}).await;
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |_| {}).await;
 
     let started = start(&server).await;
     let query = authorize(&started, ANA).await;
@@ -1340,8 +1540,8 @@ async fn prelogin_cookie_reused_with_a_fresh_code_refused() {
 /// not hold is refused with 400 `AUTH_LOGIN_INVALID`.
 #[tokio::test(flavor = "multi_thread")]
 async fn prelogin_cookie_previous_key_accepted_during_rotation() {
-    let kc = TestKeycloak::shared().await;
-    let server = oidc_server(kc, Metadata::Discovery, |config| {
+    let provider = TestIdp::shared().await;
+    let server = oidc_server(provider, Metadata::Discovery, |config| {
         config.cookie_key_previous = Some(previous_key());
     })
     .await;

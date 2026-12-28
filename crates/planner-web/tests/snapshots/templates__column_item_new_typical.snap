@@ -1,0 +1,44 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="modal modal-blur fade" id="board-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="board-dialog-title" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+<form novalidate class="modal-content" data-dialog-step="form" hx-post="/projects/demo/workitems" hx-swap="none">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<input type="hidden" name="context" value="board"><input type="hidden" name="tag" value="1"><div class="modal-header">
+<h2 class="modal-title text-break" id="board-dialog-title" data-dialog-title>New Work Item in <span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></h2>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+</div>
+<div class="modal-body">
+<div data-error-box tabindex="-1"></div><div class="mb-3">
+<label class="form-label" for="column-item-kind">Kind</label>
+<select class="form-select" id="column-item-kind" name="kind" required data-dialog-focus>
+<option value="">Choose a kind</option><option value="epic">epic</option><option value="feature">feature</option><option value="userstory">userstory</option><option value="task">task</option><option value="defect">defect</option><option value="refactoring">refactoring</option><option value="spike">spike</option><option value="issue">issue</option></select>
+<details class="form-hint mt-2">
+<summary>Kinds</summary>
+<dl class="mb-0"><dt>epic</dt>
+<dd>A large business initiative that cannot be delivered within a single iteration (Sprint). It is too big to be estimated accurately and must be broken down into smaller parts. Epics and Features are strategic planning types: they group large volumes of work and align development with business goals.</dd><dt>feature</dt>
+<dd>A software component that delivers clear value to the end user and usually fits within a single release cycle (Release).</dd><dt>userstory</dt>
+<dd>A user need from that user&#39;s point of view: who needs it, what they need, and why. It is the basic unit of value in agile development.</dd><dt>task</dt>
+<dd>The technical breakdown of a User Story, Defect, Refactoring or Spike. It represents the actual work that developers, testers or designers need to do.</dd><dt>defect</dt>
+<dd>An error or bug: a problem or failure in the software that causes it to behave differently from what is expected. It requires either immediate or planned correction.</dd><dt>refactoring</dt>
+<dd>Technical debt: internal work to improve code quality, performance or architecture without changing the behaviour visible to the user. It prevents the system from becoming slow or hard to maintain.</dd><dt>spike</dt>
+<dd>An investigation: research or the creation of a prototype, used when the team does not know how to implement something and must investigate before it can estimate the real work.</dd><dt>issue</dt>
+<dd>A Work Item that blocks the progress of the team&#39;s work.</dd></dl>
+</details>
+</div><div class="mb-3">
+<label class="form-label" for="column-item-title">Title</label>
+<input type="text" class="form-control" id="column-item-title" name="title" required value="">
+</div>
+<div>
+<label class="form-label" for="column-item-desc">Description</label>
+<textarea class="form-control" id="column-item-desc" name="desc" rows="6" required></textarea>
+</div>
+</div>
+<div class="modal-footer">
+<button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
+<button type="submit" class="btn btn-primary">Create</button>
+</div>
+</form>
+</div><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div>

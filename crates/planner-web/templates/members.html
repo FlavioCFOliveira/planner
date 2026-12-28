@@ -1,4 +1,5 @@
 {%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
 {%- block title %}Members - {{+ project.name.as_str() +}} - planner{% endblock -%}
 {%- block nav %}{% let section = "members" %}{% include "nav_project.html" %}{% endblock -%}
 {%- block header %}
@@ -23,22 +24,28 @@
 <div class="card-body" data-error-scope>
 <div class="mb-3">
 <label class="form-label" for="member-search">Find a user</label>
-<input type="search" class="form-control" id="member-search" name="q" data-error-for="user" autocomplete="off" hx-get="/projects/{{ project.name.as_str() }}/user-search" hx-trigger="input changed delay:300ms" hx-target="#member-search-results">
+{#- No `changed` modifier: Cancel empties this box and the results without htmx seeing it
+    (FR-PLT-016), and `changed` would then drop the search for the term searched last. An
+    `input` event comes only with a new value anyway. +#}
+<input type="search" class="form-control" id="member-search" name="q" data-error-for="user" data-clear autocomplete="off" hx-get="/projects/{{ project.name.as_str() }}/user-search" hx-trigger="input delay:300ms" hx-target="#member-search-results">
 </div>
-<div id="member-search-results" class="mb-3"></div>
-<form novalidate id="member-add" hx-post="/projects/{{ project.name.as_str() }}/members" hx-target="#member-rows" hx-swap="afterbegin">
+<div id="member-search-results" class="mb-3" data-clear></div>
+<form novalidate id="member-add" hx-post="/projects/{{ project.name.as_str() }}/members" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="row g-2 align-items-end">
 <div class="col-sm-auto">
 <label class="form-label" for="member-add-role">Role</label>
 <select class="form-select" id="member-add-role" name="role">
-<option value="owner">owner</option>
-<option value="member">member</option>
-<option value="viewer">viewer</option>
+{%- for role in planner_domain::enums::Role::ALL %}
+<option value="{{ role.as_str() }}">{{ role.as_str() }}</option>
+{%- endfor %}
 </select>
 </div>
 <div class="col-sm-auto">
+<div class="btn-list">
 <button type="submit" class="btn btn-primary">Add</button>
+<button type="reset" class="btn" data-cancel="clear">Cancel</button>
+</div>
 </div>
 </div>
 </form>
@@ -48,11 +55,15 @@
 <div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
-<thead><tr><th>User</th><th>Role</th>{% if project.can_manage_settings %}<th class="w-1"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+<thead><tr><th>User</th><th>E-mail</th><th>Role</th>{% if project.can_manage_settings %}<th class="w-1"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
 <tbody id="member-rows">
-{% include "fragments/member_rows.html" %}
+{%- for member in page.items %}
+{% include "fragments/member_row.html" %}
+{%- endfor %}
 </tbody>
 </table>
 </div>
+{%- let block = self.block() %}
+{% call m::pagination(block) %}{% endcall %}
 </div>
 {%- endblock %}

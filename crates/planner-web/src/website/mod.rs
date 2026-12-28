@@ -31,10 +31,14 @@
 //! | `/projects/{p}/workitems` | GET, POST | [`work_items`] |
 //! | `/projects/{p}/workitems/new` | GET | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}` | GET, PATCH, DELETE | [`work_items`] |
-//! | `/projects/{p}/workitems/{id}/edit` | GET | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/panel` | GET | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/panel/{section}` | GET | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/close` | POST | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/reopen` | POST | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT, DELETE | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/links/new` | GET | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/links/search` | GET | [`work_items`] |
+//! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT, DELETE | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/comments` | GET, POST | [`work_items`] |
 //! | `/projects/{p}/workitems/{id}/comments/new` | GET | [`work_items`] |
 //! | `/projects/{p}/comments/{id}` | GET, PATCH, DELETE | [`work_items`] |
@@ -56,13 +60,19 @@
 //! | `/projects/{p}/releases/{id}/release` | POST | [`planning`] |
 //! | `/projects/{p}/boards` | GET, POST | [`boards`] |
 //! | `/projects/{p}/boards/new` | GET | [`boards`] |
+//! | `/projects/{p}/boards/switcher` | GET | [`boards`] |
 //! | `/projects/{p}/boards/{id}` | GET, PATCH, DELETE | [`boards`] |
 //! | `/projects/{p}/boards/{id}/edit` | GET | [`boards`] |
+//! | `/projects/{p}/boards/{id}/columns/new` | GET | [`boards`] |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}` | PATCH | [`boards`] |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | [`boards`] |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET | [`boards`] |
 //! | `/projects/{p}/boards/{id}/moves` | POST | [`boards`] |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT | [`boards`] |
 //! | `/projects/{p}/gantt` | GET | [`views`] |
 //! | `/projects/{p}/audit` | GET | [`views`] |
+//! | `/projects/{p}/filter-values` | GET | [`views`] |
+//! | `/projects/{p}/tag-search` | GET | [`views`] |
 //! | `/users/{id}` | GET | [`identity`] |
 //! | `/users/{id}/photo` | GET | [`identity`] |
 //! | `/profile` | GET, PATCH | [`identity`] |

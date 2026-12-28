@@ -9,16 +9,20 @@ mod support_repo;
 
 use planner_data::capabilities::{ICreateRepository, IReadRepository};
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{IProjectAuditLogRepository, ProjectAuditLogFilter};
-use planner_data_mariadb::repositories::project::ProjectAuditLogRepository;
+use planner_data::repositories::{
+    ActivityFilter, ActivityKey, ActivityPage, ICommentRepository, IProjectAuditLogRepository,
+    ProjectAuditLogFilter,
+};
+use planner_data_mariadb::repositories::project::{CommentRepository, ProjectAuditLogRepository};
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
-use planner_domain::entities::{AuditChange, AuditEntry, NewAuditEntry};
-use planner_domain::enums::{AuditAction, ProjectAuditEntity};
-use planner_domain::ids::{AuditEntryId, BoardColumnId, UserId};
+use planner_domain::entities::{AuditChange, AuditEntry, NewAuditEntry, NewComment};
+use planner_domain::enums::{AuditAction, CommentKind, ProjectAuditEntity, WorkItemKind};
+use planner_domain::ids::{AuditEntryId, BoardColumnId, CommentId, UserId, WorkItemId};
 use planner_domain::time::UtcDateTimeMs;
-use planner_domain::values::DeviceId;
+use planner_domain::values::{DeviceId, LongText, ProjectName};
 use support_repo::{
-    Env, MEDIUMINT_MAX, assert_invalid, assert_other, database, dt_ms, set_auto_increment,
+    Env, MEDIUMINT_MAX, assert_empty, assert_invalid, assert_other, create_work_item, database, dt,
+    dt_ms, set_auto_increment,
 };
 
 /// The `changes` every test entry records: one name-only field of each entity used here.
@@ -60,9 +64,9 @@ fn ids(entries: &[AuditEntry<ProjectAuditEntity>]) -> Vec<AuditEntryId> {
     entries.iter().map(|e| e.id).collect()
 }
 
-fn page(after: Option<AuditEntryId>, limit: u16, order: Order) -> PageRequest<AuditEntryId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -140,18 +144,15 @@ async fn create_create_many_read_and_pages() {
 
     // Pages.
     let asc = repo
-        .list(None, &p, &filter, &page(Some(id(1)), 2, Order::Asc))
+        .list(None, &p, &filter, &page(1, 2, Order::Asc))
         .await
         .expect("page");
-    assert_eq!(
-        (ids(&asc.items), asc.next),
-        (vec![id(2), id(3)], Some(id(3)))
-    );
+    assert_eq!((ids(&asc.items), asc.total), (vec![id(2), id(3)], 4));
     let desc = repo
-        .list(None, &p, &filter, &page(Some(id(2)), 2, Order::Desc))
+        .list(None, &p, &filter, &page(3, 2, Order::Desc))
         .await
         .expect("page");
-    assert_eq!((ids(&desc.items), desc.next), (vec![id(1)], None));
+    assert_eq!((ids(&desc.items), desc.total), (vec![id(1)], 4));
 
     // A 1,200-entry batch (two statements) in a transaction, then rolled back.
     let big: Vec<_> = (0..1_200)
@@ -239,7 +240,7 @@ async fn column_rules_and_full_range_ids() {
             RULE_DATE_RANGE,
         );
         assert_invalid(
-            r.list(None, &p, &filter, &page(None, 0, Order::Asc)).await,
+            r.list(None, &p, &filter, &page(0, 0, Order::Asc)).await,
             "audit_log",
             "limit",
             RULE_LIMIT,
@@ -248,7 +249,7 @@ async fn column_rules_and_full_range_ids() {
     assert_other(closed.get(None, &p, &id(1)).await);
     assert_eq!(
         ids(&repo
-            .list(None, &p, &filter, &page(None, 10, Order::Asc))
+            .list(None, &p, &filter, &page(0, 10, Order::Asc))
             .await
             .expect("list")
             .items),
@@ -274,8 +275,201 @@ async fn column_rules_and_full_range_ids() {
     assert_eq!(max, id(u32::MAX));
     assert!(repo.get(None, &p, &max).await.expect("get").is_some());
     let last = repo
-        .list(None, &p, &filter, &page(None, 1, Order::Desc))
+        .list(None, &p, &filter, &page(0, 1, Order::Desc))
         .await
         .expect("page");
-    assert_eq!((ids(&last.items), last.next), (vec![max], Some(max)));
+    assert_eq!(ids(&last.items), [max]);
+}
+
+/// A comment of `wiid` created at 09:30:`second`.
+async fn comment(env: &Env, p: &ProjectName, wiid: WorkItemId, second: u8) -> ActivityKey {
+    let new = NewComment::new(
+        wiid,
+        CommentKind::Note,
+        LongText::new("note").expect("valid"),
+        UserId::new(7).expect("in range"),
+        dt(2026, 11, 30, 9, 30, second),
+    );
+    let id = CommentRepository::new(env.pool.clone())
+        .create(None, p, &new)
+        .await
+        .expect("create comment");
+    ActivityKey::Comment(id)
+}
+
+/// The activity of a Work Item merges its comments and its own entries by second, an entry
+/// before a comment of the same second, then by id; `desc` is the exact reverse; the counts do
+/// not depend on the filter or the page (FR-CMT-002, FR-AUD-010).
+#[tokio::test]
+async fn work_item_activity_order_filters_and_pages() {
+    let (env, p) = Env::project().await;
+    let repo = ProjectAuditLogRepository::new(env.pool.clone());
+    let wiid = create_work_item(&env, &p, WorkItemKind::Task).await;
+    let other = create_work_item(&env, &p, WorkItemKind::Task).await;
+    let at = |second, ms| dt_ms(2026, 11, 30, (9, 30, second), ms);
+    let log = async |at, entity, entityid| {
+        ActivityKey::Entry(
+            repo.create(None, &p, &entry(at, "GUI", entity, entityid))
+                .await
+                .expect("create entry"),
+        )
+    };
+    let item = ProjectAuditEntity::WorkItem;
+
+    // Written out of date order. Seconds 1 and 3 hold one type each; second 2 holds two
+    // comments, stored as 09:30:02.000, and two entries with later milliseconds, the first
+    // written with the later ones.
+    let late = log(at(3, 0), item, wiid.get()).await;
+    let c1 = comment(&env, &p, wiid, 2).await;
+    let e1 = log(at(2, 900), item, wiid.get()).await;
+    let c2 = comment(&env, &p, wiid, 2).await;
+    let e2 = log(at(2, 100), item, wiid.get()).await;
+    let early = comment(&env, &p, wiid, 1).await;
+    // Not of this activity: another Work Item, and other entities with the same id.
+    log(at(2, 0), item, other.get()).await;
+    comment(&env, &p, other, 2).await;
+    log(at(2, 0), ProjectAuditEntity::Comment, wiid.get()).await;
+    log(at(2, 0), ProjectAuditEntity::Sprint, wiid.get()).await;
+
+    let read = async |wiid, filter, page: PageRequest| {
+        let ActivityPage {
+            items,
+            comments,
+            entries,
+        } = repo
+            .list_work_item_activity(None, &p, wiid, filter, &page)
+            .await
+            .expect("activity");
+        (items, comments, entries)
+    };
+    for (filter, asc) in [
+        (ActivityFilter::All, vec![early, e1, e2, c1, c2, late]),
+        (ActivityFilter::Comments, vec![early, c1, c2]),
+        (ActivityFilter::Entries, vec![e1, e2, late]),
+    ] {
+        let desc: Vec<ActivityKey> = asc.iter().rev().copied().collect();
+        for (order, expected) in [(Order::Asc, asc), (Order::Desc, desc)] {
+            assert_eq!(
+                read(wiid, filter, page(0, 50, order)).await,
+                (expected.clone(), 3, 3),
+                "{filter:?} {order:?}"
+            );
+            // Consecutive pages give the whole list, each item once.
+            let mut paged = Vec::new();
+            for offset in (0..expected.len()).step_by(2) {
+                let offset = u64::try_from(offset).expect("offset");
+                let (items, comments, entries) = read(wiid, filter, page(offset, 2, order)).await;
+                assert!(items.len() <= 2);
+                assert_eq!((comments, entries), (3, 3));
+                paged.extend(items);
+            }
+            assert_eq!(paged, expected, "{filter:?} {order:?}");
+            // At and beyond the end.
+            let end = u64::try_from(expected.len()).expect("offset");
+            for offset in [end, end + 10, u64::MAX] {
+                assert_eq!(
+                    read(wiid, filter, page(offset, 2, order)).await,
+                    (Vec::new(), 3, 3)
+                );
+            }
+        }
+    }
+    let (items, comments, entries) =
+        read(other, ActivityFilter::All, page(0, 50, Order::Asc)).await;
+    assert_eq!((items.len(), comments, entries), (2, 1, 1));
+    let unknown = WorkItemId::new(MEDIUMINT_MAX).expect("in range");
+    assert_eq!(
+        read(unknown, ActivityFilter::All, page(0, 50, Order::Asc)).await,
+        (Vec::new(), 0, 0)
+    );
+    // In the caller's transaction too.
+    let mut tx = env.begin().await;
+    let first = repo
+        .list_work_item_activity(
+            Some(&mut tx),
+            &p,
+            wiid,
+            ActivityFilter::All,
+            &page(0, 1, Order::Asc),
+        )
+        .await
+        .expect("activity");
+    env.rollback(tx).await;
+    assert_eq!(first.items, [early]);
+    assert_invalid(
+        repo.list_work_item_activity(None, &p, wiid, ActivityFilter::All, &page(0, 0, Order::Asc))
+            .await,
+        "audit_log",
+        "limit",
+        RULE_LIMIT,
+    );
+}
+
+/// The reads by id give each existing row once, in ascending id, over more than one statement;
+/// the ends of a Work Item are its `create` entry and its newest by date.
+#[tokio::test]
+async fn reads_by_ids_and_work_item_ends() {
+    let (env, p) = Env::project().await;
+    let repo = ProjectAuditLogRepository::new(env.pool.clone());
+    let comments = CommentRepository::new(env.pool.clone());
+    let wiid = create_work_item(&env, &p, WorkItemKind::Task).await;
+    let item = ProjectAuditEntity::WorkItem;
+    let at = |ms| dt_ms(2026, 11, 30, (9, 30, 0), ms);
+
+    let none = repo.work_item_ends(None, &p, wiid).await.expect("ends");
+    assert_eq!((none.created, none.newest), (None, None));
+
+    let create = NewAuditEntry::new(
+        at(100),
+        UserId::new(7).expect("in range"),
+        DeviceId::new("GUI").expect("valid device"),
+        AuditAction::Create,
+        item,
+        wiid.get(),
+        None,
+    )
+    .expect("create entry");
+    let created = repo.create(None, &p, &create).await.expect("create");
+    let ends = repo.work_item_ends(None, &p, wiid).await.expect("ends");
+    assert_eq!(ends.created.map(|e| e.id), Some(created));
+    assert_eq!(ends.newest.map(|e| e.id), Some(created));
+
+    // The newest is by date, not by id; another Work Item and another entity do not count.
+    let newest = repo
+        .create(None, &p, &entry(at(300), "GUI", item, wiid.get()))
+        .await
+        .expect("create");
+    for other in [
+        entry(at(200), "GUI", item, wiid.get()),
+        entry(at(400), "GUI", item, wiid.get() + 1),
+        entry(at(400), "GUI", ProjectAuditEntity::Tag, wiid.get()),
+    ] {
+        repo.create(None, &p, &other).await.expect("create");
+    }
+    let ends = repo.work_item_ends(None, &p, wiid).await.expect("ends");
+    assert_eq!(ends.created.map(|e| e.id), Some(created));
+    assert_eq!(ends.newest.map(|e| e.id), Some(newest));
+
+    let wanted = [id(3), id(1), id(3), id(99_999)];
+    assert_eq!(
+        ids(&repo.list_by_ids(None, &p, &wanted).await.expect("by ids")),
+        [id(1), id(3)]
+    );
+    assert_empty(&repo.list_by_ids(None, &p, &[]).await.expect("no id"));
+    // 1,200 ids: two statements, the existing ones in both ends of the order.
+    let many: Vec<AuditEntryId> = (1..=1_200).rev().map(id).collect();
+    assert_eq!(
+        ids(&repo.list_by_ids(None, &p, &many).await.expect("many")),
+        [id(1), id(2), id(3), id(4), id(5)]
+    );
+
+    comment(&env, &p, wiid, 1).await;
+    comment(&env, &p, wiid, 2).await;
+    let wanted = [2, 99, 1, 2].map(CommentId::new);
+    let found = comments
+        .list_by_ids(None, &p, &wanted)
+        .await
+        .expect("by ids");
+    let found: Vec<CommentId> = found.iter().map(|c| c.id).collect();
+    assert_eq!(found, [1, 2].map(CommentId::new));
 }

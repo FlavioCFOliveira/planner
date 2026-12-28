@@ -31,7 +31,7 @@ use http_body::{Frame, SizeHint};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AuthorizeInput, AuthorizeOutcome, CallerContext, CodeExchangeInput, ConsentOutcome,
-    IssuedToken, MeView, PageInput, RefreshInput, ResultPage, TokenView,
+    IssuedToken, MeView, PageInput, RefreshInput, ResultPage, TagApplication, TokenView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::authentication::IAuthenticationService;
@@ -52,7 +52,7 @@ use planner_web::http::p8_cookies::CookieKeys;
 use planner_web::router::{WebConfig, router};
 use tower::ServiceExt as _;
 
-use crate::common::World;
+use crate::common::{World, comment_list};
 
 /// `PLANNER_PUBLIC_URL` of every test router.
 pub const PUBLIC_URL: &str = "https://planner.example";
@@ -528,7 +528,6 @@ pub fn script_all(s: &FakeServices, w: &World) {
     a.add_member.set_default(Ok(w.member.clone()));
     a.update_member.set_default(Ok(w.member.clone()));
     a.remove_member.set_default(Ok(()));
-    a.resolve_member_email.set_default(Ok(3));
     a.search_project_users.set_default(Ok(w.search.clone()));
     a.search_users.set_default(Ok(w.search.clone()));
     a.grant_admin.set_default(Ok(w.admin_user.clone()));
@@ -550,25 +549,50 @@ pub fn script_all(s: &FakeServices, w: &World) {
     i.reactivate_user.set_default(Ok(w.admin_user.clone()));
 
     let wi = s.work_items();
-    wi.list_work_items.set_default(Ok(w.work_items.clone()));
+    wi.list_work_items
+        .set_default(Ok(planner_business_contracts::dto::WorkItemListView {
+            page: w.work_items.clone(),
+            filter: planner_business_contracts::dto::AppliedFilter::default(),
+        }));
+    wi.list_work_item_rows
+        .set_default(Ok(planner_business_contracts::dto::WorkItemRowsView {
+            filter: planner_business_contracts::dto::AppliedFilter::default(),
+            ..w.wi_rows.clone()
+        }));
+    wi.work_item_row.set_default(Ok(w.wi_row.clone()));
     wi.get_work_item.set_default(Ok(w.detail.clone()));
-    wi.create_work_item.set_default(Ok(w.work_item.clone()));
+    wi.work_item_panel.set_default(Ok(w.panel.clone()));
+    wi.work_item_page.set_default(Ok(w.page.clone()));
+    wi.work_item_activity.set_default(Ok(w.activity.clone()));
+    wi.create_work_item
+        .set_default(Ok(w.work_item_view.clone()));
     wi.update_work_item.set_default(Ok(w.detail.clone()));
+    wi.bulk_update_work_items
+        .set_default(Ok(w.bulk_result.clone()));
+    wi.bulk_edit_fields.set_default(Ok(w.bulk_fields.clone()));
+    wi.parent_candidates
+        .set_default(Ok(Some(w.parents.clone())));
+    wi.link_candidates.set_default(Ok(Some(w.links.clone())));
     wi.delete_work_item.set_default(Ok(()));
     wi.close_work_item.set_default(Ok(w.detail.clone()));
     wi.reopen_work_item.set_default(Ok(w.detail.clone()));
-    wi.apply_tag.set_default(Ok(w.detail.clone()));
+    wi.apply_tag.set_default(Ok(TagApplication {
+        detail: w.detail.clone(),
+        replaced: Vec::new(),
+    }));
     wi.remove_tag.set_default(Ok(w.detail.clone()));
     wi.add_blocking.set_default(Ok(()));
     wi.remove_blocking.set_default(Ok(()));
 
     let c = s.comments();
-    c.list_comments.set_default(Ok(w.comments.clone()));
+    c.list_comments
+        .set_default(Ok(comment_list(w.comments.clone())));
     c.create_comment.set_default(Ok(w.comment_view.clone()));
     c.get_comment.set_default(Ok(w.comment_view.clone()));
     c.edit_comment_form.set_default(Ok(w.comment_view.clone()));
     c.update_comment.set_default(Ok(w.comment_view.clone()));
-    c.delete_comment.set_default(Ok(()));
+    c.delete_comment
+        .set_default(Ok(w.comment_view.comment.wiid()));
 
     let t = s.tags();
     t.list_tags.set_default(Ok(w.tags.clone()));
@@ -597,19 +621,64 @@ pub fn script_all(s: &FakeServices, w: &World) {
     let b = s.boards();
     b.list_boards.set_default(Ok(w.boards.clone()));
     b.create_board.set_default(Ok(w.board.clone()));
-    b.get_board.set_default(Ok(w.board_view.clone()));
-    b.board_configuration.set_default(Ok(w.board.clone()));
-    b.column_cards.set_default(Ok(w.column_cards.clone()));
+    // The board as read without a filter: a business layer echoes the filter it was given, so
+    // the unfiltered board page is canonical (200); a filtered read is scripted per test.
+    b.get_board
+        .set_default(Ok(planner_business_contracts::dto::BoardView {
+            filter: planner_business_contracts::dto::AppliedFilter::default(),
+            ..w.board_view.clone()
+        }));
+    b.board_configuration
+        .set_default(Ok(planner_business_contracts::dto::BoardConfiguration {
+            board: w.board.clone(),
+            tags: w.board_tags.clone(),
+        }));
+    b.new_board_tags.set_default(Ok(w.new_board_tags.clone()));
+    let tag_column = w.board.columns.iter().find(|c| c.tag.is_some());
+    b.creation_column
+        .set_default(Ok(planner_business_contracts::dto::CreationColumn {
+            column: tag_column.expect("a tag column").clone(),
+            kinds: planner_domain::enums::WorkItemKind::ALL.to_vec(),
+        }));
+    b.column_cards
+        .set_default(Ok(planner_business_contracts::dto::ColumnCardsView {
+            page: w.column_cards.clone(),
+            filter: planner_business_contracts::dto::AppliedFilter::default(),
+            can_move: true,
+        }));
+    b.card_places.set_default(Ok(w.places.clone()));
     b.update_board.set_default(Ok(w.board.clone()));
     b.delete_board.set_default(Ok(()));
+    b.add_column.set_default(Ok(w.board.clone()));
+    b.remove_column.set_default(Ok(w.board.clone()));
+    b.place_column.set_default(Ok(w.board.clone()));
     b.move_card.set_default(Ok(w.detail.clone()));
-    b.reorder_column.set_default(Ok(()));
+    b.reorder_column.set_default(Ok(None));
+    b.set_wip_limit.set_default(Ok(w.board.clone()));
+    b.board_switcher
+        .set_default(Ok(w.board_view.switcher.clone()));
+    // No remembered board unless a test scripts one (FR-KBN-061).
+    b.remembered_board.set_default(Ok(None));
 
     let v = s.views();
     v.gantt.set_default(Ok(w.gantt.clone()));
     v.filter_options.set_default(Ok(w.options.clone()));
     v.tag_options.set_default(Ok(w.tag_options.clone()));
+    v.search_tags.set_default(Ok(w.tag_options.clone()));
+    v.bulk_edit_options.set_default(Ok(w.bulk_options.clone()));
+    v.assignee_options
+        .set_default(Ok(w.assignee_options.clone()));
+    v.creation_options.set_default(Ok(w.creation.clone()));
     v.work_item_tree.set_default(Ok(w.tree.clone()));
+    v.planning_items.set_default(Ok(w.planning_items.clone()));
+    v.resolve_filter
+        .set_default(Ok(planner_business_contracts::dto::AppliedFilter::default()));
+    // Without a field, the fields of the view.
+    v.filter_suggestions
+        .set_default(Ok(planner_business_contracts::dto::FilterSuggestions {
+            fields: planner_business_contracts::dto::FilterField::ALL.to_vec(),
+            ..planner_business_contracts::dto::FilterSuggestions::default()
+        }));
 
     let au = s.audit();
     au.project_audit.set_default(Ok(w.project_audit.clone()));
@@ -718,6 +787,13 @@ impl IAuthenticationService for SlowAuthentication {
         }
     }
 
+    fn login_result_device(
+        &self,
+        device_id: Option<&str>,
+    ) -> impl Future<Output = Result<CliDeviceId, BusinessError>> + Send {
+        self.inner.login_result_device(device_id)
+    }
+
     fn logout(&self, caller: &Caller) -> impl Future<Output = Result<(), BusinessError>> + Send {
         self.inner.logout(caller)
     }
@@ -725,8 +801,8 @@ impl IAuthenticationService for SlowAuthentication {
     fn list_tokens(
         &self,
         caller: &Caller,
-        page: &PageInput<u32>,
-    ) -> impl Future<Output = Result<ResultPage<TokenView, TokenId>, BusinessError>> + Send {
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<TokenView>, BusinessError>> + Send {
         self.inner.list_tokens(caller, page)
     }
 

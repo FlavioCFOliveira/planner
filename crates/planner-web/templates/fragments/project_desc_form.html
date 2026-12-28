@@ -1,4 +1,4 @@
-<form novalidate class="card project-desc" hx-patch="/projects/{{ project.name.as_str() }}" hx-target="this" hx-swap="outerHTML">
+<form novalidate class="card project-desc" data-restore hx-patch="/projects/{{ project.name.as_str() }}" hx-target="this" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="card-header">
 <h2 class="card-title">Description</h2>
@@ -9,7 +9,7 @@
 </div>
 <div class="card-footer text-end">
 <div class="btn-list justify-content-end">
-<a class="btn" href="/projects/{{ project.name.as_str() }}">Cancel</a>
+<button type="button" class="btn" data-cancel="restore">Cancel</button>
 <button type="submit" class="btn btn-primary">Save</button>
 </div>
 </div>

@@ -1,7 +1,9 @@
 {#- Consent page of the CLI login (FR-AUTH-032; security.md, Consent): its own minimal shell
     like the error page (web-api.md, WEBSITE routes of the login), Tabler sign-in card, dark
     colour mode only (architecture.md A15, A16). The form posts every request parameter back as
-    hidden fields, with `csrf_token` and `decision` (one button each). -#}
+    hidden fields, with `csrf_token` and `decision` (one button each). The refusing button is
+    the page's Cancel action, labelled `Cancel`, and still sends `decision=deny` (FR-PLT-022). -#}
+{%- import "macros.html" as m -%}
 <!DOCTYPE html>
 <html lang="en" data-bs-theme="dark">
 <head>
@@ -24,16 +26,16 @@
 </div>
 <div class="card card-md">
 <div class="card-body">
-<h1 class="h2 text-center mb-4">{% if view.kind.as_db_str() == "setup-token" %}Create a setup token{% else %}Authorise the planner CLI{% endif %}</h1>
-<p>Signed in as <strong>{% if let Some(name) = view.user.display %}{{ name }}{% else %}User #{{ view.user.id.get() }}{% endif %}</strong>.</p>
+<h1 class="h2 text-center mb-4">{% if view.kind.as_str() == "setup-token" %}Create a setup token{% else %}Authorise the planner CLI{% endif %}</h1>
+<p>Signed in as <strong>{% call m::user_name(view.user) %}{% endcall %}</strong>.</p>
 <dl class="row mb-3">
 <dt class="col-5">DEVICE-ID</dt>
 <dd class="col-7"><code>{{ view.deviceid.as_str() }}</code></dd>
 <dt class="col-5">Token kind</dt>
-<dd class="col-7">{{ view.kind.as_db_str() }}</dd>
+<dd class="col-7">{{ view.kind.as_str() }}</dd>
 </dl>
 <p class="text-secondary">The command-line client on this device will have your access in every project where you hold a role.</p>
-<form method="post" action="/oauth/authorize" novalidate>
+<form method="post" action="{{ crate::website::oauth::CONSENT_PATH }}" novalidate>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <input type="hidden" name="response_type" value="{{ view.request.response_type }}">
 <input type="hidden" name="client_id" value="{{ view.request.client_id }}">
@@ -46,7 +48,7 @@
 <div class="form-footer">
 <div class="btn-list">
 <button type="submit" name="decision" value="approve" class="btn btn-primary">Authorise</button>
-<button type="submit" name="decision" value="deny" class="btn">Refuse</button>
+<button type="submit" name="decision" value="deny" class="btn">Cancel</button>
 </div>
 </div>
 </form>

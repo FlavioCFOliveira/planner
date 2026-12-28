@@ -2,7 +2,8 @@
 {#- Tabler horizontal layout (preview `layout-horizontal.html`, `shared/layouts/DefaultLayout.astro`
     and `shared/components/navbar/Navbar.astro` at `@tabler/core@1.8.0`), dark colour mode only
     (architecture.md A15, A16). Blocks: `title`; `nav`, the project items of the menu; `header`,
-    the page header; `content`, the page body. -#}
+    the page header; `content`, the page body; `drawer`, the Work Item drawer, which the item page
+    leaves out, since it holds the sections of the drawer itself. -#}
 <!DOCTYPE html>
 <html lang="en" data-bs-theme="dark">
 <head>
@@ -30,10 +31,10 @@
 <script src="{{ src }}" defer></script>
 {%- endif %}
 </head>
-<body hx-headers:inherited='{"X-CSRF-Token": "{{ caller.csrf_token }}"}'>
+<body hx-headers:inherited='{"X-CSRF-Token": "{{ caller.csrf_token }}"}' data-user="{{ caller.user.id.get() }}">
 <a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
 <div class="page">
-<header class="navbar navbar-expand-md d-print-none">
+<header class="navbar navbar-expand-md d-print-none" data-focus-hide>
 <div class="container-xl">
 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
 <span class="navbar-toggler-icon"></span>
@@ -85,16 +86,13 @@
 <a class="dropdown-item" href="/profile">{% call m::icon("user", "dropdown-item-icon") %}{% endcall %}Profile</a>
 <a class="dropdown-item" href="/tokens">{% call m::icon("key", "dropdown-item-icon") %}{% endcall %}CLI tokens</a>
 <div class="dropdown-divider"></div>
-<form novalidate method="post" action="/auth/logout">
-<input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}">
-<button type="submit" class="dropdown-item">{% call m::icon("logout", "dropdown-item-icon") %}{% endcall %}Sign out</button>
-</form>
+<button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#confirm-signout-session">{% call m::icon("logout", "dropdown-item-icon") %}{% endcall %}Sign out</button>
 </div>
 </div>
 </div>
 </div>
 </header>
-<div class="navbar-expand-md">
+<div class="navbar-expand-md" data-focus-hide>
 <div class="collapse navbar-collapse" id="navbar-menu">
 <div class="navbar">
 <div class="container-xl">
@@ -131,12 +129,78 @@
 <main id="content" class="d-flex flex-column flex-fill">
 {% block header %}{% endblock %}
 <div class="page-body">
-<div class="container-xl">
+<div class="{% block container %}container-xl{% endblock %}">
 <div id="errors" tabindex="-1"></div>
 {% block content %}{% endblock %}
 </div>
 </div>
 </main>
+</div>
+</div>
+{#- The confirm step of signing out (FR-PLT-018), outside the navbar and its dropdown: the
+    markup of the `dialog` macro, written out because a `{% call %}` block here cannot reach the
+    `caller` field of the layout (askama reserves the name for the call block). -#}
+<div class="modal modal-blur fade" id="confirm-signout-session" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-signout-session-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-signout-session-title">Sign out?</h3>
+<div class="text-secondary">Your session on this browser ends.</div>
+<form novalidate id="confirm-signout-session-form" method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}">
+</form>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-signout-session-form" class="btn btn-primary w-100">Sign out</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+{#- The Work Item drawer of the board page (architecture.md, Board page; FR-KBN-044, FR-KBN-073):
+    Tabler's offcanvas (`docs/content/ui/components/offcanvas.mdx` at `@tabler/core@1.8.0`),
+    without backdrop and with page scrolling, so no focus trap and the board stays usable.
+    `planner.js` loads the panel of the chosen card into `[data-panel-body]`; the response fills
+    `#wi-panel-head` out of band. The templates are what the drawer shows while the panel loads,
+    and when it cannot be loaded (FR-KBN-081). `data-focus-hide` above marks what focus mode hides
+    (FR-KBN-046). -#}
+{%- block drawer %}
+<div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-label="Work Item" data-bs-scroll="true" data-bs-backdrop="false">
+<div class="offcanvas-header">
+<div class="d-flex flex-fill align-items-center gap-2 me-2" id="wi-panel-head" data-panel-head><h2 class="offcanvas-title">Work Item</h2></div>
+<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+</div>
+<div class="mx-3" data-error-box tabindex="-1"></div>
+<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
+<template data-panel-loading><div class="wi-panel-skeleton placeholder-glow" role="status"><span class="visually-hidden">Loading the Work Item…</span><span class="placeholder col-9"></span><span class="placeholder col-4"></span><span class="placeholder col-12"></span><span class="placeholder col-12"></span><span class="placeholder col-7"></span></div></template>
+<template data-panel-failed><div class="alert alert-danger" role="alert"><div class="alert-icon">{% call m::icon("alert-circle", "alert-icon") %}{% endcall %}</div><div><h3 class="alert-heading">Could not show this Work Item</h3><div class="alert-description" data-panel-failed-text>No answer from the server. Check your connection and try again.</div><button type="button" class="btn btn-sm mt-2" data-panel-retry>Try again</button></div></div></template>
+{% call m::no_answer("") %}{% endcall %}
+</div>
+{%- endblock %}
+{#- Asked before unsaved text is lost, only when the browser cannot keep it as a draft
+    (FR-KBN-078). It holds no form: `planner.js` goes on with what the user had asked for. -#}
+<div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-panel-discard-title">Discard unsaved text?</h3>
+<div class="text-secondary">This browser could not keep a draft. The text you did not save will be lost.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Keep editing</button></div>
+<div class="col"><button type="button" class="btn btn-danger w-100" data-panel-discard-confirm>Discard</button></div>
+</div>
+</div>
+</div>
+</div>
 </div>
 </div>
 </body>

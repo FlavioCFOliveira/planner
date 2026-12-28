@@ -1,0 +1,46 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="wi-panel-section" id="wi-panel-main" data-panel-section="main">
+<h3 id="wi-panel-name" data-stored="title">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h3><div class="d-flex flex-wrap align-items-center gap-2 mb-3"><span class="badge bg-secondary-lt">Closed</span><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-workitem-close-110"><span class="icon ti ti-check" aria-hidden="true"></span>Close</button><div class="modal modal-blur fade" id="confirm-workitem-close-110" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-workitem-close-110-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-workitem-close-110-title">Close this Work Item?</h3><div class="text-secondary">The Work Item is closed.</div><form novalidate id="confirm-workitem-close-110-form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/close" hx-target="#wi-panel-main" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"><input type="hidden" name="drawer" value="1">
+</form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-workitem-close-110-form" class="btn btn-success w-100">Close</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-workitem-reopen-110"><span class="icon ti ti-refresh" aria-hidden="true"></span>Reopen</button><div class="modal modal-blur fade" id="confirm-workitem-reopen-110" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-workitem-reopen-110-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-workitem-reopen-110-title">Reopen this Work Item?</h3><div class="text-secondary">The Work Item is open again.</div><form novalidate id="confirm-workitem-reopen-110-form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/reopen" hx-target="#wi-panel-main" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"><input type="hidden" name="drawer" value="1">
+</form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-workitem-reopen-110-form" class="btn btn-primary w-100">Reopen</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/panel/main?edit=1" hx-target="#wi-panel-main" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span>Edit<span class="visually-hidden"> title and description</span></button></div><div class="alert alert-warning">
+<div class="alert-icon"><span class="icon ti ti-lock alert-icon" aria-hidden="true"></span></div>
+<div><a class="alert-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110">Blocked by 1 open Issue</a></div>
+</div><div class="desc" data-stored="desc">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div></section>

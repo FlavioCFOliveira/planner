@@ -31,7 +31,7 @@ use super::{FakeBackend, FakeData, Faults, other};
 ///   `attempts + 1`, `status = 'running'`, `startdt` = `at`. `run_step` sets
 ///   `step = step + 1` and `applieddt` = `at`. `complete_migration` sets
 ///   `version + 1`, `step = 0` and the row `status = 'applied'`, `finishdt` = `at`.
-///   `record_failure` sets the row `status = 'failed'`, `last_error` = `summary`.
+///   `record_failure` sets the row `status = 'failed'`, `last_error` = `summary`, whole.
 /// * `close` marks the migration connection closed, shared by every clone
 ///   ([`FakeSchemaMigrator::is_closed`]); every later call other than `catalogue` and `close`
 ///   fails with `DataError::Other` (`run_step`: a [`MigrationStepError`] with that message).
@@ -187,6 +187,13 @@ impl ISchemaMigrator<FakeBackend> for FakeSchemaMigrator {
         })
     }
 
+    fn database_name(&self, target: &SchemaTarget) -> String {
+        match target {
+            SchemaTarget::Central => "planner".to_owned(),
+            SchemaTarget::Project(project) => format!("planner_{}", project.as_str()),
+        }
+    }
+
     fn catalogue(&self, kind: CatalogueKind) -> &CatalogueDescription {
         match kind {
             CatalogueKind::Central => &self.central,
@@ -251,6 +258,7 @@ impl ISchemaMigrator<FakeBackend> for FakeSchemaMigrator {
             step,
             // The fake holds no step definitions, so it reports no kind.
             step_kind: None,
+            undone: None,
             statement: String::new(),
             db_error_code: None,
             sqlstate: None,

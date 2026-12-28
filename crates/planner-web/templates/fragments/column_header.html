@@ -1,0 +1,25 @@
+{%- import "macros.html" as m -%}
+{#- The header of a board column (architecture.md, Board page, Column header; board-dom-contract.md
+    §5): collapse button, title (`column_title`, FR-KBN-065), count `n` or `n/limit` (red and stated in text over the WIP
+    limit, FR-KBN-037), "+" with `can_create`, which opens a dialog (FR-KBN-042),
+    and with `can_configure` the list actions (FR-KBN-036, FR-KBN-049), whose dialogs follow the header. -#}
+{%- let cid = column.id.get() %}
+<header class="board-column-header" id="col-{{ cid }}-header">
+<button type="button" class="btn btn-action" data-column-collapse aria-expanded="true" aria-controls="col-{{ cid }}-cards" aria-label="Collapse list" data-label-on="Expand list" data-label-off="Collapse list">{% call m::icon("chevron-down", "") %}{% endcall %}</button>
+<h2 class="board-column-title" id="col-{{ cid }}-title">{{ crate::templates::boards::column_title(column) }}</h2>
+{% call m::column_count(column) %}{% endcall %}
+<div class="board-column-actions">
+{%- if column.can_create %}
+<button type="button" class="btn btn-action" aria-label="New Work Item in {%+ if let Some(t) = column.tag %}{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}{% else %}{{ column.kind.as_str() }}{% endif %}" hx-get="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ cid }}/new" hx-target="#board-config-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}</button>
+{%- endif %}
+{%- if column.can_configure %}
+<div class="dropdown">
+<button type="button" class="btn btn-action" data-bs-toggle="dropdown" aria-expanded="false" aria-label="List actions">{% call m::icon("dots-vertical", "") %}{% endcall %}</button>
+<div class="dropdown-menu dropdown-menu-end">
+<button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#confirm-wip-{{ cid }}">Set WIP limit</button>
+<button type="button" class="dropdown-item text-danger" data-bs-toggle="modal" data-bs-target="#confirm-remove-list-{{ cid }}">Remove list</button>
+</div>
+</div>
+{%- endif %}
+</div>
+</header>

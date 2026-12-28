@@ -15,12 +15,16 @@
 //! and of each credential is stored; the session's `csrf_token` is stored as its 32 raw bytes
 //! and presented as their base64url text.
 //!
-//! Date-times are written as offsets from the database server's current UTC time, never through
-//! a controlled clock (T10): a negative offset backdates the row.
+//! Date-times are written as offsets from the current UTC time, never through a controlled clock
+//! (T10): a negative offset backdates the row. The time is the database server's for tokens and
+//! this host's for sessions. Where the database runs in a virtual machine (Docker on macOS) the
+//! two clocks differ by milliseconds, and a session created "now" by the one that is ahead is
+//! created after the server's current second: the server, which runs on this host, refuses it.
 //!
 //! The central tables exist only once the server under test has run its startup migration, so
 //! [`Fixtures::connect`] is called after the server has started.
 
+use crate::clock::now;
 use sqlx::{AssertSqlSafe, Connection, MySqlConnection, Row as _};
 
 use crate::mariadb::{DbSet, ROOT_PASSWORD};
@@ -271,8 +275,8 @@ pub struct UserRow {
 /// A `users` row as decoded: id, name, email, displayname, `is_admin`, `is_deactivated`.
 type UserTuple = (u64, Option<String>, Option<String>, Option<String>, u8, u8);
 
-/// A `sessions` row as read back, its date-times as ages against the database server's
-/// current UTC time (T10).
+/// A `sessions` row as read back, its date-times as ages against this host's current UTC time
+/// (T10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionRow {
     /// `user_id`.
@@ -487,15 +491,17 @@ impl Fixtures {
     pub async fn insert_session(&mut self, session: &NewSession) -> SessionFixture {
         let cookie = base64url(&self.random_bytes().await);
         let csrf = self.random_bytes().await;
+        let now = now().get();
         sqlx::query(
             "INSERT INTO sessions (id_hash, user_id, csrf_token, createddt, lastseendt) \
-             VALUES (UNHEX(SHA2(?, 256)), ?, ?, UTC_TIMESTAMP() + INTERVAL ? SECOND, \
-             UTC_TIMESTAMP() + INTERVAL ? SECOND)",
+             VALUES (UNHEX(SHA2(?, 256)), ?, ?, ? + INTERVAL ? SECOND, ? + INTERVAL ? SECOND)",
         )
         .bind(&cookie)
         .bind(session.user_id)
         .bind(&csrf)
+        .bind(now)
         .bind(session.created_offset_secs)
+        .bind(now)
         .bind(session.last_seen_offset_secs)
         .execute(&mut self.conn)
         .await
@@ -695,12 +701,15 @@ impl Fixtures {
     ///
     /// Panics when the read fails.
     pub async fn session_row(&mut self, cookie: &str) -> Option<SessionRow> {
+        let now = now().get();
         let row: Option<(u64, i64, i64)> = sqlx::query_as(
             "SELECT CAST(user_id AS UNSIGNED), \
-             TIMESTAMPDIFF(SECOND, createddt, UTC_TIMESTAMP()), \
-             TIMESTAMPDIFF(SECOND, lastseendt, UTC_TIMESTAMP()) \
+             TIMESTAMPDIFF(SECOND, createddt, ?), \
+             TIMESTAMPDIFF(SECOND, lastseendt, ?) \
              FROM sessions WHERE id_hash = UNHEX(SHA2(?, 256))",
         )
+        .bind(now)
+        .bind(now)
         .bind(cookie)
         .fetch_optional(&mut self.conn)
         .await
@@ -715,7 +724,7 @@ impl Fixtures {
     }
 
     /// Moves `createddt` and `lastseendt` of the session presented by `cookie` to the given
-    /// offsets from the database server's current UTC time (T10: negative backdates).
+    /// offsets from this host's current UTC time (T10: negative backdates).
     ///
     /// # Panics
     ///
@@ -726,12 +735,15 @@ impl Fixtures {
         created_offset_secs: i64,
         last_seen_offset_secs: i64,
     ) {
+        let now = now().get();
         let result = sqlx::query(
-            "UPDATE sessions SET createddt = UTC_TIMESTAMP() + INTERVAL ? SECOND, \
-             lastseendt = UTC_TIMESTAMP() + INTERVAL ? SECOND \
+            "UPDATE sessions SET createddt = ? + INTERVAL ? SECOND, \
+             lastseendt = ? + INTERVAL ? SECOND \
              WHERE id_hash = UNHEX(SHA2(?, 256))",
         )
+        .bind(now)
         .bind(created_offset_secs)
+        .bind(now)
         .bind(last_seen_offset_secs)
         .bind(cookie)
         .execute(&mut self.conn)

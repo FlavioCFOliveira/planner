@@ -5,7 +5,6 @@ pub mod access;
 pub mod audit;
 pub mod authentication;
 pub mod boards;
-mod bulk;
 pub mod comments;
 pub mod identity;
 pub mod maintenance;

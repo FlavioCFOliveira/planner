@@ -24,22 +24,32 @@ use planner_business_contracts::services::authentication::IAuthenticationService
 use planner_business_contracts::services::registry::IServices;
 
 use super::auth::LoginBucket;
+use super::auth::invalid;
 use super::extract::{
-    CSRF_FIELD, WWW_AUTHENTICATE_SESSION, WebError, WebQuery, WebState, Write, is_htmx,
+    CSRF_FIELD, WWW_AUTHENTICATE_SESSION, WebError, WebQuery, WebState, Write, check_names, is_htmx,
 };
 use super::render;
-use crate::error::{PresentationCode, PresentationRefusal, request_id_in};
+use crate::error::request_id_in;
 use crate::http::p8_cookies;
 use crate::templates::layout::Login;
 use crate::templates::oauth::{
     CodePage, ConsentPage, HandBackPage, LoginOutcome, LoginResultPage, RefusedPage,
 };
 
+/// The path of the consent page, the only one a login returns to (FR-AUTH-031). The container
+/// gives it to the Identity unit. The route below writes it as a literal, which the tests of the
+/// route table read.
+pub const CONSENT_PATH: &str = "/oauth/authorize";
+
+/// The path of the page that the pasted-code mode of the CLI login names as `redirect_uri`
+/// (security.md SE9). The container gives its address to the Authentication unit.
+pub const PASTED_CODE_PATH: &str = "/oauth/code";
+
 /// The routes of this module.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
     Router::new()
         .route("/oauth/authorize", get(authorize::<S>).post(consent::<S>))
-        .route("/oauth/result", get(result))
+        .route("/oauth/result", get(result::<S>))
 }
 
 /// `Cache-Control: no-store` on `response`.
@@ -155,26 +165,34 @@ async fn consent<S: IServices>(_bucket: LoginBucket, Write { web, form }: Write<
     }
 }
 
-/// Whether `value` is a `DEVICE-ID`: 24 ASCII letters and digits (FR-AUTH-013).
-fn is_device_id(value: &str) -> bool {
-    value.len() == 24 && value.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
 /// `GET /oauth/result?outcome=<o>&device_id=<id>`: a fixed text naming the `DEVICE-ID`; no
-/// session, no change. A parameter that does not parse gives 400 `INVALID_REQUEST` (P6).
-async fn result(WebQuery(query): WebQuery, parts: Parts) -> Response {
-    let outcome = query.get("outcome").and_then(LoginOutcome::parse);
-    let device_id = query.get("device_id").filter(|d| is_device_id(d));
-    match (outcome, device_id) {
-        (Some(outcome), Some(device_id)) => {
-            render::page(StatusCode::OK, &LoginResultPage::new(outcome, device_id))
+/// session, no change. Another `outcome` gives 400 `INVALID_REQUEST` (P6); the business layer judges
+/// the `DEVICE-ID`.
+async fn result<S: IServices>(
+    State(state): State<WebState<S>>,
+    WebQuery(query): WebQuery,
+    parts: Parts,
+) -> Response {
+    if let Err(detail) = check_names(&query, &["outcome", "device_id"], &[]) {
+        return invalid(detail, &parts);
+    }
+    let Some(outcome) = query.get("outcome").and_then(LoginOutcome::parse) else {
+        return invalid("The outcome does not parse.".to_owned(), &parts);
+    };
+    match state
+        .services
+        .authentication()
+        .login_result_device(query.get("device_id"))
+        .await
+    {
+        Ok(device) => render::page(
+            StatusCode::OK,
+            &LoginResultPage::new(outcome, device.as_str()),
+        ),
+        Err(error) => {
+            let request_id = request_id_in(&parts.extensions);
+            WebError::business(error, request_id, is_htmx(&parts.headers)).into_response()
         }
-        _ => WebError::presentation_for(
-            PresentationRefusal::new(PresentationCode::InvalidRequest)
-                .with_detail("The outcome or the device_id does not parse."),
-            &parts,
-        )
-        .into_response(),
     }
 }
 
@@ -183,17 +201,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_consent_path_is_the_route_of_the_consent_page() {
+        let route = format!("(\"{CONSENT_PATH}\", get(authorize");
+        assert!(include_str!("oauth.rs").contains(&route), "{route}");
+    }
+
+    #[test]
     fn the_return_value_is_percent_encoded() {
         assert_eq!(
             query_value("/oauth/authorize?a=1&b=http://x"),
             "%2Foauth%2Fauthorize%3Fa%3D1%26b%3Dhttp%3A%2F%2Fx"
         );
-    }
-
-    #[test]
-    fn device_ids_are_24_letters_and_digits() {
-        assert!(is_device_id("AbCdEfGhIjKlMnOpQrStUv01"));
-        assert!(!is_device_id("GUI"));
-        assert!(!is_device_id("AbCdEfGhIjKlMnOpQrStUv0-"));
     }
 }

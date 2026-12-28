@@ -24,13 +24,15 @@ mod listener;
 mod rules_support;
 mod support;
 
+use planner_testkit::clock::now_ms;
 use std::time::{Duration, Instant};
 
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, CardMoveInput, NewBoardInput, NewCommentInput, NewReleaseInput,
-    NewSprintInput, NewTagInput, PageInput, TagPatch, WorkItemListInput, WorkItemPatch,
+    BulkAssignmentInput, BulkEditResult, CardMoveInput, NewBoardInput, NewCommentInput,
+    NewReleaseInput, NewSprintInput, NewTagInput, PageInput, TagPatch, WorkItemListInput,
+    WorkItemPatch,
 };
-use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
+use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::comments::ICommentService;
@@ -64,9 +66,8 @@ struct Logged {
 async fn log(env: &Env) -> Vec<Logged> {
     let mut entries = Vec::new();
     let mut page = PageInput {
-        after: None,
-        limit: Some(200),
-        order: None,
+        limit: Some("200".to_owned()),
+        ..PageInput::default()
     };
     loop {
         let result = env
@@ -82,10 +83,14 @@ async fn log(env: &Env) -> Vec<Logged> {
             createddt: v.entry.createddt(),
             changes: v.entry.changes().map(<[_]>::to_vec),
         }));
-        match result.next {
-            Some(next) => page.after = Some(next.get()),
-            None => return entries,
+        if entries.len() >= result.total as usize {
+            return entries;
         }
+        assert!(
+            !result.items.is_empty(),
+            "a page before the total has items"
+        );
+        page.offset = Some(entries.len().to_string());
     }
 }
 
@@ -162,7 +167,7 @@ async fn tag(env: &Env, name: &str, value: Option<&str>, color: Option<&str>) ->
 async fn wi_titled(env: &Env, kind: &str, title: &str, sprint: Option<u16>) -> u32 {
     let mut input = new_wi(kind, None);
     input.title = Some(title.to_owned());
-    input.sprint = sprint;
+    input.sprint = sprint.map(|id| id.to_string());
     env.create(&env.member.caller, &input)
         .await
         .unwrap_or_else(|e| panic!("create {kind}: {e}"))
@@ -171,22 +176,43 @@ async fn wi_titled(env: &Env, kind: &str, title: &str, sprint: Option<u16>) -> u
 async fn apply(env: &Env, wi: u32, tag: u16) {
     env.services()
         .work_items()
-        .apply_tag(&env.member.caller, PROJECT, wi, tag)
+        .apply_tag(&env.member.caller, PROJECT, wi, &tag.to_string())
         .await
         .expect("apply tag");
 }
 
 fn bulk(wiids: &[u32]) -> BulkAssignmentInput {
     BulkAssignmentInput {
-        wiids: Some(wiids.to_vec()),
+        wiids: Some(wiids.iter().map(ToString::to_string).collect()),
     }
 }
 
-/// The `failures` of a bulk refusal, as `(wiid, code)`.
-fn failures(error: &BusinessError) -> Vec<(u32, Code)> {
-    match error.extension() {
-        Some(ErrorExtension::Failures(f)) => f.iter().map(|f| (f.wiid, f.code)).collect(),
-        other => panic!("no failures: {other:?}"),
+/// The Work Items that a bulk assignment refused, with the code of each.
+fn refused(result: &BulkEditResult) -> Vec<(u32, Code)> {
+    result
+        .refused
+        .iter()
+        .map(|r| (r.item.wiid, r.error.code()))
+        .collect()
+}
+
+/// The Work Items that a bulk assignment changed.
+fn changed(result: &BulkEditResult) -> Vec<u32> {
+    result.changed.iter().map(|item| item.id.get()).collect()
+}
+
+/// The Work Items that a bulk assignment accepted and left unchanged.
+fn unchanged(result: &BulkEditResult) -> Vec<u32> {
+    result.unchanged.iter().map(|id| id.get()).collect()
+}
+
+/// The filter of the query pairs `pairs` (web-api.md W21).
+fn pairs(pairs: &[(&str, &str)]) -> planner_business_contracts::dto::FilterInput {
+    planner_business_contracts::dto::FilterInput {
+        pairs: pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
     }
 }
 
@@ -195,16 +221,21 @@ async fn list(env: &Env, input: WorkItemListInput) -> Result<Vec<u32>, BusinessE
         .work_items()
         .list_work_items(&env.viewer.caller, PROJECT, &input)
         .await
-        .map(|page| page.items.iter().map(|w| w.id.get()).collect())
+        .map(|view| view.page.items.iter().map(|w| w.item.id.get()).collect())
 }
 
-/// Waits until a transaction of the server waits for a row lock (a lock-waiting entry in
-/// `information_schema.INNODB_TRX`), 10 s at most.
+/// Waits until a transaction of the server waits for a row lock (`Innodb_row_lock_current_waits`),
+/// 10 s at most. Not read from `information_schema.INNODB_TRX`: the engine serves that table from a
+/// cache it renews only after 100 ms without a read, so a poll this frequent that starts before
+/// the wait never sees it.
 async fn wait_for_lock_wait(env: &Env) {
     let mut root = env.server.root().await;
     let deadline = Instant::now() + Duration::from_secs(10);
     while root
-        .count("SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'")
+        .count(
+            "SELECT CAST(VARIABLE_VALUE AS SIGNED) FROM information_schema.GLOBAL_STATUS \
+             WHERE VARIABLE_NAME = 'INNODB_ROW_LOCK_CURRENT_WAITS'",
+        )
         .await
         == 0
     {
@@ -219,8 +250,11 @@ async fn wait_for_lock_wait(env: &Env) {
 // Work Item list filters (FR-VIEW-028…033)
 // ---------------------------------------------------------------------------------------------
 
+/// FR-VIEW-036, FR-VIEW-037, FR-VIEW-041, FR-VIEW-042 (superseding FR-VIEW-030…033): the
+/// tokens combine with AND, a value given twice counts once, `search` of spaces is absent, and
+/// a bad value, a repeated single value and an unknown key are refused with their field codes.
 #[tokio::test]
-async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
+async fn fr_view_036_042_filters_combine_and_refuse_their_bad_values() {
     let env = Env::start().await;
     let s1 = sprint(&env, "S1").await;
     let s2 = sprint(&env, "S2").await;
@@ -233,10 +267,12 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
         list(
             &env,
             WorkItemListInput {
-                sprint: Some(s1),
-                kinds: vec!["task".into()],
-                title: Some("reset".into()),
-                state: Some("open".into()),
+                filter: pairs(&[
+                    ("sprint", &s1.to_string()),
+                    ("kind", "task"),
+                    ("search", "reset"),
+                    ("state", "open"),
+                ]),
                 ..WorkItemListInput::default()
             }
         )
@@ -248,7 +284,7 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
         list(
             &env,
             WorkItemListInput {
-                kinds: vec!["defect".into(), "defect".into()],
+                filter: pairs(&[("kind", "defect"), ("kind", "defect")]),
                 ..WorkItemListInput::default()
             }
         )
@@ -261,7 +297,7 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
         list(
             &env,
             WorkItemListInput {
-                state: Some("closed".into()),
+                filter: pairs(&[("state", "closed")]),
                 ..WorkItemListInput::default()
             }
         )
@@ -276,7 +312,7 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
         list(
             &env,
             WorkItemListInput {
-                title: Some(" \t ".into()),
+                filter: pairs(&[("search", " \t ")]),
                 ..WorkItemListInput::default()
             }
         )
@@ -287,7 +323,7 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
     );
     assert!(everything.contains(&t10));
 
-    // Refusals over HTTP: `kind=story` names the value; `state=all`; a repeated scalar.
+    // Refusals over HTTP: `kind=story` names the value; `state=all`; a repeated single value.
     let token = env.token(env.viewer.id).await;
     let client = env.server.client();
     let path = format!("/api/v1/projects/{PROJECT}/workitems");
@@ -302,7 +338,8 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
     assert_problem(status, &body, 400, "VALIDATION_FAILED");
     assert_eq!(
         body["errors"],
-        json!([{"field": "kind", "code": "MALFORMED", "requirement": "FR-VIEW-030", "value": "story"}])
+        // FR-VIEW-036 (superseding FR-VIEW-030, deprecated 2026-12-10).
+        json!([{"field": "kind", "code": "MALFORMED", "requirement": "FR-VIEW-036", "value": "story"}])
     );
     let (status, body) = json(
         client
@@ -313,16 +350,39 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
     )
     .await;
     assert_problem(status, &body, 400, "VALIDATION_FAILED");
-    assert_eq!(body["errors"][0]["requirement"], "FR-VIEW-032");
+    assert_eq!(body["errors"][0]["requirement"], "FR-VIEW-036", "{body}");
     let (status, body) = json(
         client
-            .api(Method::GET, &format!("{path}?title=a&title=b"), &token)
+            .api(
+                Method::GET,
+                &format!("{path}?state=open&state=closed"),
+                &token,
+            )
             .send()
             .await
             .expect("send"),
     )
     .await;
-    assert_problem(status, &body, 400, "INVALID_REQUEST");
+    // W21: a repeated single-valued key is the business layer's `SINGLE_VALUE` (FR-VIEW-042);
+    // `title` is no longer a key (`UNKNOWN_FIELD`, FR-VIEW-036).
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(
+        body["errors"],
+        json!([{"field": "state", "code": "SINGLE_VALUE", "requirement": "FR-VIEW-042"}])
+    );
+    let (status, body) = json(
+        client
+            .api(Method::GET, &format!("{path}?title=a"), &token)
+            .send()
+            .await
+            .expect("send"),
+    )
+    .await;
+    assert_problem(status, &body, 400, "VALIDATION_FAILED");
+    assert_eq!(
+        body["errors"],
+        json!([{"field": "title", "code": "UNKNOWN_FIELD", "requirement": "FR-VIEW-036"}])
+    );
     let (status, body) = json(
         client
             .api(
@@ -351,7 +411,7 @@ async fn fr_view_030_033_filters_combine_and_refuse_their_bad_values() {
 // ---------------------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
+async fn fr_spr_025_029_bulk_assignment_does_what_it_can_and_reports_each_refusal() {
     let env = Env::start().await;
     let sprints = env.services().sprints();
     let s1 = sprint(&env, "S1").await;
@@ -370,11 +430,8 @@ async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
         .assign(&env.member.caller, PROJECT, s2, &bulk(&[t4, d5, u6]))
         .await
         .expect("assign");
-    assert_eq!(
-        done.changed.iter().map(|w| w.get()).collect::<Vec<_>>(),
-        [t4, d5, u6]
-    );
-    assert_eq!(done.unchanged, []);
+    assert_eq!(changed(&done), [t4, d5, u6]);
+    assert_eq!((unchanged(&done), refused(&done)), (vec![], vec![]));
     let entries = log_after(&env, since).await;
     assert_eq!(
         entries
@@ -411,10 +468,8 @@ async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
             ),
         ]
     );
-    assert!(
-        entries.windows(2).all(|w| w[0].createddt == w[1].createddt),
-        "L5"
-    );
+    // Each Work Item has its own transaction, and so its own instant (FR-VIEW-099).
+    assert!(entries.windows(2).all(|w| w[0].createddt <= w[1].createddt));
 
     // An item already in the target is accepted unchanged and absent from the audit.
     let since = log(&env).await.len();
@@ -422,83 +477,112 @@ async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
         .assign(&env.member.caller, PROJECT, s2, &bulk(&[t4]))
         .await
         .expect("again");
-    assert_eq!((again.changed.len(), again.unchanged.len()), (0, 1));
+    assert_eq!((changed(&again), unchanged(&again)), (vec![], vec![t4]));
     assert_eq!(log_after(&env, since).await, []);
 
-    // Refusal: every failing item, first occurrence order, each with its first reason.
+    // FR-SPR-027: each Work Item refused is reported, and does not prevent the others.
     let feature = env.wi("feature", None).await;
     let fresh = env.wi("task", None).await;
     let since = log(&env).await.len();
-    let error = assert_code(
-        sprints
-            .assign(
-                &env.member.caller,
-                PROJECT,
-                s2,
-                &bulk(&[fresh, feature, 999_999, fresh]),
-            )
-            .await,
-        Code::SprBulkRefused,
-    );
-    assert_eq!(error.requirement(), Some("FR-SPR-027"));
+    let done = sprints
+        .assign(
+            &env.member.caller,
+            PROJECT,
+            s2,
+            &bulk(&[feature, fresh, 999_999, t4]),
+        )
+        .await
+        .expect("what it can");
+    assert_eq!((changed(&done), unchanged(&done)), (vec![fresh], vec![t4]));
     assert_eq!(
-        failures(&error),
+        refused(&done),
         [
-            (fresh, Code::Repeated),
             (feature, Code::SprKindNotAllowed),
             (999_999, Code::NotFound)
         ],
-        "first-occurrence order, each with its first reason"
+        "in request order"
     );
-    assert!(
-        log_after(&env, since).await.is_empty(),
-        "no entry on a refusal"
+    let entries = log_after(&env, since).await;
+    assert_eq!(
+        entries.iter().map(|e| e.entityid).collect::<Vec<_>>(),
+        [fresh],
+        "FR-SPR-028: one entry per Work Item changed"
     );
-    assert_eq!(env.get(fresh).await.item.sprint(), None, "nothing changed");
 
-    // Unassign of an item not in the Sprint fails it; empty and absent wiids; unknown target.
-    let error = assert_code(
-        sprints
-            .unassign(&env.member.caller, PROJECT, s2, &bulk(&[t4, fresh]))
-            .await,
-        Code::SprBulkRefused,
-    );
-    assert_eq!(failures(&error), [(fresh, Code::SprNotAssigned)]);
-    assert_eq!(env.get(t4).await.item.sprint().map(SprintId::get), Some(s2));
+    // FR-SPR-026: out of S2: one with no Sprint is accepted unchanged, one in another Sprint is
+    // refused on its own and stays there.
+    let free = env.wi("task", None).await;
+    let elsewhere = wi_titled(&env, "task", "in S1", Some(s1)).await;
     let done = sprints
-        .unassign(&env.member.caller, PROJECT, s2, &bulk(&[t4, d5]))
+        .unassign(
+            &env.member.caller,
+            PROJECT,
+            s2,
+            &bulk(&[t4, free, elsewhere, d5, fresh]),
+        )
         .await
         .expect("unassign");
-    assert_eq!(done.changed.len(), 2);
+    assert_eq!(changed(&done), [t4, d5, fresh]);
+    assert_eq!(unchanged(&done), [free]);
+    assert_eq!(refused(&done), [(elsewhere, Code::SprNotAssigned)]);
+    let refusal = &done.refused[0].error;
+    assert_eq!(refusal.requirement(), Some("FR-SPR-026"));
+    assert!(refusal.detail().contains(&format!("Sprint {s2}")));
     assert_eq!(env.get(t4).await.item.sprint(), None);
-    rules_support::assert_field(
-        sprints
-            .assign(
-                &env.member.caller,
-                PROJECT,
-                s2,
-                &BulkAssignmentInput {
-                    wiids: Some(vec![]),
-                },
-            )
-            .await,
-        "wiids",
-        planner_business_contracts::error::FieldCode::Required,
-    );
-    assert_code(
-        sprints
-            .assign(&env.member.caller, PROJECT, 9_999, &bulk(&[t4]))
-            .await,
-        Code::NotFound,
-    );
-    assert_code(
-        sprints
-            .assign(&env.viewer.caller, PROJECT, s2, &bulk(&[t4]))
-            .await,
-        Code::Forbidden,
+    assert_eq!(
+        env.get(elsewhere).await.item.sprint().map(SprintId::get),
+        Some(s1)
     );
 
-    // Frozen: an assignment to a closed Sprint; an item already in it is still unchanged.
+    // FR-SPR-027: what refuses the whole operation, with nothing changed: no Work Item, one named
+    // twice, more than 100, a Sprint that does not exist, no permission.
+    let since = log(&env).await.len();
+    let too_many: Vec<u32> = (1..=101).collect();
+    for (named, code) in [
+        (&[][..], FieldCode::Required),
+        (&[t4, d5, t4], FieldCode::Repeated),
+        (&too_many, FieldCode::LimitExceeded),
+    ] {
+        for assign in [true, false] {
+            let named = bulk(named);
+            let result = if assign {
+                let result = sprints.assign(&env.member.caller, PROJECT, s2, &named);
+                result.await
+            } else {
+                let result = sprints.unassign(&env.member.caller, PROJECT, s2, &named);
+                result.await
+            };
+            rules_support::assert_field(result, "wiids", code);
+        }
+    }
+    for assign in [true, false] {
+        let named = bulk(&[t4]);
+        let (missing, forbidden) = if assign {
+            (
+                sprints
+                    .assign(&env.member.caller, PROJECT, 9_999, &named)
+                    .await,
+                sprints
+                    .assign(&env.viewer.caller, PROJECT, s2, &named)
+                    .await,
+            )
+        } else {
+            (
+                sprints
+                    .unassign(&env.member.caller, PROJECT, 9_999, &named)
+                    .await,
+                sprints
+                    .unassign(&env.viewer.caller, PROJECT, s2, &named)
+                    .await,
+            )
+        };
+        assert_code(missing, Code::NotFound);
+        assert_code(forbidden, Code::Forbidden);
+    }
+    assert_eq!(log_after(&env, since).await, []);
+
+    // Frozen: an assignment to a closed Sprint is refused on its own, and one already in it is
+    // accepted unchanged.
     let late = env.wi("task", None).await;
     env.close(late).await.expect("close");
     env.close(u6).await.expect("close the story still in S2");
@@ -506,39 +590,27 @@ async fn fr_spr_025_029_bulk_assignment_is_all_or_nothing_with_every_failure() {
         .close_sprint(&env.member.caller, PROJECT, s2)
         .await
         .expect("close S2: its items are closed or unassigned");
-    let error = assert_code(
-        sprints
-            .assign(&env.member.caller, PROJECT, s2, &bulk(&[late]))
-            .await,
-        Code::SprBulkRefused,
-    );
-    assert_eq!(failures(&error), [(late, Code::SprAssignmentFrozen)]);
-    let error = assert_code(
-        sprints
-            .assign(&env.member.caller, PROJECT, s1, &bulk(&[u6]))
-            .await,
-        Code::SprBulkRefused,
-    );
+    // Precedence (OQ-235): a Feature named for the closed Sprint reports its kind, not the freeze.
+    let done = sprints
+        .assign(&env.member.caller, PROJECT, s2, &bulk(&[late, u6, feature]))
+        .await
+        .expect("assign to a closed Sprint");
+    assert_eq!((changed(&done), unchanged(&done)), (vec![], vec![u6]));
     assert_eq!(
-        failures(&error),
+        refused(&done),
+        [
+            (late, Code::SprAssignmentFrozen),
+            (feature, Code::SprKindNotAllowed)
+        ]
+    );
+    let done = sprints
+        .assign(&env.member.caller, PROJECT, s1, &bulk(&[u6]))
+        .await
+        .expect("assign out of a closed Sprint");
+    assert_eq!(
+        refused(&done),
         [(u6, Code::SprAssignmentFrozen)],
         "its current Sprint is closed"
-    );
-    // Precedence (web-api.md W11): a Feature named for the closed Sprint reports its kind, not
-    // the freeze. A Feature cannot itself sit in a Sprint (`ck_work_items_sprint_kind`), so the
-    // closed Sprint is the target.
-    let error = assert_code(
-        sprints
-            .assign(&env.member.caller, PROJECT, s2, &bulk(&[feature, late]))
-            .await,
-        Code::SprBulkRefused,
-    );
-    assert_eq!(
-        failures(&error),
-        [
-            (feature, Code::SprKindNotAllowed),
-            (late, Code::SprAssignmentFrozen)
-        ]
     );
     env.stop().await;
 }
@@ -556,7 +628,7 @@ async fn fr_rel_022_026_bulk_release_assignment_over_http() {
     env.patch(
         t7,
         &WorkItemPatch {
-            release: Some(Some(r0)),
+            release: Some(Some(r0.to_string())),
             ..WorkItemPatch::default()
         },
     )
@@ -594,14 +666,21 @@ async fn fr_rel_022_026_bulk_release_assignment_over_http() {
     };
     let assign = format!("/api/v1/projects/{PROJECT}/releases/{r1}/assign");
     let (status, body) = post(assign.clone(), json!({"wiids": [t3, i6, t7]})).await;
-    assert_problem(status, &body, 409, "REL_BULK_REFUSED");
-    assert_eq!(body["requirement"], "FR-REL-024");
+    // FR-REL-024: the others are assigned all the same.
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert_eq!(body["outcome"], "some");
+    assert_eq!(body["changed"], json!([t3]));
+    let mut refused = body["refused"].clone();
+    for entry in refused.as_array_mut().expect("refused") {
+        let entry = entry.as_object_mut().expect("an entry");
+        assert!(entry.remove("detail").is_some_and(|text| text.is_string()));
+    }
     assert_eq!(
-        body["failures"],
+        refused,
         json!([
-            {"wiid": i6, "code": "REL_KIND_NOT_ALLOWED", "requirement": "FR-REL-007"},
+            {"id": i6, "code": "REL_KIND_NOT_ALLOWED", "requirement": "FR-REL-007"},
             // t7 would leave the released 0.9.0, which the entry names (FR-REL-015).
-            {"wiid": t7, "code": "REL_ASSIGNMENT_FROZEN", "requirement": "FR-REL-015", "released_release": r0}
+            {"id": t7, "code": "REL_ASSIGNMENT_FROZEN", "requirement": "FR-REL-015", "released_release": r0}
         ])
     );
     // Precedence: an Issue named for the released Release reports the kind, not the freeze.
@@ -610,16 +689,22 @@ async fn fr_rel_022_026_bulk_release_assignment_over_http() {
         json!({"wiids": [i6]}),
     )
     .await;
-    assert_problem(status, &body, 409, "REL_BULK_REFUSED");
-    assert_eq!(body["failures"][0]["code"], "REL_KIND_NOT_ALLOWED");
+    assert_eq!(status.as_u16(), 200, "{body}");
+    assert_eq!(body["outcome"], "none");
+    assert_eq!(body["refused"][0]["code"], "REL_KIND_NOT_ALLOWED");
     let (status, body) = post(assign.clone(), json!({"wiids": [f2, t3]})).await;
     assert_eq!(status.as_u16(), 200, "{body}");
-    assert_eq!(body, json!({"changed": [f2, t3], "unchanged": []}));
+    assert_eq!(
+        body,
+        json!({
+            "outcome": "all", "changed": [f2], "unchanged": [t3], "replaced_tags": [], "refused": [],
+        })
+    );
     let (status, body) = post(assign, json!({})).await;
     assert_problem(status, &body, 400, "VALIDATION_FAILED");
     assert_eq!(
         body["errors"],
-        json!([{"field": "wiids", "code": "REQUIRED", "requirement": "FR-REL-024"}])
+        json!([{"field": "wiids", "code": "REQUIRED", "requirement": "FR-VIEW-102"}])
     );
     let (status, body) = post(
         format!("/api/v1/projects/{PROJECT}/releases/{r1}/unassign"),
@@ -648,7 +733,7 @@ async fn fr_kbn_027_030_move_result_inferred_source_and_board_list() {
             PROJECT,
             &NewBoardInput {
                 name: Some("Delivery".into()),
-                tags: vec![doing, review],
+                tags: vec![doing.to_string(), review.to_string()],
             },
         )
         .await
@@ -670,7 +755,8 @@ async fn fr_kbn_027_030_move_result_inferred_source_and_board_list() {
     let review_col = column(BoardColumnKind::Tag(planner_domain::ids::TagId::new(
         review,
     )));
-    // FR-KBN-027: the list carries the whole tag of each tag column, `null` for the others.
+    // FR-KBN-027: the list carries the whole tag of each tag column, `null` for the others; W22:
+    // each column's WIP state (FR-KBN-037).
     let token = env.token(env.member.id).await;
     let client = env.server.client();
     let (status, body) = json(
@@ -689,10 +775,10 @@ async fn fr_kbn_027_030_move_result_inferred_source_and_board_list() {
     assert_eq!(
         body["items"][0]["columns"],
         json!([
-            {"id": open, "kind": "open", "tag": null},
-            {"id": doing_col, "kind": "tag", "tag": {"id": doing, "name": "status", "value": "doing", "color": "#1E90FF", "desc": null}},
-            {"id": review_col, "kind": "tag", "tag": {"id": review, "name": "review", "value": null, "color": null, "desc": null}},
-            {"id": closed, "kind": "closed", "tag": null}
+            {"id": open, "kind": "open", "tag": null, "wip_limit": null, "wip_exceeded": false},
+            {"id": doing_col, "kind": "tag", "tag": {"id": doing, "name": "status", "value": "doing", "color": "#1E90FF", "desc": null}, "wip_limit": null, "wip_exceeded": false},
+            {"id": review_col, "kind": "tag", "tag": {"id": review, "name": "review", "value": null, "color": null, "desc": null}, "wip_limit": null, "wip_exceeded": false},
+            {"id": closed, "kind": "closed", "tag": null, "wip_limit": null, "wip_exceeded": false}
         ])
     );
 
@@ -748,8 +834,8 @@ async fn fr_kbn_027_030_move_result_inferred_source_and_board_list() {
             PROJECT,
             board.id.get(),
             &CardMoveInput {
-                wiid: Some(w4),
-                to: Some(closed),
+                wiid: Some(w4.to_string()),
+                to: Some(closed.to_string()),
                 ..CardMoveInput::default()
             },
         )
@@ -765,8 +851,8 @@ async fn fr_kbn_027_030_move_result_inferred_source_and_board_list() {
             PROJECT,
             board.id.get(),
             &CardMoveInput {
-                wiid: Some(w4),
-                to: Some(open),
+                wiid: Some(w4.to_string()),
+                to: Some(open.to_string()),
                 ..CardMoveInput::default()
             },
         )
@@ -886,6 +972,47 @@ async fn fr_wi_026_starteddt_keeps_its_milliseconds_and_closes_keep_their_order(
         json!([{"field": "starteddt", "code": "MALFORMED", "requirement": "FR-WI-026"}])
     );
 
+    // TOQ-050: the value shown by a control of whole seconds, with the one it was opened with, says
+    // the same through the WEBSITE and the WEB API: unchanged, with no entry in the audit log.
+    let shown = "2026-12-07T09:00:00";
+    for (path_of, stored) in [
+        ("api", "2026-12-07T09:00:00.250Z"),
+        ("web", "2026-12-07T09:00:00.750Z"),
+    ] {
+        env.patch(
+            wi,
+            &planner_business_contracts::dto::WorkItemPatch {
+                starteddt: Some(Some(stored.to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("a start with milliseconds");
+        let since = log(&env).await.len();
+        let response = if path_of == "api" {
+            client
+                .api(Method::PATCH, &path, &token)
+                .json(&json!({"starteddt": shown, "starteddt_stored": stored}))
+                .send()
+                .await
+        } else {
+            client
+                .web_form(
+                    Method::PATCH,
+                    &format!("/projects/{PROJECT}/workitems/{wi}"),
+                    &env.member.session,
+                    &[("starteddt", shown), ("starteddt_stored", stored)],
+                )
+                .send()
+                .await
+        }
+        .expect("send");
+        assert_eq!(response.status().as_u16(), 200, "{path_of}");
+        let start = env.get(wi).await.item.starteddt.expect("a start");
+        assert_eq!(start.format(), stored, "{path_of}");
+        assert_eq!(log(&env).await.len(), since, "{path_of}: nothing changed");
+    }
+
     // A Task and its User Story closed one after the other, within one second: increasing
     // `closeddt` and audit `createddt`, in the W15 form.
     let story = env.wi("userstory", None).await;
@@ -972,7 +1099,8 @@ async fn l9_a_close_that_waited_for_its_childs_close_records_a_later_instant() {
     // A concurrent Task close holds the Task's entry of `ix_work_items_parent` X (the entry
     // its `closeddt` update changes); the Story's close reads its open children through that
     // covering index with S locks (BR-CLS-001), so it waits. The Task's close instant is taken
-    // only after the Story's operation started.
+    // only after the Story's operation started, from the clock the Story's instant comes from,
+    // this host's: the database server's may differ (a container in a virtual machine).
     let mut root = env.server.root().await;
     root.execute("START TRANSACTION").await;
     root.execute(&format!(
@@ -987,9 +1115,10 @@ async fn l9_a_close_that_waited_for_its_childs_close_records_a_later_instant() {
     let close_task = async {
         wait_for_lock_wait(&env).await;
         // The Task is closed now, after the Story's operation started, and committed.
+        let now = now_ms().format();
+        let now = now.trim_end_matches('Z');
         root.execute(&format!(
-            "UPDATE planner_{PROJECT}.work_items SET closeddt = UTC_TIMESTAMP(3) \
-             WHERE id = {task}"
+            "UPDATE planner_{PROJECT}.work_items SET closeddt = '{now}' WHERE id = {task}"
         ))
         .await;
         root.execute("COMMIT").await;
@@ -1037,7 +1166,7 @@ async fn fr_aud_017_019_changes_name_each_changed_field_only() {
     env.patch(
         wi,
         &WorkItemPatch {
-            sprint: Some(Some(s2)),
+            sprint: Some(Some(s2.to_string())),
             ..WorkItemPatch::default()
         },
     )
@@ -1065,8 +1194,8 @@ async fn fr_aud_017_019_changes_name_each_changed_field_only() {
     env.patch(
         wi,
         &WorkItemPatch {
-            title: Some("New title".into()),
-            desc: Some("New desc".into()),
+            title: Some(Some("New title".into())),
+            desc: Some(Some("New desc".into())),
             ..WorkItemPatch::default()
         },
     )
@@ -1089,7 +1218,7 @@ async fn fr_aud_017_019_changes_name_each_changed_field_only() {
     env.patch(
         wi,
         &WorkItemPatch {
-            title: Some("New title".into()),
+            title: Some(Some("New title".into())),
             ..WorkItemPatch::default()
         },
     )
@@ -1104,7 +1233,7 @@ async fn fr_aud_017_019_changes_name_each_changed_field_only() {
         .update_tag(
             &env.member.caller,
             PROJECT,
-            t,
+            &t.to_string(),
             &TagPatch {
                 color: Some(Some("#00ff00".into())),
                 desc: Some(Some("About".into())),
@@ -1199,7 +1328,7 @@ async fn fr_aud_014_consequence_entries_list_what_changed_on_their_object() {
     let since = log(&env).await.len();
     env.services()
         .tags()
-        .delete_tag(&env.member.caller, PROJECT, a)
+        .delete_tag(&env.member.caller, PROJECT, &a.to_string())
         .await
         .expect("delete tag");
     let entries = log_after(&env, since).await;
@@ -1281,10 +1410,7 @@ async fn bulk_assignment_re_runs_when_a_named_item_moved_between_its_read_and_it
     };
     let (done, ()) = tokio::join!(assign, move_it);
     let done = done.expect("assign after the re-run");
-    assert_eq!(
-        done.changed.iter().map(|w| w.get()).collect::<Vec<_>>(),
-        [wi]
-    );
+    assert_eq!(changed(&done), [wi]);
     let entry = log(&env).await.pop().expect("entry");
     assert_eq!(
         entry.changes,
@@ -1320,12 +1446,12 @@ async fn bulk_assignment_and_the_close_of_its_target_end_as_one_serial_order_all
     );
     closed.expect("the close succeeds in either order (the item is closed)");
     let in_sprint = env.get(wi).await.item.sprint().map(SprintId::get);
-    match assigned {
-        Ok(_) => assert_eq!(in_sprint, Some(s)),
-        Err(error) => {
-            assert_eq!(failures(&error), [(wi, Code::SprAssignmentFrozen)]);
-            assert_eq!(in_sprint, None);
-        }
+    let assigned = assigned.expect("the operation itself is accepted in either order");
+    if changed(&assigned) == [wi] {
+        assert_eq!(in_sprint, Some(s));
+    } else {
+        assert_eq!(refused(&assigned), [(wi, Code::SprAssignmentFrozen)]);
+        assert_eq!(in_sprint, None);
     }
     env.stop().await;
 }
@@ -1343,7 +1469,7 @@ async fn a_move_without_from_against_a_second_column_tag_infers_or_refuses() {
             PROJECT,
             &NewBoardInput {
                 name: Some("B".into()),
-                tags: vec![doing, review],
+                tags: vec![doing.to_string(), review.to_string()],
             },
         )
         .await
@@ -1358,17 +1484,18 @@ async fn a_move_without_from_against_a_second_column_tag_infers_or_refuses() {
     let wi = env.wi("task", None).await;
     apply(&env, wi, doing).await;
     let input = CardMoveInput {
-        wiid: Some(wi),
-        to: Some(closed),
+        wiid: Some(wi.to_string()),
+        to: Some(closed.to_string()),
         ..CardMoveInput::default()
     };
+    let review = review.to_string();
     let (moved, tagged) = tokio::join!(
         env.services()
             .boards()
             .move_card(&env.member.caller, PROJECT, board.id.get(), &input),
         env.services()
             .work_items()
-            .apply_tag(&env.member.caller, PROJECT, wi, review)
+            .apply_tag(&env.member.caller, PROJECT, wi, &review)
     );
     match moved {
         Ok(detail) => assert!(detail.item.closeddt().is_some()),

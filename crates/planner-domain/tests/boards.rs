@@ -2,7 +2,7 @@
 //! FR-KBN-002, FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024).
 
 use planner_domain::entities::{
-    Board, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, NewBoardColumn,
+    Board, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, NewBoardColumn, Place,
 };
 use planner_domain::enums::BoardColumnKind;
 use planner_domain::ids::{BoardColumnId, BoardId, TagId};
@@ -30,10 +30,15 @@ fn board(n: u16) -> Board {
         BOARD,
         name(),
         OPEN,
-        (1..=n).map(|i| (col(i), tag(i), u8::try_from(i).unwrap())),
+        (1..=n).map(|i| (col(i), tag(i), u8::try_from(i).unwrap(), None)),
         CLOSED,
     )
     .unwrap()
+}
+
+/// The tag column ids of `board`, in order.
+fn order(board: &Board) -> Vec<u16> {
+    tag_columns(board).iter().map(|(id, _, _)| *id).collect()
 }
 
 /// The tag columns of `board` as (column id, tag, position).
@@ -160,12 +165,12 @@ fn fr_kbn_024_new_board_refuses_51_tags() {
 
 #[test]
 fn la8_board_column_restore_keeps_every_field() {
-    let column = BoardColumn::restore(col(3), BOARD, BoardColumnKind::Tag(tag(4)), Some(2));
+    let column = BoardColumn::restore(col(3), BOARD, BoardColumnKind::Tag(tag(4)), Some(2), None);
     assert_eq!(
         (column.id, column.board(), column.kind, column.position()),
         (col(3), BOARD, BoardColumnKind::Tag(tag(4)), Some(2))
     );
-    let open = BoardColumn::restore(OPEN, BOARD, BoardColumnKind::Open, None);
+    let open = BoardColumn::restore(OPEN, BOARD, BoardColumnKind::Open, None, None);
     assert_eq!(open.position(), None);
 }
 
@@ -176,9 +181,9 @@ fn dm4_fr_kbn_002_board_restore_orders_tag_columns_by_position() {
         name(),
         OPEN,
         [
-            (col(3), tag(30), 3),
-            (col(1), tag(10), 1),
-            (col(2), tag(20), 2),
+            (col(3), tag(30), 3, None),
+            (col(1), tag(10), 1, None),
+            (col(2), tag(20), 2, None),
         ],
         CLOSED,
     )
@@ -204,7 +209,7 @@ fn dm4_fr_kbn_020_board_restore_refuses_a_repeated_tag() {
         BOARD,
         name(),
         OPEN,
-        [(col(1), tag(5), 1), (col(2), tag(5), 2)],
+        [(col(1), tag(5), 1, None), (col(2), tag(5), 2, None)],
         CLOSED,
     )
     .unwrap_err();
@@ -422,4 +427,83 @@ fn fr_kbn_023_reorder_refuses_anything_but_a_permutation() {
         assert_eq!(err.requirement(), Some("FR-KBN-023"));
     }
     assert_eq!(b, board(3));
+}
+
+// ------------------------------------------------------------------------------------------
+// move_tag_column, tags (FR-KBN-047, FR-KBN-070)
+// ------------------------------------------------------------------------------------------
+
+#[test]
+fn fr_kbn_070_move_places_the_column_beside_its_neighbour() {
+    for (column, anchor, place, want) in [
+        (3, 1, Place::Before, [3, 1, 2, 4]),
+        (3, 1, Place::After, [1, 3, 2, 4]),
+        (1, 3, Place::Before, [2, 1, 3, 4]),
+        (1, 3, Place::After, [2, 3, 1, 4]),
+        (1, 4, Place::After, [2, 3, 4, 1]),
+        // Already there: its place is kept.
+        (2, 1, Place::After, [1, 2, 3, 4]),
+        // Its own neighbour: last (FR-KBN-084).
+        (2, 2, Place::Before, [1, 3, 4, 2]),
+        (4, 4, Place::After, [1, 2, 3, 4]),
+    ] {
+        let mut b = board(4);
+        let moved_columns = b.move_tag_column(col(column), col(anchor), place).unwrap();
+        assert_eq!(order(&b), want, "{column} {place:?} {anchor}");
+        assert_eq!(moved_columns.is_empty(), want == [1, 2, 3, 4]);
+        assert_shape(&b);
+    }
+    let mut b = board(4);
+    let moved_columns = b.move_tag_column(col(3), col(2), Place::Before).unwrap();
+    assert_eq!(moved(&moved_columns), [(3, Some(2)), (2, Some(3))]);
+    assert_eq!(b.tags(), [tag(1), tag(3), tag(2), tag(4)]);
+}
+
+#[test]
+fn fr_kbn_070_move_beside_a_missing_neighbour_goes_last() {
+    for anchor in [col(77), OPEN, CLOSED] {
+        for place in [Place::Before, Place::After] {
+            let mut b = board(3);
+            b.move_tag_column(col(1), anchor, place).unwrap();
+            assert_eq!(order(&b), [2, 3, 1], "{anchor:?} {place:?}");
+        }
+    }
+}
+
+#[test]
+fn fr_kbn_070_move_refuses_a_missing_or_fixed_column() {
+    let mut b = board(3);
+    let err = b
+        .move_tag_column(col(77), col(1), Place::After)
+        .unwrap_err();
+    assert_eq!(err, EntityError::BoardColumnNotOnBoard(col(77)));
+    for fixed in [OPEN, CLOSED] {
+        let err = b.move_tag_column(fixed, col(1), Place::After).unwrap_err();
+        assert_eq!(err, EntityError::BoardFixedColumn(fixed));
+    }
+    assert_eq!(b, board(3));
+}
+
+#[test]
+fn fr_kbn_070_move_keeps_ids_and_limits_and_closes_position_gaps() {
+    let limit = planner_domain::values::WipLimit::new(4).unwrap();
+    // Positions 1, 3, 4: a deleted tag took the column at 2 with it.
+    let mut b = Board::restore(
+        BOARD,
+        name(),
+        OPEN,
+        [
+            (col(1), tag(1), 1, None),
+            (col(3), tag(3), 3, Some(limit)),
+            (col(4), tag(4), 4, None),
+        ],
+        CLOSED,
+    )
+    .unwrap();
+    b.move_tag_column(col(3), col(1), Place::Before).unwrap();
+    assert_eq!(
+        tag_columns(&b),
+        [(3, 3, Some(1)), (1, 1, Some(2)), (4, 4, Some(3))]
+    );
+    assert_eq!(b.columns()[1].wip_limit(), Some(limit));
 }

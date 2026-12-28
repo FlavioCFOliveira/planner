@@ -7,7 +7,7 @@ use clap::{Args, Subcommand};
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::designators;
+use crate::cmd::designators::Id32;
 use crate::exit::Exit;
 use crate::output::CliError;
 use crate::schema::{Meta, Sends};
@@ -37,15 +37,15 @@ const PHOTO_USER_HELP: &str = "User id (digits only; an e-mail address is not ac
 /// `user show`.
 #[derive(Debug, Args)]
 pub struct ShowArgs {
-    #[arg(value_name = "USER", value_parser = designators::user_id, help = SHOW_USER_HELP)]
-    user: u32,
+    #[arg(value_name = "USER", help = SHOW_USER_HELP)]
+    user: Id32,
 }
 
 /// `user photo`.
 #[derive(Debug, Args)]
 pub struct PhotoArgs {
-    #[arg(value_name = "USER", value_parser = designators::user_id, help = PHOTO_USER_HELP)]
-    user: u32,
+    #[arg(value_name = "USER", help = PHOTO_USER_HELP)]
+    user: Id32,
     /// File to write, created or replaced; not written unless the server returns the photo.
     #[arg(long, value_name = "PATH")]
     out: PathBuf,
@@ -72,26 +72,26 @@ pub const META: &[Meta] = &[
 /// Runs a `user` command.
 pub fn run(command: UserCommand, ctx: &Context) -> Result<Exit, CliError> {
     match command {
-        UserCommand::Show(a) => ctx.call(&show_request(a.user)),
-        UserCommand::Photo(a) => ctx.download(&photo_request(a.user), &a.out),
+        UserCommand::Show(a) => ctx.call(&show_request(&a.user)),
+        UserCommand::Photo(a) => ctx.download(&photo_request(&a.user), &a.out),
     }
 }
 
 /// `GET /users/{user}`.
-fn show_request(user: u32) -> ApiRequest {
-    ApiRequest::get(&["users", &user.to_string()])
+fn show_request(Id32(user): &Id32) -> ApiRequest {
+    ApiRequest::get(&["users", user])
 }
 
 /// `GET /users/{user}/photo`.
-fn photo_request(user: u32) -> ApiRequest {
-    ApiRequest::get(&["users", &user.to_string(), "photo"])
+fn photo_request(Id32(user): &Id32) -> ApiRequest {
+    ApiRequest::get(&["users", user, "photo"])
 }
 
 /// The request of a `user` command.
 #[cfg(test)]
 pub(super) fn request(command: UserCommand) -> ApiRequest {
     match command {
-        UserCommand::Show(a) => show_request(a.user),
-        UserCommand::Photo(a) => photo_request(a.user),
+        UserCommand::Show(a) => show_request(&a.user),
+        UserCommand::Photo(a) => photo_request(&a.user),
     }
 }

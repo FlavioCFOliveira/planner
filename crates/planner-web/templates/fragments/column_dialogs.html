@@ -1,0 +1,15 @@
+{%- import "macros.html" as m -%}
+{#- The dialogs of a tag column's list actions, for the owner (included by `board.html` after the
+    column header, so a header swap leaves them): the WIP limit form (FR-KBN-036; `PATCH
+    …/columns/{column_id}`, answered with the header; empty clears) and the `Remove list`
+    confirmation (FR-KBN-049, FR-PLT-019; `DELETE …/columns/{column_id}`, which removes that
+    column only, FR-KBN-070). An `hx-delete` form is covered by the `X-CSRF-Token` header alone
+    (security.md CSRF step 2), so it takes no token. -#}
+{% call m::dialog("wip", column_id, "Set the WIP limit", "", "Save", "btn-primary") %}<form novalidate id="confirm-wip-{{ column_id }}-form" class="text-start mt-3" hx-patch="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ column_id }}" hx-target="#col-{{ column_id }}-header" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="context" value="board">
+<label class="form-label" for="wip-{{ column_id }}">WIP limit</label>
+<input type="text" class="form-control" id="wip-{{ column_id }}" name="wip_limit" inputmode="numeric" value="{% if let Some(limit) = column.wip_limit %}{{ limit.get() }}{% endif %}">
+<div class="form-hint">Leave empty for no limit. The limit never blocks a move.</div>
+</form>{% endcall %}
+{% call m::dialog("remove-list", column_id, "Remove this list?", "The list leaves the board; its tag and the Work Items stay.", "Remove list", "btn-danger") %}<form novalidate id="confirm-remove-list-{{ column_id }}-form" data-board-reload="keep" hx-delete="/projects/{{ project.name.as_str() }}/boards/{{ board_id }}/columns/{{ column_id }}" hx-swap="none"></form>{% endcall %}

@@ -11,12 +11,12 @@ use planner_domain::ids::TagId;
 /// padded spellings of a literal are not accepted unless they are the literal itself.
 fn round_trip<T: Copy + PartialEq + std::fmt::Debug>(
     pairs: &[(T, &str)],
-    as_db_str: impl Fn(T) -> &'static str,
-    from_db_str: impl Fn(&str) -> Option<T>,
+    as_str: impl Fn(T) -> &'static str,
+    from_literal: impl Fn(&str) -> Option<T>,
 ) {
     for &(variant, literal) in pairs {
-        assert_eq!(as_db_str(variant), literal);
-        assert_eq!(from_db_str(literal), Some(variant), "{literal}");
+        assert_eq!(as_str(variant), literal);
+        assert_eq!(from_literal(literal), Some(variant), "{literal}");
         for other in [
             literal.to_uppercase(),
             literal.to_lowercase(),
@@ -24,7 +24,7 @@ fn round_trip<T: Copy + PartialEq + std::fmt::Debug>(
             format!("{literal} "),
         ] {
             if other != literal {
-                assert_eq!(from_db_str(&other), None, "{other:?}");
+                assert_eq!(from_literal(&other), None, "{other:?}");
             }
         }
     }
@@ -32,8 +32,8 @@ fn round_trip<T: Copy + PartialEq + std::fmt::Debug>(
     literals.sort_unstable();
     literals.dedup();
     assert_eq!(literals.len(), pairs.len(), "literals are one-to-one");
-    assert_eq!(from_db_str(""), None);
-    assert_eq!(from_db_str("unknown"), None);
+    assert_eq!(from_literal(""), None);
+    assert_eq!(from_literal("unknown"), None);
 }
 
 const KINDS: [(WorkItemKind, &str); 8] = [
@@ -49,8 +49,8 @@ const KINDS: [(WorkItemKind, &str); 8] = [
 
 #[test]
 fn fr_wi_001_work_item_kind_literals_round_trip() {
-    round_trip(&KINDS, WorkItemKind::as_db_str, WorkItemKind::from_db_str);
-    assert_eq!(WorkItemKind::from_db_str("user_story"), None);
+    round_trip(&KINDS, WorkItemKind::as_str, WorkItemKind::from_literal);
+    assert_eq!(WorkItemKind::from_literal("user_story"), None);
 }
 
 #[test]
@@ -73,11 +73,11 @@ fn br_cmt_001_comment_kind_literals_round_trip() {
             (CommentKind::Review, "REVIEW"),
             (CommentKind::Debt, "DEBT"),
         ],
-        CommentKind::as_db_str,
-        CommentKind::from_db_str,
+        CommentKind::as_str,
+        CommentKind::from_literal,
     );
-    assert_eq!(CommentKind::from_db_str("FOLLOWUP"), None);
-    assert_eq!(CommentKind::from_db_str("FOLLOW_UP"), None);
+    assert_eq!(CommentKind::from_literal("FOLLOWUP"), None);
+    assert_eq!(CommentKind::from_literal("FOLLOW_UP"), None);
 }
 
 #[test]
@@ -88,8 +88,8 @@ fn fr_spr_005_sprint_state_literals_round_trip() {
             (SprintState::Active, "active"),
             (SprintState::Closed, "closed"),
         ],
-        SprintState::as_db_str,
-        SprintState::from_db_str,
+        SprintState::as_str,
+        SprintState::from_literal,
     );
 }
 
@@ -101,8 +101,8 @@ fn fr_acc_002_role_literals_round_trip() {
             (Role::Member, "member"),
             (Role::Viewer, "viewer"),
         ],
-        Role::as_db_str,
-        Role::from_db_str,
+        Role::as_str,
+        Role::from_literal,
     );
 }
 
@@ -113,11 +113,11 @@ fn fr_auth_062_token_kind_literals_round_trip() {
             (TokenKind::Login, "login"),
             (TokenKind::SetupToken, "setup-token"),
         ],
-        TokenKind::as_db_str,
-        TokenKind::from_db_str,
+        TokenKind::as_str,
+        TokenKind::from_literal,
     );
-    assert_eq!(TokenKind::from_db_str("setup_token"), None);
-    assert_eq!(TokenKind::from_db_str("Login"), None);
+    assert_eq!(TokenKind::from_literal("setup_token"), None);
+    assert_eq!(TokenKind::from_literal("Login"), None);
 }
 
 #[test]
@@ -128,8 +128,8 @@ fn audit_action_literals_round_trip() {
             (AuditAction::Modify, "modify"),
             (AuditAction::Delete, "delete"),
         ],
-        AuditAction::as_db_str,
-        AuditAction::from_db_str,
+        AuditAction::as_str,
+        AuditAction::from_literal,
     );
 }
 
@@ -145,8 +145,8 @@ fn fr_aud_009_fr_aud_015_project_audit_entity_literals_round_trip() {
             (ProjectAuditEntity::Release, "release"),
             (ProjectAuditEntity::Project, "project"),
         ],
-        ProjectAuditEntity::as_db_str,
-        ProjectAuditEntity::from_db_str,
+        ProjectAuditEntity::as_str,
+        ProjectAuditEntity::from_literal,
     );
 }
 
@@ -159,8 +159,8 @@ fn fr_aud_007_platform_audit_entity_literals_round_trip() {
             (PlatformAuditEntity::Role, "role"),
             (PlatformAuditEntity::Token, "token"),
         ],
-        PlatformAuditEntity::as_db_str,
-        PlatformAuditEntity::from_db_str,
+        PlatformAuditEntity::as_str,
+        PlatformAuditEntity::from_literal,
     );
 }
 
@@ -172,8 +172,8 @@ fn project_state_literals_round_trip() {
             (ProjectState::Active, "active"),
             (ProjectState::Deleting, "deleting"),
         ],
-        ProjectState::as_db_str,
-        ProjectState::from_db_str,
+        ProjectState::as_str,
+        ProjectState::from_literal,
     );
 }
 
@@ -185,20 +185,20 @@ fn fr_kbn_002_fr_kbn_003_board_column_kind_round_trips_with_tag_id() {
         (BoardColumnKind::Tag(tag), "tag", Some(tag)),
         (BoardColumnKind::Closed, "closed", None),
     ] {
-        assert_eq!(kind.as_db_str(), literal);
+        assert_eq!(kind.as_str(), literal);
         assert_eq!(kind.tag_id(), tag_id);
-        assert_eq!(BoardColumnKind::from_db_str(literal, tag_id), Some(kind));
+        assert_eq!(BoardColumnKind::from_literal(literal, tag_id), Some(kind));
     }
 }
 
 #[test]
 fn fr_kbn_002_board_column_kind_refuses_a_tag_id_mismatch() {
     let tag = Some(TagId::new(1));
-    assert_eq!(BoardColumnKind::from_db_str("open", tag), None);
-    assert_eq!(BoardColumnKind::from_db_str("closed", tag), None);
-    assert_eq!(BoardColumnKind::from_db_str("tag", None), None);
-    assert_eq!(BoardColumnKind::from_db_str("TAG", tag), None);
-    assert_eq!(BoardColumnKind::from_db_str("", None), None);
+    assert_eq!(BoardColumnKind::from_literal("open", tag), None);
+    assert_eq!(BoardColumnKind::from_literal("closed", tag), None);
+    assert_eq!(BoardColumnKind::from_literal("tag", None), None);
+    assert_eq!(BoardColumnKind::from_literal("TAG", tag), None);
+    assert_eq!(BoardColumnKind::from_literal("", None), None);
 }
 
 /// The table of BR-WI-014, written out independently of the implementation: (parent, child).
@@ -272,6 +272,30 @@ fn fr_wi_016_allowed_parent_kinds_follow_br_wi_014_in_fr_wi_001_order() {
     }
 }
 
+/// FR-VIEW-095, FR-VIEW-076: the parents that several kinds can share, and the children of a kind,
+/// follow the table of BR-WI-014.
+#[test]
+fn br_wi_014_common_parents_and_children_follow_the_table() {
+    use WorkItemKind::{Defect, Epic, Feature, Issue, Refactoring, Spike, Task, UserStory};
+    let common = WorkItemKind::common_parent_kinds;
+    assert_eq!(
+        common(&[Task, Task]),
+        [UserStory, Defect, Refactoring, Spike]
+    );
+    assert_eq!(common(&[Feature]), [Epic]);
+    for kinds in [vec![Feature, UserStory], vec![Task, Epic], vec![Issue]] {
+        assert!(common(&kinds).is_empty(), "{kinds:?}");
+    }
+    for (parent, _) in KINDS {
+        let expected: Vec<WorkItemKind> = KINDS
+            .iter()
+            .map(|(child, _)| *child)
+            .filter(|child| BR_WI_014.contains(&(parent, *child)))
+            .collect();
+        assert_eq!(parent.allowed_child_kinds(), expected, "{parent:?}");
+    }
+}
+
 #[test]
 fn br_wi_016_epic_issue_defect_refactoring_spike_never_have_a_parent() {
     for child in [
@@ -287,6 +311,23 @@ fn br_wi_016_epic_issue_defect_refactoring_spike_never_have_a_parent() {
                 "{child:?} under {parent:?}"
             );
         }
+    }
+}
+
+/// BR-WI-014, BR-WI-016: Task → User Story → Feature → Epic is the longest chain.
+#[test]
+fn br_wi_014_the_longest_parent_chain_of_each_kind() {
+    let chains: Vec<u8> = WorkItemKind::ALL
+        .into_iter()
+        .map(WorkItemKind::longest_parent_chain)
+        .collect();
+    assert_eq!(chains, [0, 1, 2, 3, 0, 0, 0, 0]);
+    for kind in WorkItemKind::ALL {
+        assert_eq!(
+            kind.may_have_parent(),
+            !kind.allowed_parent_kinds().is_empty(),
+            "{kind:?}"
+        );
     }
 }
 
@@ -325,6 +366,25 @@ fn fr_rel_007_only_issue_may_not_join_a_release() {
         assert_eq!(
             kind.may_join_release(),
             kind != WorkItemKind::Issue,
+            "{kind:?}"
+        );
+    }
+}
+
+/// FR-WI-009, FR-WI-016, BR-WI-014: the kinds that may block, and those that may be a parent.
+#[test]
+fn the_kinds_that_block_and_the_kinds_that_admit_a_child() {
+    assert_eq!(WorkItemKind::blocking_kinds(), [WorkItemKind::Issue]);
+    for kind in WorkItemKind::ALL {
+        assert_eq!(
+            WorkItemKind::blocking_kinds().contains(&kind),
+            kind.may_block()
+        );
+        assert_eq!(
+            WorkItemKind::parent_kinds().contains(&kind),
+            WorkItemKind::ALL
+                .iter()
+                .any(|child| child.may_have_parent_of(kind)),
             "{kind:?}"
         );
     }

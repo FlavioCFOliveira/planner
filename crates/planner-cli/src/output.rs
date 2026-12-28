@@ -15,6 +15,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
+use crate::cmd::args::tag_not_found_detail;
 use crate::exit::Exit;
 
 /// The `code` of a local (CLI-raised) problem object (cli.md, Output).
@@ -62,11 +63,13 @@ pub enum ErrorCode {
     /// A tag written form that matches no tag of the project (exit 5, FR-CLI-015; cli.md, Tag
     /// arguments). Also a server code; the local one carries no `status` (C16).
     NotFound,
+    /// A bulk operation refused at least one Work Item (exit 9, FR-CLI-025).
+    WorkItemsRefused,
 }
 
 impl ErrorCode {
     /// Every local code, for `planner schema`.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Usage,
         Self::Network,
         Self::ConfigUnreadable,
@@ -86,6 +89,7 @@ impl ErrorCode {
         Self::LoginStateMismatch,
         Self::LoginNotPending,
         Self::NotFound,
+        Self::WorkItemsRefused,
     ];
 
     /// Whether the code is raised only by `auth login` and `auth setup-token`.
@@ -127,6 +131,7 @@ impl ErrorCode {
             Self::LoginStateMismatch => "LOGIN_STATE_MISMATCH",
             Self::LoginNotPending => "LOGIN_NOT_PENDING",
             Self::NotFound => "NOT_FOUND",
+            Self::WorkItemsRefused => "WORK_ITEMS_REFUSED",
         }
     }
 
@@ -154,6 +159,7 @@ impl ErrorCode {
             Self::LoginStateMismatch => "Login state mismatch",
             Self::LoginNotPending => "No pending login",
             Self::NotFound => "Not Found",
+            Self::WorkItemsRefused => "Work Items refused",
         }
     }
 
@@ -180,6 +186,7 @@ impl ErrorCode {
             | Self::DeviceIdInvalid
             | Self::ServerUrlMissing => Exit::Local,
             Self::NotFound => Exit::NotFound,
+            Self::WorkItemsRefused => Exit::WorkItemsRefused,
         }
     }
 }
@@ -199,6 +206,16 @@ impl CliError {
             code,
             detail: detail.into(),
         }
+    }
+
+    /// The same failure of the request of a bulk operation: one without an answer says that its
+    /// effect is not known (FR-CLI-025).
+    #[must_use]
+    pub fn of_bulk(mut self) -> Self {
+        if self.code == ErrorCode::Network {
+            self.detail = with_unknown_effect(&self.detail);
+        }
+        self
     }
 
     /// The exit code of this failure.
@@ -295,6 +312,81 @@ pub fn print_problem(body: &[u8]) {
     let _ = write_line(&mut io::stderr().lock(), body);
 }
 
+/// `detail`, of a bulk operation that got no answer from the server (FR-CLI-025).
+fn with_unknown_effect(detail: &str) -> String {
+    format!(
+        "{}; it is not known whether the changes were applied: read the Work Items before you \
+         run it again.",
+        detail.trim_end().trim_end_matches('.')
+    )
+}
+
+/// Prints the result of a bulk operation that was not refused as a whole and returns its exit code
+/// (FR-CLI-025): with every Work Item accepted, the body unchanged on stdout; otherwise, on stderr,
+/// the failure object `WORK_ITEMS_REFUSED` with every member of the body.
+///
+/// Errors: a local output failure, or a body that is no result.
+pub fn emit_bulk_result(body: &[u8]) -> Result<Exit, CliError> {
+    match bulk_failure_body(body)? {
+        None => {
+            print_body(body)?;
+            Ok(Exit::Success)
+        }
+        Some(failure) => {
+            print_problem(&failure);
+            Ok(Exit::WorkItemsRefused)
+        }
+    }
+}
+
+/// The failure object of the result `body` of a bulk operation, unwritten; `None` when every Work
+/// Item was accepted.
+fn bulk_failure_body(body: &[u8]) -> Result<Option<Vec<u8>>, CliError> {
+    let result = match serde_json::from_slice::<OrderedJson>(body) {
+        Ok(OrderedJson::Object(members)) => members,
+        _ => Vec::new(),
+    };
+    let outcome = result.iter().find_map(|(name, value)| match value {
+        OrderedJson::String(outcome) if name == "outcome" => Some(outcome.as_str()),
+        _ => None,
+    });
+    let detail = match outcome {
+        Some("all") => return Ok(None),
+        Some("some") => {
+            "Some Work Items were accepted, those in changed and unchanged, and stay so; those in \
+             refused were not changed."
+        }
+        Some("none") => "Every Work Item was refused; nothing changed.",
+        _ => {
+            return Err(CliError::new(
+                ErrorCode::Network,
+                "the server answered a bulk operation with a body that is not its result",
+            )
+            .of_bulk());
+        }
+    };
+    let code = ErrorCode::WorkItemsRefused;
+    let text = |text: &str| OrderedJson::String(text.to_owned());
+    let mut members = vec![
+        ("title".to_owned(), text(code.title())),
+        ("detail".to_owned(), text(detail)),
+        ("code".to_owned(), text(code.as_str())),
+    ];
+    members.extend(result);
+    members.push((
+        "exit".to_owned(),
+        OrderedJson::from(u64::from(code.exit().code())),
+    ));
+    serde_json::to_vec(&OrderedJson::Object(members))
+        .map(Some)
+        .map_err(|e| {
+            CliError::new(
+                ErrorCode::IoError,
+                format!("cannot serialise the output: {e}"),
+            )
+        })
+}
+
 /// Prints a server response and returns its exit code (cli.md, Output and Exit codes).
 ///
 /// 2xx: the body unchanged on stdout (`{}` when empty). Any other status: the
@@ -305,18 +397,19 @@ pub fn emit_api_response(status: u16, body: &[u8]) -> Result<Exit, CliError> {
         print_body(body)?;
         return Ok(exit);
     }
-    Ok(emit_failure_response(status, body, None))
+    Ok(emit_failure_response(status, body, None, false))
 }
 
 /// A `detail` the CLI writes on a failure response that matches, naming the command that
 /// recovers, which the server never names (cli.md, User arguments: the 404 of FR-CLI-019, whose
 /// `detail` names `planner member search`; the 409 `ACC_ALREADY_MEMBER` of FR-ACC-025 of
-/// `member add`, whose `detail` gains the `planner member set-role` to run).
+/// `member add`, whose `detail` gains the `planner member set-role` to run; the refusals of
+/// `--base` of `board update`, which gain the command that reads the board, FR-KBN-083).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetailRewrite {
     /// The HTTP status the response must have.
     pub status: u16,
-    /// The `requirement` member the problem must carry.
+    /// The `requirement` that the problem, or one of its `errors`, must carry.
     pub requirement: &'static str,
     /// How the CLI's text combines with the server's `detail`.
     pub detail: DetailText,
@@ -327,6 +420,11 @@ pub struct DetailRewrite {
 pub enum DetailText {
     /// Written in place of the server's `detail`.
     Replace(String),
+    /// Written in place of the server's `detail`, naming the tags of its `missing_tags` (FR-CLI-015).
+    Tags {
+        /// The project of the command.
+        project: String,
+    },
     /// Appended to the server's `detail`, whose final full stop is dropped (the text starts
     /// with `; `); written alone when the problem has no `detail`.
     Append(String),
@@ -336,16 +434,22 @@ impl DetailRewrite {
     /// The `detail` this rewrite gives the problem `body` of a `status` response, if it matches.
     fn apply(&self, status: u16, body: &[u8]) -> Option<String> {
         let problem = serde_json::from_slice::<serde_json::Value>(body).ok()?;
-        if self.status != status
-            || problem
-                .get("requirement")
-                .and_then(serde_json::Value::as_str)
-                != Some(self.requirement)
-        {
+        let cited = |entry: &serde_json::Value| entry["requirement"] == self.requirement;
+        let in_errors = || {
+            problem["errors"]
+                .as_array()
+                .is_some_and(|errors| errors.iter().any(cited))
+        };
+        if self.status != status || !(cited(&problem) || in_errors()) {
             return None;
         }
         Some(match &self.detail {
             DetailText::Replace(text) => text.clone(),
+            DetailText::Tags { project } => {
+                let missing = problem.get("missing_tags")?.as_array()?;
+                let missing: Vec<&str> = missing.iter().filter_map(|tag| tag.as_str()).collect();
+                tag_not_found_detail(project, &missing)
+            }
             DetailText::Append(text) => {
                 let server = problem
                     .get("detail")
@@ -369,9 +473,10 @@ impl DetailRewrite {
 /// `detail` when given; `status` is set to the HTTP status; `exit` is appended. Any other
 /// body is replaced by a synthesized problem `{title, status, detail, code: NETWORK, exit}`
 /// (cli.md, Non-problem failure responses: it comes from something other than planner,
-/// typically a proxy).
-fn emit_failure_response(status: u16, body: &[u8], detail: Option<&str>) -> Exit {
-    let (exit, rendered) = failure_body(status, body, detail);
+/// typically a proxy). `bulk`: of the request of a bulk operation; a server that did not answer it,
+/// or not in time, leaves its effect unknown, and `detail` says so (FR-CLI-025).
+fn emit_failure_response(status: u16, body: &[u8], detail: Option<&str>, bulk: bool) -> Exit {
+    let (exit, rendered) = failure_body(status, body, detail, bulk);
     if let Some(body) = rendered {
         print_problem(&body);
     }
@@ -379,34 +484,55 @@ fn emit_failure_response(status: u16, body: &[u8], detail: Option<&str>) -> Exit
 }
 
 /// The exit code and the failure object of [`emit_failure_response`], unwritten.
-fn failure_body(status: u16, body: &[u8], detail: Option<&str>) -> (Exit, Option<Vec<u8>>) {
+fn failure_body(
+    status: u16,
+    body: &[u8],
+    detail: Option<&str>,
+    bulk: bool,
+) -> (Exit, Option<Vec<u8>>) {
     let exit = Exit::from_http(status);
-    let rendered =
-        if let Ok(OrderedJson::Object(mut members)) = serde_json::from_slice::<OrderedJson>(body) {
-            if let Some(detail) = detail {
-                set_member(
-                    &mut members,
-                    "detail",
-                    OrderedJson::String(detail.to_owned()),
-                );
-            }
-            set_member(&mut members, "status", OrderedJson::from(u64::from(status)));
-            members.retain(|(name, _)| name != "exit");
-            members.push(("exit".to_owned(), OrderedJson::from(u64::from(exit.code()))));
-            serde_json::to_vec(&OrderedJson::Object(members)).ok()
-        } else {
-            let detail =
-                format!("the server answered {status} with a body that is not a problem object");
-            serde_json::to_vec(&ServerlessProblem {
-                title: reason_phrase(status),
-                status,
-                detail: &detail,
-                code: ErrorCode::Network.as_str(),
-                exit: exit.code(),
-            })
-            .ok()
-        };
+    let rendered = if let Ok(OrderedJson::Object(mut members)) =
+        serde_json::from_slice::<OrderedJson>(body)
+    {
+        if let Some(detail) = detail {
+            set_member(
+                &mut members,
+                "detail",
+                OrderedJson::String(detail.to_owned()),
+            );
+        }
+        if bulk && string_member(&members, "code") == Some("PROCESSING_TIMEOUT") {
+            let detail = with_unknown_effect(string_member(&members, "detail").unwrap_or_default());
+            set_member(&mut members, "detail", OrderedJson::String(detail));
+        }
+        set_member(&mut members, "status", OrderedJson::from(u64::from(status)));
+        members.retain(|(name, _)| name != "exit");
+        members.push(("exit".to_owned(), OrderedJson::from(u64::from(exit.code()))));
+        serde_json::to_vec(&OrderedJson::Object(members)).ok()
+    } else {
+        let mut detail =
+            format!("the server answered {status} with a body that is not a problem object");
+        if bulk && exit == Exit::Network {
+            detail = with_unknown_effect(&detail);
+        }
+        serde_json::to_vec(&ServerlessProblem {
+            title: reason_phrase(status),
+            status,
+            detail: &detail,
+            code: ErrorCode::Network.as_str(),
+            exit: exit.code(),
+        })
+        .ok()
+    };
     (exit, rendered)
+}
+
+/// The text of the member `name` of an object.
+fn string_member<'a>(members: &'a [(String, OrderedJson)], name: &str) -> Option<&'a str> {
+    members.iter().find_map(|(n, value)| match value {
+        OrderedJson::String(text) if n == name => Some(text.as_str()),
+        _ => None,
+    })
 }
 
 /// Sets the member `name` of an object: in its place when present, else appended.
@@ -606,12 +732,13 @@ pub const NOT_LOGGED_IN: &str = "The CLI is not logged in; run planner auth logi
 /// [`emit_api_response`], except that the `detail` of a 401 problem is replaced by the hint of
 /// `kind` (C14), a setup token's `DEVICE_MISMATCH` by [`SETUP_DEVICE_MISMATCH`], and that of a
 /// problem matching one of `rewrites` as the first such rewrite states (cli.md, User
-/// arguments); every other member is unchanged.
+/// arguments); every other member is unchanged. `bulk` as in [`emit_failure_response`].
 pub fn emit_api_failure(
     status: u16,
     body: &[u8],
     kind: CredentialKind,
     rewrites: &[DetailRewrite],
+    bulk: bool,
 ) -> Result<Exit, CliError> {
     if Exit::from_http(status) == Exit::Success {
         return emit_api_response(status, body);
@@ -621,7 +748,7 @@ pub fn emit_api_failure(
     } else {
         rewrites.iter().find_map(|r| r.apply(status, body))
     };
-    Ok(emit_failure_response(status, body, detail.as_deref()))
+    Ok(emit_failure_response(status, body, detail.as_deref(), bulk))
 }
 
 /// The `detail` of a 401 problem `body` of a request sent with a `kind` credential: the hint
@@ -768,8 +895,7 @@ pub fn emit_clap_error(err: &clap::Error, args: &[String], root: &clap::Command)
 }
 
 /// The first part of a usage failure's `detail` (cli.md, Usage failures, items 1 and 3): for a
-/// positional argument given as an option, the correct form to run; otherwise clap's sentence,
-/// with, for a value of the wrong letter case, the value as it must be written.
+/// positional argument given as an option, the correct form to run; otherwise clap's sentence.
 fn usage_sentence(err: &clap::Error, args: &[String], root: &clap::Command) -> String {
     if let Some(sentence) = positional_given_as_option(err, args, root) {
         return sentence;
@@ -777,26 +903,12 @@ fn usage_sentence(err: &clap::Error, args: &[String], root: &clap::Command) -> S
     if let Some(sentence) = work_items_not_repeated(err, args, root) {
         return sentence;
     }
-    let sentence = usage_detail(&err.render().to_string());
-    match case_hint(err, args, root) {
-        // clap's tip "a similar value exists" names the value without saying why it was
-        // refused; the case hint, the same for every value enum, takes its place.
-        Some(hint) => {
-            let mut parts: Vec<&str> = sentence
-                .split("; ")
-                .filter(|part| !part.starts_with("tip: a similar value exists"))
-                .collect();
-            parts.push(&hint);
-            parts.join("; ")
-        }
-        None => sentence,
-    }
+    usage_detail(&err.render().to_string())
 }
 
 /// The sentence of a repeatable `--wi` given several Work Item ids in one occurrence: `repeat
 /// --wi for each Work Item: --wi 39 --wi 31`. `values` are the ids as given.
-#[must_use]
-pub fn repeat_wi_sentence<S: AsRef<str>>(values: &[S]) -> String {
+fn repeat_wi_sentence<S: AsRef<str>>(values: &[S]) -> String {
     let repeated: Vec<String> = values
         .iter()
         .map(|value| format!("--wi {}", value.as_ref()))
@@ -966,35 +1078,6 @@ fn positional_aliases(arg: &clap::Arg, group: Option<&str>) -> Vec<String> {
     names.sort_unstable();
     names.dedup();
     names
-}
-
-/// For an invalid value that differs only in letter case from an allowed value of its
-/// argument (for example `comment add --kind decision`), the value as it must be written; the
-/// allowed values are listed by clap's own sentence.
-fn case_hint(err: &clap::Error, args: &[String], root: &clap::Command) -> Option<String> {
-    use clap::error::{ContextKind, ErrorKind};
-    if err.kind() != ErrorKind::InvalidValue {
-        return None;
-    }
-    let value = context_string(err, ContextKind::InvalidValue)?;
-    let arg_text = context_string(err, ContextKind::InvalidArg)?;
-    let long = arg_text
-        .strip_prefix("--")?
-        .split([' ', '='])
-        .next()?
-        .to_owned();
-    let (command, _) = named_command(root, args)?;
-    let arg = command
-        .get_arguments()
-        .find(|a| a.get_long() == Some(long.as_str()))?;
-    let allowed = arg
-        .get_possible_values()
-        .into_iter()
-        .find(|v| v.get_name() != value && v.get_name().eq_ignore_ascii_case(&value))?;
-    Some(format!(
-        "values are case-sensitive: write '{}', not '{value}'",
-        allowed.get_name()
-    ))
 }
 
 /// The `detail` of a usage failure (cli.md, Usage failures; NFR-USE-003): `sentence`, then,
@@ -1286,6 +1369,7 @@ mod tests {
             (ErrorCode::LoginStateMismatch, "LOGIN_STATE_MISMATCH", 2),
             (ErrorCode::LoginNotPending, "LOGIN_NOT_PENDING", 2),
             (ErrorCode::NotFound, "NOT_FOUND", 5),
+            (ErrorCode::WorkItemsRefused, "WORK_ITEMS_REFUSED", 9),
         ];
         assert_eq!(table.len(), ErrorCode::ALL.len());
         for (code, name, exit) in table {
@@ -1326,7 +1410,82 @@ mod tests {
 
     /// The failure object of a response, unwritten.
     fn failure_of(status: u16, body: &[u8], detail: Option<&str>) -> Vec<u8> {
-        failure_body(status, body, detail).1.expect("rendered")
+        failure_body(status, body, detail, false)
+            .1
+            .expect("rendered")
+    }
+
+    /// FR-CLI-025: every Work Item accepted is the success, whose body is passed on; any refused is
+    /// a failure object that says so, holds the whole result in its order and states exit 9; a body
+    /// that is no result is never taken for a success.
+    #[test]
+    fn fr_cli_025_a_refused_work_item_is_a_failure_of_its_own() {
+        let all =
+            br#"{"outcome":"all","changed":[4],"unchanged":[],"replaced_tags":[],"refused":[]}"#;
+        assert_eq!(bulk_failure_body(all).expect("a result"), None);
+        for (outcome, detail) in [
+            ("some", "Some Work Items were accepted"),
+            ("none", "Every Work Item was refused; nothing changed."),
+        ] {
+            let body = format!(
+                r#"{{"outcome":"{outcome}","changed":[],"unchanged":[],"replaced_tags":[],"refused":[{{"id":7,"code":"NOT_FOUND","detail":"x"}}]}}"#
+            );
+            let out = bulk_failure_body(body.as_bytes())
+                .expect("a result")
+                .expect("a failure");
+            assert_eq!(
+                member_names(&out),
+                [
+                    "title",
+                    "detail",
+                    "code",
+                    "outcome",
+                    "changed",
+                    "unchanged",
+                    "replaced_tags",
+                    "refused",
+                    "exit"
+                ]
+            );
+            let value: serde_json::Value = serde_json::from_slice(&out).expect("JSON");
+            assert_eq!(value["code"], "WORK_ITEMS_REFUSED");
+            assert_eq!(value["exit"], 9);
+            assert_eq!(value["refused"][0]["id"], 7);
+            let text = value["detail"].as_str().expect("detail");
+            assert!(text.starts_with(detail), "{text}");
+        }
+        for body in [&b"{}"[..], b"[]", b"", br#"{"changed":[],"unchanged":[]}"#] {
+            let error = bulk_failure_body(body).expect_err("no result");
+            assert_eq!(error.exit(), Exit::Network);
+            assert!(error.detail().contains("it is not known whether"));
+        }
+    }
+
+    /// FR-CLI-025: a bulk operation without the server's answer says that its effect is not known;
+    /// a refusal, and any other command, do not.
+    #[test]
+    fn fr_cli_025_no_answer_leaves_the_effect_unknown() {
+        let detail = |status, body: &[u8], bulk| {
+            let out = failure_body(status, body, None, bulk).1.expect("rendered");
+            let value: serde_json::Value = serde_json::from_slice(&out).expect("JSON");
+            value["detail"].as_str().expect("detail").to_owned()
+        };
+        let unknown = "it is not known whether the changes were applied";
+        let timeout = br#"{"detail":"Not in time.","code":"PROCESSING_TIMEOUT"}"#;
+        for (status, body) in [(503, &timeout[..]), (504, b"<html>"), (502, b"")] {
+            assert!(detail(status, body, true).contains(unknown), "{status}");
+            assert!(!detail(status, body, false).contains(unknown), "{status}");
+        }
+        for (status, body) in [
+            (404, &br#"{"detail":"x","code":"NOT_FOUND"}"#[..]),
+            (500, br#"{"detail":"x","code":"INTERNAL"}"#),
+        ] {
+            assert_eq!(detail(status, body, true), "x");
+        }
+        let lost = CliError::new(ErrorCode::Network, "no answer").of_bulk();
+        assert!(lost.detail().contains(unknown));
+        let usage = CliError::new(ErrorCode::Usage, "x").of_bulk();
+        assert_eq!(usage.detail(), "x");
     }
 
     /// FR-CLI-013, cli.md Failure object: a server problem keeps its members in their order,
@@ -1397,6 +1556,31 @@ mod tests {
         assert_eq!(rewrite.apply(404, b"<html>"), None);
     }
 
+    /// FR-CLI-015: the 404 of a tag names the tags of the refusal and `planner tag list`; another
+    /// refusal keeps the server's text.
+    #[test]
+    fn fr_cli_015_rewrite_names_the_missing_tags() {
+        let rewrite = crate::cmd::args::tag_not_found_rewrite("p1", "FR-TAG-021");
+        assert_eq!(
+            rewrite
+                .apply(
+                    404,
+                    br#"{"detail":"x","requirement":"FR-TAG-021","missing_tags":["bug","900"]}"#
+                )
+                .as_deref(),
+            Some(
+                "No tag of project p1 is written bug, 900; run planner tag list --project p1 for \
+                 the valid tags."
+            )
+        );
+        for (status, body) in [
+            (403, &br#"{"detail":"x","requirement":"FR-ACC-024"}"#[..]),
+            (404, br#"{"detail":"The project does not exist."}"#),
+        ] {
+            assert_eq!(rewrite.apply(status, body), None);
+        }
+    }
+
     /// FR-ACC-025: an appended text follows the server's `detail`, its full stop dropped, and
     /// stands alone when the problem has no `detail`.
     #[test]
@@ -1420,6 +1604,23 @@ mod tests {
                 .as_deref(),
             Some("to change it, run x")
         );
+    }
+
+    /// FR-KBN-083: a refusal of fields matches by the requirement of one of its `errors`.
+    #[test]
+    fn fr_kbn_083_rewrite_matches_the_requirement_of_a_field() {
+        let rewrite = DetailRewrite {
+            status: 400,
+            requirement: "FR-KBN-083",
+            detail: DetailText::Append("; run x".to_owned()),
+        };
+        let body = br#"{"detail":"One or more fields are invalid.","errors":[{"field":"name","requirement":"FR-PLT-006"},{"field":"base","requirement":"FR-KBN-083"}]}"#;
+        assert_eq!(
+            rewrite.apply(400, body).as_deref(),
+            Some("One or more fields are invalid; run x")
+        );
+        let other = br#"{"detail":"x","errors":[{"field":"name","requirement":"FR-PLT-006"}]}"#;
+        assert_eq!(rewrite.apply(400, other), None);
     }
 
     /// NFR-USE-003: the most specific help, and the valid names of an unknown group or
@@ -1494,11 +1695,6 @@ mod tests {
         assert!(
             other.starts_with("unexpected argument '--nosuch'"),
             "{other}"
-        );
-        let case = sentence(&["wi", "list", "--project", "p1", "--state", "OPEN"]);
-        assert!(
-            case.contains("write 'open', not 'OPEN'") || case.contains("a similar value exists"),
-            "{case}"
         );
     }
 

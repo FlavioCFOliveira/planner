@@ -1,8 +1,8 @@
 /* planner WEBSITE stylesheet, loaded after tabler.min.css (architecture.md A15, WEBSITE
    presentation). It holds only what Tabler 1.8.0 does not provide: the htmx indicator rules
    (htmx includeIndicatorCSS:false, security.md SE7), text that keeps its line breaks, the board
-   columns and SortableJS states, the Gantt chart SVG, the template icons, and the overrides of
-   Tabler's data: icons.
+   page (lists, cards, drawer, focus mode, filter bar, board switcher) and SortableJS states,
+   the Work Item list, the Work Item page, the Gantt chart SVG, the template icons, and the overrides of Tabler's data: icons.
    Colours come from Tabler's custom properties, so the dark colour mode applies (A16). */
 
 /* ---- htmx indicators (SE7: htmx's injected stylesheet is disabled) -------------------- */
@@ -27,31 +27,1806 @@
   overflow-wrap: anywhere;
 }
 
-/* ---- Kanban board: one column per board column, scrolled sideways -------------------- */
+/* ---- Kanban board (architecture.md, Board page; FR-KBN-040…058) ------------------------
+   GitLab's issue board arranged on Tabler 1.8.0 (written from scratch, no GitLab code): grey
+   400 px lists that scroll vertically on their own, a 4 px tag-colour top border (typed style
+   attribute), a header with collapse chevron, title, count and actions, a 2.5rem collapsed
+   strip, Tabler cards, a drawer that the board makes room for, and focus mode. Every
+   colour is a Tabler custom property, so the dark colour mode applies (A16). DOM contract:
+   classes and data-* attributes read by planner.js, documented with the templates. */
+
+/* Top bar: board switcher, filter bar (grows), buttons. */
+.board-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.board-topbar > .filter-bar {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+/* Board switcher: the toggle shows the board name; the search stays on top while the menu
+   scrolls (.dropdown-menu-scrollable). */
+.board-switcher-toggle {
+  max-width: 20rem;
+  gap: 0.5rem;
+}
+
+.board-switcher-toggle > .board-switcher-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-switcher-menu {
+  min-width: 16rem;
+  max-width: 24rem;
+}
+
+.board-switcher-menu .dropdown-item {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.board-switcher-search {
+  position: sticky;
+  top: calc(-1 * var(--tblr-dropdown-padding-y, 0px));
+  z-index: 1;
+  padding: 0.25rem var(--tblr-dropdown-item-padding-x, 0.75rem) 0.5rem;
+  background-color: var(--tblr-dropdown-bg);
+}
+
+/* Filter bar: a form-control-looking box holding the token pills, the token in progress and
+   the text input; the suggestions open below it. */
+/* The box takes the height of the buttons on one line and grows when the tokens wrap. */
+.filter-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+.filter-bar > .btn {
+  align-self: flex-start;
+}
+
+.filter-bar-box {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  cursor: text;
+}
+
+.filter-bar-box > .icon {
+  color: var(--tblr-secondary);
+}
+
+.filter-tokens {
+  display: contents;
+}
+
+.filter-bar-input {
+  flex: 1 1 8rem;
+  min-width: 8rem;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  color: inherit;
+  background: transparent;
+}
+
+.filter-token {
+  --tblr-tag-gap: 0.25rem;
+  max-width: 100%;
+  font-size: 0.8125rem;
+}
+
+.filter-token-field {
+  color: var(--tblr-secondary);
+}
+
+.filter-token-op {
+  font-weight: var(--tblr-font-weight-bold);
+}
+
+.filter-token-value {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-token-pending {
+  border-style: dashed;
+}
+
+/* Its cross is 16 px with thin strokes: at Tabler's opacity of 0.4 it is hardly seen (WCAG 2.2, 1.4.11). */
+.filter-token > .btn-close {
+  opacity: 0.75;
+}
+
+.filter-token > .btn-close:hover,
+.filter-token > .btn-close:focus-visible {
+  opacity: 1;
+}
+
+.filter-bar-menu {
+  top: 100%;
+  inset-inline-start: 0;
+  min-width: 16rem;
+  max-height: 20rem;
+  margin-top: 0.25rem;
+  overflow-y: auto;
+}
+
+/* Board area: the lists side by side, scrolled sideways; planner.js sets --board-top, the
+   board's distance from the top of the page, so the lists end at the bottom of the window.
+   Positioned, so that the visually hidden texts of the lists are clipped with them and do not
+   widen the page on a phone. */
+.board {
+  position: relative;
+  align-items: stretch;
+  height: max(20rem, calc(100vh - var(--board-top, 14rem) - 1rem));
+  padding-bottom: 0.5rem;
+}
 
 .board-column {
-  min-width: 16rem;
+  display: flex;
+  flex: 0 0 25rem;
+  flex-direction: column;
+  width: 25rem;
+  min-height: 0;
 }
 
-.board-cards {
-  min-height: 2.5rem;
+/* Column header: the drag handle of tag columns for the owner (FR-KBN-047). */
+.board-column-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 3rem;
+  padding: 0.5rem 0.5rem 0.5rem 0.25rem;
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
 }
 
-[data-move-url] [data-wiid] {
+.board-column[data-place-url] > .board-column-header {
   cursor: grab;
 }
 
-/* SortableJS default classes (ghostClass, chosenClass, dragClass). */
-.sortable-ghost {
-  opacity: 0.4;
+/* Above the card titles (0.875rem, bold too) in the hierarchy by size: Tabler's h3 size, 1rem. */
+.board-column-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--tblr-font-size-h3);
+  font-weight: var(--tblr-font-weight-bold);
+  line-height: var(--tblr-line-height-h3);
+  color: var(--tblr-body-color);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.sortable-chosen .card {
+.board-column-count {
+  flex: 0 0 auto;
+  font-size: 0.8125rem;
+  font-weight: var(--tblr-font-weight-bold);
+  color: var(--tblr-secondary);
+  white-space: nowrap;
+}
+
+/* FR-KBN-037: the header of a list over its WIP limit (the count itself is .text-danger). */
+.board-column.is-wip-exceeded > .board-column-header {
+  background-color: var(--tblr-danger-lt);
+}
+
+.board-column-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.board-cards {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  margin: 0;
+  padding: 0 0.5rem 0.5rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* Cards: Tabler's .card with GitLab's spacing (12 px padding, 8 px between rows). */
+.board-card {
+  --tblr-card-spacer-x: 0.75rem;
+  --tblr-card-spacer-y: 0.75rem;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+
+[data-move-url] > .board-card {
+  cursor: grab;
+}
+
+.board-card:hover {
+  background-image: linear-gradient(var(--tblr-bg-surface-tertiary), var(--tblr-bg-surface-tertiary));
+}
+
+.board-card:focus-visible {
+  outline: var(--tblr-focus-ring-width) solid var(--tblr-focus-ring-color);
+  outline-offset: 1px;
+}
+
+/* The card whose Work Item the drawer shows. */
+.board-card.is-active {
+  border-color: var(--tblr-primary);
+  box-shadow: 0 0 0 1px var(--tblr-primary);
+}
+
+.planner-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.board-card-title {
+  margin: 0;
+  padding-inline-end: 1.75rem;
+  font-size: 0.875rem;
+  font-weight: var(--tblr-font-weight-bold);
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.board-card-title a {
+  color: inherit;
+}
+
+.board-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.board-card-meta {
+  --tblr-icon-size: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  font-size: 0.75rem;
+  color: var(--tblr-secondary);
+}
+
+.board-card-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.board-card-assignee {
+  margin-inline-start: auto;
+}
+
+/* Move to start / end: shown on hover and while the card or its menu has the focus. */
+.board-card-menu {
+  position: absolute;
+  top: 0.375rem;
+  inset-inline-end: 0.375rem;
+  opacity: 0;
+}
+
+.board-card:hover .board-card-menu,
+.board-card:focus-within .board-card-menu,
+.board-card:focus .board-card-menu {
+  opacity: 1;
+}
+
+.board-cards > .pager {
+  text-align: center;
+}
+
+.board-cards-end {
+  padding: 0.75rem 0;
+  font-size: 0.8125rem;
+  color: var(--tblr-secondary);
+  text-align: center;
+}
+
+/* Collapsed list (FR-KBN-045): a 2.5rem strip, title and count written vertically. */
+.board-column.is-collapsed {
+  flex-basis: 2.5rem;
+  width: 2.5rem;
+}
+
+.board-column.is-collapsed > .board-column-header {
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0;
+}
+
+.board-column.is-collapsed .board-column-title,
+.board-column.is-collapsed .board-column-count {
+  flex: 0 1 auto;
+  max-height: 50vh;
+  writing-mode: vertical-rl;
+}
+
+.board-column.is-collapsed .board-column-actions,
+.board-column.is-collapsed > .board-cards {
+  display: none;
+}
+
+/* SortableJS states (ghostClass "is-ghost"; the fallback drag image "sortable-fallback"). */
+.is-ghost {
+  opacity: 0.3;
+}
+
+.sortable-fallback {
+  box-shadow: var(--tblr-shadow-dropdown);
+}
+
+body.is-dragging,
+body.is-dragging * {
+  cursor: grabbing !important;
+}
+
+/* Esc during a drag (FR-KBN-051): the element is back in place; its drag image hides. */
+body.is-drag-cancelled .sortable-fallback {
+  visibility: hidden;
+}
+
+/* Drawer (FR-KBN-044, FR-KBN-073 to FR-KBN-082): Tabler's offcanvas, whose width follows the
+   window (FR-KBN-080). While it is open the whole page narrows by that width, as GitLab narrows
+   its board area, so no list, filter control or menu sits under the drawer; the board keeps its
+   own horizontal scrolling. Below 576 px the drawer covers the window.
+   The upper limit leaves three whole columns beside it in a window of 1920 px. */
+:root {
+  --wi-panel-width: clamp(400px, calc(33vw + 120px), 672px);
+}
+
+.wi-panel {
+  --tblr-offcanvas-width: var(--wi-panel-width);
+  --tblr-offcanvas-padding-y: 1rem;
+}
+
+@media (min-width: 576px) {
+  .wi-panel-open > .page {
+    margin-inline-end: var(--wi-panel-width);
+  }
+}
+
+@media (max-width: 575.98px) {
+  .board-column {
+    flex-basis: calc(85vw - 15px);
+    width: calc(85vw - 15px);
+  }
+
+  .wi-panel {
+    --tblr-offcanvas-width: 100%;
+  }
+}
+
+/* The drawer itself takes the focus when it opens. */
+.wi-panel:focus-visible {
+  outline: var(--tblr-focus-ring-width) solid var(--tblr-focus-ring-color);
+  outline-offset: calc(-1 * var(--tblr-focus-ring-width));
+}
+
+/* As high while it loads, with the id alone, as with its controls: the content does not jump. */
+.wi-panel > .offcanvas-header {
+  min-height: calc(4rem + var(--tblr-border-width));
+}
+
+/* A target of at least 24 px: its padding follows the smaller padding of this header. */
+.wi-panel > .offcanvas-header > .btn-close {
+  min-height: 1.5rem;
+}
+
+/* In line with the content below it, and never squeezed by it. */
+.wi-panel > [data-error-box] {
+  flex: none;
+  margin-inline: var(--tblr-offcanvas-padding-x) !important;
+}
+
+.wi-panel > [data-error-box]:not(:empty) {
+  max-height: 40vh;
+  padding-top: 1rem;
+  overflow-y: auto;
+}
+
+/* Positioned: it clips the visually hidden texts of its content. */
+.wi-panel > .offcanvas-body {
+  position: relative;
+}
+
+.wi-panel-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+#wi-panel-parent-link:empty {
+  display: none;
+}
+
+/* The description ends before the fields begin. */
+.wi-panel-section {
+  margin-bottom: 0.5rem;
+}
+
+.wi-panel-section > h3 {
+  margin-bottom: 0.5rem;
+  font-size: var(--tblr-font-size-h2);
+  line-height: var(--tblr-line-height-h2);
+}
+
+/* One field: its label and its value on one baseline. */
+.wi-panel-field {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: 0.25rem 0.5rem;
+  align-items: baseline;
+}
+
+.wi-panel-label {
+  color: var(--tblr-secondary);
+}
+
+.wi-panel-value {
+  min-width: 0;
+}
+
+/* A value with its Edit button at the end of the row. */
+.wi-panel-value:has(> [hx-get]) {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+/* A long name of a Sprint or a Release: the list shows it whole. */
+.wi-panel-value > .form-select {
+  text-overflow: ellipsis;
+}
+
+.wi-panel-value > [hx-get] {
+  flex: 0 0 auto;
+}
+
+.wi-panel [data-autosave].htmx-request {
+  cursor: progress;
+}
+
+.wi-panel-more {
+  padding-block: 0.5rem;
+  border-block: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-panel-more > summary {
+  padding-block: 0.25rem;
+  font-weight: var(--tblr-font-weight-medium);
+  cursor: pointer;
+}
+
+.wi-panel-more > .wi-panel-field {
+  margin-top: 0.75rem;
+}
+
+/* The list of tags opens in the flow of the drawer and scrolls on its own. */
+.wi-panel-tags-list {
+  position: relative;
+  max-height: 18rem;
+  padding: 0.5rem;
+  overflow-y: auto;
+  border: var(--tblr-border-width) solid var(--tblr-border-color);
+  border-radius: var(--tblr-border-radius);
+}
+
+.wi-panel-tags-list > .form-check {
+  display: flex;
+  align-items: center;
+  width: auto;
+  min-height: 1.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.wi-panel-tags-list > .form-check > .form-check-input {
+  margin-block: 0;
+  margin-inline-end: 0.75rem;
+}
+
+.wi-panel-tags-list > [hidden] {
+  display: none !important;
+}
+
+.wi-panel-skeleton {
+  display: grid;
+  gap: 0.75rem;
+}
+
+/* The comments, a card on the item page, are a plain section here. */
+.wi-panel .comments.card {
+  --tblr-card-spacer-x: 0;
+  --tblr-card-cap-padding-x: 0;
+  --tblr-card-cap-padding-y: 0.75rem;
+  margin-bottom: 0 !important;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.wi-panel .comments .list-group-item {
+  padding-inline: 0;
+}
+
+/* The button, the form and the pages end where the other fields of the drawer do. */
+.wi-panel .comments .card-actions {
+  margin-inline-end: 0;
+}
+
+.wi-panel .comments > [data-form-slot] {
+  padding-inline: 0 !important;
+}
+
+.wi-panel .comments > .card-footer {
+  background: none;
+}
+
+.wi-panel .comments [data-form-slot]:empty {
+  display: none;
+}
+
+/* A dialog of the drawer: Bootstrap puts its backdrop (z-index 1050) at the end of the body, above
+   the drawer (1045) and so above the dialog the drawer holds. While such a dialog is shown,
+   which is while Bootstrap leaves it without aria-hidden, the drawer rises above the backdrop
+   and dims its own content as the backdrop dims the board; the dialog (1055) covers the window. */
+.wi-panel:has(.modal:not([aria-hidden])) {
+  z-index: 1055;
+}
+
+.wi-panel:has(.modal:not([aria-hidden]))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1050;
+  background-color: light-dark(var(--tblr-gray-800), var(--tblr-black));
+  opacity: 0.32;
+}
+
+/* The column list of a board form dialog: a row is dragged from anywhere but its Remove button. */
+.board-config-columns > li,
+.board-config-columns [data-col-handle] {
+  cursor: grab;
+}
+
+.board-config-columns > li {
+  background-color: var(--tblr-modal-bg);
+  user-select: none;
+}
+
+.board-config-columns > li:hover {
+  background-image: linear-gradient(var(--tblr-bg-surface-tertiary), var(--tblr-bg-surface-tertiary));
+}
+
+/* Tag picker (FR-KBN-072; macro tag_picker): Tabler's form-select on a button and its dropdown menu
+   as a popover, which planner.js places through the --picker-* properties. */
+.tag-picker {
+  text-align: start;
+}
+
+.tag-picker[aria-disabled="true"] {
+  color: var(--tblr-control-disabled-color);
+  background-color: var(--tblr-control-disabled-bg);
+}
+
+/* Tabler draws the text of a focused select in Firefox as a shadow, which a pill would inherit. */
+.tag-picker:-moz-focusring {
+  color: var(--tblr-control-fg);
+  text-shadow: none;
+}
+
+.tag-picker-list:popover-open {
+  position: fixed;
+  inset: var(--picker-top) auto auto var(--picker-left);
+  display: block;
+  width: max-content;
+  min-width: var(--picker-min-width);
+  max-width: var(--picker-max-width);
+  max-height: var(--picker-max-height);
+  border: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.tag-picker-list > .dropdown-item {
+  min-width: 0;
+  cursor: pointer;
+}
+
+/* The active option has an outline too: its pill can have any colour, its background is faint. */
+.tag-picker-list > .dropdown-item.active {
   outline: 2px solid var(--tblr-primary);
+  outline-offset: -2px;
 }
 
-.sortable-drag {
-  cursor: grabbing;
+/* In the board dialogs, the drawer and the list a tag of up to 102 characters is read whole: it wraps inside its pill, whose
+   radius is half the height of one line, so that the corners cut no text of the others. */
+.board-config-columns .planner-tag,
+.wi-panel-value .planner-tag,
+.wi-activity-text .planner-tag,
+.wi-row-tags .planner-tag,
+.tag-picker .planner-tag,
+.tag-picker-list .planner-tag,
+.modal-title .planner-tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+  border-radius: 0.625rem;
+}
+
+/* The deletion step of the board dialog, which is full screen on phones for its column list: a
+   question and two buttons, so as high as its content, like the other confirm dialogs. The
+   breakpoint is that of .modal-fullscreen-sm-down. */
+@media (max-width: 575.98px) {
+  .modal-fullscreen-sm-down > .modal-content[data-dialog-step="delete"] {
+    height: auto;
+    margin-inline: var(--tblr-modal-margin);
+    border: var(--tblr-modal-border-width) solid var(--tblr-modal-border-color);
+    border-radius: var(--tblr-modal-border-radius);
+  }
+}
+
+/* Focus mode (FR-KBN-046): the navigation, the project menu ([data-focus-hide] in layout.html)
+   and the page header hide; the board takes the whole width. */
+.board-focus [data-focus-hide],
+.board-focus .page-header {
+  display: none !important;
+}
+
+.board-focus .page-body > .container-xl {
+  max-width: none;
+}
+
+.board-focus .page-body {
+  margin-top: 0.75rem;
+}
+
+/* ---- Work Item list (FR-VIEW-049 to FR-VIEW-062) -----------------------------------------
+   GitLab's issue list on Tabler 1.8.0 (written from scratch, no GitLab code): a top bar, rows of
+   two lines with the state, the blockers and the assignee at the right, and the pagination block.
+   It shares the top bar, the drawer and --board-top with the board. The layout of a row follows the
+   width of the list, not of the window, since the open drawer narrows the list. */
+
+/* The filter bar keeps room for its text: with less, the group of buttons after it goes to the
+   next line; when it is narrow itself, its own buttons go below its box. Some browsers make a
+   stacking context of a container: its menu stays above the list. */
+.wi-list-topbar > .filter-bar {
+  position: relative;
+  z-index: 2;
+  flex-basis: 30rem;
+  flex-wrap: wrap;
+  container: wi-filter / inline-size;
+}
+
+.wi-list-topbar .filter-bar-box {
+  flex-basis: 0;
+}
+
+@container wi-filter (max-width: 28rem) {
+  .wi-list-topbar .filter-bar-box {
+    flex-basis: 100%;
+  }
+}
+
+/* State selector (FR-VIEW-052): one group of links, each with its count; it wraps rather than hide one. */
+.wi-list-states {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.wi-list-states > .btn {
+  position: relative;
+  gap: 0.375rem;
+  border-radius: 0;
+}
+
+.wi-list-states > .btn + .btn {
+  margin-inline-start: calc(-1 * var(--tblr-border-width));
+}
+
+.wi-list-states > .btn:first-child {
+  border-start-start-radius: var(--tblr-border-radius);
+  border-end-start-radius: var(--tblr-border-radius);
+}
+
+.wi-list-states > .btn:last-child {
+  border-start-end-radius: var(--tblr-border-radius);
+  border-end-end-radius: var(--tblr-border-radius);
+}
+
+/* At 320 px the three states stay on one line. */
+@media (max-width: 359.98px) {
+  .wi-list-states > .btn {
+    padding-inline: 0.625rem;
+  }
+}
+
+/* The current state is told by its border and weight too, not by its background alone. */
+.wi-list-states > .btn[aria-current] {
+  z-index: 1;
+  font-weight: var(--tblr-font-weight-bold);
+  border-color: var(--tblr-primary);
+}
+
+.wi-list-states > .btn:focus-visible {
+  z-index: 2;
+}
+
+.wi-list-states .badge {
+  margin: 0;
+  color: var(--tblr-body-color);
+}
+
+/* Order control (FR-VIEW-053): the arrow points up while the oldest come first. */
+.wi-list-topbar [data-wi-order="asc"] > .icon {
+  transform: rotate(180deg);
+}
+
+.wi-list {
+  container: wi-list / inline-size;
+  overflow: clip;
+}
+
+/* The list takes the focus when no row is left. Its ring and that of a row have the link colour:
+   Tabler's focus colour is half transparent, below 3:1 on the surface of the list. */
+.wi-list:focus-visible {
+  outline: var(--tblr-focus-ring-width) solid var(--tblr-link-color);
+  outline-offset: 1px;
+}
+
+/* Positioned: it clips the visually hidden texts of its rows. */
+.wi-rows {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wi-row {
+  cursor: pointer;
+}
+
+.wi-row + .wi-row {
+  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-row:hover {
+  background-image: linear-gradient(var(--tblr-bg-surface-tertiary), var(--tblr-bg-surface-tertiary));
+}
+
+/* Inside the row: the edges of the list would cut a ring around it. */
+.wi-row:focus-visible {
+  outline: var(--tblr-focus-ring-width) solid var(--tblr-link-color);
+  outline-offset: calc(-1 * var(--tblr-focus-ring-width));
+}
+
+/* The row whose Work Item the drawer shows, as .board-card.is-active. */
+.wi-row.is-active {
+  box-shadow: inset 0 0 0 2px var(--tblr-primary);
+}
+
+.wi-row.is-active:focus-visible {
+  outline-offset: calc(-2px - var(--tblr-focus-ring-width));
+}
+
+/* Narrow list: the state and the blockers follow the information below the title, and the assignee
+   ends the last line, as on a card, so a row with little to show takes no third line. Every line
+   is 1.5rem high, and so is every link in it: a target of 24 px (WCAG 2.2, 2.5.8). */
+.wi-row-body {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+  align-items: center;
+  padding: 0.375rem 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+  color: var(--tblr-secondary);
+}
+
+.wi-row-main,
+.wi-row-info,
+.wi-row-meta {
+  display: contents;
+}
+
+.wi-row-title {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  width: 100%;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: var(--tblr-font-weight-bold);
+  line-height: inherit;
+  color: var(--tblr-body-color);
+}
+
+.wi-row-title > .icon {
+  flex: none;
+  margin-top: 0.125rem;
+  color: var(--tblr-secondary);
+}
+
+.wi-row-title > a {
+  min-width: 1.5rem;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.wi-row-body.is-closed .wi-row-title {
+  color: var(--tblr-secondary);
+}
+
+.wi-row-item {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 1.5rem;
+  white-space: nowrap;
+}
+
+.wi-row-assignee {
+  margin-inline-start: auto;
+}
+
+.wi-row-item .icon,
+.wi-row-item .avatar {
+  flex: none;
+}
+
+/* A long name of a Sprint or of a user is cut: the drawer and the item page show it whole. */
+.wi-row-item > a,
+.wi-row-item > .user {
+  min-width: 0;
+  max-width: 20rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wi-row-item > a {
+  display: block;
+  min-width: 1.5rem;
+}
+
+.wi-row-item > a > .icon {
+  margin-inline-end: 0.25rem;
+  vertical-align: -0.375rem;
+}
+
+/* The tags flow with the other items of the line, closer to each other. */
+.wi-row-tags {
+  display: contents;
+}
+
+.wi-row-tags > a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  max-width: 100%;
+  min-height: 1.5rem;
+}
+
+.wi-row-tags > a:not(:last-child) {
+  margin-inline-end: -0.5rem;
+}
+
+@container wi-list (min-width: 44rem) {
+  .wi-row-body {
+    flex-wrap: nowrap;
+    column-gap: 1rem;
+    padding-inline: var(--tblr-card-cap-padding-x);
+  }
+
+  .wi-row-main {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .wi-row-info,
+  .wi-row-meta {
+    display: flex;
+    column-gap: 0.75rem;
+    align-items: center;
+  }
+
+  .wi-row-info {
+    flex-wrap: wrap;
+  }
+
+  .wi-row-meta {
+    flex: none;
+    max-width: 40%;
+  }
+
+  /* Only the name of the assignee gives way. */
+  .wi-row-meta > .wi-row-item:not(.wi-row-assignee) {
+    flex: none;
+  }
+}
+
+@container wi-list (max-width: 43.99rem) {
+  .wi-list > .card-footer {
+    padding-inline: 0.75rem;
+  }
+}
+
+/* FR-VIEW-051: the list ends at the bottom of the window, as the board does: its rows scroll and the pagination
+   block stays. In a smaller window, and on paper, the page itself scrolls. */
+@media screen and (min-width: 768px) and (min-height: 500px) {
+  .wi-list {
+    height: max(9rem, calc(100vh - var(--board-top, 14rem) - 1.5rem));
+  }
+
+  .wi-rows {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  .wi-list > .empty {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .wi-list > .card-footer {
+    flex: none;
+  }
+}
+
+/* A low window, or one enlarged to 200 %: the pagination block gives its height to the rows. */
+@media screen and (min-width: 768px) and (min-height: 500px) and (max-height: 699.98px) {
+  .wi-list > .card-footer {
+    padding-block: 0.25rem;
+  }
+
+  .wi-list > .empty {
+    padding-block: 0.5rem;
+  }
+}
+
+.wi-list:has(> [data-wi-empty]) > .wi-rows {
+  display: none;
+}
+
+/* Bulk edit (FR-VIEW-090 to FR-VIEW-103): the checkboxes show WHILE it is on, with the panel at the
+   right of the list and as high as it. */
+.wi-list-area {
+  display: flex;
+  gap: var(--tblr-page-padding);
+}
+
+.wi-list-area > .wi-list {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.wi-list:not(.is-bulk) :is(.wi-bulk-bar, .wi-row-check) {
+  display: none;
+}
+
+.wi-bulk-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  line-height: 1.5rem;
+  border-bottom: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-bulk-bar > .form-check {
+  min-height: 1.5rem;
+  margin: 0;
+}
+
+.wi-bulk-bar > .form-check > .form-check-input {
+  margin-top: 0.125rem;
+}
+
+.wi-bulk-bar > .form-check > .form-check-label {
+  display: block;
+  line-height: inherit;
+}
+
+.wi-list.is-bulk .wi-row {
+  display: flex;
+  cursor: auto;
+}
+
+.wi-list.is-bulk .wi-row-body {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline-start: 0.25rem;
+}
+
+/* The target is the whole height of the row. */
+.wi-row-check {
+  flex: none;
+  padding: 0.5rem 0.5rem 0.5rem 0.75rem;
+  cursor: pointer;
+}
+
+.wi-row-check > .form-check-input {
+  display: block;
+  margin: 0;
+}
+
+.wi-list.is-bulk .wi-row:has([data-bulk-item]:checked) {
+  background-color: var(--tblr-active-bg);
+}
+
+.wi-bulk {
+  flex: none;
+  width: clamp(18rem, 26vw, 24rem);
+}
+
+.wi-bulk-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 1rem var(--tblr-card-cap-padding-x);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.wi-bulk-body > :is([data-error-box], #wi-bulk-result):not(:empty) {
+  margin-bottom: 1rem;
+}
+
+.wi-bulk-body .alert {
+  margin: 0;
+}
+
+.wi-bulk-actions {
+  display: flex;
+  flex: none;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.wi-bulk-actions > [role="status"] {
+  margin-inline-end: auto;
+}
+
+/* The tags chosen, as pills, in a control that looks like the selects around it. */
+.wi-bulk-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  text-align: start;
+}
+
+.wi-bulk-refused {
+  padding-inline-start: 1rem;
+  margin-bottom: 0;
+}
+
+/* In a text, a link is told by more than its colour. */
+.wi-bulk-refused a {
+  text-decoration: underline;
+}
+
+.wi-bulk-refused > li + li {
+  margin-top: 0.5rem;
+}
+
+#wi-bulk-parents {
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+/* The list sets the height, and the fields scroll. */
+@media screen and (min-width: 768px) and (min-height: 500px) {
+  .wi-bulk {
+    contain: size;
+  }
+}
+
+/* In a low window the page scrolls: the panel stays in view, with its actions. */
+@media screen and (min-width: 768px) and (max-height: 499.98px) {
+  .wi-bulk {
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    max-height: 100vh;
+  }
+}
+
+/* A narrow window has no room beside the list: the panel is a sheet at the bottom, as wide as the
+   window, with its actions always in view, and the rows scroll above it so that they can be selected. */
+@media (max-width: 767.98px) {
+  .wi-bulk {
+    position: fixed;
+    inset-inline: 0;
+    inset-block-end: 0;
+    z-index: 1030;
+    width: auto;
+    max-height: 50vh;
+    border-radius: var(--tblr-border-radius-lg) var(--tblr-border-radius-lg) 0 0;
+    box-shadow: var(--tblr-shadow-dropdown);
+  }
+
+  .wi-list-area:has(> .wi-bulk:not([hidden])) {
+    padding-bottom: 50vh;
+  }
+
+  /* A row that takes the focus is not left under the sheet. */
+  html:has(.wi-bulk:not([hidden])) {
+    scroll-padding-bottom: 50vh;
+  }
+
+  .wi-bulk > .card-header {
+    padding-block: 0.5rem;
+  }
+
+  .wi-bulk-actions {
+    padding-block: 0.5rem;
+    padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* ---- Work Item page (FR-VIEW-065 to FR-VIEW-088) ---------------------------------------------
+   GitLab's work item page on Tabler 1.8.0 (written from scratch, no GitLab code): a header over
+   the whole width, then the content, the details and the activity. Below 992 px they are one
+   column in the order of the document; from 992 px the details stand beside the content; from
+   1600 px the activity has a column of its own between them. The fields are those of the drawer
+   (.wi-panel-field), the rows those of the Work Item list (.wi-row-body). */
+
+/* The fixed bar covers the top of the window: what is scrolled to, or takes the focus, stops
+   below it (WCAG 2.2, 2.4.11). */
+html:has(.wi-page) {
+  scroll-padding-top: 4rem;
+}
+
+.wi-page {
+  overflow-wrap: anywhere;
+}
+
+/* Slim bar: state, #id and title once the title has left the window. */
+.wi-page-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1020;
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  height: 3rem;
+  padding-inline: 1rem;
+  background-color: var(--tblr-bg-surface);
+  border-bottom: var(--tblr-border-width) solid var(--tblr-border-color);
+  box-shadow: var(--tblr-shadow);
+}
+
+.wi-page-bar[hidden] {
+  display: none;
+}
+
+.wi-page-bar > * {
+  flex: none;
+}
+
+.wi-page-bar > .wi-page-bar-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--tblr-font-weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Header: the parent, the title and what identifies the Work Item, and at their right the actions,
+   which go below them in a narrow window. */
+.wi-page-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.wi-page-header > h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: var(--tblr-font-weight-bold);
+  line-height: 2rem;
+}
+
+/* Links that stand alone are 24 px high (WCAG 2.2, 2.5.8). */
+.wi-page-parent > a,
+.wi-page-notice .alert-link {
+  display: inline-block;
+  line-height: 1.5rem;
+}
+
+.wi-page-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  color: var(--tblr-secondary);
+}
+
+@media screen and (min-width: 768px) {
+  .wi-page-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .wi-page-header > * {
+    grid-column: 1;
+  }
+
+  .wi-page-header > .wi-page-actions {
+    grid-row: 1 / span 3;
+    grid-column: 2;
+    align-self: start;
+  }
+}
+
+/* The parts are apart by their margin, not by a row gap: a part that is absent leaves none. */
+.wi-page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 1.5rem;
+}
+
+.wi-page-grid > * {
+  min-width: 0;
+  margin-bottom: 1rem;
+}
+
+.wi-page-grid > .wi-page-notice > .alert {
+  margin-bottom: 0;
+}
+
+.wi-page-grid > .wi-page-notice:not(:has(*)) {
+  display: none;
+}
+
+/* The space the details do not need goes to the last row, never between the cards. */
+@media screen and (min-width: 992px) {
+  .wi-page-grid {
+    grid-template:
+      "notice details" auto
+      "desc details" auto
+      "children details" auto
+      "links details" auto
+      "activity details" 1fr
+      / minmax(0, 1fr) clamp(20rem, 22vw, 25rem);
+  }
+
+  .wi-page-notice {
+    grid-area: notice;
+  }
+
+  .wi-page-desc {
+    grid-area: desc;
+  }
+
+  .wi-page-details {
+    grid-area: details;
+  }
+
+  .wi-page-children {
+    grid-area: children;
+  }
+
+  .wi-page-links {
+    grid-area: links;
+  }
+
+  .wi-page-activity {
+    grid-area: activity;
+    align-self: start;
+  }
+
+  /* Below the place of the fixed bar, with its own scrolling when the window is lower than it.
+     The padding keeps the focus rings of its controls inside the scrolled box. */
+  .wi-page-details {
+    position: sticky;
+    top: 3.5rem;
+    align-self: start;
+    max-height: calc(100vh - 4rem);
+    padding: 0.25rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+@media screen and (min-width: 1200px) {
+  .wi-page-grid {
+    column-gap: 2rem;
+  }
+}
+
+@media screen and (min-width: 1600px) {
+  .wi-page-grid {
+    grid-template:
+      "notice activity details" auto
+      "desc activity details" auto
+      "children activity details" auto
+      "links activity details" auto
+      ". activity details" 1fr
+      / minmax(0, 1.25fr) minmax(26rem, 1fr) clamp(20rem, 20vw, 25rem);
+    column-gap: 1.5rem;
+  }
+}
+
+/* The header of a card: its title, what counts it, and its action at the end. */
+.wi-page .card > .card-header {
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  min-height: 3.5rem;
+  padding-block: 0.625rem;
+}
+
+.wi-page .card > .card-header > .card-title {
+  margin: 0;
+}
+
+.wi-page .card > .card-header > .card-actions {
+  margin-block: 0;
+  margin-inline: auto 0;
+}
+
+/* Description: about 100 characters a line at most; the form is sized to its text. */
+.wi-page-desc .desc {
+  max-width: 50rem;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+}
+
+.wi-page-desc textarea {
+  min-height: 19rem;
+  max-height: 70vh;
+  field-sizing: content;
+}
+
+/* Details: a row per field, a line between the rows. */
+.wi-page-details .wi-panel-field {
+  padding-block: 0.625rem;
+  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-page-details > h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+
+/* A select with the picture of the assignee before it, or the link to the Sprint or the Release under it. */
+.wi-panel-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.wi-panel-control > .form-select {
+  flex: 1 1 0;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.wi-panel-control > :not(.form-select) {
+  flex: none;
+}
+
+/* The whole name of the Sprint or the Release chosen, under its select, which can cut it. */
+.wi-panel-control > [data-item-link] {
+  display: flex;
+  flex: 0 0 100%;
+  gap: 0.375rem;
+  align-items: flex-start;
+  min-width: 0;
+  padding-block: 0.125rem;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+.wi-panel-control > [data-item-link] > .icon {
+  --tblr-icon-size: 1rem;
+  flex: none;
+  margin-top: 0.125rem;
+}
+
+.wi-panel-control > [data-item-link] > span:last-child {
+  min-width: 0;
+}
+
+.wi-panel-control:has(> [data-item-link]) {
+  row-gap: 0.25rem;
+}
+
+.wi-panel-control > .invalid-feedback {
+  order: 1;
+  width: 100%;
+}
+
+/* The Edit button stands on the first line of the value and adds no height to the row. */
+.wi-page-details .wi-panel-value:has(> [hx-get]) {
+  align-items: flex-start;
+}
+
+.wi-page-details .wi-panel-value > .btn-action {
+  margin-block: -0.375rem;
+}
+
+.wi-page-details > #wi-panel-tags {
+  align-items: start;
+}
+
+/* The Edit button of the tags ends the row, as those of the other fields; the list opens below. */
+.wi-page-details .wi-panel-value:has(> [data-tags-toggle]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.wi-page-details #wi-panel-tags-shown {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.wi-page-details [data-tags-toggle] {
+  flex: none;
+  margin-top: -0.375rem !important;
+}
+
+/* It also takes the column of the label (6rem and the gap): a tag is not broken inside a word. */
+.wi-page-details .wi-panel-tags-list {
+  flex: 0 0 calc(100% + 6.5rem);
+  margin-top: 0 !important;
+  margin-inline-start: -6.5rem;
+}
+
+/* A choice being saved: a small spinner after the label of its field. */
+.wi-page-details .wi-panel-field:has(> .wi-panel-value .htmx-request) > .wi-panel-label::after,
+.wi-page-details .wi-panel-field.htmx-request > .wi-panel-label::after {
+  content: "";
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-inline-start: 0.375rem;
+  vertical-align: -0.125rem;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wi-page-details .wi-panel-label::after {
+    animation: spinner-border 0.75s linear infinite;
+  }
+}
+
+/* The error of a section stands in the section. */
+.wi-page [data-error-box]:empty {
+  display: none;
+}
+
+.wi-page [data-error-box] > .alert {
+  margin-bottom: 0.75rem;
+}
+
+.wi-page .wi-panel-field > [data-error-box] {
+  grid-column: 1 / -1;
+}
+
+.wi-page .card > [data-error-box] {
+  padding: 0.75rem var(--tblr-card-spacer-x) 0;
+}
+
+/* Children and links: the rows of the Work Item list in their narrow form, whatever the width of
+   the card. A row is not a control here, only its links are. The window scrolls them. */
+.wi-page .wi-rows {
+  overflow: visible;
+}
+
+.wi-page .wi-rows > li {
+  display: flex;
+  align-items: center;
+  cursor: auto;
+  background-image: none;
+}
+
+.wi-page .wi-rows > li + li {
+  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-page .wi-row-body {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: var(--tblr-card-spacer-x);
+}
+
+.wi-page .wi-rows > li > .btn {
+  flex: none;
+  margin-inline-end: 0.75rem;
+}
+
+.wi-children-progress {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: var(--tblr-secondary);
+}
+
+.wi-children-progress .progress {
+  width: 6rem;
+}
+
+.wi-links-group + .wi-links-group {
+  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-links-group-title {
+  margin: 0;
+  padding: 0.75rem var(--tblr-card-spacer-x) 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: var(--tblr-font-weight-medium);
+  line-height: 1.25rem;
+  color: var(--tblr-secondary);
+}
+
+.wi-links-new {
+  padding: 1rem var(--tblr-card-spacer-x);
+  border-bottom: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+#links-results {
+  max-height: 20rem;
+  overflow-y: auto;
+}
+
+/* "Saved", for some seconds at the bottom of the window (FR-VIEW-075). */
+.wi-page-saved {
+  position: fixed;
+  inset-block-end: 1.5rem;
+  inset-inline-start: 50%;
+  z-index: 1040;
+  padding: 0.5rem 1rem;
+  color: var(--tblr-body-color);
+  pointer-events: none;
+  background-color: var(--tblr-bg-surface);
+  border: var(--tblr-border-width) solid var(--tblr-green);
+  border-radius: var(--tblr-border-radius);
+  box-shadow: var(--tblr-shadow-dropdown);
+  transform: translateX(-50%);
+}
+
+/* Activity: the filter and the order in the header, the comment form always shown, and one list
+   of comments, as quiet blocks, and of history lines, on a thin line that joins them. */
+.wi-activity-filter {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.wi-activity-filter > .btn {
+  position: relative;
+  gap: 0.375rem;
+  border-radius: 0;
+}
+
+.wi-activity-filter > .btn + .btn {
+  margin-inline-start: calc(-1 * var(--tblr-border-width));
+}
+
+.wi-activity-filter > .btn:first-child {
+  border-start-start-radius: var(--tblr-border-radius);
+  border-end-start-radius: var(--tblr-border-radius);
+}
+
+.wi-activity-filter > .btn:last-child {
+  border-start-end-radius: var(--tblr-border-radius);
+  border-end-end-radius: var(--tblr-border-radius);
+}
+
+/* The current filter is told by its border and weight too, not by its background alone. */
+.wi-activity-filter > .btn[aria-current] {
+  z-index: 1;
+  font-weight: var(--tblr-font-weight-bold);
+  border-color: var(--tblr-primary);
+}
+
+.wi-activity-filter > .btn:focus-visible {
+  z-index: 2;
+}
+
+.wi-activity-filter .badge {
+  margin: 0;
+  color: var(--tblr-body-color);
+}
+
+.wi-page-activity [data-activity-order="asc"] > .icon {
+  transform: rotate(180deg);
+}
+
+.wi-activity-new {
+  padding: 1rem var(--tblr-card-spacer-x);
+  border-bottom: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-activity-list + .wi-activity-new {
+  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
+  border-bottom: 0;
+}
+
+.wi-activity-new textarea,
+.wi-activity-list textarea {
+  min-height: 5.5rem;
+  max-height: 60vh;
+  field-sizing: content;
+}
+
+/* The line runs behind the icons and the comments, which cover it, and ends with the last item. */
+.wi-activity-list {
+  --wi-activity-icon: 1.75rem;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 1rem var(--tblr-card-spacer-x);
+  list-style: none;
+}
+
+.wi-activity-list::before {
+  content: "";
+  position: absolute;
+  inset-block: 1.25rem;
+  inset-inline-start: calc(var(--tblr-card-spacer-x) + var(--wi-activity-icon) / 2);
+  border-inline-start: var(--tblr-border-width) solid var(--tblr-border-color);
+}
+
+.wi-activity-list > li {
+  position: relative;
+}
+
+.wi-activity-list > .wi-activity-change:last-child {
+  background-color: var(--tblr-bg-surface);
+}
+
+.wi-activity-list > .comment,
+.wi-activity-list > .wi-activity-comment {
+  padding: 0.75rem;
+  background-color: var(--tblr-bg-surface-secondary);
+  border: var(--tblr-border-width) solid var(--tblr-border-color);
+  border-radius: var(--tblr-border-radius);
+}
+
+/* The controls of a comment stand at the end of its first line, however much its date-times wrap. */
+.wi-activity-comment > .comment-meta {
+  position: relative;
+  padding-inline-end: 5rem;
+}
+
+.wi-activity-comment > .comment-meta > .btn-list {
+  position: absolute;
+  inset: 0 0 auto auto;
+}
+
+.wi-activity-change {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--tblr-secondary);
+}
+
+.wi-activity-icon {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--wi-activity-icon);
+  height: var(--wi-activity-icon);
+  background-color: var(--tblr-bg-surface);
+  border: var(--tblr-border-width) solid var(--tblr-border-color);
+  border-radius: 50%;
+}
+
+.wi-activity-icon > .icon {
+  --tblr-icon-size: 1rem;
+}
+
+.wi-activity-text {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-top: 0.25rem;
+}
+
+.wi-activity-changes {
+  margin: 0;
+  padding-inline-start: 1rem;
+}
+
+.wi-activity-time {
+  font-size: 0.8125rem;
+  color: var(--tblr-secondary);
+  white-space: nowrap;
+}
+
+.wi-activity-text strong,
+.wi-activity-text .user {
+  font-weight: var(--tblr-font-weight-medium);
+  color: var(--tblr-body-color);
+}
+
+/* The item of the address (#comment-12, #change-345). */
+.wi-activity-list > li:target {
+  outline: 2px solid var(--tblr-primary);
+  outline-offset: 3px;
+  border-radius: var(--tblr-border-radius);
+}
+
+/* On paper: the content in one column, without the controls. */
+@media print {
+  .wi-page-bar,
+  .wi-page-actions,
+  .wi-page .btn,
+  .wi-page .btn-list,
+  .wi-activity-filter,
+  .wi-activity-new {
+    display: none !important;
+  }
+
+  .wi-page .card {
+    --tblr-card-spacer-x: 0;
+    --tblr-card-cap-padding-x: 0;
+    break-inside: auto;
+    box-shadow: none;
+  }
+
+  .wi-activity-list > li,
+  .wi-page .wi-rows > li {
+    break-inside: avoid;
+  }
 }
 
 /* ---- Gantt chart ---------------------------------------------------------------------- */
@@ -275,8 +2050,68 @@
   mask-size: contain;
 }
 
+/* Forced colours replace every background colour, which is what paints these icons: they keep
+   their own, a system colour. The card shown in the drawer loses its shadow there, so it takes an
+   outline. */
+@media (forced-colors: active) {
+  .ti,
+  .nav-overflow-icon {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+
+  a .ti,
+  a .nav-overflow-icon {
+    background-color: LinkText;
+  }
+
+  button .ti,
+  button .nav-overflow-icon {
+    background-color: ButtonText;
+  }
+
+  button:disabled .ti {
+    background-color: GrayText;
+  }
+
+  .board-card.is-active {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+
+  .wi-row.is-active {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+
+  .wi-row.is-active:focus-visible {
+    outline-style: double;
+    outline-width: 6px;
+    outline-offset: -6px;
+  }
+
+  .wi-list-states > .btn[aria-current],
+  .wi-activity-filter > .btn[aria-current] {
+    forced-color-adjust: none;
+    color: SelectedItemText;
+    background-color: SelectedItem;
+    border-color: SelectedItem;
+  }
+
+  .wi-list-states > .btn[aria-current] > .badge,
+  .wi-activity-filter > .btn[aria-current] > .badge {
+    color: inherit;
+    background: none;
+    border-color: currentColor;
+  }
+}
+
 .ti-alert-circle {
   mask-image: url("vendor/tabler-icons/icon-alert-circle.svg");
+}
+
+.ti-alert-octagon {
+  mask-image: url("vendor/tabler-icons/icon-alert-octagon.svg");
 }
 
 .ti-alert-triangle {
@@ -287,6 +2122,22 @@
   mask-image: url("vendor/tabler-icons/icon-arrow-left.svg");
 }
 
+.ti-book {
+  mask-image: url("vendor/tabler-icons/icon-book.svg");
+}
+
+.ti-bug {
+  mask-image: url("vendor/tabler-icons/icon-bug.svg");
+}
+
+.ti-bulb {
+  mask-image: url("vendor/tabler-icons/icon-bulb.svg");
+}
+
+.ti-calendar {
+  mask-image: url("vendor/tabler-icons/icon-calendar.svg");
+}
+
 .ti-chart-bar {
   mask-image: url("vendor/tabler-icons/icon-chart-bar.svg");
 }
@@ -295,12 +2146,44 @@
   mask-image: url("vendor/tabler-icons/icon-check.svg");
 }
 
+.ti-checkbox {
+  mask-image: url("vendor/tabler-icons/icon-checkbox.svg");
+}
+
+.ti-chevron-down {
+  mask-image: url("vendor/tabler-icons/icon-chevron-down.svg");
+}
+
+.ti-chevron-left {
+  mask-image: url("vendor/tabler-icons/icon-chevron-left.svg");
+}
+
+.ti-chevron-right {
+  mask-image: url("vendor/tabler-icons/icon-chevron-right.svg");
+}
+
+.ti-crown {
+  mask-image: url("vendor/tabler-icons/icon-crown.svg");
+}
+
+.ti-dots-vertical {
+  mask-image: url("vendor/tabler-icons/icon-dots-vertical.svg");
+}
+
 .ti-filter {
   mask-image: url("vendor/tabler-icons/icon-filter.svg");
 }
 
+.ti-flask {
+  mask-image: url("vendor/tabler-icons/icon-flask.svg");
+}
+
 .ti-folders {
   mask-image: url("vendor/tabler-icons/icon-folders.svg");
+}
+
+.ti-grip-vertical {
+  mask-image: url("vendor/tabler-icons/icon-grip-vertical.svg");
 }
 
 .ti-history {
@@ -323,12 +2206,24 @@
   mask-image: url("vendor/tabler-icons/icon-list-details.svg");
 }
 
+.ti-lock {
+  mask-image: url("vendor/tabler-icons/icon-lock.svg");
+}
+
 .ti-logout {
   mask-image: url("vendor/tabler-icons/icon-logout.svg");
 }
 
+.ti-maximize {
+  mask-image: url("vendor/tabler-icons/icon-maximize.svg");
+}
+
 .ti-message-plus {
   mask-image: url("vendor/tabler-icons/icon-message-plus.svg");
+}
+
+.ti-minimize {
+  mask-image: url("vendor/tabler-icons/icon-minimize.svg");
 }
 
 .ti-package {
@@ -359,6 +2254,10 @@
   mask-image: url("vendor/tabler-icons/icon-run.svg");
 }
 
+.ti-search {
+  mask-image: url("vendor/tabler-icons/icon-search.svg");
+}
+
 .ti-settings {
   mask-image: url("vendor/tabler-icons/icon-settings.svg");
 }
@@ -367,8 +2266,16 @@
   mask-image: url("vendor/tabler-icons/icon-shield-lock.svg");
 }
 
+.ti-subtask {
+  mask-image: url("vendor/tabler-icons/icon-subtask.svg");
+}
+
 .ti-tags {
   mask-image: url("vendor/tabler-icons/icon-tags.svg");
+}
+
+.ti-tool {
+  mask-image: url("vendor/tabler-icons/icon-tool.svg");
 }
 
 .ti-upload {
@@ -381,6 +2288,10 @@
 
 .ti-users {
   mask-image: url("vendor/tabler-icons/icon-users.svg");
+}
+
+.ti-x {
+  mask-image: url("vendor/tabler-icons/icon-x.svg");
 }
 
 /* ---- Tabler data: icon overrides ------------------------------------------------------

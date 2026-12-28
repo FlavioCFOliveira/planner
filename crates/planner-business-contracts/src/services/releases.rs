@@ -2,12 +2,10 @@
 //!
 //! functional-spec/releases.md.
 
-use planner_domain::ids::ReleaseId;
-
 use crate::caller::Caller;
 use crate::dto::{
-    BulkAssignmentInput, BulkAssignmentResult, NewReleaseInput, PageInput, ReleaseInput,
-    ReleasePatch, ReleaseView, ResultPage,
+    BulkAssignmentInput, BulkEditResult, NewReleaseInput, PageInput, ReleaseInput, ReleasePatch,
+    ReleaseView, ResultPage,
 };
 use crate::error::BusinessError;
 
@@ -22,8 +20,8 @@ pub trait IReleaseService: Send + Sync {
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u16>,
-    ) -> impl Future<Output = Result<ResultPage<ReleaseView, ReleaseId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<ReleaseView>, BusinessError>> + Send;
 
     /// Creates an unreleased Release (FR-REL-010…012, FR-REL-017, FR-REL-021).
     /// `POST /projects/{p}/releases`.
@@ -72,24 +70,26 @@ pub trait IReleaseService: Send + Sync {
         input: &ReleaseInput,
     ) -> impl Future<Output = Result<ReleaseView, BusinessError>> + Send;
 
-    /// Assigns several Work Items to the Release in one all-or-nothing operation; one already
-    /// in it is accepted unchanged (FR-REL-022, FR-REL-024…026; web-api.md Bulk assignment). A
-    /// refusal is `REL_BULK_REFUSED` with `failures`. `POST /projects/{p}/releases/{id}/assign`.
+    /// Assigns several Work Items to the Release: the bulk edit whose one change is that Release
+    /// (FR-REL-022, FR-REL-024…026). A Release that does not exist is `NOT_FOUND`.
+    /// `POST /projects/{p}/releases/{id}/assign`.
     fn assign(
         &self,
         caller: &Caller,
         project: &str,
         id: u16,
         input: &BulkAssignmentInput,
-    ) -> impl Future<Output = Result<BulkAssignmentResult, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<BulkEditResult, BusinessError>> + Send;
 
-    /// Unassigns several Work Items from the Release in one all-or-nothing operation; each
-    /// must be assigned to it (FR-REL-023…026). `POST /projects/{p}/releases/{id}/unassign`.
+    /// Unassigns several Work Items from the Release: the bulk edit that clears it, except that a Work
+    /// Item assigned to another Release is refused on its own with `REL_NOT_ASSIGNED` (FR-REL-023…026).
+    /// A Release that does not exist is `NOT_FOUND`.
+    /// `POST /projects/{p}/releases/{id}/unassign`.
     fn unassign(
         &self,
         caller: &Caller,
         project: &str,
         id: u16,
         input: &BulkAssignmentInput,
-    ) -> impl Future<Output = Result<BulkAssignmentResult, BusinessError>> + Send;
+    ) -> impl Future<Output = Result<BulkEditResult, BusinessError>> + Send;
 }

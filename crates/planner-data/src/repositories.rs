@@ -34,6 +34,7 @@ use crate::capabilities::{
 };
 use crate::error::DataError;
 use crate::page::{LockMode, Page, PageRequest};
+use crate::query::WorkItemQuery;
 
 // =============================================================================================
 // Central database `planner`
@@ -44,6 +45,31 @@ use crate::page::{LockMode, Page, PageRequest};
 /// Conditions of a `users` list. No condition is defined yet (R2).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserFilter {}
+
+/// The search of [`IUserRepository::search_by_display_name`], as the business layer decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UserSearch<'a> {
+    /// The trimmed term; the data layer escapes it.
+    pub term: &'a str,
+    /// Whether deactivated users are left out.
+    pub active_only: bool,
+    /// The text that, followed by the id, orders a user without a name to display.
+    pub nameless_prefix: &'a str,
+    /// The most rows returned.
+    pub limit: u16,
+}
+
+/// A user found by [`IUserRepository::search_by_display_name`], with the two names that the
+/// business layer chooses the one to display from (FR-IDN-021).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserFound {
+    /// The user.
+    pub id: UserId,
+    /// Column `name`.
+    pub name: Option<String>,
+    /// Column `displayname`.
+    pub displayname: Option<String>,
+}
 
 /// Repository of `planner`.`users` (R C U).
 pub trait IUserRepository<B: IDataBackend>:
@@ -67,20 +93,17 @@ pub trait IUserRepository<B: IDataBackend>:
         mode: LockMode,
     ) -> impl Future<Output = Result<Vec<User>, DataError>> + Send;
 
-    /// Active users whose `name`, `displayname` or `email` contains `term`, ignoring case and
-    /// diacritics, ordered by the name to display (`displayname`, else `name`, else
-    /// `User #<id>`) ignoring case and diacritics, ties by ascending id, at most `limit` rows
-    /// (web-api.md User search; FR-ACC-020, FR-IDN-030). Serves both the project search and
-    /// the administrator search (FR-ACC-019, FR-ACC-021). Each row is the user id and the name
-    /// to display (`displayname`, else `name`; `None` when both are NULL, even though the row
-    /// is ordered as `User #<id>`; FR-IDN-031). `term` is the trimmed search term; the data
-    /// layer escapes it. Refuses `limit` = 0 (LA19).
+    /// The users `search` selects whose `name`, `displayname` or `email` contains its term,
+    /// ignoring case and diacritics, ordered by `displayname`, else `name`, else the text `search`
+    /// gives, ignoring case and diacritics, ties by ascending id, at most
+    /// `limit` rows (web-api.md User search; FR-ACC-020, FR-IDN-030). Serves both the project
+    /// search and the administrator search (FR-ACC-019, FR-ACC-021). Each row has both names as
+    /// stored, whatever text orders it. Refuses `limit` = 0 (LA19).
     fn search_by_display_name(
         &self,
         tx: Option<&mut B::Tx<'_>>,
-        term: &str,
-        limit: u16,
-    ) -> impl Future<Output = Result<Vec<(UserId, Option<String>)>, DataError>> + Send;
+        search: &UserSearch<'_>,
+    ) -> impl Future<Output = Result<Vec<UserFound>, DataError>> + Send;
 
     /// The id and `email` of every active user (`is_deactivated = 0`) whose `email` is not
     /// NULL, in ascending id: the candidates of a membership operation that designates the user
@@ -220,15 +243,16 @@ pub trait ITokenRepository<B: IDataBackend>:
         access_hash: &CredentialHash,
     ) -> impl Future<Output = Result<Option<Token>, DataError>> + Send;
 
-    /// A keyset page of the active tokens of `user` at `now`: not revoked, `expiresdt` after
-    /// `now` (the token list, FR-AUTH-044). Refuses `limit` = 0 (LA19).
+    /// A page of the active tokens of `user` at `now` (not revoked, `expiresdt` after `now`),
+    /// in id order (`page.order`), and their total, as `list` (R1; the token list,
+    /// FR-AUTH-044). Refuses `limit` = 0 (LA19).
     fn list_active_of_user(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         user: UserId,
         now: UtcDateTime,
-        page: &PageRequest<TokenId>,
-    ) -> impl Future<Output = Result<Page<Token, TokenId>, DataError>> + Send;
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<Page<Token>, DataError>> + Send;
 
     /// The active tokens of kind `login` of `user` bound to `deviceid` at `now`, locked X, in
     /// ascending id (FR-AUTH-048; security.md, Code exchange, step 3). The locking read goes
@@ -452,14 +476,6 @@ pub trait ISprintRepository<B: IDataBackend>:
         project: &ProjectName,
         mode: LockMode,
     ) -> impl Future<Output = Result<Option<SprintId>, DataError>> + Send;
-
-    /// Every Sprint, in ascending id, unpaginated: the Gantt view needs every element
-    /// (web-api.md Pagination; FR-VIEW-003…010).
-    fn list_all(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: &ProjectName,
-    ) -> impl Future<Output = Result<Vec<Sprint>, DataError>> + Send;
 }
 
 // --- releases --------------------------------------------------------------------------------
@@ -476,20 +492,14 @@ pub trait IReleaseRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
-    /// Every Release, in ascending id, unpaginated: the Gantt view needs every element
-    /// (web-api.md Pagination; FR-VIEW-003…010).
-    fn list_all(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: &ProjectName,
-    ) -> impl Future<Output = Result<Vec<Release>, DataError>> + Send;
 }
 
 // --- work_items ------------------------------------------------------------------------------
 
-/// Conditions of a `work_items` list (web-api.md Resource map, Work Item list filters;
-/// FR-VIEW-006, FR-VIEW-028…033), combined by AND. `parent` alone selects every child, open
-/// and closed, for `list_locked` in Work Item deletion.
+/// Conditions of a `work_items` list, combined by AND: the conditions of the rule checks
+/// (layered-architecture.md Repository catalogue). `parent` alone selects every child, open and
+/// closed, for `list_locked` in Work Item deletion. The view filter of the Work Item list is the
+/// [`WorkItemQuery`] of [`IWorkItemRepository::list_view`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkItemFilter {
     /// Only Work Items assigned to this Sprint.
@@ -498,22 +508,27 @@ pub struct WorkItemFilter {
     pub release: Option<ReleaseId>,
     /// Only children of this Work Item.
     pub parent: Option<WorkItemId>,
-    /// Only Work Items of one of these kinds; empty drops the condition (FR-VIEW-030).
-    pub kinds: Vec<WorkItemKind>,
-    /// Only Work Items whose title contains this text, ignoring letter case but not diacritics
-    /// (FR-VIEW-031). The business layer trims it and never passes an empty text.
-    pub title: Option<String>,
-    /// Only open or only closed Work Items (FR-VIEW-032).
-    pub state: Option<WorkItemState>,
 }
 
-/// The state filter of a Work Item list (FR-VIEW-032).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WorkItemState {
-    /// `closeddt` NULL.
-    Open,
-    /// `closeddt` set.
-    Closed,
+/// The children of one Work Item, as [`IWorkItemRepository::child_progress`] counts them
+/// (FR-KBN-040): a fact row (R4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChildProgress {
+    /// The parent Work Item.
+    pub parent: WorkItemId,
+    /// The number of its children, at least 1.
+    pub total: u32,
+    /// The number of those children that are closed.
+    pub closed: u32,
+}
+
+/// What [`IWorkItemRepository::list_outline`] reads, as the business layer decides it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutlineScope<'a> {
+    /// The kinds left out.
+    pub without: &'a [WorkItemKind],
+    /// Whether the title of a closed Work Item is read too.
+    pub closed_titles: bool,
 }
 
 /// One row of the Work Item outline, the only read of the Work Item tree
@@ -523,15 +538,40 @@ pub enum WorkItemState {
 pub struct WorkItemOutline {
     /// The Work Item id.
     pub id: WorkItemId,
-    /// The kind; never [`WorkItemKind::Issue`].
+    /// The kind; none of [`OutlineScope::without`].
     pub kind: WorkItemKind,
     /// The parent Work Item id, as stored.
     pub parent: Option<WorkItemId>,
     /// Whether the Work Item is closed (`closeddt` set).
     pub closed: bool,
-    /// The title of an open Work Item; `None` when closed, since closed Work Items are never
-    /// shown (FR-VIEW-021).
+    /// The title; `None` for a closed Work Item unless [`OutlineScope::closed_titles`].
     pub title: Option<Title>,
+}
+
+/// What Work Items are assigned to, for [`IWorkItemRepository::list_assigned`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignedTo {
+    /// A Sprint (`sprint_id`).
+    Sprint(SprintId),
+    /// A Release (`release_id`).
+    Release(ReleaseId),
+}
+
+/// One Work Item assigned to a Sprint or a Release (layered-architecture.md Assigned Work Items;
+/// FR-SPR-030…032, FR-REL-027): a fact row (R4), not an entity, read by
+/// [`IWorkItemRepository::list_assigned`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssignedWorkItem {
+    /// The Work Item id.
+    pub id: WorkItemId,
+    /// The kind.
+    pub kind: WorkItemKind,
+    /// The title.
+    pub title: Title,
+    /// Whether the Work Item is closed (`closeddt` set).
+    pub closed: bool,
+    /// The assignee, as stored.
+    pub assignee: Option<UserId>,
 }
 
 /// Repository of `planner_<project>`.`work_items` (R C U D).
@@ -572,23 +612,66 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         mode: LockMode,
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
 
-    /// Every Work Item matching `filter`, in ascending id, unpaginated: the Gantt view needs
-    /// every element (web-api.md Pagination; FR-VIEW-003…010).
-    fn list_all(
-        &self,
-        tx: Option<&mut B::Tx<'_>>,
-        project: &ProjectName,
-        filter: &WorkItemFilter,
-    ) -> impl Future<Output = Result<Vec<WorkItem>, DataError>> + Send;
-
-    /// The outline of every non-Issue Work Item, open and closed, in ascending id, unpaginated:
+    /// The outline of every Work Item of `scope`, open and closed, in ascending id, unpaginated:
     /// one primary-key scan for the Work Item tree (layered-architecture.md Work Item outline;
-    /// FR-VIEW-021…025). The title is read for open rows only.
+    /// FR-VIEW-021…025).
     fn list_outline(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
+        scope: OutlineScope<'_>,
     ) -> impl Future<Output = Result<Vec<WorkItemOutline>, DataError>> + Send;
+
+    /// Every Work Item assigned to `to`, open and closed, in ascending id, unpaginated, in one
+    /// statement through `ix_work_items_sprint` or `ix_work_items_release`
+    /// (layered-architecture.md Assigned Work Items; FR-SPR-030…034, FR-REL-027, FR-REL-028).
+    /// Empty for an unknown Sprint or Release. Plain read.
+    fn list_assigned(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        to: AssignedTo,
+    ) -> impl Future<Output = Result<Vec<AssignedWorkItem>, DataError>> + Send;
+
+    /// A page of the Work Items matching `query`, in id order (`page.order`), and their total,
+    /// as `list` (R1; the filtered Work Item list, layered-architecture.md Work Item query;
+    /// FR-VIEW-002, FR-VIEW-035…046). Refuses `limit` = 0, an empty list in a condition and an
+    /// id beyond its column (LA19).
+    fn list_view(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        query: &WorkItemQuery,
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<Page<WorkItem>, DataError>> + Send;
+
+    /// For each Work Item of `parents` that has at least one child, its children's total and
+    /// closed count, in ascending parent id: one `GROUP BY parent_id` statement through
+    /// `ix_work_items_parent` (FR-KBN-040). A Work Item without children is absent. Plain read.
+    fn child_progress(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        parents: &[WorkItemId],
+    ) -> impl Future<Output = Result<Vec<ChildProgress>, DataError>> + Send;
+
+    /// The distinct users assigned to at least one Work Item of the project, in ascending id,
+    /// through `ix_work_items_assignee` (FR-VIEW-034; the WEBSITE assignee filter options).
+    fn list_assignees(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+    ) -> impl Future<Output = Result<Vec<UserId>, DataError>> + Send;
+
+    /// The Work Items of `ids` that exist, each once, in ascending id, by primary key: the ends
+    /// of the blocking links of one Work Item (FR-WI-009) and the Work Items an activity page
+    /// names (FR-AUD-018). Plain read.
+    fn list_by_ids(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        ids: &[WorkItemId],
+    ) -> impl Future<Output = Result<Vec<WorkItem>, DataError>> + Send;
 
     /// Clears `parent_id` and `parent_kind` of every child of `parent` (FR-WI-021,
     /// data-integrity-and-concurrency.md Work Item deletion step 3).
@@ -651,6 +734,17 @@ pub trait IBlockingRepository<B: IDataBackend>:
         to: WorkItemId,
         mode: LockMode,
     ) -> impl Future<Output = Result<bool, DataError>> + Send;
+
+    /// For each Work Item of `blocked` that at least one open Issue blocks, the number of open
+    /// Issues blocking it, in ascending id: one `GROUP BY blocked_id` statement through
+    /// `ix_blockings_blocked` (FR-KBN-040, FR-WI-009). A Work Item no open Issue blocks is
+    /// absent. Plain read.
+    fn open_blocker_counts(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        blocked: &[WorkItemId],
+    ) -> impl Future<Output = Result<Vec<(WorkItemId, u32)>, DataError>> + Send;
 }
 
 // --- tags ------------------------------------------------------------------------------------
@@ -675,6 +769,19 @@ pub trait ITagRepository<B: IDataBackend>:
         name: &TagName,
         value: Option<&TagValue>,
     ) -> impl Future<Output = Result<Option<Tag>, DataError>> + Send;
+
+    /// The ids of every tag with this name, simple and scoped, ascending, by an S locking read of
+    /// the range of `name` in `uq_tags_name_value`, its gaps included: until the commit no other
+    /// transaction renames a tag into or out of `name`, creates one with it or deletes one of
+    /// them (data-integrity-and-concurrency.md, One tag of each name). Always S and never the
+    /// `tags` rows themselves, which a rename holds X while it waits for this range: a read that
+    /// also locked the rows would deadlock with it.
+    fn lock_ids_of_name(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        name: &TagName,
+    ) -> impl Future<Output = Result<Vec<TagId>, DataError>> + Send;
 }
 
 // --- work_item_tags --------------------------------------------------------------------------
@@ -748,7 +855,7 @@ pub struct CommentFilter {
     pub work_item: Option<WorkItemId>,
 }
 
-/// Repository of `planner_<project>`.`comments` (R C U D). No specific method.
+/// Repository of `planner_<project>`.`comments` (R C U D).
 pub trait ICommentRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = CommentId, Entity = Comment, Filter = CommentFilter>
     + IReadRepository<B>
@@ -756,6 +863,15 @@ pub trait ICommentRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
+    /// The comments of `ids` that exist, each once, in ascending id, by primary key: the
+    /// comments of an activity page ([`IProjectAuditLogRepository::list_work_item_activity`]).
+    /// Plain read.
+    fn list_by_ids(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        ids: &[CommentId],
+    ) -> impl Future<Output = Result<Vec<Comment>, DataError>> + Send;
 }
 
 // --- boards ----------------------------------------------------------------------------------
@@ -842,17 +958,14 @@ pub trait IBoardColumnRepository<B: IDataBackend>:
 
 // --- board_cards -----------------------------------------------------------------------------
 
-/// Conditions of a `board_cards` list or card page.
+/// Conditions of a `board_cards` list. The filter of a card page is the [`WorkItemQuery`] of
+/// [`IBoardCardRepository::page`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardCardFilter {
     /// Only cards of this column.
     pub column: Option<BoardColumnId>,
     /// Only cards of this Work Item.
     pub wiid: Option<WorkItemId>,
-    /// Only cards of Work Items assigned to this Sprint (web-api.md Board column pages).
-    pub sprint: Option<SprintId>,
-    /// Only cards of Work Items assigned to this Release (web-api.md Board column pages).
-    pub release: Option<ReleaseId>,
 }
 
 /// Repository of `planner_<project>`.`board_cards` (R C U D). `create` takes the card itself
@@ -900,21 +1013,47 @@ pub trait IBoardCardRepository<B: IDataBackend>:
         wiids: &[WorkItemId],
     ) -> impl Future<Output = Result<(), DataError>> + Send;
 
-    /// At most `limit` cards of `column` matching `filter`, after the card of `after`, in
-    /// `(position, work_item_id)` order (`ix_board_cards_order`; web-api.md Board column pages),
-    /// each with its Work Item: `board_cards` joined with `work_items` in one statement, the
-    /// cursor card included (business-outputs.md Board read, card page read). `next` is the
-    /// Work Item of the last card of a full page. Returns [`DataError::NotFound`] when the card
-    /// of `after` is not in the column. Refuses `limit` = 0 (LA19).
-    fn page_after(
+    /// At most `limit` cards of `column` whose Work Item matches `query`, after skipping
+    /// `offset` of them, in `(position, work_item_id)` order (`ix_board_cards_order`; web-api.md
+    /// Board column pages), each with its Work Item: `board_cards` joined with `work_items` in
+    /// one statement (business-outputs.md Board read, card page read; FR-KBN-034). Without a
+    /// total: the business layer takes it from [`IBoardCardRepository::count_by_column`] in the
+    /// same transaction. Refuses `limit` = 0 and an invalid query (LA19).
+    fn page(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
         column: BoardColumnId,
-        filter: &BoardCardFilter,
-        after: Option<WorkItemId>,
+        query: &WorkItemQuery,
+        offset: u64,
         limit: u16,
-    ) -> impl Future<Output = Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError>> + Send;
+    ) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, DataError>> + Send;
+
+    /// At most `limit` cards of the column of `card`, from the place of `card` upwards: `card`
+    /// itself first, then the ones before it in `(position, work_item_id)` order, the nearest
+    /// first, each with its Work Item and only when it matches `query`. One statement over the
+    /// range of the column in `ix_board_cards_order` (the place of a card on a filtered board,
+    /// FR-KBN-034). Plain read. Refuses `limit` = 0 and an invalid query (LA19).
+    fn page_up_to(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        card: &BoardCard,
+        query: &WorkItemQuery,
+        limit: u16,
+    ) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, DataError>> + Send;
+
+    /// The number of cards of each of `columns`, under `query` when given (the cards whose Work
+    /// Item matches it), in ascending column id, a column without such cards absent: one
+    /// `GROUP BY column_id` statement (FR-KBN-035, FR-KBN-037). Plain read. Refuses an invalid
+    /// query (LA19).
+    fn count_by_column(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        columns: &[BoardColumnId],
+        query: Option<&WorkItemQuery>,
+    ) -> impl Future<Output = Result<Vec<(BoardColumnId, u32)>, DataError>> + Send;
 
     /// The columns among `columns` that hold a card of `wiid`, by a locking read of the
     /// Work Item's `board_cards` rows (`ix_board_cards_work_item`) with `mode`, in ascending
@@ -935,6 +1074,48 @@ pub trait IBoardCardRepository<B: IDataBackend>:
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectAuditLogFilter {}
 
+/// Which items [`IProjectAuditLogRepository::list_work_item_activity`] lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActivityFilter {
+    /// The comments and the audit entries.
+    All,
+    /// The comments only.
+    Comments,
+    /// The audit entries only.
+    Entries,
+}
+
+/// One item of the activity of a Work Item, by its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActivityKey {
+    /// An `audit_log` row with entity `workitem`.
+    Entry(AuditEntryId),
+    /// A `comments` row.
+    Comment(CommentId),
+}
+
+/// One page of the activity of a Work Item, and what it has in all: fact rows (R4), read by
+/// [`IProjectAuditLogRepository::list_work_item_activity`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityPage {
+    /// The items of the page, in its order; empty at or beyond the end of the list.
+    pub items: Vec<ActivityKey>,
+    /// The comments of the Work Item, whatever the filter.
+    pub comments: u32,
+    /// The `workitem` audit entries of the Work Item, whatever the filter.
+    pub entries: u32,
+}
+
+/// The two ends of the audit log of one Work Item, read by
+/// [`IProjectAuditLogRepository::work_item_ends`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemEnds {
+    /// Its `create` entry, if the log has one.
+    pub created: Option<AuditEntry<ProjectAuditEntity>>,
+    /// Its newest entry, whatever the action.
+    pub newest: Option<AuditEntry<ProjectAuditEntity>>,
+}
+
 /// Repository of `planner_<project>`.`audit_log` (R C). No update or delete exists
 /// (FR-AUD-006).
 pub trait IProjectAuditLogRepository<B: IDataBackend>:
@@ -954,4 +1135,38 @@ pub trait IProjectAuditLogRepository<B: IDataBackend>:
         project: &ProjectName,
         entries: &[NewAuditEntry<ProjectAuditEntity>],
     ) -> impl Future<Output = Result<(), DataError>> + Send;
+
+    /// A page of the activity of `wiid`: its comments and its own audit entries (entity
+    /// `workitem`), merged in ascending (`createddt` truncated to the second, entry before
+    /// comment, id), or that order reversed (FR-CMT-002, FR-AUD-010). The dates are compared by
+    /// the second because a comment stores no milliseconds and an entry does (D30). The page is one
+    /// statement and the two counts, whatever `filter` and `page`, another, on one snapshot
+    /// (R1); `ix_audit_log_entity` and `ix_comments_work_item`. Empty for an unknown Work Item.
+    /// Plain read. Refuses `limit` = 0 (LA19).
+    fn list_work_item_activity(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        filter: ActivityFilter,
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<ActivityPage, DataError>> + Send;
+
+    /// The entries of `ids` that exist, each once, in ascending id, by primary key: the entries
+    /// of an activity page. Plain read.
+    fn list_by_ids(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        ids: &[AuditEntryId],
+    ) -> impl Future<Output = Result<Vec<AuditEntry<ProjectAuditEntity>>, DataError>> + Send;
+
+    /// The `create` entry and the newest entry (`createddt`, then id) of the Work Item `wiid`,
+    /// through `ix_audit_log_entity` (FR-AUD-002). Plain read.
+    fn work_item_ends(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+    ) -> impl Future<Output = Result<WorkItemEnds, DataError>> + Send;
 }

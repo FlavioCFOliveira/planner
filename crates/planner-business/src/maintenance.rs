@@ -27,7 +27,8 @@ use planner_data::error::DataError;
 use planner_data::guard::IInstanceGuard;
 use planner_data::migrator::{
     CatalogueDescription, CatalogueKind, ISchemaMigrator, MigrationChecksum, MigrationDescription,
-    MigrationKind, MigrationStepError, SchemaState, SchemaTarget, StepKind, VersionedSchema,
+    MigrationKind, MigrationStepError, SchemaState, SchemaTarget, StepKind, StepUndone,
+    VersionedSchema,
 };
 use planner_data::page::LockMode;
 use planner_data::photo_store::{IPhotoStore, PhotoFileName};
@@ -47,16 +48,12 @@ use crate::internal::plumbing::central::projects;
 use crate::internal::refusal::{from_op, internal};
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::{TxRunner, map_data_error};
-use crate::internal::unit::all_pages;
 
 /// The `tracing` target of the migration log (operations.md, Migration log).
 pub const MIGRATION_LOG: &str = "planner::migration";
 
 /// The running binary's version, the `app_version` of `migration_failed`.
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// The bytes `schema_migrations.last_error` holds (`TEXT`; database-schema.md, History).
-const LAST_ERROR_MAX_BYTES: usize = 65_535;
 
 /// The fixed remediation of `migration_failed` (operations.md, Migration log).
 const FAILED_REMEDIATION: &str = "the step is pending and the next start retries it; fix the \
@@ -187,20 +184,12 @@ fn recovery_failure(
 ) -> BusinessError {
     tracing::error!(
         project = project.name().as_str(),
-        state = project.state().as_db_str(),
+        state = project.state().as_str(),
         operation,
         error = %error,
         "project recovery failed"
     );
     startup_failure("The recovery of an interrupted project sequence failed.")
-}
-
-/// The name of the database `target`: `planner` or `planner_<project>`.
-fn database_name(target: &SchemaTarget) -> String {
-    match target {
-        SchemaTarget::Central => "planner".to_owned(),
-        SchemaTarget::Project(project) => format!("planner_{}", project.as_str()),
-    }
 }
 
 /// The catalogue of the database `target`.
@@ -247,24 +236,18 @@ const fn step_kind_name(kind: StepKind) -> &'static str {
     }
 }
 
-/// `transaction` of `migration_failed`: what became of the failing step's work
-/// (operations.md, Migration log; D20).
-const fn step_transaction(kind: StepKind) -> &'static str {
-    match kind {
-        StepKind::Dml => "rolled_back",
-        StepKind::Ddl => "statement_reversed",
-        StepKind::Grant | StepKind::Revoke => "not_transactional",
+/// `transaction` of `migration_failed`: what became of the failing step's work, as the data layer
+/// states it (operations.md, Migration log; D20).
+const fn step_transaction(undone: StepUndone) -> &'static str {
+    match undone {
+        StepUndone::RolledBack => "rolled_back",
+        StepUndone::StatementReversed => "statement_reversed",
+        StepUndone::NotTransactional => "not_transactional",
     }
 }
 
-/// `text` truncated to at most `max` bytes on a UTF-8 character boundary
-/// (database-schema.md, History; U, 2026-11-30).
-fn truncate_utf8(text: &str, max: usize) -> &str {
-    &text[..text.floor_char_boundary(max)]
-}
-
 /// The summary stored in `schema_migrations.last_error`: code, SQLSTATE, message and step
-/// (operations.md, Migration log), before truncation.
+/// (operations.md, Migration log); the data layer cuts it to what the column holds.
 fn failure_summary(error: &MigrationStepError) -> String {
     let mut summary = format!("step {}", error.step);
     if let Some(code) = error.db_error_code {
@@ -581,7 +564,7 @@ where
         target: &SchemaTarget,
         run: &mut MigrationRun,
     ) -> Result<(), BusinessError> {
-        let database = database_name(target);
+        let database = self.migrator.database_name(target);
         let catalogue = self.migrator.catalogue(catalogue_kind(target));
         let expected = catalogue.expected_version;
 
@@ -740,7 +723,7 @@ where
         Ok(())
     }
 
-    /// Records a failed step in `schema_migrations` (summary truncated to the column) and
+    /// Records a failed step in `schema_migrations` and
     /// writes `migration_failed`, the last line of the run (D21, D22).
     async fn step_failed(
         &self,
@@ -754,11 +737,7 @@ where
         let summary = failure_summary(error);
         if let Err(record) = self
             .migrator
-            .record_failure(
-                target,
-                migration.number,
-                truncate_utf8(&summary, LAST_ERROR_MAX_BYTES),
-            )
+            .record_failure(target, migration.number, &summary)
             .await
         {
             // Only the log records the failure (database-schema.md, History).
@@ -792,7 +771,7 @@ where
             db_error_code = error.db_error_code,
             sqlstate = error.sqlstate.as_deref(),
             db_message = error.message.as_str(),
-            transaction = error.step_kind.map(step_transaction),
+            transaction = error.undone.map(step_transaction),
             state_left,
             remediation = FAILED_REMEDIATION,
             summary = summary.as_str(),
@@ -810,7 +789,7 @@ where
     ) -> Result<(), BusinessError> {
         let mut versions = String::new();
         for target in targets {
-            let database = database_name(target);
+            let database = self.migrator.database_name(target);
             let expected = self
                 .migrator
                 .catalogue(catalogue_kind(target))
@@ -851,12 +830,9 @@ where
     async fn projects_in(&self, state: ProjectState) -> Result<Vec<Project>, BusinessError> {
         let repository = self.central.projects();
         let filter = ProjectFilter { state: Some(state) };
-        all_pages(|request| {
-            let filter = &filter;
-            async move { projects::list::<B, R::Projects>(repository, None, filter, &request).await }
-        })
-        .await
-        .map_err(from_op)
+        projects::list_all::<B, R::Projects>(repository, None, &filter)
+            .await
+            .map_err(from_op)
     }
 
     /// Step 4: every project left in `provisioning` is rolled back and every project left in
@@ -879,7 +855,7 @@ where
         let name = project.name();
         tracing::warn!(
             project = name.as_str(),
-            state = project.state().as_db_str(),
+            state = project.state().as_str(),
             "recovering a project left by an interrupted sequence"
         );
         self.provisioner
@@ -915,7 +891,7 @@ where
             .await?;
         tracing::info!(
             project = name.as_str(),
-            state = state.as_db_str(),
+            state = state.as_str(),
             "project recovered"
         );
         Ok(())
@@ -1110,5 +1086,9 @@ where
             .await
             .map_err(|e| map_data_error(e, None))?;
         Ok(true)
+    }
+
+    async fn shutdown(&self) {
+        self.source.close().await;
     }
 }

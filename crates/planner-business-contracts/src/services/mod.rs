@@ -30,6 +30,7 @@
 //! | `/projects/{p}/members/{user_id}` | DELETE | [`access::IAccessService::remove_member`] |
 //! | `/projects/{p}/workitems` | GET | [`work_items::IWorkItemService::list_work_items`] |
 //! | `/projects/{p}/workitems` | POST | [`work_items::IWorkItemService::create_work_item`] |
+//! | `/projects/{p}/workitems/bulk` | POST | [`work_items::IWorkItemService::bulk_update_work_items`] |
 //! | `/projects/{p}/workitems/{id}` | GET | [`work_items::IWorkItemService::get_work_item`] |
 //! | `/projects/{p}/workitems/{id}` | PATCH | [`work_items::IWorkItemService::update_work_item`] |
 //! | `/projects/{p}/workitems/{id}` | DELETE | [`work_items::IWorkItemService::delete_work_item`] |
@@ -68,6 +69,9 @@
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET | [`boards::IBoardService::column_cards`] |
 //! | `/projects/{p}/boards/{id}` | PATCH | [`boards::IBoardService::update_board`] |
 //! | `/projects/{p}/boards/{id}` | DELETE | [`boards::IBoardService::delete_board`] |
+//! | `/projects/{p}/boards/{id}/columns` | POST | [`boards::IBoardService::add_column`] |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}` | DELETE | [`boards::IBoardService::remove_column`] |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/place` | PUT | [`boards::IBoardService::place_column`] |
 //! | `/projects/{p}/boards/{id}/moves` | POST | [`boards::IBoardService::move_card`] |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT | [`boards::IBoardService::reorder_column`] |
 //! | `/projects/{p}/gantt` | GET | [`views::IViewService::gantt`] |
@@ -101,19 +105,24 @@
 //! | `/projects/{p}/members/{user_id}` | PATCH | [`access::IAccessService::update_member`] | |
 //! | `/projects/{p}/members/{user_id}` | DELETE | [`access::IAccessService::remove_member`] | |
 //! | `/projects/{p}/user-search` | GET | [`access::IAccessService::search_project_users`] | |
-//! | `/projects/{p}/workitems` | GET | [`work_items::IWorkItemService::list_work_items`] | `filter_options` |
+//! | `/projects/{p}/workitems` | GET | [`work_items::IWorkItemService::list_work_item_rows`] | `filter_options` |
 //! | `/projects/{p}/workitems` | POST | [`work_items::IWorkItemService::create_work_item`] | |
-//! | `/projects/{p}/workitems/new` | GET | [`projects::IProjectService::write_context`] | `filter_options` |
-//! | `/projects/{p}/workitems/{id}` | GET | [`work_items::IWorkItemService::get_work_item`] | `list_work_items` (children), `list_comments`, `tag_options` |
+//! | `/projects/{p}/workitems/new` | GET | [`views::IViewService::creation_options`] | |
+//! | `/projects/{p}/workitems/bulk` | GET | [`views::IViewService::bulk_edit_options`] | `write_context`, `assignee_options`, `tag_options` |
+//! | `/projects/{p}/workitems/bulk` | POST | [`work_items::IWorkItemService::bulk_update_work_items`] | `project_context` |
+//! | `/projects/{p}/workitems/bulk/fields` | GET | [`work_items::IWorkItemService::bulk_edit_fields`] | |
+//! | `/projects/{p}/workitems/bulk/parents` | GET | [`work_items::IWorkItemService::parent_candidates`] | |
+//! | `/projects/{p}/workitems/{id}` | GET | [`work_items::IWorkItemService::work_item_page`] | `list_work_item_rows` (children), `work_item_activity`, `tag_options` |
 //! | `/projects/{p}/workitems/{id}` | PATCH | [`work_items::IWorkItemService::update_work_item`] | |
 //! | `/projects/{p}/workitems/{id}` | DELETE | [`work_items::IWorkItemService::delete_work_item`] | |
-//! | `/projects/{p}/workitems/{id}/edit` | GET | [`projects::IProjectService::write_context`] | `get_work_item`, `filter_options` |
 //! | `/projects/{p}/workitems/{id}/close` | POST | [`work_items::IWorkItemService::close_work_item`] | |
 //! | `/projects/{p}/workitems/{id}/reopen` | POST | [`work_items::IWorkItemService::reopen_work_item`] | |
 //! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | PUT | [`work_items::IWorkItemService::apply_tag`] | `tag_options` |
 //! | `/projects/{p}/workitems/{id}/tags/{tag_id}` | DELETE | [`work_items::IWorkItemService::remove_tag`] | `tag_options` |
-//! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT | [`work_items::IWorkItemService::add_blocking`] | `get_work_item` (the Work Item shown) |
-//! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | DELETE | [`work_items::IWorkItemService::remove_blocking`] | `get_work_item` (the Work Item shown) |
+//! | `/projects/{p}/workitems/{id}/links/new` | GET | [`projects::IProjectService::write_context`] | `get_work_item` |
+//! | `/projects/{p}/workitems/{id}/links/search` | GET | [`work_items::IWorkItemService::link_candidates`] | `project_context` |
+//! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | PUT | [`work_items::IWorkItemService::add_blocking`] | `work_item_page` (the Work Item shown) |
+//! | `/projects/{p}/workitems/{id}/blocks/{blocked_id}` | DELETE | [`work_items::IWorkItemService::remove_blocking`] | `work_item_page` (the Work Item shown) |
 //! | `/projects/{p}/workitems/{id}/comments` | GET | [`comments::ICommentService::list_comments`] | |
 //! | `/projects/{p}/workitems/{id}/comments` | POST | [`comments::ICommentService::create_comment`] | |
 //! | `/projects/{p}/workitems/{id}/comments/new` | GET | [`projects::IProjectService::write_context`] | |
@@ -128,10 +137,11 @@
 //! | `/projects/{p}/tags/{id}` | PATCH | [`tags::ITagService::update_tag`] | |
 //! | `/projects/{p}/tags/{id}` | DELETE | [`tags::ITagService::delete_tag`] | |
 //! | `/projects/{p}/tags/{id}/edit` | GET | [`projects::IProjectService::write_context`] | `get_tag` |
+//! | `/projects/{p}/tag-search` | GET | [`views::IViewService::search_tags`] | |
 //! | `/projects/{p}/sprints` | GET | [`sprints::ISprintService::list_sprints`] | |
 //! | `/projects/{p}/sprints` | POST | [`sprints::ISprintService::create_sprint`] | |
 //! | `/projects/{p}/sprints/new` | GET | [`projects::IProjectService::write_context`] | |
-//! | `/projects/{p}/sprints/{id}` | GET | [`sprints::ISprintService::get_sprint`] | |
+//! | `/projects/{p}/sprints/{id}` | GET | [`sprints::ISprintService::get_sprint`] | `planning_items` |
 //! | `/projects/{p}/sprints/{id}` | PATCH | [`sprints::ISprintService::update_sprint`] | |
 //! | `/projects/{p}/sprints/{id}` | DELETE | [`sprints::ISprintService::delete_sprint`] | |
 //! | `/projects/{p}/sprints/{id}/edit` | GET | [`projects::IProjectService::write_context`] | `get_sprint` |
@@ -140,20 +150,21 @@
 //! | `/projects/{p}/releases` | GET | [`releases::IReleaseService::list_releases`] | |
 //! | `/projects/{p}/releases` | POST | [`releases::IReleaseService::create_release`] | |
 //! | `/projects/{p}/releases/new` | GET | [`projects::IProjectService::write_context`] | |
-//! | `/projects/{p}/releases/{id}` | GET | [`releases::IReleaseService::get_release`] | |
+//! | `/projects/{p}/releases/{id}` | GET | [`releases::IReleaseService::get_release`] | `planning_items` |
 //! | `/projects/{p}/releases/{id}` | PATCH | [`releases::IReleaseService::update_release`] | |
 //! | `/projects/{p}/releases/{id}` | DELETE | [`releases::IReleaseService::delete_release`] | |
 //! | `/projects/{p}/releases/{id}/edit` | GET | [`projects::IProjectService::write_context`] | `get_release` |
 //! | `/projects/{p}/releases/{id}/release` | POST | [`releases::IReleaseService::release_release`] | |
 //! | `/projects/{p}/boards` | GET | [`boards::IBoardService::list_boards`] | |
 //! | `/projects/{p}/boards` | POST | [`boards::IBoardService::create_board`] | |
-//! | `/projects/{p}/boards/new` | GET | [`projects::IProjectService::settings_context`] | `tag_options` |
+//! | `/projects/{p}/boards/new` | GET | [`projects::IProjectService::settings_context`] | `new_board_tags` |
 //! | `/projects/{p}/boards/{id}` | GET | [`boards::IBoardService::get_board`] | `filter_options` |
 //! | `/projects/{p}/boards/{id}` | PATCH | [`boards::IBoardService::update_board`] | |
 //! | `/projects/{p}/boards/{id}` | DELETE | [`boards::IBoardService::delete_board`] | |
-//! | `/projects/{p}/boards/{id}/edit` | GET | [`boards::IBoardService::board_configuration`] | `tag_options` |
+//! | `/projects/{p}/boards/{id}/edit` | GET | [`boards::IBoardService::board_configuration`] | |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/cards` | GET | [`boards::IBoardService::column_cards`] | |
-//! | `/projects/{p}/boards/{id}/moves` | POST | [`boards::IBoardService::move_card`] | |
+//! | `/projects/{p}/boards/{id}/columns/{column_id}/new` | GET | [`projects::IProjectService::write_context`] | `creation_column` |
+//! | `/projects/{p}/boards/{id}/moves` | POST | [`boards::IBoardService::move_card`] | `card_places` |
 //! | `/projects/{p}/boards/{id}/columns/{column_id}/order` | PUT | [`boards::IBoardService::reorder_column`] | |
 //! | `/projects/{p}/gantt` | GET | [`views::IViewService::gantt`] | `filter_options` |
 //! | `/projects/{p}/audit` | GET | [`audit::IAuditService::project_audit`] | |

@@ -16,10 +16,10 @@ What planner does is defined in the [functional specification](docs/functional-s
 
 ## Local environment
 
-[`dev/compose.yaml`](dev/compose.yaml) runs MariaDB 11.8 (with [`deploy/mariadb/planner.cnf`](deploy/mariadb/planner.cnf)) and Keycloak 26.8.2 (with the realm [`dev/keycloak/planner-realm.json`](dev/keycloak/planner-realm.json)).
+[`dev/compose.yaml`](dev/compose.yaml) runs MariaDB 11.8 (with [`deploy/mariadb/planner.cnf`](deploy/mariadb/planner.cnf)). The identity provider is the quality environment's, shared: nothing of it runs on your machine ([operations.md](docs/technical-spec/operations.md#decisions) O10).
 
 ```sh
-docker compose -f dev/compose.yaml up -d --wait   # start both services and wait until healthy
+docker compose -f dev/compose.yaml up -d --wait   # start MariaDB and wait until healthy
 docker compose -f dev/compose.yaml ps             # status
 docker compose -f dev/compose.yaml down           # stop (add -v to drop the database volume)
 ```
@@ -27,9 +27,44 @@ docker compose -f dev/compose.yaml down           # stop (add -v to drop the dat
 | Service | Address | Credentials |
 |---------|---------|-------------|
 | MariaDB | `127.0.0.1:3307`, published on the loopback address only (set `PLANNER_DEV_DB_PORT` to publish another host port) | `root` / `dev-root`; database `planner` created by the accounts script below |
-| Keycloak | `http://localhost:8180` (admin console: `/admin`) | admin `admin` / `admin`; realm `planner` users `admin1`, `ana`, `bruno`, `long-name`, each with password `<user>-pass` |
+| Identity provider | the quality environment's, for example `https://idp.example.test` | from its administrator, below |
 
-Server configuration: copy [`dev/planner.env.example`](dev/planner.env.example) to `dev/planner.env` (git-ignored). The variables are documented in [operations.md](docs/technical-spec/operations.md#configuration).
+Identity provider: ask the administrator of the quality environment's identity provider for the items below, and keep them in `dev/data/quality-idp/` (git-ignored), the secrets with mode 600.
+
+- The issuer address, and a confidential client for local development: scopes `openid profile email`, PKCE, redirect URI `https://localhost:8443/auth/callback`, post-logout redirect URI `https://localhost:8443/`. Its id and secret go to `PLANNER_OIDC_CLIENT_ID` and `PLANNER_OIDC_CLIENT_SECRET`.
+- The accounts to sign in with, and the `sub` of each. planner identifies a user by the `sub`, so an existing development database keeps its users only if the accounts have the same `sub` values. The administrator's goes to `PLANNER_FIRST_ADMIN_SUB`.
+- The certificate of its certificate authority, `ca.crt`, when that authority is private.
+
+The planner server and your browser must trust that authority:
+
+```sh
+# macOS: the server reads the keychain and ignores SSL_CERT_FILE. The system asks for approval.
+security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db dev/data/quality-idp/ca.crt
+
+# Linux: the file that SSL_CERT_FILE names in dev/planner.env, the system's roots and the authority
+# (the path of the roots is that of Debian; for the browser, import ca.crt into it)
+cat /etc/ssl/certs/ca-certificates.crt dev/data/quality-idp/ca.crt > dev/data/quality-idp/ca-bundle.crt
+```
+
+HTTPS on `https://localhost:8443`: the redirect URI and `PLANNER_PUBLIC_URL` need a local proxy that terminates TLS in front of the server (`127.0.0.1:8080`). With [Caddy](https://caddyserver.com/docs/install), which issues the certificate itself, write `dev/data/Caddyfile` (git-ignored):
+
+```caddyfile
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+}
+https://localhost:8443 {
+	bind 127.0.0.1
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+Then run `caddy run --config dev/data/Caddyfile`, and accept the browser's certificate warning once.
+
+The automatic tests do not use that identity provider: the OIDC tests start their own in containers, from [`dev/idp/`](dev/idp) (the schema of its release, [`schema.sql`](dev/idp/schema.sql), and the test client and accounts, [`seed.sql`](dev/idp/seed.sql)). Its image `registry.flavio.dev/resoc-idp-frontend` comes from a private registry: `docker login registry.flavio.dev` first. The values of `seed.sql` are published: never apply them to another identity provider.
+
+Server configuration: copy [`dev/planner.env.example`](dev/planner.env.example) to `dev/planner.env` (git-ignored, mode 600) and fill in the values in `<>`. The variables are documented in [operations.md](docs/technical-spec/operations.md#configuration).
 
 Photo directory: the example sets `PLANNER_PHOTO_DIR=dev/data/photos` (git-ignored), and the server does not create it: without it the first start fails at the photo sweep with `No such file or directory`. Create it once, from the repository root:
 
@@ -94,7 +129,7 @@ make tpl-context-check   # the dump check: the committed dumps match the catalog
 
 ## Gate commands
 
-Every gate runs locally on this machine; there is no hosted CI. `make gates` runs `tools`, `fmt`, `clippy`, `deny`, `test`, `sqlx-check` and `tpl-context-check`, in that order, and stops at the first failure.
+Every gate runs locally on this machine, Linux or macOS; there is no hosted CI. `make gates` runs `tools`, `fmt`, `clippy`, `deny`, `test`, `sqlx-check` and `tpl-context-check`, in that order, and stops at the first failure.
 
 | Gate | Command | Make target |
 |------|---------|-------------|
@@ -111,6 +146,10 @@ Every gate runs locally on this machine; there is no hosted CI. `make gates` run
 | Committed schema dumps are current | — | `make tpl-context-check` |
 | Regenerate `.tpl/context/` | — | `make tpl-context` |
 | OCI image | `docker build -t planner:dev .` | — |
+
+The test binaries and the server run natively on both systems; Docker runs only the containers the tests start (MariaDB and the identity provider). On macOS, with an engine that does not listen on `/var/run/docker.sock`, set `DOCKER_HOST`, for example `unix://$HOME/.colima/default/docker.sock`. With `CARGO_TARGET_DIR` set, the Make targets take the server binary from there; the commands of the table assume `target/`.
+
+On macOS the CLI tests differ from Linux in one point: the CLI opens no browser there, so the browser of a login is played without an opener.
 
 Builds never need a database: [`.cargo/config.toml`](.cargo/config.toml) sets `SQLX_OFFLINE=true`. The two `sqlx` targets and the two `tpl-context` targets need a running MariaDB and `DATABASE_URL`, for example `export DATABASE_URL=mysql://root:dev-root@127.0.0.1:3307/planner`.
 

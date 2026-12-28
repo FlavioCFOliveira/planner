@@ -29,6 +29,7 @@ use crate::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use crate::values::{
     CliDeviceId, Color, CredentialHash, DeviceId, Email, IdpSubject, LongText, Name64, Name200,
     PhotoKey, PkceChallenge, ProjectName, RedirectTarget, SessionIdHash, TagName, TagValue, Title,
+    WipLimit,
 };
 
 /// Maximum number of tag columns of a board (FR-KBN-024).
@@ -93,6 +94,8 @@ pub enum EntityError {
     BoardColumnNotOnBoard(BoardColumnId),
     /// A tag column order that is not a permutation of the board's tag columns (FR-KBN-023).
     BoardOrderNotPermutation,
+    /// A WIP limit on the `open` or the `closed` column (FR-KBN-036).
+    BoardWipLimitNotSettable(BoardColumnId),
     /// Deactivating a user who is already deactivated (FR-IDN-028).
     UserAlreadyDeactivated,
     /// Reactivating a user who is active (FR-IDN-029).
@@ -161,6 +164,7 @@ impl EntityError {
                 "FR-KBN-023"
             }
             Self::BoardFixedColumn(_) => "FR-KBN-002",
+            Self::BoardWipLimitNotSettable(_) => "FR-KBN-036",
             Self::BoardColumnNotOnBoard(_) | Self::TokenExpiryOutOfRange => return None,
             Self::UserAlreadyDeactivated => "FR-IDN-028",
             Self::UserNotDeactivated => "FR-IDN-029",
@@ -198,25 +202,25 @@ impl fmt::Display for EntityError {
             Self::WorkItemParentNotAllowed { kind, parent } => write!(
                 f,
                 "{} {} cannot have {} {} parent",
-                article(kind.as_db_str()),
-                kind.as_db_str(),
-                article(parent.as_db_str()),
-                parent.as_db_str()
+                article(kind.as_str()),
+                kind.as_str(),
+                article(parent.as_str()),
+                parent.as_str()
             )?,
             Self::WorkItemSprintNotAllowed(kind) => {
                 write!(
                     f,
                     "{} {} cannot join a sprint",
-                    article(kind.as_db_str()),
-                    kind.as_db_str()
+                    article(kind.as_str()),
+                    kind.as_str()
                 )?;
             }
             Self::WorkItemReleaseNotAllowed(kind) => {
                 write!(
                     f,
                     "{} {} cannot join a release",
-                    article(kind.as_db_str()),
-                    kind.as_db_str()
+                    article(kind.as_str()),
+                    kind.as_str()
                 )?;
             }
             Self::WorkItemAlreadyClosed => f.write_str("work item is already closed")?,
@@ -225,16 +229,16 @@ impl fmt::Display for EntityError {
                 write!(
                     f,
                     "{} {} cannot block a work item",
-                    article(kind.as_db_str()),
-                    kind.as_db_str()
+                    article(kind.as_str()),
+                    kind.as_str()
                 )?;
             }
             Self::SelfBlock => f.write_str("a work item cannot block itself")?,
             Self::SprintInvalidTransition { from, to } => write!(
                 f,
                 "sprint cannot change from {} to {}",
-                from.as_db_str(),
-                to.as_db_str()
+                from.as_str(),
+                to.as_str()
             )?,
             Self::SprintEndBeforeStart => f.write_str("sprint ends before it starts")?,
             Self::SprintFrozen => f.write_str("sprint is closed")?,
@@ -259,13 +263,16 @@ impl fmt::Display for EntityError {
             Self::BoardOrderNotPermutation => {
                 f.write_str("order is not a permutation of the board's tag columns")?;
             }
+            Self::BoardWipLimitNotSettable(column) => {
+                write!(f, "column {} cannot have a WIP limit", column.get())?;
+            }
             Self::UserAlreadyDeactivated => f.write_str("user is already deactivated")?,
             Self::UserNotDeactivated => f.write_str("user is not deactivated")?,
             Self::ProjectInvalidTransition { from, to } => write!(
                 f,
                 "project cannot change from {} to {}",
-                from.as_db_str(),
-                to.as_db_str()
+                from.as_str(),
+                to.as_str()
             )?,
             Self::TokenExpiryOutOfRange => f.write_str("token expiry is out of range")?,
             Self::TokenAlreadyRevoked => f.write_str("token is already revoked")?,
@@ -382,6 +389,7 @@ pub struct NewWorkItem {
     starteddt: Option<UtcDateTimeMs>,
     sprint: Option<SprintId>,
     release: Option<ReleaseId>,
+    assignee: Option<UserId>,
 }
 
 impl NewWorkItem {
@@ -390,7 +398,8 @@ impl NewWorkItem {
     ///
     /// Refuses a parent pair outside [`WorkItemKind::may_have_parent_of`] (FR-WI-016), a Sprint
     /// for an Epic or a Feature (FR-SPR-011) and a Release for an Issue (FR-REL-007). Date order
-    /// is not validated (FR-WI-014).
+    /// is not validated (FR-WI-014). The assignee's eligibility (FR-WI-030, FR-WI-031,
+    /// FR-WI-038) is checked by the business layer.
     #[expect(
         clippy::too_many_arguments,
         reason = "one argument per field given at creation (domain-model.md WorkItem)"
@@ -405,6 +414,7 @@ impl NewWorkItem {
         starteddt: Option<UtcDateTimeMs>,
         sprint: Option<SprintId>,
         release: Option<ReleaseId>,
+        assignee: Option<UserId>,
     ) -> Result<Self, EntityError> {
         let parent = check_parent(kind, parent)?;
         check_sprint(kind, sprint)?;
@@ -419,6 +429,7 @@ impl NewWorkItem {
             starteddt,
             sprint,
             release,
+            assignee,
         })
     }
 
@@ -481,6 +492,12 @@ impl NewWorkItem {
     pub const fn release(&self) -> Option<ReleaseId> {
         self.release
     }
+
+    /// The assignee; column `assignee_id` (FR-WI-027, FR-WI-038, D32).
+    #[must_use]
+    pub const fn assignee(&self) -> Option<UserId> {
+        self.assignee
+    }
 }
 
 /// A Work Item (work-items.md). Tags, blocking links, comments and board cards are associations
@@ -504,6 +521,7 @@ pub struct WorkItem {
     closeddt: Option<UtcDateTimeMs>,
     sprint: Option<SprintId>,
     release: Option<ReleaseId>,
+    assignee: Option<UserId>,
 }
 
 impl WorkItem {
@@ -526,6 +544,7 @@ impl WorkItem {
         closeddt: Option<UtcDateTimeMs>,
         sprint: Option<SprintId>,
         release: Option<ReleaseId>,
+        assignee: Option<UserId>,
     ) -> Self {
         Self {
             id,
@@ -539,6 +558,7 @@ impl WorkItem {
             closeddt,
             sprint,
             release,
+            assignee,
         }
     }
 
@@ -572,6 +592,20 @@ impl WorkItem {
     #[must_use]
     pub const fn release(&self) -> Option<ReleaseId> {
         self.release
+    }
+
+    /// The assignee; column `assignee_id`, a logical reference to `users` (FR-WI-027, D10,
+    /// D32). Changes only through [`WorkItem::set_assignee`].
+    #[must_use]
+    pub const fn assignee(&self) -> Option<UserId> {
+        self.assignee
+    }
+
+    /// Assigns, replaces or clears the assignee (FR-WI-027, FR-WI-028, FR-WI-034). No refusal:
+    /// the assignee's eligibility (FR-WI-030, FR-WI-031) is checked by the business layer, and
+    /// neither the closed state nor a closed Sprint or released Release applies (FR-WI-035).
+    pub const fn set_assignee(&mut self, assignee: Option<UserId>) {
+        self.assignee = assignee;
     }
 
     /// Sets, changes or clears the parent; `parent` is the new parent's [`ParentRef`] (DM7)
@@ -848,6 +882,51 @@ pub struct Tag {
     pub desc: Option<LongText>,
 }
 
+impl Tag {
+    /// The written form of the tag: `name`, or `name::value` (BR-TAG-002).
+    #[must_use]
+    pub fn written(&self) -> String {
+        self.written_form().to_string()
+    }
+
+    /// The written form of the tag (see [`Tag::written`]), written without a `String`.
+    #[must_use]
+    pub const fn written_form(&self) -> WrittenForm<'_> {
+        WrittenForm(self)
+    }
+
+    /// The order of the written forms of two tags, in bytes (FR-VIEW-048), that of
+    /// [`Tag::written`] without building them.
+    #[must_use]
+    pub fn cmp_written(&self, other: &Self) -> std::cmp::Ordering {
+        fn bytes(tag: &Tag) -> impl Iterator<Item = u8> + '_ {
+            let value = tag.value.as_ref().map(TagValue::as_str);
+            let separator = value.map_or("", |_| "::");
+            tag.name
+                .as_str()
+                .bytes()
+                .chain(separator.bytes())
+                .chain(value.unwrap_or_default().bytes())
+        }
+        bytes(self).cmp(bytes(other))
+    }
+}
+
+/// The written form of a tag (BR-TAG-002), as a [`fmt::Display`]: `name` or `name::value`.
+#[derive(Debug, Clone, Copy)]
+pub struct WrittenForm<'a>(&'a Tag);
+
+impl fmt::Display for WrittenForm<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.name.as_str())?;
+        if let Some(value) = &self.0.value {
+            f.write_str("::")?;
+            f.write_str(value.as_str())?;
+        }
+        Ok(())
+    }
+}
+
 /// A Sprint not yet stored: the [`Sprint`] without its id (DM3), built by [`NewSprint::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSprint {
@@ -977,12 +1056,44 @@ impl Sprint {
         self.state
     }
 
-    /// Refuses an edit of a closed Sprint (FR-SPR-022).
+    /// Whether the Sprint is closed: its fields and its assignments are frozen (FR-SPR-020,
+    /// FR-SPR-022, FR-CLS-006).
+    #[must_use]
+    pub const fn is_closed(&self) -> bool {
+        matches!(self.state, SprintState::Closed)
+    }
+
+    /// Whether its state allows an edit (FR-SPR-022).
+    #[must_use]
+    pub const fn can_edit(&self) -> bool {
+        !self.is_closed()
+    }
+
+    /// Whether its state allows [`Sprint::activate`] (FR-SPR-007).
+    #[must_use]
+    pub const fn can_activate(&self) -> bool {
+        matches!(self.state, SprintState::Planned)
+    }
+
+    /// Whether its state allows [`Sprint::close`] (FR-SPR-007).
+    #[must_use]
+    pub const fn can_close(&self) -> bool {
+        matches!(self.state, SprintState::Active)
+    }
+
+    /// Whether its state allows its deletion (FR-SPR-023). That no Work Item is assigned to it
+    /// (FR-SPR-021) is checked by the business layer.
+    #[must_use]
+    pub const fn can_delete(&self) -> bool {
+        !self.is_closed()
+    }
+
+    /// Refuses an edit that the state does not allow.
     const fn check_editable(&self) -> Result<(), EntityError> {
-        if matches!(self.state, SprintState::Closed) {
-            Err(EntityError::SprintFrozen)
-        } else {
+        if self.can_edit() {
             Ok(())
+        } else {
+            Err(EntityError::SprintFrozen)
         }
     }
 
@@ -1014,22 +1125,16 @@ impl Sprint {
     /// `planned → active` (FR-SPR-007). Any other current state is refused. At most one active
     /// Sprint (FR-SPR-008) is enforced by the database.
     pub const fn activate(&mut self) -> Result<(), EntityError> {
-        self.transition(SprintState::Planned, SprintState::Active)
+        self.transition(self.can_activate(), SprintState::Active)
     }
 
     /// `active → closed` (FR-SPR-007). Any other current state is refused. Closing requires
     /// every assigned Work Item to be closed (FR-SPR-009), checked by the business layer.
     pub const fn close(&mut self) -> Result<(), EntityError> {
-        self.transition(SprintState::Active, SprintState::Closed)
+        self.transition(self.can_close(), SprintState::Closed)
     }
 
-    const fn transition(&mut self, from: SprintState, to: SprintState) -> Result<(), EntityError> {
-        // `PartialEq` is not `const`; compare the variants by pattern.
-        let allowed = matches!(
-            (self.state, from),
-            (SprintState::Planned, SprintState::Planned)
-                | (SprintState::Active, SprintState::Active)
-        );
+    const fn transition(&mut self, allowed: bool, to: SprintState) -> Result<(), EntityError> {
         if allowed {
             self.state = to;
             Ok(())
@@ -1147,12 +1252,38 @@ impl Release {
         self.releaseddt
     }
 
-    /// Refuses an edit of a released Release (FR-REL-019).
+    /// Whether the Release is released (FR-REL-004): its fields and its assignments are frozen
+    /// (FR-REL-015, FR-REL-019, FR-CLS-006).
+    #[must_use]
+    pub const fn is_released(&self) -> bool {
+        self.releaseddt.is_some()
+    }
+
+    /// Whether its state allows an edit (FR-REL-019).
+    #[must_use]
+    pub const fn can_edit(&self) -> bool {
+        !self.is_released()
+    }
+
+    /// Whether its state allows [`Release::release`] (FR-REL-019).
+    #[must_use]
+    pub const fn can_release(&self) -> bool {
+        !self.is_released()
+    }
+
+    /// Whether its state allows its deletion (FR-REL-020). That no Work Item is assigned to it
+    /// (FR-REL-016) is checked by the business layer.
+    #[must_use]
+    pub const fn can_delete(&self) -> bool {
+        !self.is_released()
+    }
+
+    /// Refuses an edit that the state does not allow.
     const fn check_editable(&self) -> Result<(), EntityError> {
-        if self.releaseddt.is_some() {
-            Err(EntityError::ReleaseAlreadyReleased)
-        } else {
+        if self.can_edit() {
             Ok(())
+        } else {
+            Err(EntityError::ReleaseAlreadyReleased)
         }
     }
 
@@ -1184,8 +1315,8 @@ impl Release {
     /// Work Item check (FR-REL-005) and `date` ≤ current UTC date (FR-REL-018) are checked by
     /// the business layer.
     pub const fn release(&mut self, date: UtcDate) -> Result<(), EntityError> {
-        if let Err(e) = self.check_editable() {
-            return Err(e);
+        if !self.can_release() {
+            return Err(EntityError::ReleaseAlreadyReleased);
         }
         self.releaseddt = Some(date);
         Ok(())
@@ -1201,6 +1332,7 @@ pub struct BoardColumn {
     /// Kind: `open`, a tag, or `closed` (FR-KBN-002, FR-KBN-003).
     pub kind: BoardColumnKind,
     position: Option<u8>,
+    wip_limit: Option<WipLimit>,
 }
 
 impl BoardColumn {
@@ -1212,13 +1344,22 @@ impl BoardColumn {
         board: BoardId,
         kind: BoardColumnKind,
         position: Option<u8>,
+        wip_limit: Option<WipLimit>,
     ) -> Self {
         Self {
             id,
             board,
             kind,
             position,
+            wip_limit,
         }
+    }
+
+    /// The WIP limit; column `wip_limit`: `None` for `open` and `closed` and for a tag column
+    /// without one (FR-KBN-036, D33). Changes only through [`Board::set_wip_limit`].
+    #[must_use]
+    pub const fn wip_limit(&self) -> Option<WipLimit> {
+        self.wip_limit
     }
 
     /// The board; column `board_id`.
@@ -1245,6 +1386,22 @@ fn tag_position(index: usize) -> Result<u8, EntityError> {
         .ok_or(EntityError::BoardTooManyTagColumns)
 }
 
+/// The tags of the tag columns of a board, in column order: refuses a tag given twice
+/// (FR-KBN-020) and more than [`MAX_TAG_COLUMNS`] tags (FR-KBN-024).
+pub fn check_tag_columns(tags: impl IntoIterator<Item = TagId>) -> Result<Vec<TagId>, EntityError> {
+    let mut checked: Vec<TagId> = Vec::new();
+    for tag in tags {
+        if checked.contains(&tag) {
+            return Err(EntityError::BoardDuplicateTagColumn(tag));
+        }
+        if checked.len() == MAX_TAG_COLUMNS {
+            return Err(EntityError::BoardTooManyTagColumns);
+        }
+        checked.push(tag);
+    }
+    Ok(checked)
+}
+
 /// A board not yet stored: the [`Board`] without its ids (DM3), built by [`NewBoard::new`].
 ///
 /// Its columns are `open`, one tag column per entry of [`NewBoard::tags`] in that order, and
@@ -1257,22 +1414,11 @@ pub struct NewBoard {
 
 impl NewBoard {
     /// A board with the columns `open`, one per tag in the given order, and `closed`
-    /// (FR-KBN-002, FR-KBN-003, FR-KBN-023). Refuses a tag given twice (FR-KBN-020) and more
-    /// than [`MAX_TAG_COLUMNS`] tags (FR-KBN-024).
+    /// (FR-KBN-002, FR-KBN-003, FR-KBN-023), under the refusals of [`check_tag_columns`].
     pub fn new(name: Name200, tags: impl IntoIterator<Item = TagId>) -> Result<Self, EntityError> {
-        let mut checked: Vec<TagId> = Vec::new();
-        for tag in tags {
-            if checked.contains(&tag) {
-                return Err(EntityError::BoardDuplicateTagColumn(tag));
-            }
-            if checked.len() == MAX_TAG_COLUMNS {
-                return Err(EntityError::BoardTooManyTagColumns);
-            }
-            checked.push(tag);
-        }
         Ok(Self {
             name,
-            tags: checked,
+            tags: check_tag_columns(tags)?,
         })
     }
 
@@ -1348,6 +1494,16 @@ impl NewBoardColumn {
     }
 }
 
+/// The side of its neighbour on which a moved element is placed: a card (FR-KBN-026) or a tag
+/// column (FR-KBN-070).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Immediately before the neighbour.
+    Before,
+    /// Immediately after the neighbour.
+    After,
+}
+
 /// A Kanban board with its columns (kanban-boards.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
@@ -1359,32 +1515,35 @@ pub struct Board {
 }
 
 impl Board {
-    /// Rebuilds a stored board (LA8, DM4): `open`, the tag columns `(id, tag, position)` in
-    /// `position` order, then `closed`, so the shape of FR-KBN-002 always holds. Refuses a
-    /// repeated tag (FR-KBN-020).
+    /// Rebuilds a stored board (LA8, DM4): `open`, the tag columns `(id, tag, position,
+    /// wip_limit)` in `position` order, then `closed`, so the shape of FR-KBN-002 always holds.
+    /// Refuses a repeated tag (FR-KBN-020).
     pub fn restore(
         id: BoardId,
         name: Name200,
         open: BoardColumnId,
-        tags: impl IntoIterator<Item = (BoardColumnId, TagId, u8)>,
+        tags: impl IntoIterator<Item = (BoardColumnId, TagId, u8, Option<WipLimit>)>,
         closed: BoardColumnId,
     ) -> Result<Self, EntityError> {
-        let mut tags: Vec<(BoardColumnId, TagId, u8)> = tags.into_iter().collect();
-        tags.sort_by_key(|&(_, _, position)| position);
+        let mut tags: Vec<(BoardColumnId, TagId, u8, Option<WipLimit>)> =
+            tags.into_iter().collect();
+        tags.sort_by_key(|&(_, _, position, _)| position);
         let mut columns = Vec::with_capacity(tags.len() + 2);
         columns.push(BoardColumn {
             id: open,
             board: id,
             kind: BoardColumnKind::Open,
             position: None,
+            wip_limit: None,
         });
-        for (column, tag, position) in tags {
+        for (column, tag, position, wip_limit) in tags {
             check_new_tag(&columns, tag)?;
             columns.push(BoardColumn {
                 id: column,
                 board: id,
                 kind: BoardColumnKind::Tag(tag),
                 position: Some(position),
+                wip_limit,
             });
         }
         columns.push(BoardColumn {
@@ -1392,6 +1551,7 @@ impl Board {
             board: id,
             kind: BoardColumnKind::Closed,
             position: None,
+            wip_limit: None,
         });
         Ok(Self { id, name, columns })
     }
@@ -1408,6 +1568,31 @@ impl Board {
         self.columns
             .get(1..self.columns.len().saturating_sub(1))
             .unwrap_or_default()
+    }
+
+    /// The tags that define the tag columns, in column order (FR-KBN-023).
+    #[must_use]
+    pub fn tags(&self) -> Vec<TagId> {
+        self.tag_columns()
+            .iter()
+            .filter_map(|c| c.kind.tag_id())
+            .collect()
+    }
+
+    /// The index of the tag column `column` among the tag columns. Refuses `open` and `closed`
+    /// (FR-KBN-002) and a column not on the board
+    /// ([`EntityError::BoardColumnNotOnBoard`], no requirement).
+    fn tag_column_index(&self, column: BoardColumnId) -> Result<usize, EntityError> {
+        self.tag_columns()
+            .iter()
+            .position(|c| c.id == column)
+            .ok_or_else(|| {
+                if self.columns.iter().any(|c| c.id == column) {
+                    EntityError::BoardFixedColumn(column)
+                } else {
+                    EntityError::BoardColumnNotOnBoard(column)
+                }
+            })
     }
 
     /// `tags` with the tag columns from `from` (0-based) on at position `index + 1 + shift`,
@@ -1489,16 +1674,36 @@ impl Board {
         &mut self,
         column: BoardColumnId,
     ) -> Result<Vec<BoardColumn>, EntityError> {
-        let Some(at) = self.tag_columns().iter().position(|c| c.id == column) else {
-            return Err(if self.columns.iter().any(|c| c.id == column) {
-                EntityError::BoardFixedColumn(column)
-            } else {
-                EntityError::BoardColumnNotOnBoard(column)
-            });
-        };
+        let at = self.tag_column_index(column)?;
         let mut tags = self.tag_columns().to_vec();
         tags.remove(at);
         let tags = Self::renumbered(&tags, at, 0)?;
+        Ok(self.replace_tag_columns(tags))
+    }
+
+    /// Moves the tag column `column` immediately before or after the tag column `anchor`, or
+    /// after the last tag column when `anchor` is the column itself or not a tag column of the
+    /// board (FR-KBN-047, FR-KBN-070, FR-KBN-084). The other tag columns keep their order.
+    /// Returns the columns whose position changed, for the business layer to update. Refuses
+    /// `column` as [`Self::remove_tag_column`] does.
+    pub fn move_tag_column(
+        &mut self,
+        column: BoardColumnId,
+        anchor: BoardColumnId,
+        place: Place,
+    ) -> Result<Vec<BoardColumn>, EntityError> {
+        let at = self.tag_column_index(column)?;
+        let mut tags = self.tag_columns().to_vec();
+        let moved = tags.remove(at);
+        let to = tags
+            .iter()
+            .position(|c| c.id == anchor)
+            .map_or(tags.len(), |index| match place {
+                Place::Before => index,
+                Place::After => index + 1,
+            });
+        tags.insert(to, moved);
+        let tags = Self::renumbered(&tags, 0, 0)?;
         Ok(self.replace_tag_columns(tags))
     }
 
@@ -1524,6 +1729,31 @@ impl Board {
         }
         let tags = Self::renumbered(&reordered, 0, 0)?;
         Ok(self.replace_tag_columns(tags))
+    }
+
+    /// Sets (`Some`) or clears (`None`) the WIP limit of the tag column `column` (FR-KBN-036).
+    /// Returns the column as changed, for the business layer to update, with its previous
+    /// limit; `None` when the limit is already `limit`, so that no write and no audit entry
+    /// follow (FR-KBN-039). Refuses `open` and `closed`
+    /// ([`EntityError::BoardWipLimitNotSettable`]); a column not on the board is not found
+    /// ([`EntityError::BoardColumnNotOnBoard`]).
+    pub fn set_wip_limit(
+        &mut self,
+        column: BoardColumnId,
+        limit: Option<WipLimit>,
+    ) -> Result<Option<(BoardColumn, Option<WipLimit>)>, EntityError> {
+        let Some(found) = self.columns.iter_mut().find(|c| c.id == column) else {
+            return Err(EntityError::BoardColumnNotOnBoard(column));
+        };
+        if !matches!(found.kind, BoardColumnKind::Tag(_)) {
+            return Err(EntityError::BoardWipLimitNotSettable(column));
+        }
+        if found.wip_limit == limit {
+            return Ok(None);
+        }
+        let before = found.wip_limit;
+        found.wip_limit = limit;
+        Ok(Some((*found, before)))
     }
 }
 
@@ -1585,6 +1815,16 @@ impl AuditChange {
         }
     }
 
+    /// The WIP limit of the tag column defined by `tag`, with its previous and new value, an
+    /// absent value standing for no WIP limit (FR-KBN-039).
+    #[must_use]
+    pub const fn wip_limit(tag: TagId, before: Option<WipLimit>, after: Option<WipLimit>) -> Self {
+        Self {
+            field: FIELD_WIP_LIMIT,
+            detail: ChangeDetail::WipLimit { tag, before, after },
+        }
+    }
+
     /// The field's API name.
     #[must_use]
     pub const fn field(&self) -> &'static str {
@@ -1602,6 +1842,8 @@ impl AuditChange {
 pub const FIELD_CARD_ORDER: &str = "card_order";
 /// The API name of the board column of a moved card (web-api.md Audit entries).
 pub const FIELD_BOARD_COLUMN: &str = "board_column";
+/// The API name of the WIP limit of a tag column (web-api.md Audit entries; FR-KBN-039).
+pub const FIELD_WIP_LIMIT: &str = "wip_limit";
 
 /// What a `modify` entry records of one changed field (DM9).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1628,6 +1870,15 @@ pub enum ChangeDetail {
         before: BoardColumnId,
         /// The target column.
         after: BoardColumnId,
+    },
+    /// The WIP limit of a tag column, naming the tag that defines it (FR-KBN-039).
+    WipLimit {
+        /// The tag of the column.
+        tag: TagId,
+        /// The previous limit; `None`: no limit.
+        before: Option<WipLimit>,
+        /// The new limit; `None`: no limit.
+        after: Option<WipLimit>,
     },
 }
 
@@ -1685,6 +1936,8 @@ pub enum AuditFieldKind {
     CardOrder,
     /// [`ChangeDetail::BoardColumn`].
     BoardColumn,
+    /// [`ChangeDetail::WipLimit`].
+    WipLimit,
 }
 
 /// One field of an audited entity, in the entity's field order (web-api.md Audit entries).
@@ -1700,10 +1953,6 @@ const fn field(name: &'static str, kind: AuditFieldKind) -> AuditField {
     AuditField { name, kind }
 }
 
-/// The literals of a Sprint's `state` (FR-SPR-005).
-const SPRINT_STATES: &[&str] = &["planned", "active", "closed"];
-/// The literals of a project role (FR-ACC-002).
-const ROLES: &[&str] = &["owner", "member", "viewer"];
 /// The literals of a user's `state` (FR-IDN-010, FR-IDN-015).
 pub const USER_STATES: &[&str] = &["active", "deactivated"];
 
@@ -1718,6 +1967,7 @@ pub const WORK_ITEM_FIELDS: &[AuditField] = &[
     field("closeddt", AuditFieldKind::DateTimeMs),
     field("sprint", AuditFieldKind::Id),
     field("release", AuditFieldKind::Id),
+    field("assignee", AuditFieldKind::Id),
     field("tags", AuditFieldKind::Ids),
     field("blocked_by", AuditFieldKind::Ids),
     field("blocks", AuditFieldKind::Ids),
@@ -1736,6 +1986,7 @@ const TAG_FIELDS: &[AuditField] = &[
 const BOARD_FIELDS: &[AuditField] = &[
     field("name", AuditFieldKind::Text),
     field("columns", AuditFieldKind::Ids),
+    field(FIELD_WIP_LIMIT, AuditFieldKind::WipLimit),
     field(FIELD_CARD_ORDER, AuditFieldKind::CardOrder),
 ];
 const SPRINT_FIELDS: &[AuditField] = &[
@@ -1743,7 +1994,7 @@ const SPRINT_FIELDS: &[AuditField] = &[
     field("goal", AuditFieldKind::NameOnly),
     field("startdt", AuditFieldKind::Date),
     field("enddt", AuditFieldKind::Date),
-    field("state", AuditFieldKind::Literal(SPRINT_STATES)),
+    field("state", AuditFieldKind::Literal(SprintState::LITERALS)),
 ];
 const RELEASE_FIELDS: &[AuditField] = &[
     field("name", AuditFieldKind::Text),
@@ -1760,7 +2011,7 @@ const USER_FIELDS: &[AuditField] = &[
     field("admin", AuditFieldKind::Bool),
     field("state", AuditFieldKind::Literal(USER_STATES)),
 ];
-const ROLE_FIELDS: &[AuditField] = &[field("role", AuditFieldKind::Literal(ROLES))];
+const ROLE_FIELDS: &[AuditField] = &[field("role", AuditFieldKind::Literal(Role::LITERALS))];
 const TOKEN_FIELDS: &[AuditField] = &[field("revoked", AuditFieldKind::Bool)];
 
 /// An entity named by an audit entry, with the fields a `modify` entry may list (web-api.md
@@ -2021,7 +2272,7 @@ impl Blocking {
         blocked: WorkItemId,
     ) -> Result<Self, EntityError> {
         let (blocker, kind) = blocker;
-        if !matches!(kind, WorkItemKind::Issue) {
+        if !kind.may_block() {
             return Err(EntityError::BlockerNotIssue(kind));
         }
         if blocker.get() == blocked.get() {
@@ -2790,11 +3041,24 @@ impl Token {
         self.revoked
     }
 
-    /// Whether the token is active at `now`: neither revoked nor expired (FR-AUTH-041). A
-    /// token is expired from the moment `now` reaches its `expiresdt`.
+    /// Whether the token, and with it its current refresh credential, is expired at `now`: from
+    /// the moment `now` reaches its `expiresdt` (FR-AUTH-026, FR-AUTH-059).
+    #[must_use]
+    pub fn is_expired(&self, now: UtcDateTime) -> bool {
+        self.expiresdt <= now
+    }
+
+    /// Whether its access credential is expired at `now`: from the moment `now` reaches its
+    /// `access_expiresdt` (FR-AUTH-002, FR-AUTH-059), and with an expired token (FR-AUTH-041).
+    #[must_use]
+    pub fn is_access_expired(&self, now: UtcDateTime) -> bool {
+        self.access_expiresdt <= now || self.is_expired(now)
+    }
+
+    /// Whether the token is active at `now`: neither revoked nor expired (FR-AUTH-041).
     #[must_use]
     pub fn is_active(&self, now: UtcDateTime) -> bool {
-        !self.revoked && now < self.expiresdt
+        !self.revoked && !self.is_expired(now)
     }
 
     /// The last use the token list shows: `refresheddt` for a `login` token, none for a setup
@@ -2822,7 +3086,7 @@ impl Token {
         if self.revoked {
             return Err(EntityError::TokenRefreshRevoked);
         }
-        if at >= self.expiresdt {
+        if self.is_expired(at) {
             return Err(EntityError::TokenRefreshExpired);
         }
         let access_expiresdt = after(at, ACCESS_LIFETIME)?;
@@ -3153,13 +3417,20 @@ impl AuthCode {
         self.token
     }
 
+    /// Whether the code is expired at `now`: from the moment `now` reaches its `expiresdt`
+    /// (FR-AUTH-052).
+    #[must_use]
+    pub fn is_expired(&self, now: UtcDateTime) -> bool {
+        self.expiresdt <= now
+    }
+
     /// Redeems the code at `at`: `used` = true. Refuses a used code and `at` at or after
     /// `expiresdt` (FR-AUTH-052).
     pub fn redeem(&mut self, at: UtcDateTime) -> Result<(), EntityError> {
         if self.used {
             return Err(EntityError::AuthCodeUsed);
         }
-        if at >= self.expiresdt {
+        if self.is_expired(at) {
             return Err(EntityError::AuthCodeExpired);
         }
         self.used = true;

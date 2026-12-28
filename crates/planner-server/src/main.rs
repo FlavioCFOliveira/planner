@@ -145,6 +145,6 @@ async fn run() -> ExitCode {
         },
         never = scheduler::run(maintenance, &container.limits) => match never {},
     };
-    container.close().await;
+    maintenance.shutdown().await;
     code
 }

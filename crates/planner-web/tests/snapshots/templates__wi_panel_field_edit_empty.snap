@@ -1,0 +1,15 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form novalidate class="wi-panel-field" id="wi-panel-planend" data-panel-section="planend" data-restore hx-patch="/projects/demo/workitems/1" hx-target="this" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<input type="hidden" name="drawer" value="1">
+<input type="hidden" name="section" value="planend">
+<label class="wi-panel-label" for="wi-panel-planend-value">Planned end (UTC date)</label>
+<div class="wi-panel-value"><input type="date" class="form-control" id="wi-panel-planend-value" name="planend" value="" data-edit-focus><div class="btn-list justify-content-end mt-2">
+<button type="button" class="btn btn-sm" data-cancel="restore">Cancel</button>
+<button type="submit" class="btn btn-sm btn-primary">Save</button>
+</div>
+</div>
+</form>

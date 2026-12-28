@@ -1,0 +1,11 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="card-body planner-card-body" data-wiid="1" hx-swap-oob="outerHTML:.planner-card-body[data-wiid='1']">
+<h3 class="board-card-title" data-card-title><a href="/projects/demo/workitems/1">A</a></h3>
+<div class="board-card-tags" hidden></div>
+<div class="board-card-meta">
+<span class="board-card-meta-item"><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span>#1</span><span class="board-card-meta-item board-card-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="text-secondary">No assignee</span></span>
+</div>
+</div>

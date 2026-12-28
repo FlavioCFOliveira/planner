@@ -1,0 +1,26 @@
+{%- import "macros.html" as m -%}
+{#- The `Create list` dialog (FR-KBN-048, FR-KBN-066, FR-KBN-067; architecture.md, Board page,
+    Form dialogs): the tag of the new column, among the project's tags that define no column of
+    the board. The server adds that column only (FR-KBN-070). -#}
+<div class="modal modal-blur fade" id="board-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="board-dialog-title" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal-dialog modal-sm modal-dialog-centered modal-dialog-scrollable">
+<form novalidate class="modal-content column-new" data-dialog-step="form" data-board-reload="end" hx-post="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}/columns" hx-swap="none">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<div class="modal-header">
+<h2 class="modal-title" id="board-dialog-title" data-dialog-title>Create list</h2>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+</div>
+<div class="modal-body">
+<div data-error-box tabindex="-1"></div>
+<label class="form-label" for="column-new-tag">Tag of the new list</label>
+{% call m::tag_picker("column-new-tag", "Tag of the new list", "tag", tags) %}{% endcall %}
+<div class="form-hint mt-2">The list is added after the last list of the board.</div>
+</div>
+<div class="modal-footer">
+<button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
+<button type="submit" class="btn btn-primary">Create list</button>
+</div>
+</form>
+</div>
+{% call m::no_answer("") %}{% endcall %}
+</div>

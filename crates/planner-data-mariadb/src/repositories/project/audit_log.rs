@@ -3,11 +3,14 @@
 
 use planner_data::capabilities::{ICreateRepository, IReadRepository, IRepository};
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{IProjectAuditLogRepository, ProjectAuditLogFilter};
+use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::repositories::{
+    ActivityFilter, ActivityKey, ActivityPage, IProjectAuditLogRepository, ProjectAuditLogFilter,
+    WorkItemEnds,
+};
 use planner_domain::entities::{AuditEntry, NewAuditEntry};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity};
-use planner_domain::ids::{AuditEntryId, UserId};
+use planner_domain::ids::{AuditEntryId, CommentId, UserId, WorkItemId};
 use planner_domain::values::{DeviceId, ProjectName};
 use sqlx::AssertSqlSafe;
 
@@ -16,13 +19,37 @@ use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::audit_changes;
 use crate::repositories::base::project::audit_log as base;
-use crate::repositories::base::project_database;
+use crate::repositories::base::{in_snapshot, project_database, total};
+use crate::validation;
 
 const TABLE: &str = "audit_log";
 
 /// Rows per `INSERT` of `create_many`: 7 parameters per row stay far below the 65,535
 /// placeholders of one prepared statement. An operation's entries fit one statement.
 const CHUNK: usize = 1_000;
+
+/// The columns of an `audit_log` row, those of `base::Row`.
+const COLUMNS: &str =
+    "`id`, `createddt`, `user_id`, `deviceid`, `action`, `entity`, `entityid`, `changes`";
+
+/// The entries of one Work Item in the activity union: one `?`, its id. `part` 0 puts an entry
+/// before a comment of the same `second`; the milliseconds are taken off by arithmetic, so that
+/// no `sql_mode` rounds them (D30).
+fn activity_entries(db: &str) -> String {
+    format!(
+        "SELECT CAST(0 AS UNSIGNED) AS `part`, a.`id` AS `id`, \
+         a.`createddt` - INTERVAL MICROSECOND(a.`createddt`) MICROSECOND AS `second` \
+         FROM {db}.`audit_log` AS a WHERE a.`entity` = 'workitem' AND a.`entityid` = ?"
+    )
+}
+
+/// The comments of one Work Item in the activity union, as [`activity_entries`].
+fn activity_comments(db: &str) -> String {
+    format!(
+        "SELECT CAST(1 AS UNSIGNED) AS `part`, c.`id` AS `id`, c.`createddt` AS `second` \
+         FROM {db}.`comments` AS c WHERE c.`work_item_id` = ?"
+    )
+}
 
 /// The MariaDB `IProjectAuditLogRepository` (LA2).
 #[derive(Debug, Clone)]
@@ -40,7 +67,7 @@ impl ProjectAuditLogRepository {
 
 /// The entry stored in `row` (LA8, DM4); `changes` NULL is `None` (TOQ-051).
 fn entity(row: &base::Row) -> Result<AuditEntry<ProjectAuditEntity>, DataError> {
-    let entity = ProjectAuditEntity::from_db_str(&row.entity)
+    let entity = ProjectAuditEntity::from_literal(&row.entity)
         .ok_or_else(|| mapping::unknown_literal(TABLE, "entity", &row.entity))?;
     let changes = row
         .changes
@@ -52,7 +79,7 @@ fn entity(row: &base::Row) -> Result<AuditEntry<ProjectAuditEntity>, DataError> 
         mapping::datetime_ms(TABLE, row.createddt)?,
         UserId::new(row.user_id).map_err(mapping::corrupt)?,
         DeviceId::new(&row.deviceid).map_err(mapping::corrupt)?,
-        AuditAction::from_db_str(&row.action)
+        AuditAction::from_literal(&row.action)
             .ok_or_else(|| mapping::unknown_literal(TABLE, "action", &row.action))?,
         entity,
         row.entityid,
@@ -73,8 +100,8 @@ fn new_row<'a>(
         createddt: new.createddt().get(),
         user_id: new.user().get(),
         deviceid: new.deviceid().as_str(),
-        action: new.action().as_db_str(),
-        entity: new.entity().as_db_str(),
+        action: new.action().as_str(),
+        entity: new.entity().as_str(),
         entityid: new.entityid(),
         changes,
     }
@@ -119,11 +146,23 @@ impl IReadRepository<MariaDb> for ProjectAuditLogRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         _filter: &ProjectAuditLogFilter,
-        page: &PageRequest<AuditEntryId>,
-    ) -> Result<Page<AuditEntry<ProjectAuditEntity>, AuditEntryId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(AuditEntryId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<AuditEntry<ProjectAuditEntity>>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        _filter: &ProjectAuditLogFilter,
+    ) -> Result<Vec<AuditEntry<ProjectAuditEntity>>, DataError> {
+        base::list_all(tx, &self.pool, scope, &base::Filter)
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(
@@ -207,5 +246,116 @@ impl IProjectAuditLogRepository<MariaDb> for ProjectAuditLogRepository {
             run!(query, execute, tx.as_deref_mut(), self.pool, insert "audit_log")?;
         }
         Ok(())
+    }
+
+    async fn list_work_item_activity(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        filter: ActivityFilter,
+        page: &PageRequest,
+    ) -> Result<ActivityPage, DataError> {
+        validation::check_limit(&validation::project::AUDIT_LOG, page.limit)?;
+        let db = project_database(project);
+        let (parts, marks) = match filter {
+            ActivityFilter::All => (
+                format!(
+                    "{} UNION ALL {}",
+                    activity_entries(&db),
+                    activity_comments(&db)
+                ),
+                2,
+            ),
+            ActivityFilter::Entries => (activity_entries(&db), 1),
+            ActivityFilter::Comments => (activity_comments(&db), 1),
+        };
+        let order = match page.order {
+            Order::Asc => "ASC",
+            Order::Desc => "DESC",
+        };
+        in_snapshot!(tx, self.pool, |tx| {
+            // `ix_audit_log_entity` (entity, entityid) and `ix_comments_work_item`
+            // (work_item_id): the rows of one Work Item, then a sort of keys and dates only.
+            let mut query = sqlx::query_as::<_, (u64, u32)>(AssertSqlSafe(format!(
+                "SELECT x.`part`, x.`id` FROM ({parts}) AS x ORDER BY x.`second` {order}, \
+                 x.`part` {order}, x.`id` {order} LIMIT ? OFFSET ?"
+            )));
+            for _ in 0..marks {
+                query = query.bind(wiid.get());
+            }
+            let rows = query
+                .bind(page.limit)
+                .bind(page.offset)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(crate::error_map::map_error)?;
+            // Both counts are read from the indexes alone.
+            let (entries, comments) = sqlx::query_as::<_, (u64, u64)>(AssertSqlSafe(format!(
+                "SELECT (SELECT CAST(COUNT(*) AS UNSIGNED) FROM {db}.`audit_log` \
+                 WHERE `entity` = 'workitem' AND `entityid` = ?), \
+                 (SELECT CAST(COUNT(*) AS UNSIGNED) FROM {db}.`comments` \
+                 WHERE `work_item_id` = ?)"
+            )))
+            .bind(wiid.get())
+            .bind(wiid.get())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(crate::error_map::map_error)?;
+            Ok(ActivityPage {
+                items: rows
+                    .into_iter()
+                    .map(|(part, id)| match part {
+                        0 => ActivityKey::Entry(AuditEntryId::new(id)),
+                        _ => ActivityKey::Comment(CommentId::new(id)),
+                    })
+                    .collect(),
+                comments: total(comments)?,
+                entries: total(entries)?,
+            })
+        })
+    }
+
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[AuditEntryId],
+    ) -> Result<Vec<AuditEntry<ProjectAuditEntity>>, DataError> {
+        let select = format!(
+            "SELECT {COLUMNS} FROM {}.`audit_log`",
+            project_database(project)
+        );
+        let ids = ids.iter().map(|id| id.get()).collect();
+        let rows: Vec<base::Row> = mapping::rows_by_ids(tx, &self.pool, &select, ids).await?;
+        rows.iter().map(entity).collect()
+    }
+
+    async fn work_item_ends(
+        &self,
+        mut tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+    ) -> Result<WorkItemEnds, DataError> {
+        // `ix_audit_log_entity` (entity, entityid): the entries of one Work Item. Forced, since
+        // for the newest one the optimiser prefers `ix_audit_log_createddt` read backwards,
+        // which walks the log of the whole project down to the Work Item's last change. An entry never
+        // changes and the `create` entry is the first, so two statements need no snapshot.
+        let db = project_database(project);
+        let mut ends = [None, None];
+        for (end, rest) in ends.iter_mut().zip([
+            "AND `action` = 'create' ORDER BY `id` ASC",
+            "ORDER BY `createddt` DESC, `id` DESC",
+        ]) {
+            let query = sqlx::query_as::<_, base::Row>(AssertSqlSafe(format!(
+                "SELECT {COLUMNS} FROM {db}.`audit_log` FORCE INDEX (`ix_audit_log_entity`) \
+                 WHERE `entity` = 'workitem' AND `entityid` = ? {rest} LIMIT 1"
+            )))
+            .bind(wiid.get());
+            let row = run!(query, fetch_optional, tx.as_deref_mut(), self.pool)?;
+            *end = row.map(|row| entity(&row)).transpose()?;
+        }
+        let [created, newest] = ends;
+        Ok(WorkItemEnds { created, newest })
     }
 }

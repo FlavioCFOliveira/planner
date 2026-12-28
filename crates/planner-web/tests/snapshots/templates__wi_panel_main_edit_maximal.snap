@@ -1,0 +1,25 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form novalidate class="wi-panel-section" id="wi-panel-main" data-panel-section="main" data-restore data-changed-only data-draft="px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z.110.main" hx-patch="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110" hx-target="this" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<input type="hidden" name="drawer" value="1">
+<input type="hidden" name="section" value="main">
+<div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div>
+<div class="mb-3">
+<label class="form-label" for="wi-panel-edit-title">Title</label>
+<input type="text" class="form-control" id="wi-panel-edit-title" name="title" required value="&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé" data-edit-focus>
+</div><div class="d-flex flex-wrap align-items-center gap-2 mb-3"><span class="badge bg-secondary-lt">Closed</span></div><div class="alert alert-warning">
+<div class="alert-icon"><span class="icon ti ti-lock alert-icon" aria-hidden="true"></span></div>
+<div><a class="alert-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110">Blocked by 1 open Issue</a></div>
+</div><div class="mb-3">
+<label class="form-label" for="wi-panel-edit-desc">Description</label>
+<textarea class="form-control" id="wi-panel-edit-desc" name="desc" rows="8">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</textarea>
+</div>
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" data-cancel="restore">Cancel</button>
+<button type="submit" class="btn btn-primary">Save</button>
+</div>
+</form>

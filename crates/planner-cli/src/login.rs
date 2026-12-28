@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rand::TryRngCore;
-use rand::rngs::OsRng;
+use rand::TryRng;
+use rand::rngs::SysRng;
 use reqwest::Url;
 use sha2::{Digest, Sha256};
 
@@ -41,7 +41,7 @@ const OPENER_TIMEOUT: Duration = Duration::from_secs(10);
 /// Errors: the OS random source fails (exit 8, `IO_ERROR`).
 pub fn random_value() -> Result<String, CliError> {
     let mut bytes = [0_u8; 32];
-    OsRng.try_fill_bytes(&mut bytes).map_err(|e| {
+    SysRng.try_fill_bytes(&mut bytes).map_err(|e| {
         CliError::new(
             ErrorCode::IoError,
             format!("the operating system random source failed: {e}"),
@@ -334,12 +334,14 @@ pub fn respond_redirect(mut stream: TcpStream, location: &Url) {
 
 /// Whether a browser can be opened on this machine, from the environment `get` (cli.md,
 /// Browser opening). Linux: `DISPLAY` or `WAYLAND_DISPLAY` set and non-empty, and neither
-/// `SSH_CONNECTION` nor `SSH_TTY` set. Other platforms: never (macOS is future scope and
-/// Windows unsupported, FR-CLI-007).
+/// `SSH_CONNECTION` nor `SSH_TTY` set. Other platforms: never (not implemented yet on
+/// macOS; Windows is future scope, FR-CLI-007).
 pub fn browser_usable(get: impl Fn(&str) -> Option<OsString>) -> bool {
-    if !cfg!(target_os = "linux") {
-        return false;
-    }
+    cfg!(target_os = "linux") && display_usable(get)
+}
+
+/// The Linux rule of [`browser_usable`]: a display, and no SSH session.
+fn display_usable(get: impl Fn(&str) -> Option<OsString>) -> bool {
     let non_empty = |name: &str| get(name).is_some_and(|v| !v.is_empty());
     let display = non_empty("DISPLAY") || non_empty("WAYLAND_DISPLAY");
     let remote = get("SSH_CONNECTION").is_some() || get("SSH_TTY").is_some();
@@ -530,7 +532,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
     fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
         let vars: HashMap<String, OsString> = vars
             .iter()
@@ -539,27 +540,31 @@ mod tests {
         move |name| vars.get(name).cloned()
     }
 
-    /// cli.md, Browser opening (Linux).
-    #[cfg(target_os = "linux")]
+    /// cli.md, Browser opening: the Linux rule, and no other platform opens a browser.
     #[test]
     fn browser_detection_from_the_environment() {
-        assert!(browser_usable(env(&[("DISPLAY", ":0")])));
-        assert!(browser_usable(env(&[("WAYLAND_DISPLAY", "wayland-0")])));
-        assert!(browser_usable(env(&[
+        assert!(display_usable(env(&[("DISPLAY", ":0")])));
+        assert!(display_usable(env(&[("WAYLAND_DISPLAY", "wayland-0")])));
+        assert!(display_usable(env(&[
             ("DISPLAY", ""),
             ("WAYLAND_DISPLAY", "w")
         ])));
-        assert!(!browser_usable(env(&[])));
-        assert!(!browser_usable(env(&[("DISPLAY", "")])));
-        assert!(!browser_usable(env(&[
+        assert!(!display_usable(env(&[])));
+        assert!(!display_usable(env(&[("DISPLAY", "")])));
+        assert!(!display_usable(env(&[
             ("DISPLAY", ":0"),
             ("SSH_CONNECTION", "10.0.0.1 5 10.0.0.2 22")
         ])));
-        assert!(!browser_usable(env(&[("DISPLAY", ":0"), ("SSH_TTY", "")])));
-        assert!(!browser_usable(env(&[
+        assert!(!display_usable(env(&[("DISPLAY", ":0"), ("SSH_TTY", "")])));
+        assert!(!display_usable(env(&[
             ("WAYLAND_DISPLAY", "w"),
             ("SSH_TTY", "/dev/pts/0")
         ])));
+        assert_eq!(
+            browser_usable(env(&[("DISPLAY", ":0")])),
+            cfg!(target_os = "linux")
+        );
+        assert!(!browser_usable(env(&[])));
     }
 
     /// The listener answers 404 and 400 to requests that do not match and goes on; the

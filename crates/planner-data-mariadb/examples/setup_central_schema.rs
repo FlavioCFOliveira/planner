@@ -21,7 +21,7 @@ use std::error::Error;
 
 use planner_data::migrator::{CatalogueKind, ISchemaMigrator, SchemaState, SchemaTarget};
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_domain::time::UtcDateTime;
+use planner_testkit::clock::now;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -39,7 +39,7 @@ async fn migrate_central(migrator: &SchemaMigrator) -> Result<(), Box<dyn Error>
     let central = SchemaTarget::Central;
     let (mut version, mut step) = match migrator.inspect(&central).await? {
         SchemaState::Empty | SchemaState::BootstrapInProgress => {
-            migrator.bootstrap(UtcDateTime::now()).await?;
+            migrator.bootstrap(now()).await?;
             (0, 0)
         }
         SchemaState::Versioned(found) => (found.version, found.step),
@@ -62,11 +62,11 @@ async fn migrate_central(migrator: &SchemaMigrator) -> Result<(), Box<dyn Error>
         .filter(move |migration| migration.number > version);
     for migration in pending {
         migrator
-            .start_migration(&central, migration.number, UtcDateTime::now())
+            .start_migration(&central, migration.number, now())
             .await?;
         for index in step..migration.steps {
             if let Err(error) = migrator
-                .run_step(&central, migration.number, index, UtcDateTime::now())
+                .run_step(&central, migration.number, index, now())
                 .await
             {
                 migrator
@@ -76,7 +76,7 @@ async fn migrate_central(migrator: &SchemaMigrator) -> Result<(), Box<dyn Error>
             }
         }
         migrator
-            .complete_migration(&central, migration.number, UtcDateTime::now())
+            .complete_migration(&central, migration.number, now())
             .await?;
         println!(
             "planner: migration {} ({}) applied",

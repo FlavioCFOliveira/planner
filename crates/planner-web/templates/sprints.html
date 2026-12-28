@@ -24,16 +24,20 @@
 {%- block content %}
 {%- let csrf_token = caller.csrf_token.as_str() %}
 {%- if project.can_write %}
-<div id="sprint-form-slot"></div>
+<div id="sprint-form-slot" data-form-slot></div>
 {%- endif %}
 <div class="card">
 <div class="table-responsive">
 <table class="table table-vcenter card-table">
 <thead><tr><th>Name</th><th>State</th><th>Start</th><th>End</th><th>Goal</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody id="sprint-rows">
-{% include "fragments/sprint_rows.html" %}
+{%- for view in page.items %}
+{% include "fragments/sprint.html" %}
+{%- endfor %}
 </tbody>
 </table>
 </div>
+{%- let block = self.block() %}
+{% call m::pagination(block) %}{% endcall %}
 </div>
 {%- endblock %}

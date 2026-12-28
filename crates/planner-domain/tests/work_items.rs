@@ -77,6 +77,7 @@ fn new_item(
         None,
         sprint,
         release,
+        None,
     )
 }
 
@@ -87,6 +88,7 @@ fn stored(kind: WorkItemKind) -> WorkItem {
         kind,
         Title::new("Title").unwrap(),
         LongText::new("Description").unwrap(),
+        None,
         None,
         None,
         None,
@@ -113,6 +115,7 @@ fn fr_wi_003_fr_wi_006_new_work_item_keeps_its_fields_and_is_open() {
         Some(dt(9)),
         Some(SprintId::new(3)),
         Some(ReleaseId::new(4)),
+        None,
     )
     .unwrap();
     assert_eq!(item.kind(), WorkItemKind::Task);
@@ -138,6 +141,7 @@ fn fr_wi_014_new_work_item_does_not_validate_date_order() {
         None,
         Some(date(20)),
         Some(date(1)),
+        None,
         None,
         None,
         None,
@@ -244,6 +248,7 @@ fn la8_work_item_restore_keeps_every_field() {
         Some(dt(10)),
         Some(SprintId::new(6)),
         Some(ReleaseId::new(7)),
+        None,
     );
     assert_eq!(item.id, wi(5));
     assert_eq!(item.kind(), WorkItemKind::Task);
@@ -488,6 +493,10 @@ fn fr_tag_009_tag_fields_are_editable() {
     tag.value = Some(TagValue::new("v").unwrap());
     tag.color = Some(Color::from_rgb(1).unwrap());
     tag.desc = Some(LongText::new("d").unwrap());
+    assert_eq!(tag.written(), "b::v", "BR-TAG-002");
+    tag.value = None;
+    assert_eq!(tag.written(), "b", "BR-TAG-002");
+    tag.value = Some(TagValue::new("v").unwrap());
     assert_eq!(tag.name.as_str(), "b");
     assert_eq!(tag.value.as_ref().map(TagValue::as_str), Some("v"));
 }

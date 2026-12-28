@@ -16,8 +16,9 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
-use rand::TryRngCore;
-use rand::rngs::OsRng;
+use planner_api_types::limits::{CREDENTIAL_BODY_LEN, DEVICE_ID_LEN};
+use rand::TryRng;
+use rand::rngs::SysRng;
 use serde::{Deserialize, Serialize};
 
 use crate::output::{self, CliError, ErrorCode};
@@ -38,8 +39,9 @@ const LOCK_NAME: &str = "config.lock";
 /// The prefix of a setup token (security.md, Credentials).
 const SETUP_TOKEN_PREFIX: &str = "plnr_st_";
 
-/// How long a login waits, and a pending login stays completable: 10 minutes (FR-AUTH-066).
-pub const LOGIN_LIFETIME_SECS: i64 = 600;
+/// How long a login waits, and a pending login stays completable: as long as the server keeps its
+/// code (FR-AUTH-066).
+pub const LOGIN_LIFETIME_SECS: i64 = planner_api_types::limits::LOGIN_MINUTES as i64 * 60;
 
 /// Whether a login started at `created` (Unix seconds; `None` when unreadable) can still
 /// complete at `now` (Unix seconds, wall clock): younger than [`LOGIN_LIFETIME_SECS`]. The one
@@ -87,7 +89,7 @@ pub struct DeviceId(String);
 
 impl DeviceId {
     /// The length of a `DEVICE-ID`.
-    pub const LEN: usize = 24;
+    pub const LEN: usize = DEVICE_ID_LEN;
 
     /// The alphabet `[A-Za-z0-9]`.
     const ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -111,7 +113,7 @@ impl DeviceId {
         let mut id = String::with_capacity(Self::LEN);
         let mut buf = [0_u8; 32];
         while id.len() < Self::LEN {
-            OsRng.try_fill_bytes(&mut buf).map_err(|e| {
+            SysRng.try_fill_bytes(&mut buf).map_err(|e| {
                 CliError::new(
                     ErrorCode::IoError,
                     format!("the operating system random source failed: {e}"),
@@ -583,7 +585,7 @@ impl StatusEnv {
 #[must_use]
 pub fn is_setup_token(token: &str) -> bool {
     token.strip_prefix(SETUP_TOKEN_PREFIX).is_some_and(|rest| {
-        rest.len() == 43
+        rest.len() == CREDENTIAL_BODY_LEN
             && rest
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')

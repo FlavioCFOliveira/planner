@@ -1,0 +1,24 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<form novalidate class="card wi-page-desc" id="wi-panel-main" data-panel-section="main" data-restore data-changed-only data-draft="demo.1.main" hx-patch="/projects/demo/workitems/1" hx-target="this" hx-swap="outerHTML">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<input type="hidden" name="place" value="page">
+<input type="hidden" name="section" value="main"><div class="card-header">
+<h2 class="card-title">Title and description</h2>
+</div>
+<div class="card-body">
+<div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div>
+<div class="mb-3">
+<label class="form-label" for="wi-panel-edit-title">Title</label>
+<input type="text" class="form-control" id="wi-panel-edit-title" name="title" required value="A" data-edit-focus>
+</div><div class="mb-3">
+<label class="form-label" for="wi-panel-edit-desc">Description</label>
+<textarea class="form-control" id="wi-panel-edit-desc" name="desc" rows="12">To do.</textarea>
+</div>
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" data-cancel="restore">Cancel</button>
+<button type="submit" class="btn btn-primary">Save</button>
+</div></div>
+</form>

@@ -1,0 +1,47 @@
+{%- import "macros.html" as m -%}
+{#- The Work Items of a Sprint or a Release on its item page, read-only (FR-SPR-030 to
+    FR-SPR-036, FR-REL-027 to FR-REL-029): the progress with the links to the Work Item list,
+    then the three groups, each shown whole, with no pagination block (FR-SPR-033). `section` is
+    a `planning_items::PlanningSection`. -#}
+<section class="card mb-3" id="progress">
+<div class="card-body">
+<div class="d-flex flex-wrap align-items-center gap-2">
+<h2 class="card-title mb-0">Progress</h2>
+<span>{{ section.closed() }}/{{ section.total() }}</span>{% if let Some(progress) = section.items.progress +%} <span class="text-secondary">{{ progress.percent }}%</span>{% endif %}
+<div class="btn-list ms-auto">
+<a class="btn btn-sm" href="{{ section.open_url() }}">Open Work Items <span class="badge ms-2">{{ section.open() }}</span></a>
+<a class="btn btn-sm" href="{{ section.closed_url() }}">Closed Work Items <span class="badge ms-2">{{ section.closed() }}</span></a>
+</div>
+</div>
+{%- if let Some(progress) = section.items.progress %}
+<div class="mt-3">{% call m::progress_bar(progress.percent) %}{% endcall %}</div>
+{%- endif %}
+</div>
+</section>
+<div class="row g-3">
+{%- for group in section.groups() %}
+<div class="col-md-4">
+<section class="card" id="{{ group.id }}">
+<div class="card-header">
+<div>
+<h2 class="card-title">{{ group.name }}</h2>
+<p class="card-subtitle">{{ group.condition }}</p>
+</div>
+<span class="badge ms-auto">{{ group.items.len() }}</span>
+</div>
+{%- if group.items.is_empty() %}
+<div class="card-body text-secondary">No Work Items</div>
+{%- else %}
+<ul class="list-group list-group-flush">
+{%- for wi in group.items %}
+<li class="list-group-item">
+<div class="text-break"><span class="badge">{{ wi.kind.as_str() }}</span> <span class="text-secondary">#{{ wi.id.get() }}</span> <a href="/projects/{{ section.project.as_str() }}/workitems/{{ wi.id.get() }}">{{ wi.title.as_str() }}</a></div>
+<div class="text-secondary small text-break mt-1">{% if let Some(a) = wi.assignee %}{% call m::user(a) %}{% endcall %}{% else %}No assignee{% endif %}</div>
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+</section>
+</div>
+{%- endfor %}
+</div>

@@ -48,6 +48,12 @@ static HX_RETARGET: HeaderName = HeaderName::from_static("hx-retarget");
 /// The htmx 4 response header that makes the client load another page (S86).
 static HX_REDIRECT: HeaderName = HeaderName::from_static("hx-redirect");
 
+/// The htmx 4 response header that makes the client reload the page (S172).
+static HX_REFRESH: HeaderName = HeaderName::from_static("hx-refresh");
+
+/// The htmx 4 response header that replaces the address of the page (S172).
+static HX_REPLACE_URL: HeaderName = HeaderName::from_static("hx-replace-url");
+
 /// The htmx 4 response header that replaces the swap style.
 static HX_RESWAP: HeaderName = HeaderName::from_static("hx-reswap");
 
@@ -108,6 +114,34 @@ pub fn fragment<T: Template + RenderSize>(status: StatusCode, template: &T) -> R
     html(status, template)
 }
 
+/// An htmx fragment followed by `extra`, markup already rendered: the out-of-band card bodies
+/// that a drawer write appends after its own fragment (web-api.md WEBSITE routes, Write
+/// responses; FR-KBN-044). A render error is logged at ERROR and returns 500 with a static
+/// body.
+pub fn fragment_with<T: Template + RenderSize>(
+    status: StatusCode,
+    template: &T,
+    extra: &str,
+) -> Response {
+    let mut buffer = match render_buffer(template) {
+        Ok(buffer) => buffer,
+        Err(error) => return render_failed(std::any::type_name::<T>(), &error),
+    };
+    buffer.push_str(extra);
+    rendered(status, buffer)
+}
+
+/// An htmx response of `markup`, already rendered: the out-of-band card bodies alone, the answer to
+/// a value saved from the drawer that re-renders nothing in it (FR-KBN-076).
+#[must_use]
+pub fn rendered(status: StatusCode, markup: String) -> Response {
+    let mut response = response(status, Body::from(markup));
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(TEXT_HTML));
+    response
+}
+
 /// A refusal for an htmx request: the error fragment with `status` (web-api.md Status
 /// mapping), retargeted to `#errors` (W7 Refusals). A render error is logged at ERROR and
 /// returns 500 with a static body, retargeted too.
@@ -144,6 +178,42 @@ pub fn see_other(location: HeaderValue) -> Response {
     response
 }
 
+/// 303 See Other to `location` (RFC 9110 §15.4.4); a location that is not a header value is a
+/// defect (500).
+#[must_use]
+pub fn see_other_to(location: &str) -> Response {
+    HeaderValue::from_str(location).map_or_else(
+        |_| {
+            tracing::error!("a 303 location is not a valid header value");
+            response(StatusCode::INTERNAL_SERVER_ERROR, Body::empty())
+        },
+        see_other,
+    )
+}
+
+/// 200 with `HX-Refresh: true` and an empty body: htmx reloads the page at its address, so the
+/// rows, the summary and the pagination block of the list are rendered again. The success
+/// response of a creation in, or a deletion from, a list shown on its own page (web-api.md List
+/// pages, Writes: tables).
+#[must_use]
+pub fn refresh() -> Response {
+    let mut response = response(StatusCode::OK, Body::empty());
+    response
+        .headers_mut()
+        .insert(HX_REFRESH.clone(), HeaderValue::from_static("true"));
+    response
+}
+
+/// Adds `HX-Replace-Url: address` to `response`: htmx replaces the address of the page shown
+/// (web-api.md List pages, Writes: comments).
+pub fn replace_url(response: &mut Response, address: &str) {
+    if let Ok(value) = HeaderValue::from_str(address) {
+        response.headers_mut().insert(HX_REPLACE_URL.clone(), value);
+    } else {
+        tracing::error!("an HX-Replace-Url address is not a valid header value");
+    }
+}
+
 /// 204: the response to the board move and order requests of `planner.js` (W7).
 #[must_use]
 pub fn no_content() -> Response {
@@ -156,11 +226,7 @@ fn html<T: Template + RenderSize>(status: StatusCode, template: &T) -> Response 
         Ok(buffer) => buffer,
         Err(error) => return render_failed(std::any::type_name::<T>(), &error),
     };
-    let mut response = response(status, Body::from(buffer));
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static(TEXT_HTML));
-    response
+    rendered(status, buffer)
 }
 
 /// Logs a failed render of `template` at ERROR and builds the static 500 response.
@@ -211,7 +277,7 @@ mod tests {
 
     use super::{
         CONTENT_SECURITY_POLICY, empty, error_fragment, fragment, no_content, page, redirect,
-        render_buffer,
+        refresh, render_buffer, replace_url,
     };
     use crate::templates::layout::ErrorFragment;
 
@@ -355,6 +421,19 @@ mod tests {
         assert_eq!(
             header(&response, "content-security-policy"),
             Some(CONTENT_SECURITY_POLICY)
+        );
+        assert_eq!(body(response), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn refresh_is_200_empty_with_hx_refresh() {
+        let mut response = refresh();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(header(&response, "hx-refresh"), Some("true"));
+        replace_url(&mut response, "/projects/demo/workitems/1?activity_page=2");
+        assert_eq!(
+            header(&response, "hx-replace-url"),
+            Some("/projects/demo/workitems/1?activity_page=2")
         );
         assert_eq!(body(response), Vec::<u8>::new());
     }

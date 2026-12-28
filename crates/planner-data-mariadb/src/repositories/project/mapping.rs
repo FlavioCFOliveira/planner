@@ -8,9 +8,13 @@
 use std::error::Error;
 
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::page::{LockMode, Page};
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
+use sqlx::AssertSqlSafe;
+use sqlx::mysql::MySqlRow;
 use sqlx::types::time::{Date, PrimitiveDateTime};
+
+use crate::pool::RuntimePool;
 
 /// Runs `$query` with `$method` in the transaction `$tx` when it is `Some`, otherwise on a
 /// pooled connection of `$pool` (LA4), and maps the driver error (LA13).
@@ -81,29 +85,50 @@ pub(super) const fn lock_clause(mode: LockMode) -> &'static str {
     }
 }
 
-/// `page` with its cursor converted by `key`.
-pub(super) fn page_request<I, K>(page: &PageRequest<I>, key: impl Fn(&I) -> K) -> PageRequest<K> {
-    PageRequest {
-        after: page.after.as_ref().map(key),
-        limit: page.limit,
-        order: page.order,
-    }
-}
-
-/// `page` with its items converted by `entity` and its cursor by `id`.
-pub(super) fn page<R, K, E, I>(
-    page: Page<R, K>,
+/// `page` with its items converted by `entity`, the total unchanged.
+pub(super) fn page<R, E>(
+    page: Page<R>,
     entity: impl Fn(R) -> Result<E, DataError>,
-    id: impl Fn(K) -> Result<I, DataError>,
-) -> Result<Page<E, I>, DataError> {
+) -> Result<Page<E>, DataError> {
     Ok(Page {
         items: page
             .items
             .into_iter()
             .map(entity)
             .collect::<Result<_, _>>()?,
-        next: page.next.map(id).transpose()?,
+        total: page.total,
     })
+}
+
+/// Ids per statement of [`rows_by_ids`], far below the 65,535 placeholders of one prepared
+/// statement.
+const IDS_PER_STATEMENT: usize = 1_000;
+
+/// The rows `select` (`SELECT … FROM …`, one table, no condition) gives for `ids`, by primary
+/// key: each existing row once, in ascending id. No statement for no id.
+pub(super) async fn rows_by_ids<R>(
+    mut tx: Option<&mut Tx<'_>>,
+    pool: &RuntimePool,
+    select: &str,
+    mut ids: Vec<u32>,
+) -> Result<Vec<R>, DataError>
+where
+    R: for<'r> sqlx::FromRow<'r, MySqlRow> + Send + Unpin,
+{
+    ids.sort_unstable();
+    ids.dedup();
+    let mut rows = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(IDS_PER_STATEMENT) {
+        let marks = vec!["?"; chunk.len()].join(", ");
+        let mut query = sqlx::query_as::<_, R>(AssertSqlSafe(format!(
+            "{select} WHERE `id` IN ({marks}) ORDER BY `id`"
+        )));
+        for id in chunk {
+            query = query.bind(*id);
+        }
+        rows.extend(run!(query, fetch_all, tx.as_deref_mut(), pool)?);
+    }
+    Ok(rows)
 }
 
 /// The transaction of the backend, named through the trait so that its lifetime binds as in

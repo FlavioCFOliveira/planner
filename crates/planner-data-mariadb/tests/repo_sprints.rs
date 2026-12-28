@@ -39,9 +39,9 @@ fn ids(sprints: &[Sprint]) -> Vec<SprintId> {
     sprints.iter().map(|s| s.id).collect()
 }
 
-fn page(after: Option<SprintId>, limit: u16, order: Order) -> PageRequest<SprintId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -127,21 +127,24 @@ async fn read_create_update_delete_and_specific_methods() {
 
     // list_all and pages.
     assert_eq!(
-        ids(&repo.list_all(None, &p).await.expect("all")),
+        ids(&repo
+            .list_all(None, &p, &SprintFilter {})
+            .await
+            .expect("all")),
         [s1, s2, s3]
     );
     let first = repo
-        .list(None, &p, &SprintFilter {}, &page(None, 2, Order::Asc))
+        .list(None, &p, &SprintFilter {}, &page(0, 2, Order::Asc))
         .await
         .expect("page");
-    assert_eq!((ids(&first.items), first.next), (vec![s1, s2], Some(s2)));
+    assert_eq!((ids(&first.items), first.total), (vec![s1, s2], 3));
     let desc = repo
-        .list(None, &p, &SprintFilter {}, &page(Some(s3), 2, Order::Desc))
+        .list(None, &p, &SprintFilter {}, &page(1, 2, Order::Desc))
         .await
         .expect("page");
-    assert_eq!((ids(&desc.items), desc.next), (vec![s2, s1], Some(s1)));
+    assert_eq!((ids(&desc.items), desc.total), (vec![s2, s1], 3));
     assert_invalid(
-        repo.list(None, &p, &SprintFilter {}, &page(None, 0, Order::Asc))
+        repo.list(None, &p, &SprintFilter {}, &page(0, 0, Order::Asc))
             .await,
         "sprints",
         "limit",
@@ -201,7 +204,10 @@ async fn transactions_locking_reads_and_column_rules() {
         [s1, s2]
     );
     assert_eq!(
-        ids(&repo.list_all(Some(&mut tx), &p).await.expect("all")),
+        ids(&repo
+            .list_all(Some(&mut tx), &p, &SprintFilter {})
+            .await
+            .expect("all")),
         [s1, s2]
     );
     assert!(
@@ -211,7 +217,13 @@ async fn transactions_locking_reads_and_column_rules() {
             .is_none()
     );
     env.rollback(tx).await;
-    assert_eq!(ids(&repo.list_all(None, &p).await.expect("all")), [s1]);
+    assert_eq!(
+        ids(&repo
+            .list_all(None, &p, &SprintFilter {})
+            .await
+            .expect("all")),
+        [s1]
+    );
 
     // DATE range boundaries.
     let wide = new_sprint("Wide", date(1000, 1, 1), date(9999, 12, 31));

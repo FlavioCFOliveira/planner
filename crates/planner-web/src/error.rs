@@ -17,10 +17,11 @@ use std::borrow::Cow;
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use planner_api_types::problem::{Problem, ProblemBulkFailure, ProblemFieldError};
-use planner_business_contracts::error::{
-    BulkFailure, BusinessError, Code, ErrorExtension, ErrorKind,
+use planner_api_types::dto::BulkProgress;
+use planner_api_types::problem::{
+    Problem, ProblemData, ProblemDateRange, ProblemFieldError, ProblemFilterValue,
 };
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 
 use crate::http::p2_rate_limit::RateLimited;
 use crate::http::p7_request_id::RequestId;
@@ -93,6 +94,7 @@ pub const fn status_of_code(code: Code) -> Option<StatusCode> {
         | Code::WiLinkExists
         | Code::WiBlockingCycle
         | Code::WiDeleteFrozen
+        | Code::WiAssigneeIneligible
         | Code::SprInvalidTransition
         | Code::SprAlreadyActive
         | Code::SprOpenItems
@@ -113,9 +115,11 @@ pub const fn status_of_code(code: Code) -> Option<StatusCode> {
         | Code::RelDeleteReleased
         | Code::TagAlreadyApplied
         | Code::TagDuplicate
+        | Code::TagNameConflict
         | Code::KbnDuplicateColumn
         | Code::KbnNameTaken
         | Code::KbnTooManyColumns
+        | Code::KbnBoardChanged
         | Code::KbnPositionExhausted
         | Code::AccAlreadyMember
         | Code::AccLastOwner
@@ -126,14 +130,10 @@ pub const fn status_of_code(code: Code) -> Option<StatusCode> {
         | Code::IdnAlreadyDeactivated
         | Code::IdnNotDeactivated
         | Code::AuthAlreadyRevoked
-        | Code::BoardCursorStale
         | Code::KbnSourceAmbiguous
         | Code::KbnCardNotOnBoard
-        | Code::SprBulkRefused
-        | Code::RelBulkRefused
         | Code::SprNotAssigned
-        | Code::RelNotAssigned
-        | Code::Repeated => StatusCode::CONFLICT,
+        | Code::RelNotAssigned => StatusCode::CONFLICT,
     })
 }
 
@@ -294,6 +294,7 @@ enum Source {
 pub struct ApiError {
     source: Source,
     request_id: RequestId,
+    bulk_progress: Option<Box<BulkProgress>>,
 }
 
 impl ApiError {
@@ -303,7 +304,16 @@ impl ApiError {
         Self {
             source: Source::Business(error),
             request_id,
+            bulk_progress: None,
         }
+    }
+
+    /// The same error, of the failure that ended a bulk edit after `progress` (web-api.md Bulk
+    /// edit).
+    #[must_use]
+    pub fn after(mut self, progress: BulkProgress) -> Self {
+        self.bulk_progress = Some(Box::new(progress));
+        self
     }
 
     /// A refusal by an HTTP protocol mechanism.
@@ -312,6 +322,7 @@ impl ApiError {
         Self {
             source: Source::Presentation(refusal.into()),
             request_id,
+            bulk_progress: None,
         }
     }
 
@@ -340,21 +351,8 @@ impl ApiError {
                     request_id,
                 );
                 problem.requirement = error.requirement().map(str::to_owned);
-                problem.errors = error
-                    .errors()
-                    .iter()
-                    .map(|field| ProblemFieldError {
-                        field: field.field.clone().into_owned(),
-                        code: field.code.as_str().to_owned(),
-                        requirement: field.requirement.to_owned(),
-                        value: field.value.clone(),
-                        work_items: field.work_items.clone(),
-                        duplicates: field.duplicates.clone(),
-                    })
-                    .collect();
-                if let Some(extension) = error.extension() {
-                    extension_members(&mut problem, extension);
-                }
+                problem.data = problem_data(error);
+                problem.bulk_progress.clone_from(&self.bulk_progress);
                 problem
             }
             Source::Presentation(refusal) => empty_problem(
@@ -413,52 +411,46 @@ fn empty_problem(
         code: code.to_owned(),
         requirement: None,
         request_id,
-        errors: Vec::new(),
-        failures: None,
-        columns: None,
-        child_kind: None,
-        allowed_parent_kinds: None,
-        open_children: None,
-        blocking_issues: None,
-        matching_users: None,
-        open_items: None,
-        active_sprint: None,
-        parent: None,
-        closed_items: None,
-        closed_sprint: None,
-        released_release: None,
-        assigned_items: None,
-        current_role: None,
-        caller_role: None,
-        required_role: None,
-        user_id: None,
+        data: ProblemData::default(),
+        bulk_progress: None,
     }
 }
 
-/// One `failures` entry: `closed_sprint` on a `SPR_ASSIGNMENT_FROZEN` entry and
-/// `released_release` on a `REL_ASSIGNMENT_FROZEN` one, each always present there (`null`
-/// for an assignment to a frozen target) and absent from every other entry (web-api.md Bulk
-/// assignment; FR-SPR-020, FR-REL-015).
-fn bulk_failure(failure: &BulkFailure) -> ProblemBulkFailure {
-    ProblemBulkFailure {
-        wiid: failure.wiid,
-        code: failure.code.as_str().to_owned(),
-        requirement: failure.requirement.to_owned(),
-        closed_sprint: (failure.code == Code::SprAssignmentFrozen).then_some(failure.frozen_source),
-        released_release: (failure.code == Code::RelAssignmentFrozen)
-            .then_some(failure.frozen_source),
+/// The data that `error` names (web-api.md Errors, W16).
+#[must_use]
+pub fn problem_data(error: &BusinessError) -> ProblemData {
+    let mut data = ProblemData {
+        errors: error
+            .errors()
+            .iter()
+            .map(|field| ProblemFieldError {
+                field: field.field.clone().into_owned(),
+                code: field.code.as_str().to_owned(),
+                requirement: field.requirement.to_owned(),
+                value: field.value.clone(),
+                work_items: field.work_items.clone(),
+                duplicates: field.duplicates.clone(),
+                limit: field.limit,
+                accepted: field.accepted.map(|dates| ProblemDateRange {
+                    from: dates.from.format(),
+                    to: dates.to.format(),
+                }),
+            })
+            .collect(),
+        ..ProblemData::default()
+    };
+    if let Some(extension) = error.extension() {
+        extension_members(&mut data, extension);
     }
+    data
 }
 
-/// Sets on `problem` the extension members of `extension`, each on its own problem only
+/// Sets on `data` the extension members of `extension`, each on its own problem only
 /// (web-api.md Errors, W16).
-fn extension_members(problem: &mut Problem, extension: &ErrorExtension) {
+fn extension_members(data: &mut ProblemData, extension: &ErrorExtension) {
     match extension {
-        ErrorExtension::Failures(failures) => {
-            problem.failures = Some(failures.iter().map(bulk_failure).collect());
-        }
         ErrorExtension::Columns(columns) => {
-            problem.columns = Some(
+            data.columns = Some(
                 columns
                     .iter()
                     .map(crate::api::convert::board_column)
@@ -469,42 +461,61 @@ fn extension_members(problem: &mut Problem, extension: &ErrorExtension) {
             child_kind,
             allowed_parent_kinds,
         } => {
-            problem.child_kind = Some(child_kind.as_db_str().to_owned());
-            problem.allowed_parent_kinds = Some(
+            data.child_kind = child_kind.map(|kind| kind.as_str().to_owned());
+            data.allowed_parent_kinds = Some(
                 allowed_parent_kinds
                     .iter()
-                    .map(|kind| kind.as_db_str().to_owned())
+                    .map(|kind| kind.as_str().to_owned())
                     .collect(),
             );
         }
-        ErrorExtension::OpenChildren(ids) => problem.open_children = Some(ids.clone()),
-        ErrorExtension::BlockingIssues(ids) => problem.blocking_issues = Some(ids.clone()),
-        ErrorExtension::MatchingUsers(ids) => problem.matching_users = Some(ids.clone()),
-        ErrorExtension::OpenItems(ids) => problem.open_items = Some(ids.clone()),
-        ErrorExtension::ActiveSprint(id) => problem.active_sprint = Some(*id),
-        ErrorExtension::Parent(id) => problem.parent = Some(*id),
-        ErrorExtension::ClosedItems(ids) => problem.closed_items = Some(ids.clone()),
+        ErrorExtension::OpenChildren(ids) => data.open_children = Some(ids.clone()),
+        ErrorExtension::BlockingIssues(ids) => data.blocking_issues = Some(ids.clone()),
+        ErrorExtension::MatchingUsers(ids) => data.matching_users = Some(ids.clone()),
+        ErrorExtension::OpenItems(ids) => data.open_items = Some(ids.clone()),
+        ErrorExtension::ActiveSprint(id) => data.active_sprint = Some(*id),
+        ErrorExtension::Parent(id) => data.parent = Some(*id),
+        ErrorExtension::ClosedItems(ids) => data.closed_items = Some(ids.clone()),
         ErrorExtension::Frozen {
             closed_sprint,
             released_release,
         } => {
-            problem.closed_sprint = Some(*closed_sprint);
-            problem.released_release = Some(*released_release);
+            data.closed_sprint = Some(*closed_sprint);
+            data.released_release = Some(*released_release);
         }
-        ErrorExtension::ClosedSprint(id) => problem.closed_sprint = Some(*id),
-        ErrorExtension::ReleasedRelease(id) => problem.released_release = Some(*id),
-        ErrorExtension::AssignedItems(ids) => problem.assigned_items = Some(ids.clone()),
+        ErrorExtension::ClosedSprint(id) => data.closed_sprint = Some(*id),
+        ErrorExtension::ReleasedRelease(id) => data.released_release = Some(*id),
+        ErrorExtension::AssignedItems(ids) => data.assigned_items = Some(ids.clone()),
         ErrorExtension::CurrentRole(role) => {
-            problem.current_role = Some(role.as_db_str().to_owned());
+            data.current_role = Some(role.as_str().to_owned());
         }
         ErrorExtension::RoleRefusal {
             caller_role,
             required_role,
         } => {
-            problem.caller_role = Some(caller_role.map(|role| role.as_db_str().to_owned()));
-            problem.required_role = Some(required_role.as_db_str().to_owned());
+            data.caller_role = Some(caller_role.map(|role| role.as_str().to_owned()));
+            data.required_role = Some(required_role.as_str().to_owned());
         }
-        ErrorExtension::UserId(id) => problem.user_id = Some(*id),
+        ErrorExtension::UserId(id) => data.user_id = Some(*id),
+        ErrorExtension::FilterValue { field, value } => {
+            data.filter_value = Some(ProblemFilterValue {
+                field: (*field).to_owned(),
+                value: value.clone(),
+            });
+        }
+        ErrorExtension::MissingTags(tags) => data.missing_tags = Some(tags.clone()),
+        ErrorExtension::ConflictingTags(names) => data.conflicting_tags = Some(names.clone()),
+        ErrorExtension::ConflictingItems(ids) => data.conflicting_items = Some(ids.clone()),
+        ErrorExtension::MissingReference {
+            field: "add_tags" | "remove_tags",
+            given,
+        } => data.missing_tags = Some(given.clone()),
+        ErrorExtension::MissingReference { field, given } => {
+            data.missing_reference = Some(ProblemFilterValue {
+                field: (*field).to_owned(),
+                value: given.join(", "),
+            });
+        }
     }
 }
 
@@ -550,17 +561,21 @@ mod tests {
     fn validation_problem_has_its_errors_and_no_retry_after() {
         let error = BusinessError::validation(
             "The page size is too large.",
-            vec![FieldError::new("limit", FieldCode::OutOfRange, "W3")],
+            vec![FieldError::new(
+                "limit",
+                FieldCode::OutOfRange,
+                "FR-PLT-024",
+            )],
         );
         let api = ApiError::business(error, id());
         let problem = api.problem();
         assert_eq!(problem.status, 400);
         assert_eq!(problem.title, "Bad Request");
         assert_eq!(problem.code, "VALIDATION_FAILED");
-        assert_eq!(problem.errors.len(), 1);
-        assert_eq!(problem.errors[0].field, "limit");
-        assert_eq!(problem.errors[0].code, "OUT_OF_RANGE");
-        assert_eq!(problem.errors[0].requirement, "W3");
+        assert_eq!(problem.data.errors.len(), 1);
+        assert_eq!(problem.data.errors[0].field, "limit");
+        assert_eq!(problem.data.errors[0].code, "OUT_OF_RANGE");
+        assert_eq!(problem.data.errors[0].requirement, "FR-PLT-024");
         let response = api.into_response();
         assert_eq!(response.headers()[header::CONTENT_TYPE], PROBLEM_JSON);
         assert!(response.headers().get(header::RETRY_AFTER).is_none());
@@ -617,7 +632,7 @@ mod tests {
         use planner_domain::enums::WorkItemKind;
         let parent = BusinessError::new(ErrorKind::Conflict, Code::WiParentNotAllowed, "x")
             .with_extension(ErrorExtension::ParentNotAllowed {
-                child_kind: WorkItemKind::Task,
+                child_kind: Some(WorkItemKind::Task),
                 allowed_parent_kinds: WorkItemKind::Task.allowed_parent_kinds(),
             });
         let json = serde_json::to_value(ApiError::business(parent, id()).problem()).unwrap();
@@ -628,7 +643,7 @@ mod tests {
         );
         let none = BusinessError::new(ErrorKind::Conflict, Code::WiParentNotAllowed, "x")
             .with_extension(ErrorExtension::ParentNotAllowed {
-                child_kind: WorkItemKind::Defect,
+                child_kind: Some(WorkItemKind::Defect),
                 allowed_parent_kinds: Vec::new(),
             });
         let json = serde_json::to_value(ApiError::business(none, id()).problem()).unwrap();
@@ -669,7 +684,7 @@ mod tests {
     }
 
     /// Every extension member of web-api.md Errors outside `errors`.
-    const EXTENSION_MEMBERS: [&str; 18] = [
+    const EXTENSION_MEMBERS: [&str; 21] = [
         "open_items",
         "active_sprint",
         "parent",
@@ -686,8 +701,11 @@ mod tests {
         "allowed_parent_kinds",
         "assigned_items",
         "current_role",
-        "failures",
         "columns",
+        "missing_tags",
+        "missing_reference",
+        "conflicting_tags",
+        "conflicting_items",
     ];
 
     /// Asserts the problem of a refusal carrying `extension` has exactly the members of
@@ -706,9 +724,8 @@ mod tests {
     }
 
     /// web-api.md Errors, members of 2026-12-09 for FR-WI-024, FR-SPR-020, FR-SPR-021,
-    /// FR-REL-015, FR-REL-016 and FR-ACC-025, each on its problem only; `failures` and `columns`
-    /// present as `[]` when empty; a bulk entry carries `closed_sprint` on
-    /// `SPR_ASSIGNMENT_FROZEN` and `released_release` on `REL_ASSIGNMENT_FROZEN` only.
+    /// FR-REL-015, FR-REL-016 and FR-ACC-025, each on its problem only; `columns` present as `[]`
+    /// when empty; a value of a bulk edit that does not exist (FR-VIEW-102).
     #[test]
     fn members_of_2026_12_09_second_batch_on_their_problems_only() {
         use planner_domain::enums::Role;
@@ -741,39 +758,30 @@ mod tests {
                 serde_json::json!({"current_role": "viewer"}),
             ),
             (
-                ErrorExtension::Failures(Vec::new()),
-                serde_json::json!({"failures": []}),
+                ErrorExtension::ConflictingTags(vec!["a".to_owned(), "a::b".to_owned()]),
+                serde_json::json!({"conflicting_tags": ["a", "a::b"]}),
+            ),
+            (
+                ErrorExtension::ConflictingItems(vec![7, 9]),
+                serde_json::json!({"conflicting_items": [7, 9]}),
             ),
             (
                 ErrorExtension::Columns(Vec::new()),
                 serde_json::json!({"columns": []}),
             ),
             (
-                ErrorExtension::Failures(vec![
-                    BulkFailure {
-                        wiid: 7,
-                        code: Code::SprAssignmentFrozen,
-                        requirement: "FR-SPR-020",
-                        frozen_source: None,
-                    },
-                    BulkFailure {
-                        wiid: 8,
-                        code: Code::RelAssignmentFrozen,
-                        requirement: "FR-REL-015",
-                        frozen_source: Some(2),
-                    },
-                    BulkFailure {
-                        wiid: 9,
-                        code: Code::NotFound,
-                        requirement: "FR-SPR-027",
-                        frozen_source: None,
-                    },
-                ]),
-                serde_json::json!({"failures": [
-                    {"wiid": 7, "code": "SPR_ASSIGNMENT_FROZEN", "requirement": "FR-SPR-020", "closed_sprint": null},
-                    {"wiid": 8, "code": "REL_ASSIGNMENT_FROZEN", "requirement": "FR-REL-015", "released_release": 2},
-                    {"wiid": 9, "code": "NOT_FOUND", "requirement": "FR-SPR-027"}
-                ]}),
+                ErrorExtension::MissingReference {
+                    field: "remove_tags",
+                    given: vec!["bug".to_owned()],
+                },
+                serde_json::json!({"missing_tags": ["bug"]}),
+            ),
+            (
+                ErrorExtension::MissingReference {
+                    field: "release",
+                    given: vec!["9".to_owned()],
+                },
+                serde_json::json!({"missing_reference": {"field": "release", "value": "9"}}),
             ),
         ];
         for (extension, expected) in cases {
@@ -787,7 +795,7 @@ mod tests {
     /// `errors` entries (FR-KBN-025, FR-KBN-031).
     #[test]
     fn members_of_2026_12_09_on_their_problems_only() {
-        use planner_business_contracts::error::{FieldCode, FieldError};
+        use planner_business_contracts::error::{DateRange, FieldCode, FieldError};
         use planner_domain::enums::Role;
         let cases = [
             (
@@ -841,6 +849,8 @@ mod tests {
                 FieldError::new("wiid", FieldCode::NotInColumn, "FR-KBN-025")
                     .with_work_items([8, 7, 8]),
                 FieldError::new("wiid", FieldCode::Repeated, "FR-KBN-025").with_duplicates([3]),
+                FieldError::new("enddt", FieldCode::OutOfRange, "FR-PLT-037")
+                    .with_accepted(DateRange::ACCEPTED),
             ],
         );
         let json = serde_json::to_value(ApiError::business(error, id()).problem()).unwrap();
@@ -848,7 +858,9 @@ mod tests {
             json["errors"],
             serde_json::json!([
                 {"field": "wiid", "code": "NOT_IN_COLUMN", "requirement": "FR-KBN-025", "work_items": [7, 8]},
-                {"field": "wiid", "code": "REPEATED", "requirement": "FR-KBN-025", "duplicates": [3]}
+                {"field": "wiid", "code": "REPEATED", "requirement": "FR-KBN-025", "duplicates": [3]},
+                {"field": "enddt", "code": "OUT_OF_RANGE", "requirement": "FR-PLT-037",
+                    "accepted": {"from": "1000-01-01", "to": "9999-12-31"}}
             ])
         );
     }

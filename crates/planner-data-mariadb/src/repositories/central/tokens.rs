@@ -19,6 +19,7 @@ use crate::backend::MariaDb;
 use crate::error_map::map_error;
 use crate::pool::RuntimePool;
 use crate::repositories::base::central::tokens::{self as base, Key, NewRef, Row, RowRef};
+use crate::repositories::base::{in_snapshot, known_total, total};
 use crate::validation::{self, Value, central::TOKENS};
 
 /// The MariaDB repository of `planner`.`tokens`.
@@ -51,7 +52,7 @@ fn entity(row: &Row) -> Result<Token, DataError> {
     Ok(Token::restore(
         token_id(row.id)?,
         stored(t, "user_id", UserId::new(row.user_id))?,
-        known(t, "kind", TokenKind::from_db_str(&row.kind))?,
+        known(t, "kind", TokenKind::from_literal(&row.kind))?,
         stored(t, "deviceid", CliDeviceId::new(&row.deviceid))?,
         CredentialHash::new(bytes(t, "access_hash", &row.access_hash)?),
         datetime(t, "access_expiresdt", row.access_expiresdt)?,
@@ -72,7 +73,7 @@ fn row_ref(token: &Token) -> RowRef<'_> {
     RowRef {
         id: token.id.get(),
         user_id: token.user().get(),
-        kind: token.kind().as_db_str(),
+        kind: token.kind().as_str(),
         access_hash: token.access_hash().as_bytes(),
         access_expiresdt: token.access_expiresdt().get(),
         deviceid: token.deviceid().as_str(),
@@ -121,6 +122,68 @@ async fn revoke_all(tx: &mut Tx<'_>, user: u32) -> Result<Vec<(TokenId, CliDevic
         .collect()
 }
 
+/// The statements of `list_active_of_user` (R1): the interval, then the count unless the interval
+/// gives the total.
+async fn active_of_user(
+    tx: &mut Tx<'_>,
+    user: UserId,
+    now: UtcDateTime,
+    page: &PageRequest,
+) -> Result<Page<Token>, DataError> {
+    let rows = match page.order {
+        Order::Asc => {
+            sqlx::query_as!(
+                Row,
+                "SELECT t.`id` AS `id: u32`, t.`user_id` AS `user_id: u32`, t.`kind`, \
+                 t.`access_hash`, t.`access_expiresdt`, t.`deviceid`, t.`issueddt`, \
+                 t.`refresheddt`, t.`expiresdt`, t.`revoked` FROM `planner`.`tokens` AS t \
+                 WHERE t.`user_id` = ? AND t.`revoked` = 0 AND t.`expiresdt` > ? \
+                 ORDER BY t.`id` ASC LIMIT ? OFFSET ?",
+                user.get(),
+                now.get(),
+                page.limit,
+                page.offset
+            )
+            .fetch_all(&mut **tx)
+            .await
+        }
+        Order::Desc => {
+            sqlx::query_as!(
+                Row,
+                "SELECT t.`id` AS `id: u32`, t.`user_id` AS `user_id: u32`, t.`kind`, \
+                 t.`access_hash`, t.`access_expiresdt`, t.`deviceid`, t.`issueddt`, \
+                 t.`refresheddt`, t.`expiresdt`, t.`revoked` FROM `planner`.`tokens` AS t \
+                 WHERE t.`user_id` = ? AND t.`revoked` = 0 AND t.`expiresdt` > ? \
+                 ORDER BY t.`id` DESC LIMIT ? OFFSET ?",
+                user.get(),
+                now.get(),
+                page.limit,
+                page.offset
+            )
+            .fetch_all(&mut **tx)
+            .await
+        }
+    }
+    .map_err(map_error)?;
+    let count = if let Some(count) = known_total(page, rows.len()) {
+        count
+    } else {
+        sqlx::query_scalar!(
+            "SELECT CAST(COUNT(*) AS UNSIGNED) AS `total!: u64` FROM `planner`.`tokens` AS t \
+             WHERE t.`user_id` = ? AND t.`revoked` = 0 AND t.`expiresdt` > ?",
+            user.get(),
+            now.get()
+        )
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(map_error)?
+    };
+    Ok(Page {
+        items: entities(&rows)?,
+        total: total(count)?,
+    })
+}
+
 impl IRepository for TokenRepository {
     type Scope = CentralScope;
     type Id = TokenId;
@@ -156,11 +219,19 @@ impl IReadRepository<MariaDb> for TokenRepository {
         tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         filter: &TokenFilter,
-        page: &PageRequest<TokenId>,
-    ) -> Result<Page<Token, TokenId>, DataError> {
-        let request = mapping::request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, &self::filter(filter), &request).await?;
-        mapping::page(rows, |row| entity(&row), |k| token_id(k.id))
+        page: &PageRequest,
+    ) -> Result<Page<Token>, DataError> {
+        let rows = base::list(tx, &self.pool, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        filter: &TokenFilter,
+    ) -> Result<Vec<Token>, DataError> {
+        entities(&base::list_all(tx, &self.pool, &self::filter(filter)).await?)
     }
 
     async fn get_locked(
@@ -199,7 +270,7 @@ impl ICreateRepository<MariaDb> for TokenRepository {
     ) -> Result<TokenId, DataError> {
         let row = NewRef {
             user_id: new.user().get(),
-            kind: new.kind().as_db_str(),
+            kind: new.kind().as_str(),
             access_hash: new.access_hash().as_bytes(),
             access_expiresdt: new.access_expiresdt().get(),
             deviceid: new.deviceid().as_str(),
@@ -250,55 +321,14 @@ impl ITokenRepository<MariaDb> for TokenRepository {
         tx: Option<&mut Tx<'_>>,
         user: UserId,
         now: UtcDateTime,
-        page: &PageRequest<TokenId>,
-    ) -> Result<Page<Token, TokenId>, DataError> {
+        page: &PageRequest,
+    ) -> Result<Page<Token>, DataError> {
         validation::check_limit(&TOKENS, page.limit)?;
         validation::check(&TOKENS, "user_id", Value::Unsigned(user.get().into()))?;
         validation::check(&TOKENS, "expiresdt", Value::DateTime(now.get()))?;
-        // The cursor bounds the id on the side of the order; with no cursor, the bound is
-        // the first id past either end (ids are 1..=16,777,215, D2).
-        let limit = u32::from(page.limit);
-        let rows = match page.order {
-            Order::Asc => {
-                let after = page.after.map_or(0, TokenId::get);
-                let query = sqlx::query_as!(
-                    Row,
-                    "SELECT t.`id` AS `id: u32`, t.`user_id` AS `user_id: u32`, t.`kind`, \
-                     t.`access_hash`, t.`access_expiresdt`, t.`deviceid`, t.`issueddt`, \
-                     t.`refresheddt`, t.`expiresdt`, t.`revoked` FROM `planner`.`tokens` AS t \
-                     WHERE t.`user_id` = ? AND t.`revoked` = 0 AND t.`expiresdt` > ? \
-                     AND t.`id` > ? ORDER BY t.`id` ASC LIMIT ?",
-                    user.get(),
-                    now.get(),
-                    after,
-                    limit
-                );
-                run!(query, tx, self.pool, fetch_all)?
-            }
-            Order::Desc => {
-                let before = page.after.map_or(u32::MAX, TokenId::get);
-                let query = sqlx::query_as!(
-                    Row,
-                    "SELECT t.`id` AS `id: u32`, t.`user_id` AS `user_id: u32`, t.`kind`, \
-                     t.`access_hash`, t.`access_expiresdt`, t.`deviceid`, t.`issueddt`, \
-                     t.`refresheddt`, t.`expiresdt`, t.`revoked` FROM `planner`.`tokens` AS t \
-                     WHERE t.`user_id` = ? AND t.`revoked` = 0 AND t.`expiresdt` > ? \
-                     AND t.`id` < ? ORDER BY t.`id` DESC LIMIT ?",
-                    user.get(),
-                    now.get(),
-                    before,
-                    limit
-                );
-                run!(query, tx, self.pool, fetch_all)?
-            }
-        };
-        let items = entities(&rows)?;
-        let next = if items.len() == usize::from(page.limit) {
-            items.last().map(|t| t.id)
-        } else {
-            None
-        };
-        Ok(Page { items, next })
+        in_snapshot!(tx, self.pool, |tx| {
+            active_of_user(tx, user, now, page).await
+        })
     }
 
     async fn lock_active_logins_on_device(

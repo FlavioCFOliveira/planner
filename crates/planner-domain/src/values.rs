@@ -172,9 +172,12 @@ text_value!(
 );
 
 impl Title {
+    /// The most code points of a title.
+    pub const MAX: usize = 200;
+
     /// Trims `input` and checks 1–200 code points.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        bounded_text(input, 200, "Title", "FR-WI-005, FR-WI-025").map(Self)
+        bounded_text(input, Self::MAX, "Title", "FR-WI-005, FR-WI-025").map(Self)
     }
 }
 
@@ -185,11 +188,14 @@ text_value!(
 );
 
 impl Name200 {
+    /// The most code points of a name.
+    pub const MAX: usize = 200;
+
     /// Trims `input` and checks 1–200 code points.
     pub fn new(input: &str) -> Result<Self, ValueError> {
         bounded_text(
             input,
-            200,
+            Self::MAX,
             "Name200",
             "FR-SPR-024, FR-REL-021, FR-KBN-022, FR-IDN-022",
         )
@@ -203,13 +209,16 @@ text_value!(
 );
 
 impl Name64 {
+    /// The most code points of a profile `name`.
+    pub const MAX: usize = 64;
+
     /// Trims `input` and checks 1–64 code points.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        bounded_text(input, 64, "Name64", "FR-IDN-022").map(Self)
+        bounded_text(input, Self::MAX, "Name64", "FR-IDN-022").map(Self)
     }
 }
 
-/// Byte limit of a `MEDIUMTEXT` value (database-schema.md D7).
+/// The most UTF-8 bytes of a [`LongText`].
 pub const LONG_TEXT_MAX_BYTES: usize = 16_777_215;
 
 text_value!(
@@ -243,9 +252,19 @@ text_value!(
 );
 
 impl TagName {
+    /// The most characters of a tag `name`.
+    pub const MAX: usize = 50;
+
     /// Trims `input` and checks `^[a-z0-9_-]{1,50}$`.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        ascii_token(input, 50, is_tag_byte, "TagName", "FR-TAG-012, FR-TAG-014").map(Self)
+        ascii_token(
+            input,
+            Self::MAX,
+            is_tag_byte,
+            "TagName",
+            "FR-TAG-012, FR-TAG-014",
+        )
+        .map(Self)
     }
 }
 
@@ -256,9 +275,19 @@ text_value!(
 );
 
 impl TagValue {
+    /// The most characters of a tag `value`.
+    pub const MAX: usize = 50;
+
     /// Trims `input` and checks `^[a-z0-9_-]{1,50}$`.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        ascii_token(input, 50, is_tag_byte, "TagValue", "FR-TAG-012, FR-TAG-014").map(Self)
+        ascii_token(
+            input,
+            Self::MAX,
+            is_tag_byte,
+            "TagValue",
+            "FR-TAG-012, FR-TAG-014",
+        )
+        .map(Self)
     }
 }
 
@@ -319,11 +348,14 @@ text_value!(
 );
 
 impl ProjectName {
+    /// The most characters of a project name.
+    pub const MAX: usize = 50;
+
     /// Trims `input` and checks `^[a-z][a-z0-9_]{0,49}$`.
     pub fn new(input: &str) -> Result<Self, ValueError> {
         let text = ascii_token(
             input,
-            50,
+            Self::MAX,
             |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'),
             "ProjectName",
             "FR-PRJ-005",
@@ -346,17 +378,27 @@ text_value!(
 );
 
 impl CliDeviceId {
+    /// The characters of a device id, no more and no fewer.
+    pub const LEN: usize = 24;
+
+    /// The device id written exactly `text`, without spaces around it, so that `GUI` is none
+    /// (FR-AUTH-013, FR-AUTH-023): the form of every device id that a request gives.
+    #[must_use]
+    pub fn exact(text: &str) -> Option<Self> {
+        Self::new(text).ok().filter(|device| device.0 == text)
+    }
+
     /// Trims `input` and checks `^[A-Za-z0-9]{24}$`.
     pub fn new(input: &str) -> Result<Self, ValueError> {
         const REQUIREMENT: &str = "FR-AUTH-013, FR-AUTH-023";
         let text = ascii_token(
             input,
-            24,
+            Self::LEN,
             |b| b.is_ascii_alphanumeric(),
             "CliDeviceId",
             REQUIREMENT,
         )?;
-        if text.len() == 24 {
+        if text.len() == Self::LEN {
             Ok(Self(text))
         } else {
             Err(ValueError::new(
@@ -408,11 +450,14 @@ text_value!(
 );
 
 impl Email {
+    /// The most code points of an edited e-mail address.
+    pub const MAX: usize = 64;
+
     /// Trims `input` and checks 1–64 code points and the WHATWG HTML "valid e-mail address"
     /// production: `1*( atext / "." ) "@" label *( "." label )`, where a label is 1–63 letters,
     /// digits or hyphens, starting and ending with a letter or digit.
     pub fn new(input: &str) -> Result<Self, ValueError> {
-        let text = bounded_text(input, 64, "Email", "FR-IDN-022")?;
+        let text = bounded_text(input, Self::MAX, "Email", "FR-IDN-022")?;
         if is_whatwg_email(&text) {
             Ok(Self(text))
         } else {
@@ -456,6 +501,9 @@ text_value!(
 );
 
 impl IdpSubject {
+    /// Maximum length, in characters.
+    pub const MAX: usize = 255;
+
     /// Checks 1–255 characters, each in 0x20–0x7E, with no space at either end (DM1). The input
     /// is **not** trimmed: values copied from the Identity Provider are exempt from FR-PLT-006,
     /// and the subject is an exact, case-sensitive key (BR-IDN-001). The empty value and any
@@ -474,7 +522,7 @@ impl IdpSubject {
                 ValueRule::Malformed,
                 REQUIREMENT,
             ))
-        } else if bytes.len() > 255 {
+        } else if bytes.len() > Self::MAX {
             Err(ValueError::new(
                 "IdpSubject",
                 ValueRule::TooLong,
@@ -584,7 +632,7 @@ impl Credential {
             .into_iter()
             .find_map(|kind| {
                 text.strip_prefix(kind.prefix())
-                    .filter(|body| is_base64url_body(body))
+                    .filter(|body| is_random_text(body))
                     .map(|_| Self {
                         kind,
                         text: text.to_owned(),
@@ -624,10 +672,13 @@ impl fmt::Debug for Credential {
     }
 }
 
-/// Whether `body` is 43 characters of the base64url alphabet (RFC 4648 §5, no padding).
-fn is_base64url_body(body: &str) -> bool {
-    body.len() == Credential::BODY_LEN
-        && body
+/// Whether `text` has the form of 32 random bytes: 43 characters of the base64url alphabet
+/// (RFC 4648 §5, no padding). The form of the body of a credential, of a `state`, a `nonce` and a
+/// verifier, and of a PKCE challenge (security.md SE4, SE9).
+#[must_use]
+pub fn is_random_text(text: &str) -> bool {
+    text.len() == Credential::BODY_LEN
+        && text
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
@@ -647,7 +698,7 @@ impl PkceChallenge {
                 ValueRule::Missing,
                 "FR-PLT-006",
             ))
-        } else if is_base64url_body(input) {
+        } else if is_random_text(input) {
             Ok(Self(input.to_owned()))
         } else {
             Err(ValueError::new(
@@ -666,14 +717,13 @@ impl PkceChallenge {
 }
 
 /// The redirect URI of a CLI login (security.md SE9, Authorization request): the loopback
-/// listener `http://127.0.0.1:<port>/callback`, or the pasted-code mode, whose URI is
-/// `PLANNER_PUBLIC_URL` + `/oauth/code`. Stored as `auth_codes.redirect_port`, NULL for the
-/// pasted-code mode.
+/// listener `http://127.0.0.1:<port>/callback`, or the pasted-code mode, whose URI is a page of
+/// planner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RedirectTarget {
     /// `http://127.0.0.1:<port>/callback`.
     Loopback(std::num::NonZeroU16),
-    /// `PLANNER_PUBLIC_URL` + `/oauth/code`.
+    /// The page of planner that shows the code to paste.
     PastedCode,
 }
 
@@ -687,7 +737,7 @@ impl RedirectTarget {
         }
     }
 
-    /// The target stored as `redirect_port`: `None` is the pasted-code mode; `Some(0)` is no
+    /// The target of the port `port`: `None` is the pasted-code mode; `Some(0)` is no
     /// valid port and gives `None`.
     #[must_use]
     pub fn from_port(port: Option<u16>) -> Option<Self> {
@@ -698,191 +748,31 @@ impl RedirectTarget {
     }
 }
 
-/// The origin of an absolute `http` or `https` URL in the serialisation of RFC 6454 §6.2, and
-/// the rest of the URL (path, query and fragment, unchanged): scheme and host lower-cased, the
-/// default port of the scheme (`:443` for `https`, `:80` for `http`) removed (RFC 3986
-/// §6.2.2.1, §6.2.3). `None` when `url` is not such a URL: another scheme, no host, user
-/// information, or a port that is not decimal digits.
-///
-/// The one normalisation of `PLANNER_PUBLIC_URL`, its origin (security.md, CSRF) and the
-/// pasted-code `redirect_uri` of the CLI login (security.md, Authorization request; U,
-/// 2026-12-04).
-#[must_use]
-pub fn split_http_origin(url: &str) -> Option<(String, &str)> {
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    let default_port = match scheme.as_str() {
-        "https" => "443",
-        "http" => "80",
-        _ => return None,
-    };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(end);
-    if authority.is_empty() || authority.contains('@') {
-        return None;
-    }
-    let authority = authority.to_ascii_lowercase();
-    let (host, port) = match authority.rsplit_once(':') {
-        // A port, not the inside of an IPv6 literal.
-        Some((host, port)) if !port.contains(']') => (host, Some(port)),
-        _ => (authority.as_str(), None),
-    };
-    if host.is_empty() {
-        return None;
-    }
-    let origin = match port {
-        None | Some("") => format!("{scheme}://{host}"),
-        Some(port) if port == default_port => format!("{scheme}://{host}"),
-        Some(port) if port.bytes().all(|b| b.is_ascii_digit()) => {
-            format!("{scheme}://{host}:{port}")
-        }
-        Some(_) => return None,
-    };
-    Some((origin, tail))
-}
+/// The WIP limit of a tag column (FR-KBN-036): a whole number from 1 to 65,535.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WipLimit(std::num::NonZeroU16);
 
-/// `url` normalised by [`split_http_origin`]: its origin followed by its path, query and
-/// fragment unchanged (the path is kept as it is, case and trailing slash included).
-#[must_use]
-pub fn normalise_http_url(url: &str) -> Option<String> {
-    split_http_origin(url).map(|(origin, rest)| format!("{origin}{rest}"))
-}
+impl WipLimit {
+    /// The largest limit; the smallest is 1.
+    pub const MAX: u16 = u16::MAX;
 
-/// The redirect URI of the pasted-code mode for `public_url` (`PLANNER_PUBLIC_URL`):
-/// the normalised URL without the trailing `/` of its path, then `/oauth/code` (security.md,
-/// Authorization request). `None` when `public_url` is not an absolute `http(s)` URL.
-#[must_use]
-pub fn pasted_redirect_uri(public_url: &str) -> Option<String> {
-    let normalised = normalise_http_url(public_url)?;
-    Some(format!("{}/oauth/code", normalised.trim_end_matches('/')))
-}
+    const REQUIREMENT: &str = "FR-KBN-036";
 
-/// Whether the `redirect_uri` of a request names the pasted-code mode of `pasted` (the value
-/// of [`pasted_redirect_uri`]): equal once both are normalised by [`normalise_http_url`].
-#[must_use]
-pub fn is_pasted_redirect(redirect_uri: &str, pasted: &str) -> bool {
-    normalise_http_url(redirect_uri).is_some_and(|uri| uri == pasted)
-}
-
-#[cfg(test)]
-mod url_tests {
-    use super::*;
-
-    #[test]
-    fn scheme_and_host_are_lower_cased_and_the_default_port_removed() {
-        for (input, expected) in [
-            (
-                "https://Planner.Example.ORG/oauth/code",
-                "https://planner.example.org/oauth/code",
-            ),
-            (
-                "HTTPS://planner.example.org:443/oauth/code",
-                "https://planner.example.org/oauth/code",
-            ),
-            (
-                "http://127.0.0.1:80/oauth/code",
-                "http://127.0.0.1/oauth/code",
-            ),
-            (
-                "http://127.0.0.1:8080/oauth/code",
-                "http://127.0.0.1:8080/oauth/code",
-            ),
-            (
-                "https://planner.example.org:8443",
-                "https://planner.example.org:8443",
-            ),
-            ("https://[::1]:443/x", "https://[::1]/x"),
-            ("https://[::1]/x", "https://[::1]/x"),
-            // The path is kept: case and trailing slash.
-            (
-                "https://h.example/Prefix/oauth/code/",
-                "https://h.example/Prefix/oauth/code/",
-            ),
-        ] {
-            assert_eq!(
-                normalise_http_url(input).as_deref(),
-                Some(expected),
-                "{input}"
-            );
-        }
-        for bad in [
-            "ftp://h.example/",
-            "h.example/oauth/code",
-            "https:///oauth/code",
-            "https://user@h.example/",
-            "https://h.example:44a/",
-            "https://:443/",
-        ] {
-            assert_eq!(normalise_http_url(bad), None, "{bad}");
+    /// The limit `value`, refusing 0 (FR-KBN-036: at least 1).
+    pub const fn new(value: u16) -> Result<Self, ValueError> {
+        match std::num::NonZeroU16::new(value) {
+            Some(limit) => Ok(Self(limit)),
+            None => Err(ValueError::new(
+                "WipLimit",
+                ValueRule::OutOfRange,
+                Self::REQUIREMENT,
+            )),
         }
     }
 
-    #[test]
-    fn the_pasted_redirect_drops_one_trailing_slash_of_the_public_url() {
-        for (public, expected) in [
-            (
-                "https://planner.example.org",
-                "https://planner.example.org/oauth/code",
-            ),
-            (
-                "https://planner.example.org/",
-                "https://planner.example.org/oauth/code",
-            ),
-            (
-                "https://PLANNER.example.org:443",
-                "https://planner.example.org/oauth/code",
-            ),
-            (
-                "https://h.example/planner",
-                "https://h.example/planner/oauth/code",
-            ),
-            (
-                "https://h.example/planner/",
-                "https://h.example/planner/oauth/code",
-            ),
-            (
-                "http://127.0.0.1:41234",
-                "http://127.0.0.1:41234/oauth/code",
-            ),
-        ] {
-            assert_eq!(
-                pasted_redirect_uri(public).as_deref(),
-                Some(expected),
-                "{public}"
-            );
-        }
-        assert_eq!(pasted_redirect_uri("not a url"), None);
-    }
-
-    #[test]
-    fn a_redirect_uri_matches_after_normalisation_only() {
-        let pasted = pasted_redirect_uri("https://planner.example.org").expect("valid");
-        for same in [
-            "https://planner.example.org/oauth/code",
-            "HTTPS://Planner.Example.Org:443/oauth/code",
-        ] {
-            assert!(is_pasted_redirect(same, &pasted), "{same}");
-        }
-        for other in [
-            "https://planner.example.org/oauth/code/",
-            "https://planner.example.org/OAuth/code",
-            "https://planner.example.org/prefix/oauth/code",
-            "http://planner.example.org/oauth/code",
-            "https://planner.example.org:8443/oauth/code",
-            "https://planner.example.org/oauth/code?x=1",
-            "https://user@planner.example.org/oauth/code",
-            "planner.example.org/oauth/code",
-        ] {
-            assert!(!is_pasted_redirect(other, &pasted), "{other}");
-        }
-        let prefixed = pasted_redirect_uri("https://h.example/planner/").expect("valid");
-        assert!(is_pasted_redirect(
-            "https://H.example:443/planner/oauth/code",
-            &prefixed
-        ));
-        assert!(!is_pasted_redirect(
-            "https://h.example/oauth/code",
-            &prefixed
-        ));
+    /// The limit as a number.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0.get()
     }
 }

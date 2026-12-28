@@ -1,5 +1,7 @@
 {%- import "macros.html" as m -%}
+{%- let query = crate::filter::canonical(filter) %}
 {%- for card in page.items %}
 {% include "fragments/card.html" %}
 {%- endfor %}
-{% call m::list_pager(filters.cards_url(project.name, board_id, column_id), page.next, "col-12") %}{% endcall %}
+{%- let end = following || !page.items.is_empty() %}
+{% call m::board_pager(crate::templates::boards::cards_url(project.name, board_id, column_id, query), crate::templates::boards::next_offset(page), end) %}{% endcall %}

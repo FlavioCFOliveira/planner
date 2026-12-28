@@ -8,6 +8,7 @@
 //!   parse, or carries an unknown member, is refused with 400 `INVALID_REQUEST` without calling
 //!   a service; the parser's message is the problem `detail`. A body over the route's limit
 //!   (P5) stays 413 `PAYLOAD_TOO_LARGE`.
+//! * [`Api`] refuses in the same way a query string on a route that takes none ([`QUERY_ROUTES`]).
 
 use std::sync::Arc;
 
@@ -19,13 +20,37 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::PageInput;
+use planner_business_contracts::dto::{FilterInput, PageInput};
 use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::auth::ApiCaller;
 use crate::error::{ApiError, PresentationCode, PresentationRefusal, request_id_in};
+use crate::filter::{self, PageParams};
+use crate::http::p6_request_parsing::no_parameter;
 use crate::http::p7_request_id::RequestId;
+
+/// The routes, by method and template, that take a query string, read with [`ApiQuery`] or
+/// [`ApiFilterQuery`].
+pub const QUERY_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/v1/projects"),
+    ("GET", "/api/v1/projects/{p}/members"),
+    ("GET", "/api/v1/projects/{p}/user-search"),
+    ("GET", "/api/v1/projects/{p}/workitems"),
+    ("GET", "/api/v1/projects/{p}/workitems/{id}/comments"),
+    ("GET", "/api/v1/projects/{p}/tags"),
+    ("GET", "/api/v1/projects/{p}/sprints"),
+    ("GET", "/api/v1/projects/{p}/releases"),
+    ("GET", "/api/v1/projects/{p}/boards"),
+    ("GET", "/api/v1/projects/{p}/boards/{id}"),
+    (
+        "GET",
+        "/api/v1/projects/{p}/boards/{id}/columns/{column_id}/cards",
+    ),
+    ("GET", "/api/v1/projects/{p}/gantt"),
+    ("GET", "/api/v1/projects/{p}/audit"),
+];
 
 /// The result of an `/api/v1` handler.
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -47,6 +72,32 @@ impl<S> Api<S> {
         move |error| ApiError::business(error, request_id)
     }
 
+    /// The answer that created `body`, found at `path` in the project that `project`, the text of
+    /// the request's address, names: the name in the `Location` is the business layer's.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a text that is no project name, which the operation has given before.
+    pub fn created<T>(
+        &self,
+        project: &str,
+        path: std::fmt::Arguments<'_>,
+        body: T,
+    ) -> ApiResult<Created<T>>
+    where
+        S: IServices,
+    {
+        let name = self
+            .services
+            .projects()
+            .project_name(project)
+            .map_err(self.refused())?;
+        Ok(Created::at(
+            format_args!("/projects/{}{path}", name.as_str()),
+            body,
+        ))
+    }
+
     /// A 400 `INVALID_REQUEST` with `detail` (P6).
     #[must_use]
     pub fn invalid(&self, detail: &'static str) -> ApiError {
@@ -56,25 +107,35 @@ impl<S> Api<S> {
         )
     }
 
-    /// The page parameters as the service's [`PageInput`]: `after` must fit the list's id
-    /// type, otherwise it does not parse (400 `INVALID_REQUEST`); `limit` and `order` are passed
-    /// as they are, their bounds being business validation (web-api.md W3, Pagination).
-    pub fn page_input<K: PageKey>(&self, query: PageQuery) -> ApiResult<PageInput<K>> {
-        Ok(PageInput {
-            after: self.after(query.after)?,
-            limit: query.limit,
-            order: query.order,
+    /// The filter and the page parameters `keys` of a filtered read (web-api.md Work Item
+    /// filter, Keys).
+    ///
+    /// # Errors
+    ///
+    /// 400 `INVALID_REQUEST` for a page parameter given more than once (P6).
+    pub fn split(
+        &self,
+        ApiFilterQuery(pairs): ApiFilterQuery,
+        keys: &[&'static str],
+    ) -> ApiResult<(FilterInput, PageParams)> {
+        filter::split(pairs, keys).map_err(|key| {
+            ApiError::presentation(
+                PresentationRefusal::new(PresentationCode::InvalidRequest)
+                    .with_detail(format!("The parameter `{key}` is given more than once.")),
+                self.request_id.clone(),
+            )
         })
     }
+}
 
-    /// An `after` id as the list's id type (see [`Api::page_input`]).
-    pub fn after<K: PageKey>(&self, after: Option<u32>) -> ApiResult<Option<K>> {
-        after
-            .map(|value| {
-                K::from_query(value)
-                    .ok_or_else(|| self.invalid("The parameter `after` is out of range."))
-            })
-            .transpose()
+/// The page parameters as the service's [`PageInput`], the text as given: parsing them and their
+/// bounds are business validation (web-api.md W3, Pagination; LA10).
+#[must_use]
+pub fn page_input(query: PageQuery) -> PageInput {
+    PageInput {
+        limit: query.limit,
+        offset: query.offset,
+        order: query.order,
     }
 }
 
@@ -85,29 +146,13 @@ impl<S: IServices> FromRequestParts<Arc<S>> for Api<S> {
     /// wiring defect (500).
     async fn from_request_parts(parts: &mut Parts, state: &Arc<S>) -> Result<Self, Response> {
         let ApiCaller(caller) = ApiCaller::from_request_parts(parts, state).await?;
+        no_parameter(parts, QUERY_ROUTES)
+            .map_err(|detail| invalid_request(detail, &parts.extensions))?;
         Ok(Self {
             services: Arc::clone(state),
             caller,
             request_id: request_id_in(&parts.extensions),
         })
-    }
-}
-
-/// The key type of a keyset list, parsed from the `after` parameter (a `u32` on the wire).
-pub trait PageKey: Sized {
-    /// The id, or `None` when it does not fit the type.
-    fn from_query(value: u32) -> Option<Self>;
-}
-
-impl PageKey for u32 {
-    fn from_query(value: u32) -> Option<Self> {
-        Some(value)
-    }
-}
-
-impl PageKey for u16 {
-    fn from_query(value: u32) -> Option<Self> {
-        Self::try_from(value).ok()
     }
 }
 
@@ -162,24 +207,21 @@ where
     }
 }
 
-/// The query string parsed with `T` by `axum_extra::extract::Query` (`serde_html_form`), which
-/// collects a repeated key into a `Vec` member and refuses a repeated scalar (P6; web-api.md
-/// Work Item list filters): any refusal is 400 `INVALID_REQUEST`.
-pub struct ApiMultiQuery<T>(pub T);
+/// The query string of a filtered read (web-api.md W21, Work Item filter): every pair, decoded,
+/// in request order; [`Api::split`] takes the page parameters of the route out of them.
+pub struct ApiFilterQuery(pub Vec<(String, String)>);
 
-impl<T, St> FromRequestParts<St> for ApiMultiQuery<T>
-where
-    axum_extra::extract::Query<T>:
-        FromRequestParts<St, Rejection = axum_extra::extract::QueryRejection>,
-    St: Send + Sync,
-{
+impl<St: Send + Sync> FromRequestParts<St> for ApiFilterQuery {
     type Rejection = Response;
 
+    /// The pairs are collected by `axum_extra::extract::Query` (`serde_html_form`), percent-
+    /// decoded, in request order [S154] (web-api.md Work Item filter, Keys).
     async fn from_request_parts(parts: &mut Parts, state: &St) -> Result<Self, Response> {
-        axum_extra::extract::Query::<T>::from_request_parts(parts, state)
-            .await
-            .map(|axum_extra::extract::Query(value)| Self(value))
-            .map_err(|rejection| invalid_request(rejection.body_text(), &parts.extensions))
+        let axum_extra::extract::Query(pairs) =
+            axum_extra::extract::Query::<Vec<(String, String)>>::from_request_parts(parts, state)
+                .await
+                .map_err(|rejection| invalid_request(rejection.body_text(), &parts.extensions))?;
+        Ok(Self(pairs))
     }
 }
 
@@ -274,13 +316,6 @@ mod tests {
         assert_eq!(&body[..], b"[1]");
     }
 
-    #[test]
-    fn page_keys_fit_their_id_type() {
-        assert_eq!(<u16 as PageKey>::from_query(65_535), Some(65_535));
-        assert_eq!(<u16 as PageKey>::from_query(65_536), None);
-        assert_eq!(<u32 as PageKey>::from_query(u32::MAX), Some(u32::MAX));
-    }
-
     fn app() -> Router {
         Router::new()
             .route(
@@ -344,15 +379,25 @@ mod tests {
         assert!(body.contains(&format!(r#""code":"{code}""#)), "{body}");
     }
 
+    /// LA10, FR-PLT-024: the text reaches the business layer as given; an unknown parameter,
+    /// `after` included, and a repeated one are refused here.
     #[test]
-    fn query_parameters_parse_as_integers_and_deny_unknown_names() {
-        assert_eq!(
-            get_uri("/q?limit=500").2,
-            "Some(500)",
-            "the bound is business"
-        );
-        assert_eq!(get_uri("/q").2, "None");
-        for uri in ["/q?limit=x", "/q?limit=-1", "/q?after=1.5", "/q?bogus=1"] {
+    fn page_parameters_pass_as_text_and_deny_unknown_or_repeated_names() {
+        for (uri, want) in [
+            ("/q?limit=500", r#"Some("500")"#),
+            ("/q?limit=x", r#"Some("x")"#),
+            ("/q?limit=-1", r#"Some("-1")"#),
+            ("/q?limit=", r#"Some("")"#),
+            ("/q", "None"),
+        ] {
+            assert_eq!(get_uri(uri).2, want, "{uri}");
+        }
+        for uri in [
+            "/q?after=1",
+            "/q?bogus=1",
+            "/q?offset=1&offset=2",
+            "/q?limit=1&limit=1",
+        ] {
             assert_refused(get_uri(uri), StatusCode::BAD_REQUEST, "INVALID_REQUEST");
         }
     }
@@ -368,7 +413,10 @@ mod tests {
 
     #[test]
     fn json_bodies_are_refused_when_malformed_unknown_or_too_large() {
-        assert_eq!(post_json(r#"{"wiids":[3,1]}"#, true).2, "[3, 1]");
+        assert_eq!(
+            post_json(r#"{"wiids":[3,1]}"#, true).2,
+            r#"[Number("3"), Number("1")]"#
+        );
         for (body, json) in [
             (r#"{"wiids":[3,1]}"#, false),
             (r#"{"wiids":[3,1],"x":0}"#, true),

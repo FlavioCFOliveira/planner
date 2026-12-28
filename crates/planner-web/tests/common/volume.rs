@@ -9,23 +9,23 @@
 //! Work Items.
 
 use planner_business_contracts::dto::{
-    AuditEntryView, BoardCardView, BoardView, CallerContext, CommentView, FilterOptions, GanttRow,
-    GanttView, ProjectContext, ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage,
-    SprintOption, TagOptions, WorkItemDetail, WorkItemTree,
+    ActivityItem, ActivityNames, AssigneeOptions, AuditEntryView, BoardCardView, BoardView,
+    CallerContext, CommentView, FilterOptions, GanttRow, GanttView, ProjectContext,
+    ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage, SprintOption,
+    TagOptions, WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView,
+    WorkItemRowView, WorkItemRowsView, WorkItemTree,
 };
-use planner_domain::entities::{Board, ProjectSettings, Tag, WorkItem};
+use planner_domain::entities::{Board, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
-use planner_domain::ids::{AuditEntryId, CommentId, ProjectId, ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::values::DeviceId;
-use planner_web::templates::boards::BoardFilters;
 use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::layout::{PageCaller, SwitcherView};
-use planner_web::templates::work_items::WorkItemFilters;
 
 use super::{
     CSRF, Wi, audit_entry, axis, board, board_view, comment, date, datetime, datetime_ms, device,
-    gantt_release, gantt_row, gantt_sprint, history, name200, project_name, span, tag, tree_node,
-    user, wid,
+    gantt_release, gantt_row, gantt_sprint, history, name200, paged, project_name, span, tag,
+    tree_node, user, whole, wid,
 };
 
 /// Days of the Gantt axis: two years.
@@ -38,25 +38,24 @@ pub struct Volume {
     pub project: ProjectContext,
     pub options: FilterOptions,
     /// 200 Work Items.
-    pub work_items: ResultPage<WorkItem, WorkItemId>,
-    pub wi_filters: WorkItemFilters,
-    pub detail: WorkItemDetail,
-    pub children: ResultPage<WorkItem, WorkItemId>,
+    pub wi_rows: WorkItemRowsView,
+    pub assignees: AssigneeOptions,
+    pub page: WorkItemPageView,
+    pub children: ResultPage<WorkItemRowView>,
     /// 100 comments.
-    pub comments: ResultPage<CommentView, CommentId>,
+    pub activity: WorkItemActivityView,
     pub tags: TagOptions,
     /// 6 columns × 50 cards.
     pub board: BoardView,
-    pub board_filters: BoardFilters,
     /// 10,000 rows, 50 Sprints, 20 Releases.
     pub gantt: GanttView,
     pub gantt_filters: GanttFilters,
     /// 200 entries.
-    pub audit: ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>,
+    pub audit: ResultPage<AuditEntryView<ProjectAuditEntity>>,
     /// 500 projects.
-    pub projects: ResultPage<ReadableProject, ProjectId>,
+    pub projects: ResultPage<ReadableProject>,
     /// The Overview description.
-    pub settings: ProjectSettings,
+    pub settings: ProjectSettingsView,
     /// 10,000 open Work Items.
     pub tree: WorkItemTree,
 }
@@ -108,15 +107,23 @@ impl Volume {
         let tags: Vec<Tag> = (1..=4_u16)
             .map(|i| tag(i, &format!("state-{i}"), None, Some(0x0033_6699), None))
             .collect();
-        let card_page = ResultPage {
-            items: (1..=50)
+        let card_page = paged(
+            (1..=50)
                 .map(|i| BoardCardView {
                     item: work_item(i),
+                    assignee: None,
                     tags: vec![tags[usize::try_from(i % 4).expect("index")].clone()],
+                    assignee_has_photo: false,
+                    sprint: None,
+                    release: None,
+                    overdue: false,
+                    open_blockers: 0,
+                    children: None,
                 })
                 .collect(),
-            next: Some(wid(50)),
-        };
+            1_000,
+            1,
+        );
         let board_entity: Board = board(1, "Delivery", &tags, 1);
         let text =
             "The change is implemented as agreed; the tests pass and the documentation is updated.";
@@ -146,26 +153,57 @@ impl Volume {
                         name: name200(&format!("1.{i}.0")),
                     })
                     .collect(),
+                assignees: Vec::new(),
             },
-            work_items: ResultPage {
-                items: (1..=200).map(work_item).collect(),
-                next: Some(wid(200)),
+            wi_rows: WorkItemRowsView {
+                page: paged(
+                    (1..=200_u32)
+                        .map(|i| WorkItemRowView {
+                            assignee: Some(user(2 + i % 5, Some("Rui Costa"))),
+                            tags: vec![tags[usize::try_from(i % 4).expect("index")].clone()],
+                            sprint: Some(SprintOption {
+                                id: SprintId::new(u16::try_from(i % 50 + 1).expect("sprint")),
+                                name: name200(&format!("Sprint {}", i % 50 + 1)),
+                            }),
+                            ..crate::common::row(work_item(i))
+                        })
+                        .collect(),
+                    1_000,
+                    1,
+                ),
+                filter: planner_business_contracts::dto::AppliedFilter::default(),
+                open: 700,
+                closed: 300,
+                all: 1_000,
+                empty: None,
             },
-            wi_filters: WorkItemFilters::default(),
-            detail: WorkItemDetail {
-                item: work_item(1),
-                tags: tags.clone(),
-                blocked_by: vec![wid(7)],
-                blocks: Vec::new(),
-                can_close: true,
-                can_reopen: false,
-                can_block: false,
+            assignees: AssigneeOptions {
+                members: (2..=6).map(|i| user(i, Some("Rui Costa"))).collect(),
             },
-            children: ResultPage {
-                items: (2..=11).map(work_item).collect(),
-                next: None,
+            page: WorkItemPageView {
+                blocked_by: vec![crate::common::row(work_item(7))],
+                ..crate::common::bare_page(WorkItemPanelView {
+                    detail: WorkItemDetail {
+                        item: work_item(1),
+                        assignee: None,
+                        tags: tags.clone(),
+                        blocked_by: vec![wid(7)],
+                        blocks: Vec::new(),
+                        can_close: true,
+                        can_reopen: false,
+                        can_block: false,
+                    },
+                    parent: None,
+                    sprint: None,
+                    release: None,
+                    open_blockers: 1,
+                    children: Some(crate::common::progress(3, 10)),
+                    assignee_assignable: false,
+                })
             },
-            settings: ProjectSettings {
+            children: whole((2..=11).map(|i| crate::common::row(work_item(i))).collect()),
+            settings: ProjectSettingsView {
+                name: project_name("demo"),
                 desc: Some(
                     planner_domain::values::LongText::new(
                         "The planner project: planning to release.",
@@ -174,31 +212,42 @@ impl Volume {
                 ),
             },
             tree: tree(),
-            comments: ResultPage {
-                items: (1..=100_u32)
-                    .map(|i| CommentView {
-                        comment: comment(
-                            i,
-                            1,
-                            kinds[usize::try_from(i).expect("index") % kinds.len()].0,
-                            text,
-                            2 + i % 5,
-                            (i.is_multiple_of(4)).then(|| datetime(2026, 12, 1, 8, 0, 0)),
-                        ),
-                        author: user(2 + i % 5, (!i.is_multiple_of(7)).then_some("Rui Costa")),
-                        can_edit: i.is_multiple_of(5),
-                        can_delete: i.is_multiple_of(5),
-                    })
-                    .collect(),
-                next: Some(CommentId::new(100)),
+            activity: WorkItemActivityView {
+                page: paged(
+                    (1..=100_u32)
+                        .map(|i| {
+                            ActivityItem::Comment(CommentView {
+                                comment: comment(
+                                    i,
+                                    1,
+                                    kinds[usize::try_from(i).expect("index") % kinds.len()].0,
+                                    text,
+                                    2 + i % 5,
+                                    (i.is_multiple_of(4)).then(|| datetime(2026, 12, 1, 8, 0, 0)),
+                                ),
+                                author: user(
+                                    2 + i % 5,
+                                    (!i.is_multiple_of(7)).then_some("Rui Costa"),
+                                ),
+                                can_edit: i.is_multiple_of(5),
+                                can_delete: i.is_multiple_of(5),
+                            })
+                        })
+                        .collect(),
+                    1_000,
+                    1,
+                ),
+                comments: 1_000,
+                changes: 0,
+                all: 1_000,
+                names: ActivityNames::default(),
             },
             board: board_view(&board_entity, &tags, &card_page, true),
-            board_filters: BoardFilters::default(),
             tags: TagOptions { tags },
             gantt: gantt(),
             gantt_filters: GanttFilters::default(),
-            audit: ResultPage {
-                items: (1..=200_u32)
+            audit: paged(
+                (1..=200_u32)
                     .map(|i| AuditEntryView {
                         entry: audit_entry(
                             i,
@@ -219,17 +268,17 @@ impl Volume {
                         user: user(2 + i % 5, Some("Rui Costa")),
                     })
                     .collect(),
-                next: Some(AuditEntryId::new(200)),
-            },
-            projects: ResultPage {
-                items: (0..500)
+                1_000,
+                1,
+            ),
+            projects: whole(
+                (0..500)
                     .map(|i| ReadableProject {
                         name: project_name(&format!("project_{i:03}")),
                         role: Some([Role::Owner, Role::Member, Role::Viewer][i % 3]),
                     })
                     .collect(),
-                next: None,
-            },
+            ),
         }
     }
 }
@@ -260,6 +309,8 @@ fn gantt() -> GanttView {
         })
         .collect();
     GanttView {
+        sprint: None,
+        release: None,
         axis: Some(axis(date(2026, 1, 1), GANTT_DAYS)),
         rows,
         sprints: (0..50_u16)
@@ -339,9 +390,8 @@ macro_rules! for_each_page {
             &planner_web::templates::work_items::WorkItemList {
                 caller: &v.caller,
                 project: &v.project,
-                page: &v.work_items,
-                options: &v.options,
-                filters: v.wi_filters,
+                rows: &v.wi_rows,
+                at: planner_web::templates::pagination::ListAt::FIRST,
             }
         );
         $visit!(
@@ -349,10 +399,21 @@ macro_rules! for_each_page {
             &planner_web::templates::work_items::WorkItemDetailPage {
                 caller: &v.caller,
                 project: &v.project,
-                detail: &v.detail,
+                page: &v.page,
                 children: &v.children,
-                comments: &v.comments,
-                tag_options: &v.tags,
+                children_page: 1,
+                activity: planner_web::templates::activity::Activity::new(
+                    &v.project.name,
+                    v.page.panel.detail.item.id,
+                    &v.activity,
+                    1,
+                    planner_web::templates::activity::ActivityAt::FIRST,
+                ),
+                choices: Some(planner_web::templates::work_items::PanelChoices {
+                    assignees: &v.assignees,
+                    options: &v.options,
+                    tags: &v.tags,
+                }),
             }
         );
         $visit!(
@@ -361,8 +422,6 @@ macro_rules! for_each_page {
                 caller: &v.caller,
                 project: &v.project,
                 board: &v.board,
-                options: &v.options,
-                filters: v.board_filters,
             }
         );
         $visit!(
@@ -381,7 +440,7 @@ macro_rules! for_each_page {
                 caller: &v.caller,
                 project: Some(&v.project),
                 page: &v.audit,
-                order: planner_web::templates::audit::AuditOrder::Asc,
+                at: planner_web::templates::pagination::ListAt::FIRST,
             }
         );
         $visit!(

@@ -54,9 +54,9 @@ fn ids(roles: &[ProjectRole]) -> Vec<ProjectRoleId> {
     roles.iter().map(|r| r.id).collect()
 }
 
-fn page(after: Option<ProjectRoleId>, limit: u16) -> PageRequest<ProjectRoleId> {
+fn page(offset: u64, limit: u16) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order: Order::Asc,
     }
@@ -175,18 +175,15 @@ async fn read_create_update_delete_and_specific_methods() {
 
     // Pages and filters.
     let first = repo
-        .list(None, &S, &ProjectRoleFilter::default(), &page(None, 3))
+        .list(None, &S, &ProjectRoleFilter::default(), &page(0, 3))
         .await
         .expect("page");
-    assert_eq!(
-        (ids(&first.items), first.next),
-        (vec![r1, r2, r3], Some(r3))
-    );
+    assert_eq!((ids(&first.items), first.total), (vec![r1, r2, r3], 4));
     let rest = repo
-        .list(None, &S, &ProjectRoleFilter::default(), &page(Some(r3), 3))
+        .list(None, &S, &ProjectRoleFilter::default(), &page(3, 3))
         .await
         .expect("page");
-    assert_eq!((ids(&rest.items), rest.next), (vec![r4], None));
+    assert_eq!((ids(&rest.items), rest.total), (vec![r4], 4));
     let by_user = repo
         .list(
             None,
@@ -195,7 +192,7 @@ async fn read_create_update_delete_and_specific_methods() {
                 project: None,
                 user: Some(u1),
             },
-            &page(None, 10),
+            &page(0, 10),
         )
         .await
         .expect("page");
@@ -208,13 +205,13 @@ async fn read_create_update_delete_and_specific_methods() {
                 project: Some(p1),
                 user: Some(u3),
             },
-            &page(None, 10),
+            &page(0, 10),
         )
         .await
         .expect("page");
     assert_eq!(ids(&by_both.items), [r4]);
     assert_invalid(
-        repo.list(None, &S, &ProjectRoleFilter::default(), &page(None, 0))
+        repo.list(None, &S, &ProjectRoleFilter::default(), &page(0, 0))
             .await,
         "project_roles",
         "limit",
@@ -364,7 +361,7 @@ async fn mediumint_ids_above_255_round_trip() {
     assert!(repo.update(None, &S, &got).await.expect("update"));
     assert_eq!(
         ids(&repo
-            .list(None, &S, &ProjectRoleFilter::default(), &page(None, 5))
+            .list(None, &S, &ProjectRoleFilter::default(), &page(0, 5))
             .await
             .expect("list")
             .items),

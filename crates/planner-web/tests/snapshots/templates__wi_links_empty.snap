@@ -1,0 +1,7 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="card wi-page-links" id="links" data-item-part>
+<div class="card-header">
+<h2 class="card-title">Blocking links</h2></div><p class="card-body text-secondary mb-0">No blocking links</p></section>

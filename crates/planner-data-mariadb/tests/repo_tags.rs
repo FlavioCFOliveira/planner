@@ -31,9 +31,9 @@ fn ids(tags: &[Tag]) -> Vec<TagId> {
     tags.iter().map(|t| t.id).collect()
 }
 
-fn page(after: Option<TagId>, limit: u16, order: Order) -> PageRequest<TagId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -186,27 +186,24 @@ async fn read_create_update_delete_and_find() {
 
     // Pages.
     let first = repo
-        .list(None, &p, &TagFilter {}, &page(None, 3, Order::Asc))
+        .list(None, &p, &TagFilter {}, &page(0, 3, Order::Asc))
         .await
         .expect("page");
-    assert_eq!(
-        (ids(&first.items), first.next),
-        (vec![bug, prio, wide], Some(wide))
-    );
+    assert_eq!((ids(&first.items), first.total), (vec![bug, prio, wide], 4));
     let rest = repo
-        .list(None, &p, &TagFilter {}, &page(Some(wide), 3, Order::Asc))
+        .list(None, &p, &TagFilter {}, &page(3, 3, Order::Asc))
         .await
         .expect("page");
-    assert_eq!((ids(&rest.items), rest.next), (vec![bug_major], None));
+    assert_eq!((ids(&rest.items), rest.total), (vec![bug_major], 4));
     let desc = repo
-        .list(None, &p, &TagFilter {}, &page(Some(prio), 3, Order::Desc))
+        .list(None, &p, &TagFilter {}, &page(3, 3, Order::Desc))
         .await
         .expect("page");
     assert_eq!(ids(&desc.items), [bug]);
     let closed = TagRepository::new(env.closed_pool().await);
     for r in [&repo, &closed] {
         assert_invalid(
-            r.list(None, &p, &TagFilter {}, &page(None, 0, Order::Asc))
+            r.list(None, &p, &TagFilter {}, &page(0, 0, Order::Asc))
                 .await,
             "tags",
             "limit",
@@ -247,4 +244,92 @@ async fn read_create_update_delete_and_find() {
     // Delete.
     assert!(repo.delete(None, &p, &bug).await.expect("delete"));
     assert!(!repo.delete(None, &p, &bug).await.expect("delete again"));
+}
+
+/// How long a statement that must wait for a lock is watched before the lock is released.
+const WAITING: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// `lock_ids_of_name` (data-integrity-and-concurrency.md, One tag of each name): every tag of the
+/// name, simple and scoped, and no other. While it is held, a rename into the name waits, beside
+/// its tags and, where it has none, too; a rename that holds a tag of the name X does not make it
+/// wait, so the two do not deadlock.
+#[tokio::test]
+async fn lock_ids_of_name_reads_the_tags_of_a_name_and_keeps_others_out() {
+    let (env, p) = Env::project().await;
+    let repo = TagRepository::new(env.pool.clone());
+    let create = async |n: &str, v: Option<&str>| {
+        repo.create(None, &p, &NewTag::new(name(n), v.map(value), None, None))
+            .await
+            .expect("create")
+    };
+    let high = create("prio", Some("high")).await;
+    let simple = create("prio", None).await;
+    create("prio-x", Some("high")).await;
+    let bug = create("bug", Some("a")).await;
+    let low = create("prio", Some("low")).await;
+
+    let mut tx = env.begin().await;
+    assert_eq!(
+        repo.lock_ids_of_name(&mut tx, &p, &name("prio"))
+            .await
+            .expect("lock"),
+        [high, simple, low],
+        "ascending id"
+    );
+    env.rollback(tx).await;
+
+    for (into, count) in [("prio", 3), ("free", 0)] {
+        // The first value of the name, one in the middle and the last one.
+        for new in [None, Some("i"), Some("z")] {
+            let mut renamed = repo
+                .get(None, &p, &bug)
+                .await
+                .expect("get")
+                .expect("exists");
+            renamed.name = name(into);
+            renamed.value = new.map(value);
+            if into == "prio" && new.is_none() {
+                continue; // The simple tag exists: TAG_DUPLICATE.
+            }
+            let mut reader = env.begin().await;
+            assert_eq!(
+                repo.lock_ids_of_name(&mut reader, &p, &name(into))
+                    .await
+                    .expect("lock")
+                    .len(),
+                count
+            );
+            let mut writer = env.begin().await;
+            repo.get_locked(&mut writer, &p, &bug, LockMode::Exclusive)
+                .await
+                .expect("X on the tag to rename");
+            let mut update = Box::pin(repo.update(Some(&mut writer), &p, &renamed));
+            assert!(
+                tokio::time::timeout(WAITING, &mut update).await.is_err(),
+                "the rename into {into} {new:?} waits"
+            );
+            env.rollback(reader).await;
+            assert!(update.await.expect("the rename goes on"));
+            env.rollback(writer).await;
+        }
+    }
+
+    // X on the row of a tag of the name, as a rename out of it takes before it writes.
+    let mut writer = env.begin().await;
+    repo.get_locked(&mut writer, &p, &high, LockMode::Exclusive)
+        .await
+        .expect("X on the tag");
+    let mut reader = env.begin().await;
+    assert_eq!(
+        tokio::time::timeout(
+            WAITING,
+            repo.lock_ids_of_name(&mut reader, &p, &name("prio"))
+        )
+        .await
+        .expect("no wait for the row")
+        .expect("lock"),
+        [high, simple, low]
+    );
+    env.rollback(reader).await;
+    env.rollback(writer).await;
 }

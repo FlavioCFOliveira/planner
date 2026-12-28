@@ -3,43 +3,46 @@
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/projects/{p}/tags` | GET, POST | page: tags (paged) / fragment: tag row |
+//! | `/projects/{p}/tags` | GET (`page`, `order`), POST | page: tags (paged) / `HX-Refresh` |
 //! | `/projects/{p}/tags/new` | GET | fragment: create form |
-//! | `/projects/{p}/tags/{id}` | GET, PATCH, DELETE | fragment: tag row / empty |
+//! | `/projects/{p}/tags/{id}` | GET, PATCH, DELETE | fragment: tag row / `HX-Refresh` |
 //! | `/projects/{p}/tags/{id}/edit` | GET | fragment: edit form |
-//! | `/projects/{p}/sprints` | GET, POST | page: Sprints (paged) / fragment: Sprint |
+//! | `/projects/{p}/sprints` | GET (`page`, `order`), POST | page: Sprints (paged) / `HX-Refresh` |
 //! | `/projects/{p}/sprints/new` | GET | fragment: create form |
-//! | `/projects/{p}/sprints/{id}` | GET, PATCH, DELETE | page / fragment: Sprint / empty |
+//! | `/projects/{p}/sprints/{id}` | GET, PATCH, DELETE | page: Sprint, its progress and its Work Items (whole) / fragment: Sprint / `HX-Refresh` from the list page |
 //! | `/projects/{p}/sprints/{id}/edit` | GET | fragment: edit form |
 //! | `/projects/{p}/sprints/{id}/activate` | POST | fragment: Sprint |
 //! | `/projects/{p}/sprints/{id}/close` | POST | fragment: Sprint |
-//! | `/projects/{p}/releases` | GET, POST | page: Releases (paged) / fragment: Release |
+//! | `/projects/{p}/releases` | GET (`page`, `order`), POST | page: Releases (paged) / `HX-Refresh` |
 //! | `/projects/{p}/releases/new` | GET | fragment: create form |
-//! | `/projects/{p}/releases/{id}` | GET, PATCH, DELETE | page / fragment: Release / empty |
+//! | `/projects/{p}/releases/{id}` | GET, PATCH, DELETE | page: Release, its progress and its Work Items (whole) / fragment: Release / `HX-Refresh` from the list page |
 //! | `/projects/{p}/releases/{id}/edit` | GET | fragment: edit form |
 //! | `/projects/{p}/releases/{id}/release` | POST (`releaseddt`) | fragment: Release |
 
 use axum::Router;
-use axum::http::StatusCode;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use planner_business_contracts::dto::{
-    NewReleaseInput, NewSprintInput, NewTagInput, ReleaseInput, ReleasePatch, ReleaseView,
-    SprintPatch, SprintView, TagPatch,
+    NewReleaseInput, NewSprintInput, NewTagInput, PlanningTarget, ReleaseInput, ReleasePatch,
+    ReleaseView, SprintPatch, SprintView, TagPatch,
 };
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::releases::IReleaseService;
 use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::tags::ITagService;
+use planner_business_contracts::services::views::IViewService;
 use planner_domain::entities::Tag;
 
-use super::extract::{Web, WebPath, WebQuery, WebResult, WebState, Write, paged};
-use super::render::{empty, fragment, page};
+use super::extract::{Act, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from};
+use super::render::{fragment, page, refresh};
 use crate::templates::planning::{
-    ReleaseForm, ReleaseFragment, ReleasePage, ReleaseRows, ReleasesPage, SprintForm,
-    SprintFragment, SprintPage, SprintRows, SprintsPage,
+    ReleaseForm, ReleaseFragment, ReleasePage, ReleasesPage, SprintForm, SprintFragment,
+    SprintPage, SprintsPage,
 };
-use crate::templates::tags::{TagForm, TagRow, TagRows, TagsPage};
+use crate::templates::planning_items::PlanningSection;
+use crate::templates::tags::{TagForm, TagRow, TagsPage};
 
 /// The routes of this module.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
@@ -90,37 +93,34 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
 // Tags
 // ---------------------------------------------------------------------------------------------
 
-/// `GET /projects/{p}/tags`: the tags page; an htmx request with `after` gets the following
-/// rows.
+/// `GET /projects/{p}/tags`: the tags page (`page`, `order`; web-api.md List pages).
 async fn tags<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let input = web.page::<u16>(&query)?;
+    let request = web.list(&query)?;
     let list = web
-        .run(web.services.tags().list_tags(&web.caller, &p, &input))
+        .run(
+            web.services
+                .tags()
+                .list_tags(&web.caller, &p, &request.input),
+        )
         .await?;
+    if let Some(last) = request.beyond(&web.in_project(&p, "/tags")?, "", &list) {
+        return Ok(last);
+    }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
-    Ok(paged(if web.htmx && input.after.is_some() {
-        fragment(
-            StatusCode::OK,
-            &TagRows {
-                project: &project,
-                page: &list,
-            },
-        )
-    } else {
-        page(
-            StatusCode::OK,
-            &TagsPage {
-                caller: &web.ctx,
-                project: &project,
-                page: &list,
-            },
-        )
-    }))
+    Ok(page(
+        StatusCode::OK,
+        &TagsPage {
+            caller: &web.ctx,
+            project: &project,
+            page: &list,
+            at: request.at(&list),
+        },
+    ))
 }
 
 /// The row of `tag`.
@@ -138,13 +138,23 @@ async fn tag_row<S: IServices>(web: &Web<S>, p: &str, tag: &Tag) -> WebResult {
 /// The form field of the "No colour" checkbox of the tag forms (web-api.md W7, Tag colour).
 const COLOR_NONE: &str = "color_none";
 
-/// `POST /projects/{p}/tags` (`name`, `value`, `color`, `color_none`, `desc`): the new tag's
-/// row. With `color_none` the tag has no colour, whatever the colour well holds (W7, Tag
+/// The fields of the tag forms.
+const TAG_FIELDS: &[&str] = &["name", "value", "color", COLOR_NONE, "desc"];
+
+/// The fields of the Sprint forms.
+const SPRINT_FIELDS: &[&str] = &["name", "goal", "startdt", "enddt"];
+
+/// The fields of the Release forms, with the date that the business layer refuses there.
+const RELEASE_FIELDS: &[&str] = &["name", "desc", "plandt", "releaseddt"];
+
+/// `POST /projects/{p}/tags` (`name`, `value`, `color`, `color_none`, `desc`):
+/// `HX-Refresh`. With `color_none` the tag has no colour, whatever the colour well holds (W7, Tag
 /// colour). An empty or blank `value` makes a simple tag (FR-TAG-014, in the business layer).
 async fn create_tag<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, TAG_FIELDS, &[])?;
     let input = NewTagInput {
         name: form.text("name"),
         desc: form.text("desc"),
@@ -155,10 +165,9 @@ async fn create_tag<S: IServices>(
         },
         value: form.text("value"),
     };
-    let tag = web
-        .run(web.services.tags().create_tag(&web.caller, &p, &input))
+    web.run(web.services.tags().create_tag(&web.caller, &p, &input))
         .await?;
-    tag_row(&web, &p, &tag).await
+    Ok(refresh())
 }
 
 /// `GET /projects/{p}/tags/new`: the create form, with the level of the `POST`.
@@ -176,10 +185,11 @@ async fn new_tag<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebR
     ))
 }
 
-/// `GET /projects/{p}/tags/{id}`: the tag's row.
-async fn tag<S: IServices>(web: Web<S>, WebPath((p, id)): WebPath<(String, u16)>) -> WebResult {
+/// `GET /projects/{p}/tags/{id}`: the tag's row; `{id}` is its id or its written form, as on the WEB
+/// API (FR-TAG-021), and so in the routes below.
+async fn tag<S: IServices>(web: Web<S>, WebPath((p, tag)): WebPath<(String, String)>) -> WebResult {
     let tag = web
-        .run(web.services.tags().get_tag(&web.caller, &p, id))
+        .run(web.services.tags().get_tag(&web.caller, &p, &tag))
         .await?;
     tag_row(&web, &p, &tag).await
 }
@@ -187,11 +197,12 @@ async fn tag<S: IServices>(web: Web<S>, WebPath((p, id)): WebPath<(String, u16)>
 /// `PATCH /projects/{p}/tags/{id}`: the tag's row. With `color_none` the colour is cleared,
 /// as `null` clears it (W7, Tag colour); without it the colour is the well's value.
 async fn update_tag<S: IServices>(
-    WebPath((p, id)): WebPath<(String, u16)>,
+    WebPath((p, tag)): WebPath<(String, String)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, TAG_FIELDS, &[])?;
     let patch = TagPatch {
-        name: form.text("name"),
+        name: form.patch_text("name"),
         desc: form.patch_text("desc"),
         color: if form.get(COLOR_NONE).is_some() {
             Some(None)
@@ -201,31 +212,41 @@ async fn update_tag<S: IServices>(
         value: form.patch_text("value"),
     };
     let tag = web
-        .run(web.services.tags().update_tag(&web.caller, &p, id, &patch))
+        .run(
+            web.services
+                .tags()
+                .update_tag(&web.caller, &p, &tag, &patch),
+        )
         .await?;
     tag_row(&web, &p, &tag).await
 }
 
-/// `DELETE /projects/{p}/tags/{id}`: empty.
+/// `DELETE /projects/{p}/tags/{id}`: `HX-Refresh` from the list page, else empty.
 async fn delete_tag<S: IServices>(
-    WebPath((p, id)): WebPath<(String, u16)>,
-    Write { web, .. }: Write<S>,
+    WebPath((p, tag)): WebPath<(String, String)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
+    Act(web): Act<S>,
 ) -> WebResult {
-    web.run(web.services.tags().delete_tag(&web.caller, &p, id))
+    web.run(web.services.tags().delete_tag(&web.caller, &p, &tag))
         .await?;
-    Ok(empty())
+    Ok(deleted_from(
+        &state.site.public_origin,
+        &headers,
+        &web.in_project(&p, "/tags")?,
+    ))
 }
 
 /// `GET /projects/{p}/tags/{id}/edit`: the edit form, with the level of the `PATCH`.
 async fn edit_tag<S: IServices>(
     web: Web<S>,
-    WebPath((p, id)): WebPath<(String, u16)>,
+    WebPath((p, tag)): WebPath<(String, String)>,
 ) -> WebResult {
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
     let tag = web
-        .run(web.services.tags().get_tag(&web.caller, &p, id))
+        .run(web.services.tags().get_tag(&web.caller, &p, &tag))
         .await?;
     Ok(fragment(
         StatusCode::OK,
@@ -241,38 +262,34 @@ async fn edit_tag<S: IServices>(
 // Sprints
 // ---------------------------------------------------------------------------------------------
 
-/// `GET /projects/{p}/sprints`: the Sprints page; an htmx request with `after` gets the
-/// following rows.
+/// `GET /projects/{p}/sprints`: the Sprints page (`page`, `order`; web-api.md List pages).
 async fn sprints<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let input = web.page::<u16>(&query)?;
+    let request = web.list(&query)?;
     let list = web
-        .run(web.services.sprints().list_sprints(&web.caller, &p, &input))
+        .run(
+            web.services
+                .sprints()
+                .list_sprints(&web.caller, &p, &request.input),
+        )
         .await?;
+    if let Some(last) = request.beyond(&web.in_project(&p, "/sprints")?, "", &list) {
+        return Ok(last);
+    }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
-    Ok(paged(if web.htmx && input.after.is_some() {
-        fragment(
-            StatusCode::OK,
-            &SprintRows {
-                project: &project,
-                page: &list,
-                csrf_token: web.csrf(),
-            },
-        )
-    } else {
-        page(
-            StatusCode::OK,
-            &SprintsPage {
-                caller: &web.ctx,
-                project: &project,
-                page: &list,
-            },
-        )
-    }))
+    Ok(page(
+        StatusCode::OK,
+        &SprintsPage {
+            caller: &web.ctx,
+            project: &project,
+            page: &list,
+            at: request.at(&list),
+        },
+    ))
 }
 
 /// The fragment of `view`.
@@ -288,25 +305,25 @@ async fn sprint_fragment<S: IServices>(web: &Web<S>, p: &str, view: &SprintView)
     ))
 }
 
-/// `POST /projects/{p}/sprints` (`name`, `goal`, `startdt`, `enddt`): the new Sprint.
+/// `POST /projects/{p}/sprints` (`name`, `goal`, `startdt`, `enddt`): `HX-Refresh`.
 async fn create_sprint<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, SPRINT_FIELDS, &[])?;
     let input = NewSprintInput {
         name: form.text("name"),
         goal: form.text("goal"),
         startdt: form.text("startdt"),
         enddt: form.text("enddt"),
     };
-    let view = web
-        .run(
-            web.services
-                .sprints()
-                .create_sprint(&web.caller, &p, &input),
-        )
-        .await?;
-    sprint_fragment(&web, &p, &view).await
+    web.run(
+        web.services
+            .sprints()
+            .create_sprint(&web.caller, &p, &input),
+    )
+    .await?;
+    Ok(refresh())
 }
 
 /// `GET /projects/{p}/sprints/new`: the create form, with the level of the `POST`.
@@ -324,13 +341,18 @@ async fn new_sprint<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> W
     ))
 }
 
-/// `GET /projects/{p}/sprints/{id}`: the Sprint page.
+/// `GET /projects/{p}/sprints/{id}`: the Sprint page, with every Work Item assigned to the
+/// Sprint (FR-SPR-030…036).
 async fn sprint<S: IServices>(
     mut web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
 ) -> WebResult {
     let view = web
         .run(web.services.sprints().get_sprint(&web.caller, &p, id))
+        .await?;
+    let target = PlanningTarget::Sprint(view.sprint.id);
+    let items = web
+        .run(web.services.views().planning_items(&web.caller, &p, target))
         .await?;
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -340,6 +362,11 @@ async fn sprint<S: IServices>(
             caller: &web.ctx,
             project: &project,
             view: &view,
+            section: PlanningSection {
+                project: &project.name,
+                target,
+                items: &items,
+            },
         },
     ))
 }
@@ -349,11 +376,12 @@ async fn update_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, SPRINT_FIELDS, &[])?;
     let patch = SprintPatch {
-        name: form.text("name"),
+        name: form.patch_text("name"),
         goal: form.patch_text("goal"),
-        startdt: form.text("startdt"),
-        enddt: form.text("enddt"),
+        startdt: form.patch_text("startdt"),
+        enddt: form.patch_text("enddt"),
     };
     let view = web
         .run(
@@ -365,14 +393,20 @@ async fn update_sprint<S: IServices>(
     sprint_fragment(&web, &p, &view).await
 }
 
-/// `DELETE /projects/{p}/sprints/{id}`: empty.
+/// `DELETE /projects/{p}/sprints/{id}`: `HX-Refresh` from the list page, else empty.
 async fn delete_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
-    Write { web, .. }: Write<S>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
+    Act(web): Act<S>,
 ) -> WebResult {
     web.run(web.services.sprints().delete_sprint(&web.caller, &p, id))
         .await?;
-    Ok(empty())
+    Ok(deleted_from(
+        &state.site.public_origin,
+        &headers,
+        &web.in_project(&p, "/sprints")?,
+    ))
 }
 
 /// `GET /projects/{p}/sprints/{id}/edit`: the edit form, with the level of the `PATCH`.
@@ -399,7 +433,7 @@ async fn edit_sprint<S: IServices>(
 /// `POST /projects/{p}/sprints/{id}/activate`: the Sprint.
 async fn activate_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     let view = web
         .run(web.services.sprints().activate_sprint(&web.caller, &p, id))
@@ -410,7 +444,7 @@ async fn activate_sprint<S: IServices>(
 /// `POST /projects/{p}/sprints/{id}/close`: the Sprint.
 async fn close_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
-    Write { web, .. }: Write<S>,
+    Act(web): Act<S>,
 ) -> WebResult {
     let view = web
         .run(web.services.sprints().close_sprint(&web.caller, &p, id))
@@ -422,42 +456,34 @@ async fn close_sprint<S: IServices>(
 // Releases
 // ---------------------------------------------------------------------------------------------
 
-/// `GET /projects/{p}/releases`: the Releases page; an htmx request with `after` gets the
-/// following rows.
+/// `GET /projects/{p}/releases`: the Releases page (`page`, `order`; web-api.md List pages).
 async fn releases<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
 ) -> WebResult {
-    let input = web.page::<u16>(&query)?;
+    let request = web.list(&query)?;
     let list = web
         .run(
             web.services
                 .releases()
-                .list_releases(&web.caller, &p, &input),
+                .list_releases(&web.caller, &p, &request.input),
         )
         .await?;
+    if let Some(last) = request.beyond(&web.in_project(&p, "/releases")?, "", &list) {
+        return Ok(last);
+    }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
-    Ok(paged(if web.htmx && input.after.is_some() {
-        fragment(
-            StatusCode::OK,
-            &ReleaseRows {
-                project: &project,
-                page: &list,
-                csrf_token: web.csrf(),
-            },
-        )
-    } else {
-        page(
-            StatusCode::OK,
-            &ReleasesPage {
-                caller: &web.ctx,
-                project: &project,
-                page: &list,
-            },
-        )
-    }))
+    Ok(page(
+        StatusCode::OK,
+        &ReleasesPage {
+            caller: &web.ctx,
+            project: &project,
+            page: &list,
+            at: request.at(&list),
+        },
+    ))
 }
 
 /// The fragment of `view`.
@@ -473,26 +499,26 @@ async fn release_fragment<S: IServices>(web: &Web<S>, p: &str, view: &ReleaseVie
     ))
 }
 
-/// `POST /projects/{p}/releases` (`name`, `desc`, `plandt`): the new Release. A `releaseddt`
+/// `POST /projects/{p}/releases` (`name`, `desc`, `plandt`): `HX-Refresh`. A `releaseddt`
 /// sent anyway is passed on and refused by the business layer (DM6).
 async fn create_release<S: IServices>(
     WebPath(p): WebPath<String>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, RELEASE_FIELDS, &[])?;
     let input = NewReleaseInput {
         name: form.text("name"),
         desc: form.text("desc"),
         plandt: form.text("plandt"),
         releaseddt: form.text("releaseddt"),
     };
-    let view = web
-        .run(
-            web.services
-                .releases()
-                .create_release(&web.caller, &p, &input),
-        )
-        .await?;
-    release_fragment(&web, &p, &view).await
+    web.run(
+        web.services
+            .releases()
+            .create_release(&web.caller, &p, &input),
+    )
+    .await?;
+    Ok(refresh())
 }
 
 /// `GET /projects/{p}/releases/new`: the create form, with the level of the `POST`.
@@ -510,13 +536,18 @@ async fn new_release<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> 
     ))
 }
 
-/// `GET /projects/{p}/releases/{id}`: the Release page.
+/// `GET /projects/{p}/releases/{id}`: the Release page, with every Work Item assigned to the
+/// Release (FR-REL-027…029).
 async fn release<S: IServices>(
     mut web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
 ) -> WebResult {
     let view = web
         .run(web.services.releases().get_release(&web.caller, &p, id))
+        .await?;
+    let target = PlanningTarget::Release(view.release.id);
+    let items = web
+        .run(web.services.views().planning_items(&web.caller, &p, target))
         .await?;
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -526,6 +557,11 @@ async fn release<S: IServices>(
             caller: &web.ctx,
             project: &project,
             view: &view,
+            section: PlanningSection {
+                project: &project.name,
+                target,
+                items: &items,
+            },
         },
     ))
 }
@@ -535,8 +571,9 @@ async fn update_release<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, RELEASE_FIELDS, &[])?;
     let patch = ReleasePatch {
-        name: form.text("name"),
+        name: form.patch_text("name"),
         desc: form.patch_text("desc"),
         plandt: form.patch_text("plandt"),
         releaseddt: form.patch_text("releaseddt"),
@@ -551,14 +588,20 @@ async fn update_release<S: IServices>(
     release_fragment(&web, &p, &view).await
 }
 
-/// `DELETE /projects/{p}/releases/{id}`: empty.
+/// `DELETE /projects/{p}/releases/{id}`: `HX-Refresh` from the list page, else empty.
 async fn delete_release<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
-    Write { web, .. }: Write<S>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
+    Act(web): Act<S>,
 ) -> WebResult {
     web.run(web.services.releases().delete_release(&web.caller, &p, id))
         .await?;
-    Ok(empty())
+    Ok(deleted_from(
+        &state.site.public_origin,
+        &headers,
+        &web.in_project(&p, "/releases")?,
+    ))
 }
 
 /// `GET /projects/{p}/releases/{id}/edit`: the edit form, with the level of the `PATCH`.
@@ -587,6 +630,7 @@ async fn release_release<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
     Write { web, form }: Write<S>,
 ) -> WebResult {
+    web.accept(&form, &["releaseddt"], &[])?;
     let input = ReleaseInput {
         releaseddt: form.text("releaseddt"),
     };

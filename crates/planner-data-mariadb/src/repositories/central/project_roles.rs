@@ -54,7 +54,7 @@ fn entity(row: &Row) -> Result<ProjectRole, DataError> {
         role_id(row.id)?,
         ProjectId::new(row.project_id),
         user_id(row.user_id)?,
-        known(PROJECT_ROLES.table, "role", Role::from_db_str(&row.role))?,
+        known(PROJECT_ROLES.table, "role", Role::from_literal(&row.role))?,
     ))
 }
 
@@ -115,11 +115,23 @@ impl IReadRepository<MariaDb> for ProjectRoleRepository {
         tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         filter: &ProjectRoleFilter,
-        page: &PageRequest<ProjectRoleId>,
-    ) -> Result<Page<ProjectRole, ProjectRoleId>, DataError> {
-        let request = mapping::request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, &self::filter(filter), &request).await?;
-        mapping::page(rows, |row| entity(&row), |k| role_id(k.id))
+        page: &PageRequest,
+    ) -> Result<Page<ProjectRole>, DataError> {
+        let rows = base::list(tx, &self.pool, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        filter: &ProjectRoleFilter,
+    ) -> Result<Vec<ProjectRole>, DataError> {
+        base::list_all(tx, &self.pool, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(
@@ -163,7 +175,7 @@ impl ICreateRepository<MariaDb> for ProjectRoleRepository {
         let row = NewRef {
             project_id: new.project().get(),
             user_id: new.user().get(),
-            role: new.role().as_db_str(),
+            role: new.role().as_str(),
         };
         role_id(base::create(tx, &self.pool, &row).await?)
     }
@@ -180,7 +192,7 @@ impl IUpdateRepository<MariaDb> for ProjectRoleRepository {
             id: entity.id.get(),
             project_id: entity.project().get(),
             user_id: entity.user().get(),
-            role: entity.role.as_db_str(),
+            role: entity.role.as_str(),
         };
         base::update(tx, &self.pool, &row).await
     }

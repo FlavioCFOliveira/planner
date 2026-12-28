@@ -1,0 +1,32 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="card wi-page-links" id="links" data-item-part>
+<div class="card-header">
+<h2 class="card-title">Blocking links</h2><div class="card-actions"><button type="button" class="btn btn-sm" hx-get="/projects/demo/workitems/10/links/new" hx-target="#links-form-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>Add<span class="visually-hidden"> blocking link</span></button></div></div><div data-form-slot id="links-form-slot"></div><div class="wi-links-group">
+<div class="wi-links-group-title" id="links-blocked_by">Blocked by</div><ul class="wi-rows" aria-labelledby="links-blocked_by"><li class="wi-row" data-wiid="12"><div class="wi-row-body" data-wiid="12">
+<div class="wi-row-main">
+<h3 class="wi-row-title" id="wi-blocker-12-title" data-card-title><span class="icon ti ti-alert-octagon" aria-hidden="true"></span><span class="visually-hidden">issue</span> <a href="/projects/demo/workitems/12">Test server unreachable</a></h3>
+<div class="wi-row-info">
+<span class="wi-row-item">#12</span><span class="wi-row-tags"><a href="/projects/demo/workitems?tag=bug" class="text-reset" data-card-tag="1"><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></a></span></div>
+</div>
+<div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">No assignee</span></span>
+</div>
+</div><button type="button" class="btn btn-action" data-link-remove data-bs-toggle="modal" data-bs-target="#confirm-link-blocked_by-12" aria-label="Remove the link with #12 Test server unreachable"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-link-blocked_by-12" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-link-blocked_by-12-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-link-blocked_by-12-title">Remove this blocking link?</h3><div class="text-secondary">Both Work Items stay as they are.</div><form novalidate id="confirm-link-blocked_by-12-form" hx-delete="/projects/demo/workitems/12/blocks/10?shown=10&#38;place=page" hx-target="#links" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-link-blocked_by-12-form" class="btn btn-danger w-100">Remove</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></li></ul></div></section>

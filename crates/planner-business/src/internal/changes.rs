@@ -17,9 +17,9 @@ use planner_domain::entities::{
     USER_STATES, User, WORK_ITEM_FIELDS, WorkItem,
 };
 use planner_domain::enums::Role;
-use planner_domain::ids::{BoardColumnId, BoardId, TagId, WorkItemId};
+use planner_domain::ids::{BoardColumnId, BoardId, TagId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
-use planner_domain::values::{Color, LongText, Name200, TagValue};
+use planner_domain::values::{Color, LongText, Name200, TagValue, WipLimit};
 
 /// Appends a `Values` change of `field` when `before` and `after` differ.
 fn value<T: PartialEq>(
@@ -82,7 +82,8 @@ fn ids<T: Copy, I: IntoIterator<Item = T>>(set: I, raw: impl Fn(T) -> u32) -> Au
 }
 
 /// Sorts `changes` in the order of `fields` (web-api.md Audit entries).
-fn in_field_order(fields: &[AuditField], mut changes: Vec<AuditChange>) -> Vec<AuditChange> {
+#[must_use]
+pub fn in_field_order(fields: &[AuditField], mut changes: Vec<AuditChange>) -> Vec<AuditChange> {
     changes.sort_by_key(|c| {
         fields
             .iter()
@@ -108,8 +109,8 @@ impl WorkItemChanges {
     }
 
     /// The Work Item's own fields: `title`, `desc` (name only), `parent`, `planstart`,
-    /// `planend`, `starteddt`, `closeddt`, `sprint`, `release`. `kind` never changes
-    /// (FR-WI-010).
+    /// `planend`, `starteddt`, `closeddt`, `sprint`, `release`, `assignee` (user id; FR-WI-036).
+    /// `kind` never changes (FR-WI-010).
     pub fn fields(mut self, before: &WorkItem, after: &WorkItem) -> Self {
         let out = &mut self.changes;
         value(
@@ -155,6 +156,13 @@ impl WorkItemChanges {
             "release",
             before.release().map(|r| u32::from(r.get())),
             after.release().map(|r| u32::from(r.get())),
+            id,
+        );
+        value(
+            out,
+            "assignee",
+            before.assignee().map(UserId::get),
+            after.assignee().map(UserId::get),
             id,
         );
         self
@@ -335,7 +343,7 @@ pub fn sprint(before: &Sprint, after: &Sprint) -> Vec<AuditChange> {
         AuditValue::Date,
     );
     value(&mut out, "state", before.state(), after.state(), |s| {
-        AuditValue::Literal(s.as_db_str())
+        AuditValue::Literal(s.as_str())
     });
     out
 }
@@ -415,7 +423,7 @@ pub fn user(before: &User, after: &User) -> Vec<AuditChange> {
 pub fn role(before: Role, after: Role) -> Vec<AuditChange> {
     let mut out = Vec::new();
     value(&mut out, "role", before, after, |r| {
-        AuditValue::Literal(r.as_db_str())
+        AuditValue::Literal(r.as_str())
     });
     out
 }
@@ -434,6 +442,17 @@ pub fn token_revoked() -> Vec<AuditChange> {
 #[must_use]
 pub fn card_order(column: BoardColumnId) -> Vec<AuditChange> {
     vec![AuditChange::card_order(column)]
+}
+
+/// The WIP limit of the tag column defined by `tag`, from `before` to `after`, an absent value
+/// standing for no limit (FR-KBN-039).
+#[must_use]
+pub fn wip_limit(
+    tag: TagId,
+    before: Option<WipLimit>,
+    after: Option<WipLimit>,
+) -> Vec<AuditChange> {
+    vec![AuditChange::wip_limit(tag, before, after)]
 }
 
 #[cfg(test)]
@@ -504,6 +523,7 @@ mod tests {
             Some(ms(250)),
             None,
             Some(SprintId::new(1)),
+            None,
             None,
         )
     }
@@ -658,6 +678,7 @@ mod tests {
                         BoardColumnId::new(10 + *t),
                         TagId::new(*t),
                         u8::try_from(i).expect("position"),
+                        None,
                     )
                 }),
                 BoardColumnId::new(2),

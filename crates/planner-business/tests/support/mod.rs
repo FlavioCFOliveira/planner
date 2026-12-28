@@ -37,7 +37,6 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::migrator::{CatalogueDescription, MigrationChecksum, MigrationDescription};
-use planner_data::page::{Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore, PhotoFile, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{CentralAuditLogFilter, ProjectAuditLogFilter};
@@ -220,9 +219,9 @@ impl IPhotoStore for RecordingPhotoStore {
         self.inner.read(key).await
     }
 
-    async fn touch(&self, key: &PhotoKey) -> Result<bool, DataError> {
+    async fn touch(&self, key: &PhotoKey, at: UtcDateTime) -> Result<bool, DataError> {
         self.record("touch", Some(*key)).await;
-        self.inner.touch(key).await
+        self.inner.touch(key, at).await
     }
 
     async fn list(&self) -> Result<Vec<PhotoFile>, DataError> {
@@ -472,6 +471,7 @@ impl World {
             }),
             IdpSubject::new(FIRST_ADMIN_SUB).expect("valid sub"),
             ABSOLUTE,
+            "/oauth/authorize".to_owned(),
         )
     }
 
@@ -482,7 +482,7 @@ impl World {
             self.central(),
             IDLE,
             ABSOLUTE,
-            PUBLIC_ORIGIN,
+            &format!("{PUBLIC_ORIGIN}/oauth/code"),
         )
     }
 
@@ -698,55 +698,17 @@ impl World {
 
     pub async fn project_log(&self, name: &str) -> Vec<AuditEntry<ProjectAuditEntity>> {
         let pname = ProjectName::new(name).expect("valid project name");
-        let mut all = Vec::new();
-        let mut after = None;
-        loop {
-            let page = self
-                .project_audit
-                .list(
-                    None,
-                    &pname,
-                    &ProjectAuditLogFilter::default(),
-                    &PageRequest {
-                        after,
-                        limit: 200,
-                        order: Order::Asc,
-                    },
-                )
-                .await
-                .expect("list project log");
-            all.extend(page.items);
-            match page.next {
-                Some(n) => after = Some(n),
-                None => return all,
-            }
-        }
+        self.project_audit
+            .list_all(None, &pname, &ProjectAuditLogFilter::default())
+            .await
+            .expect("list project log")
     }
 
     pub async fn central_log(&self) -> Vec<AuditEntry<PlatformAuditEntity>> {
-        let mut all = Vec::new();
-        let mut after = None;
-        loop {
-            let page = self
-                .central_audit
-                .list(
-                    None,
-                    &CentralScope,
-                    &CentralAuditLogFilter::default(),
-                    &PageRequest {
-                        after,
-                        limit: 200,
-                        order: Order::Asc,
-                    },
-                )
-                .await
-                .expect("list central log");
-            all.extend(page.items);
-            match page.next {
-                Some(n) => after = Some(n),
-                None => return all,
-            }
-        }
+        self.central_audit
+            .list_all(None, &CentralScope, &CentralAuditLogFilter::default())
+            .await
+            .expect("list central log")
     }
 }
 
@@ -953,8 +915,18 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
 
 /// Installs a capturing subscriber for the current thread; keep the guard alive while the code
 /// under test runs (the tests use a current-thread runtime).
+///
+/// `tracing` remembers for each callsite whether any subscriber wants it. While a single subscriber
+/// exists, it asks the one of the thread that reaches the callsite first, and another test, without
+/// one, answers that nobody does: the events of the code under test were then lost. A global
+/// subscriber that wants everything answers for those threads.
 pub fn capture() -> (Capture, tracing::subscriber::DefaultGuard) {
     use tracing_subscriber::layer::SubscriberExt as _;
+    static GLOBAL: std::sync::Once = std::sync::Once::new();
+    GLOBAL.call_once(|| {
+        tracing::subscriber::set_global_default(tracing_subscriber::registry())
+            .expect("no other global subscriber");
+    });
     let capture = Capture::default();
     let subscriber = tracing_subscriber::registry().with(capture.clone());
     let guard = tracing::subscriber::set_default(subscriber);
@@ -1054,6 +1026,7 @@ impl Proj {
             .create_work_item(&self.member_c(), self.name, &input)
             .await
             .expect("create work item")
+            .item
             .id
             .get()
     }

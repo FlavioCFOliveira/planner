@@ -6,22 +6,25 @@ use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
 };
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
-    IWorkItemRepository, WorkItemFilter, WorkItemOutline, WorkItemState,
+    AssignedTo, AssignedWorkItem, ChildProgress, IWorkItemRepository, OutlineScope, WorkItemFilter,
+    WorkItemOutline,
 };
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{LongText, ProjectName, Title};
 use sqlx::AssertSqlSafe;
 
 use super::mapping::{self, run};
+use super::work_item_query::{self, bind_all};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::work_items as base;
-use crate::repositories::base::project_database;
+use crate::repositories::base::{in_snapshot, known_total, project_database};
 use crate::validation::{self, Value};
 
 const TABLE: &str = "work_items";
@@ -51,7 +54,7 @@ pub(super) fn work_item_id(id: u32) -> Result<WorkItemId, DataError> {
 
 /// A stored `kind` literal.
 fn kind(column: &str, literal: &str) -> Result<WorkItemKind, DataError> {
-    WorkItemKind::from_db_str(literal)
+    WorkItemKind::from_literal(literal)
         .ok_or_else(|| mapping::unknown_literal(TABLE, column, literal))
 }
 
@@ -86,25 +89,45 @@ pub(super) fn entity(row: &base::Row) -> Result<WorkItem, DataError> {
             .transpose()?,
         row.sprint_id.map(SprintId::new),
         row.release_id.map(ReleaseId::new),
+        row.assignee_id.map(user_id).transpose()?,
     ))
 }
 
-/// A row of the outline query: `id`, `kind`, `parent_id`, `closed`, `title` (NULL when closed).
+/// The user id of a stored `assignee_id` (`MEDIUMINT UNSIGNED`; D10, D32).
+fn user_id(id: u32) -> Result<UserId, DataError> {
+    UserId::new(id).map_err(mapping::corrupt)
+}
+
+/// A row of the outline query: `id`, `kind`, `parent_id`, `closed`, `title` (NULL when not asked
+/// for).
 type OutlineRow = (u32, String, Option<u32>, bool, Option<String>);
 
 fn outline(row: &OutlineRow) -> Result<WorkItemOutline, DataError> {
     let (id, kind_literal, parent, closed, title) = row;
-    let title = match (closed, title) {
-        (false, Some(title)) => Some(Title::new(title).map_err(mapping::corrupt)?),
-        (true, None) => None,
-        _ => return Err(mapping::inconsistent(TABLE, "outline title of an open row")),
-    };
     Ok(WorkItemOutline {
         id: work_item_id(*id)?,
         kind: kind("kind", kind_literal)?,
         parent: parent.map(work_item_id).transpose()?,
         closed: *closed,
-        title,
+        title: title
+            .as_deref()
+            .map(Title::new)
+            .transpose()
+            .map_err(mapping::corrupt)?,
+    })
+}
+
+/// A row of the assigned Work Items query: `id`, `kind`, `title`, `closed`, `assignee_id`.
+type AssignedRow = (u32, String, String, bool, Option<u32>);
+
+fn assigned(row: &AssignedRow) -> Result<AssignedWorkItem, DataError> {
+    let (id, kind_literal, title, closed, assignee) = row;
+    Ok(AssignedWorkItem {
+        id: work_item_id(*id)?,
+        kind: kind("kind", kind_literal)?,
+        title: Title::new(title).map_err(mapping::corrupt)?,
+        closed: *closed,
+        assignee: assignee.map(user_id).transpose()?,
     })
 }
 
@@ -112,76 +135,66 @@ const fn key(id: WorkItemId) -> base::Key {
     base::Key { id: id.get() }
 }
 
-/// The column forms of a [`WorkItemFilter`]: the kind literals comma-separated (for
-/// `FIND_IN_SET`; no literal holds a comma) and the title's `LIKE` pattern (web-api.md Work Item
-/// list filters).
-struct FilterParams {
-    kinds: Option<String>,
-    title: Option<String>,
+/// The generated conditions of a [`WorkItemFilter`] (R2).
+fn filter(filter: &WorkItemFilter) -> base::Filter {
+    base::Filter {
+        sprint: filter.sprint.map(SprintId::get),
+        release: filter.release.map(ReleaseId::get),
+        parent: filter.parent.map(WorkItemId::get),
+    }
 }
 
-impl FilterParams {
-    fn of(filter: &WorkItemFilter) -> Self {
-        let kinds = (!filter.kinds.is_empty()).then(|| {
-            filter
-                .kinds
-                .iter()
-                .map(|k| k.as_db_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        });
-        Self {
-            kinds,
-            title: filter.title.as_deref().map(crate::like_pattern),
-        }
-    }
+/// The columns of a `work_items` row read through the alias `w`, in the order of `base::Row`
+/// (layered-architecture.md Work Item query).
+pub(super) const COLUMNS: &str = "w.`id`, w.`kind`, w.`title`, w.`description`, w.`parent_id`, \
+     w.`parent_kind`, w.`planstart`, w.`planend`, w.`starteddt`, w.`closeddt`, w.`sprint_id`, \
+     w.`release_id`, w.`assignee_id`";
 
-    fn base<'a>(&'a self, filter: &WorkItemFilter) -> base::Filter<'a> {
-        base::Filter {
-            sprint: filter.sprint.map(SprintId::get),
-            release: filter.release.map(ReleaseId::get),
-            parent: filter.parent.map(WorkItemId::get),
-            kinds: self.kinds.as_deref(),
-            title: self.title.as_deref(),
-            open_only: filter.state == Some(WorkItemState::Open),
-            closed_only: filter.state == Some(WorkItemState::Closed),
-        }
-    }
+/// `(?, ?, …)` of `count` marks.
+pub(super) fn marks(count: usize) -> String {
+    vec!["?"; count].join(", ")
 }
 
 fn row(item: &WorkItem) -> base::RowRef<'_> {
     let parent = item.parent();
     base::RowRef {
         id: item.id.get(),
-        kind: item.kind().as_db_str(),
+        kind: item.kind().as_str(),
         title: item.title.as_str(),
         description: item.desc.as_str(),
         parent_id: parent.map(|p| p.id.get()),
-        parent_kind: parent.map(|p| p.kind.as_db_str()),
+        parent_kind: parent.map(|p| p.kind.as_str()),
         planstart: item.planstart.map(UtcDate::get),
         planend: item.planend.map(UtcDate::get),
         starteddt: item.starteddt.map(UtcDateTimeMs::get),
         closeddt: item.closeddt().map(UtcDateTimeMs::get),
         sprint_id: item.sprint().map(SprintId::get),
         release_id: item.release().map(ReleaseId::get),
+        assignee_id: item.assignee().map(UserId::get),
     }
 }
 
 fn new_row(new: &NewWorkItem) -> base::NewRef<'_> {
     let parent = new.parent();
     base::NewRef {
-        kind: new.kind().as_db_str(),
+        kind: new.kind().as_str(),
         title: new.title().as_str(),
         description: new.desc().as_str(),
         parent_id: parent.map(|p| p.id.get()),
-        parent_kind: parent.map(|p| p.kind.as_db_str()),
+        parent_kind: parent.map(|p| p.kind.as_str()),
         planstart: new.planstart().map(UtcDate::get),
         planend: new.planend().map(UtcDate::get),
         starteddt: new.starteddt().map(UtcDateTimeMs::get),
         closeddt: new.closeddt().map(UtcDateTimeMs::get),
         sprint_id: new.sprint().map(SprintId::get),
         release_id: new.release().map(ReleaseId::get),
+        assignee_id: new.assignee().map(UserId::get),
     }
+}
+
+/// A stored count, which a project's 10,000 Work Items (NFR-PERF-005) keep far below `u32`.
+pub(super) fn count(value: u64) -> Result<u32, DataError> {
+    u32::try_from(value).map_err(mapping::corrupt)
 }
 
 /// Checks a parameter of a specific method against its column (R7, LA19).
@@ -249,12 +262,23 @@ impl IReadRepository<MariaDb> for WorkItemRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         filter: &WorkItemFilter,
-        page: &PageRequest<WorkItemId>,
-    ) -> Result<Page<WorkItem, WorkItemId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let params = FilterParams::of(filter);
-        let rows = base::list(tx, &self.pool, scope, &params.base(filter), &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| work_item_id(k.id))
+        page: &PageRequest,
+    ) -> Result<Page<WorkItem>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        filter: &WorkItemFilter,
+    ) -> Result<Vec<WorkItem>, DataError> {
+        base::list_all(tx, &self.pool, scope, &self::filter(filter))
+            .await?
+            .into_iter()
+            .map(|row| entity(&row))
+            .collect()
     }
 
     async fn get_locked(
@@ -277,8 +301,7 @@ impl IReadRepository<MariaDb> for WorkItemRepository {
         filter: &WorkItemFilter,
         mode: LockMode,
     ) -> Result<Vec<WorkItem>, DataError> {
-        let params = FilterParams::of(filter);
-        base::list_locked(tx, scope, &params.base(filter), mode)
+        base::list_locked(tx, scope, &self::filter(filter), mode)
             .await?
             .into_iter()
             .map(|row| entity(&row))
@@ -371,53 +394,182 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
         .await
     }
 
-    async fn list_all(
-        &self,
-        mut tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-        filter: &WorkItemFilter,
-    ) -> Result<Vec<WorkItem>, DataError> {
-        // The generated keyset `list` carries the filter SQL; pages of the largest `limit` are
-        // read until a short one. A project holds about 10,000 Work Items (NFR), one page.
-        let params = FilterParams::of(filter);
-        let filter = params.base(filter);
-        let mut items = Vec::new();
-        let mut page = PageRequest {
-            after: None,
-            limit: u16::MAX,
-            order: planner_data::page::Order::Asc,
-        };
-        loop {
-            let rows = base::list(tx.as_deref_mut(), &self.pool, project, &filter, &page).await?;
-            for row in rows.items {
-                items.push(entity(&row)?);
-            }
-            match rows.next {
-                Some(next) => page.after = Some(next),
-                None => return Ok(items),
-            }
-        }
-    }
-
     async fn list_outline(
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
+        scope: OutlineScope<'_>,
     ) -> Result<Vec<WorkItemOutline>, DataError> {
         // One primary-key scan (layered-architecture.md Work Item outline): no `description`,
-        // no title of a closed row, no Issue.
+        // and only the kinds and the titles asked for.
         let db = project_database(project);
-        let rows: Vec<OutlineRow> = run!(
+        let kinds = if scope.without.is_empty() {
+            String::new()
+        } else {
+            let marks = vec!["?"; scope.without.len()].join(", ");
+            format!("WHERE `kind` NOT IN ({marks}) ")
+        };
+        let mut query = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT `id`, `kind`, `parent_id`, `closeddt` IS NOT NULL AS `closed`, \
+             IF(`closeddt` IS NULL OR ?, `title`, NULL) AS `title` \
+             FROM {db}.`work_items` {kinds}ORDER BY `id`"
+        )))
+        .bind(scope.closed_titles);
+        for kind in scope.without {
+            query = query.bind(kind.as_str());
+        }
+        let rows: Vec<OutlineRow> = run!(query, fetch_all, tx, self.pool)?;
+        rows.iter().map(outline).collect()
+    }
+
+    async fn list_assigned(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        to: AssignedTo,
+    ) -> Result<Vec<AssignedWorkItem>, DataError> {
+        // `ix_work_items_sprint` (sprint_id, closeddt) or `ix_work_items_release` (release_id,
+        // closeddt): the rows of one id, without `description`, then the order by id.
+        let (column, id) = match to {
+            AssignedTo::Sprint(id) => ("sprint_id", id.get()),
+            AssignedTo::Release(id) => ("release_id", id.get()),
+        };
+        let db = project_database(project);
+        let rows: Vec<AssignedRow> = run!(
             sqlx::query_as(AssertSqlSafe(format!(
-                "SELECT `id`, `kind`, `parent_id`, `closeddt` IS NOT NULL AS `closed`, \
-                 IF(`closeddt` IS NULL, `title`, NULL) AS `title` \
-                 FROM {db}.`work_items` WHERE `kind` <> 'issue' ORDER BY `id`"
+                "SELECT `id`, `kind`, `title`, `closeddt` IS NOT NULL AS `closed`, `assignee_id` \
+                 FROM {db}.`work_items` WHERE `{column}` = ? ORDER BY `id`"
+            )))
+            .bind(id),
+            fetch_all,
+            tx,
+            self.pool
+        )?;
+        rows.iter().map(assigned).collect()
+    }
+
+    async fn list_view(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        query: &WorkItemQuery,
+        page: &PageRequest,
+    ) -> Result<Page<WorkItem>, DataError> {
+        validation::check_limit(&validation::project::WORK_ITEMS, page.limit)?;
+        let db = project_database(project);
+        let conditions = work_item_query::render(query, &db)?;
+        let order = match page.order {
+            Order::Asc => "ASC",
+            Order::Desc => "DESC",
+        };
+        in_snapshot!(tx, self.pool, |tx| {
+            // The primary key, or the index the optimiser picks for the conditions, then the
+            // order by id (web-api.md Index coverage).
+            let sql = format!(
+                "SELECT {COLUMNS} FROM {db}.`work_items` AS w WHERE TRUE{} \
+                 ORDER BY w.`id` {order} LIMIT ? OFFSET ?",
+                conditions.sql
+            );
+            let statement = bind_all!(
+                sqlx::query_as::<_, base::Row>(AssertSqlSafe(sql)),
+                &conditions.binds
+            );
+            let rows = statement
+                .bind(page.limit)
+                .bind(page.offset)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(crate::error_map::map_error)?;
+            let total = if let Some(total) = known_total(page, rows.len()) {
+                total
+            } else {
+                let sql = format!(
+                    "SELECT CAST(COUNT(*) AS UNSIGNED) FROM {db}.`work_items` AS w WHERE TRUE{}",
+                    conditions.sql
+                );
+                bind_all!(
+                    sqlx::query_scalar::<_, u64>(AssertSqlSafe(sql)),
+                    &conditions.binds
+                )
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(crate::error_map::map_error)?
+            };
+            Ok(Page {
+                items: rows.iter().map(entity).collect::<Result<_, _>>()?,
+                total: count(total)?,
+            })
+        })
+    }
+
+    async fn child_progress(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        parents: &[WorkItemId],
+    ) -> Result<Vec<ChildProgress>, DataError> {
+        if parents.is_empty() {
+            return Ok(Vec::new());
+        }
+        for parent in parents {
+            check("parent_id", u64::from(parent.get()))?;
+        }
+        let db = project_database(project);
+        let marks = marks(parents.len());
+        // `ix_work_items_parent` (parent_id, parent_kind, closeddt): one range per parent.
+        let mut statement = sqlx::query_as::<_, (u32, u64, u64)>(AssertSqlSafe(format!(
+            "SELECT `parent_id`, CAST(COUNT(*) AS UNSIGNED), \
+             CAST(COALESCE(SUM(`closeddt` IS NOT NULL), 0) AS UNSIGNED) \
+             FROM {db}.`work_items` WHERE `parent_id` IN ({marks}) \
+             GROUP BY `parent_id` ORDER BY `parent_id`"
+        )));
+        for parent in parents {
+            statement = statement.bind(parent.get());
+        }
+        let rows = run!(statement, fetch_all, tx, self.pool)?;
+        rows.into_iter()
+            .map(|(parent, total, closed)| {
+                Ok(ChildProgress {
+                    parent: work_item_id(parent)?,
+                    total: count(total)?,
+                    closed: count(closed)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn list_assignees(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Vec<UserId>, DataError> {
+        // `ix_work_items_assignee` (assignee_id): the distinct non-NULL values, in index order.
+        let db = project_database(project);
+        let ids: Vec<u32> = run!(
+            sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT DISTINCT `assignee_id` FROM {db}.`work_items` \
+                 WHERE `assignee_id` IS NOT NULL ORDER BY `assignee_id`"
             ))),
             fetch_all,
             tx,
             self.pool
         )?;
-        rows.iter().map(outline).collect()
+        ids.into_iter().map(user_id).collect()
+    }
+
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[WorkItemId],
+    ) -> Result<Vec<WorkItem>, DataError> {
+        let select = format!(
+            "SELECT {COLUMNS} FROM {}.`work_items` AS w",
+            project_database(project)
+        );
+        let ids = ids.iter().map(|id| id.get()).collect();
+        let rows: Vec<base::Row> = mapping::rows_by_ids(tx, &self.pool, &select, ids).await?;
+        rows.iter().map(entity).collect()
     }
 
     async fn clear_parent_of_children(

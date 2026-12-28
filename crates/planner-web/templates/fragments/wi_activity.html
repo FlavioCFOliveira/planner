@@ -1,0 +1,54 @@
+{%- import "macros.html" as m -%}
+{#- The activity of the item page (FR-VIEW-079 to FR-VIEW-088): the filter, the order, the comment
+    form, then comments and lines of history in one list, and the pagination block. The form stands
+    where a new comment appears: above the newest first, below the oldest first. -#}
+<section class="card wi-page-activity" id="activity" data-item-part>
+<div class="card-header">
+<h2 class="card-title">Activity</h2>
+<nav class="wi-activity-filter" aria-label="Activity">
+{%- for s in activity.shows() %}
+<a class="btn btn-sm{% if s.current +%} active{% endif %}" href="{{ s.href }}"{% call m::activity_swap(s.href) %}{% endcall %}{% if s.current +%} aria-current="page"{% endif %}>{{ s.label +}} <span class="badge">{{ s.count }}</span></a>
+{%- endfor %}
+</nav>
+{%- let reordered = activity.reordered() %}
+{#- As the order control of the Work Item list (FR-VIEW-053): it shows the current order. -#}
+<div class="card-actions"><a class="btn btn-sm" data-activity-order="{{ activity.at.order.as_param() }}" href="{{ reordered }}"{% call m::activity_swap(reordered) %}{% endcall +%} aria-label="{% if activity.at.newest_first() %}Order: newest first. Show oldest first{% else %}Order: oldest first. Show newest first{% endif %}">{% call m::icon("chevron-down", "") %}{% endcall %}{% if activity.at.newest_first() %}Newest first{% else %}Oldest first{% endif %}</a></div>
+</div>
+{%- if activity.at.newest_first() %}
+{% include "fragments/wi_activity_new.html" %}
+{%- endif %}
+{%- if let Some(text) = activity.empty() %}
+<p class="card-body text-secondary mb-0">{{ text }}</p>
+{%- else %}
+{%- let here = activity.here() %}
+<ol class="wi-activity-list" id="activity-list">
+{%- let at = activity.comments_at() %}
+{%- for row in activity.rows %}
+{%- match row %}
+{%- when crate::templates::activity::ActivityRow::Comment with { view, photo } %}
+{% include "fragments/comment.html" %}
+{%- when crate::templates::activity::ActivityRow::Change with { view, lines } %}
+{%- let id = view.entry.id.get() %}
+<li class="wi-activity-change" id="change-{{ id }}"><span class="wi-activity-icon">{% if let Some(line) = lines.first() %}{% call m::icon(line.icon, "") %}{% endcall %}{% endif %}</span><div class="wi-activity-text"><strong>{% call m::user(view.user) %}{% endcall %}</strong>
+{%- if lines.len() == 1 +%} {%+ for line in lines %}{% for part in line.parts %}{% call m::history_part(project.name, part) %}{% endcall %}{% endfor %}{% endfor %}{% endif %}
+{%- if crate::templates::activity::via_cli(view.entry) +%} via CLI{% endif +%} <a class="wi-activity-time" href="{{ here }}#change-{{ id }}">{{ view.entry.createddt()|utc_datetime }}</a>
+{%- if lines.len() > 1 %}
+<ul class="wi-activity-changes">
+{%- for line in lines %}
+<li>{% for part in line.parts %}{% call m::history_part(project.name, part) %}{% endcall %}{% endfor %}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+</div></li>
+{%- endmatch %}
+{%- endfor %}
+</ol>
+{%- endif %}
+{%- if !activity.at.newest_first() %}
+{% include "fragments/wi_activity_new.html" %}
+{%- endif %}
+{%- if activity.empty().is_none() %}
+{%- let block = activity.block() %}
+{% call m::pagination(block) %}{% endcall %}
+{%- endif %}
+</section>

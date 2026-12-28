@@ -4,7 +4,7 @@
   with --table <name> --set db=central|project.
 
   * `Row`: a row as read, every column but the generated ones, owned.
-  * `Key`: the primary key; `Row::key`.
+  * `Key`: the primary key.
   * `RowRef<'a>`: a row to write, every column but the generated ones, borrowed; for a table
     whose key is AUTO_INCREMENT, also `NewRef<'a>`, the same without the key (DM3).
   * `CheckRow`: the struct the hand-written row checks of validation.rs take (CG9): `NewRef`
@@ -52,18 +52,6 @@ pub struct Key {
     /// `{{ k.name }}`.
     pub {{ k.name }}: {{ types.owned_base(column(table.name, k.name)) }},
 {%- endfor %}
-}
-
-impl Row {
-    /// The primary key of the row.
-    #[must_use]
-    pub fn key(&self) -> Key {
-        Key {
-{%- for k in table.primary_key.columns %}
-            {{ k.name }}: self.{{ k.name }}{{ ".clone()" if types.kind(column(table.name, k.name)) == "bytes" }},
-{%- endfor %}
-        }
-    }
 }
 
 impl<'r> ::sqlx::FromRow<'r, ::sqlx::mysql::MySqlRow> for Row {

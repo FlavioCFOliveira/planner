@@ -1,0 +1,25 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div id="wi-panel-head" hx-swap-oob="innerHTML">
+<h2 class="offcanvas-title"><span class="icon ti ti-checkbox me-1" aria-hidden="true"></span><span class="visually-hidden">task</span> #1</h2>
+<a class="ms-auto" href="/projects/demo/workitems/1">Open the item page</a></div>
+<div class="wi-panel-content" data-panel-wiid="1">
+<div id="wi-panel-parent-link"></div><section class="wi-panel-section" id="wi-panel-main" data-panel-section="main">
+<h3 id="wi-panel-name" data-stored="title">A</h3><div class="d-flex flex-wrap align-items-center gap-2 mb-3"><span class="badge bg-green-lt">Open</span></div><div class="desc" data-stored="desc">To do.</div></section><div class="wi-panel-field" id="wi-panel-assignee" data-panel-section="assignee"><div class="wi-panel-label">Assignee</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-tags" data-panel-section="tags" hx-sync="queue all"><div class="wi-panel-label">Tags</div>
+<div class="wi-panel-value"><div class="badges-list" id="wi-panel-tags-shown"><span class="text-secondary">None</span></div></div></div><div class="wi-panel-field" id="wi-panel-planend" data-panel-section="planend"><div class="wi-panel-label">Planned end</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-sprint" data-panel-section="sprint"><div class="wi-panel-label">Sprint</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-release" data-panel-section="release"><div class="wi-panel-label">Release</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><details class="wi-panel-more">
+<summary>More details</summary><div class="wi-panel-field" id="wi-panel-planstart" data-panel-section="planstart"><div class="wi-panel-label">Planned start</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-starteddt" data-panel-section="starteddt"><div class="wi-panel-label">Started</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div><div class="wi-panel-field" id="wi-panel-parent" data-panel-section="parent"><div class="wi-panel-label">Parent</div>
+<div class="wi-panel-value"><span class="text-secondary">None</span></div></div></details>
+<section class="card mb-3 comments" id="comments" hx-get="/projects/demo/workitems/1/comments" hx-trigger="load" hx-swap="outerHTML">
+<div class="card-header">
+<h2 class="card-title">Comments</h2>
+</div>
+<div class="card-body text-secondary">Loading comments… <button type="button" class="btn btn-sm" data-comments-retry hidden>Try again</button></div>
+</section></div>

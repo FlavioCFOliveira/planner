@@ -1,0 +1,26 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT CAST(COUNT(*) AS UNSIGNED) AS `total!: u64` FROM `planner`.`tokens` AS t WHERE t.`user_id` = ? AND t.`revoked` = 0 AND t.`expiresdt` > ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e4ac098ae336e52ba493483b57f5c2a9db7645c72afc607659650eae8511ff30"
+}

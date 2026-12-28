@@ -290,6 +290,48 @@ impl Own<u32> for u32 {
     }
 }
 
+impl Own<Option<u32>> for Option<u32> {
+    fn own(self) -> Self {
+        self
+    }
+}
+
+impl Own<planner_business_contracts::dto::LinkRole> for planner_business_contracts::dto::LinkRole {
+    fn own(self) -> Self {
+        self
+    }
+}
+
+impl<T: Clone> Own<Vec<T>> for &[T] {
+    fn own(self) -> Vec<T> {
+        self.to_vec()
+    }
+}
+
+impl Own<planner_business_contracts::dto::FilterView>
+    for planner_business_contracts::dto::FilterView
+{
+    fn own(self) -> Self {
+        self
+    }
+}
+
+impl Own<planner_business_contracts::dto::FilterMode>
+    for planner_business_contracts::dto::FilterMode
+{
+    fn own(self) -> Self {
+        self
+    }
+}
+
+impl Own<planner_business_contracts::dto::PlanningTarget>
+    for planner_business_contracts::dto::PlanningTarget
+{
+    fn own(self) -> Self {
+        self
+    }
+}
+
 /// Declares a fake service: its struct with one public [`FakeMethod`] field per operation, its
 /// constructor, its ordered log, and its implementation of the contract.
 ///
@@ -301,6 +343,8 @@ macro_rules! fake_service {
             $(
                 fn $method:ident($($arg:ident: $arg_ty:ty => $own_ty:ty),* $(,)?) -> $out:ty;
             )*
+            // What the fake answers by itself: written out, neither scripted nor recorded.
+            $(itself { $($written:tt)* })?
         }
     ) => {
         $(#[$meta])*
@@ -357,6 +401,7 @@ macro_rules! fake_service {
                     )))
                 }
             )*
+            $($($written)*)?
         }
     };
 }

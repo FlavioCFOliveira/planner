@@ -10,48 +10,139 @@ fn help_exits_zero() {
         .success();
 }
 
-/// cli.md C15: an unknown `wi list --kind` or `--state`, and a bulk command without `--wi`, are
-/// refused before any request: one `USAGE` problem on stderr naming the value, exit 2, nothing
-/// on stdout. No server URL is configured, so a request would fail differently.
+/// cli.md, Local validation: a bulk command without `--wi`, and a value that leaves a request
+/// without its address, are refused before any request: one `USAGE` problem on stderr, exit 2,
+/// nothing on stdout. No server URL is configured, so a request would fail differently.
 #[test]
-fn invalid_list_filters_and_missing_wi_are_usage_errors() {
+fn a_command_without_a_required_part_is_a_usage_error() {
     for (args, named) in [
-        (
-            &["wi", "list", "--project", "p1", "--kind", "story"][..],
-            "'story'",
-        ),
-        (
-            &["wi", "list", "--project", "p1", "--state", "done"],
-            "'done'",
-        ),
-        (&["sprint", "assign", "--project", "p1", "4"], "--wi"),
+        (&["sprint", "assign", "--project", "p1", "4"][..], "--wi"),
         (&["release", "unassign", "--project", "p1", "4"], "--wi"),
+        (
+            &["wi", "bulk-edit", "--project", "p1", "--state", "closed"],
+            "--wi",
+        ),
+        (&["wi", "show", "--project", "p1"], "<ID>"),
+        (
+            &[
+                "board",
+                "wip-limit",
+                "1",
+                "--project",
+                "p1",
+                "--column",
+                "2",
+            ],
+            "--limit",
+        ),
     ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_planner"))
-            .args(args)
-            .env_remove("PLANNER_SERVER_URL")
-            .env_remove("PLANNER_TOKEN")
-            .output()
-            .expect("run planner");
-        assert_eq!(out.status.code(), Some(2), "{args:?}");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{args:?}");
-        let problem: serde_json::Value = serde_json::from_slice(&out.stderr)
-            .unwrap_or_else(|e| panic!("{args:?}: {e}: {}", String::from_utf8_lossy(&out.stderr)));
-        assert_eq!(problem["code"], "USAGE", "{args:?}");
-        assert!(
-            problem["detail"]
-                .as_str()
-                .unwrap_or_default()
-                .contains(named),
-            "{args:?}: {problem}"
-        );
+        let detail = usage_detail(args);
+        assert!(detail.contains(named), "{args:?}: {detail}");
     }
 }
 
-/// Runs `planner <args>` with no server URL and no token; returns exit code, stdout, stderr.
+/// FR-PLT-034, cli.md, Local validation: the CLI refuses no value by itself. Each command goes on to
+/// its request, which fails here for want of a server URL (exit 8).
+#[test]
+fn fr_plt_034_no_value_is_refused_before_the_request() {
+    for args in [
+        &["wi", "list", "--project", "p1", "--kind", "story"][..],
+        &["wi", "list", "--project", "p1", "--state", "OPEN"],
+        &["wi", "list", "--project", "p1", "--offset", "-1"],
+        &["wi", "list", "--project", "p1", "--limit", "-1"],
+        &["wi", "list", "--project", "p1", "--limit", "201"],
+        &["project", "list", "--limit", "x", "--order", "up"],
+        &["wi", "show", "-1", "--project", "p1"],
+        &["wi", "show", "abc", "--project", "p1"],
+        &["sprint", "assign", "4", "--project", "p1", "--wi", "39,31"],
+        &["wi", "bulk-edit", "--project", "p1", "--wi", "39"],
+        &[
+            "wi",
+            "bulk-edit",
+            "--project",
+            "p1",
+            "--wi",
+            "x",
+            "--state",
+            "done",
+            "--sprint",
+            "-1",
+        ],
+        &["board", "cards", "1", "--project", "p1", "--column", "-2"],
+        // FR-KBN-083: that the starting configuration is required is the server's rule.
+        &["board", "update", "1", "--project", "p1", "--name", "B"],
+        &[
+            "board",
+            "update",
+            "1",
+            "--project",
+            "p1",
+            "--name",
+            "B",
+            "--base",
+            "x",
+        ],
+        &[
+            "board",
+            "move-column",
+            "1",
+            "--project",
+            "p1",
+            "--column",
+            "2",
+            "--anchor",
+            "x",
+            "--place",
+            "up",
+        ],
+        &[
+            "board",
+            "wip-limit",
+            "1",
+            "--project",
+            "p1",
+            "--column",
+            "2",
+            "--limit",
+            "0",
+        ],
+        &[
+            "comment",
+            "add",
+            "--project",
+            "p1",
+            "--wi",
+            "1",
+            "--kind",
+            "decision",
+            "--text",
+            "x",
+        ],
+        &[
+            "member",
+            "add",
+            "--project",
+            "p1",
+            "--user",
+            "",
+            "--role",
+            "Owner",
+        ],
+    ] {
+        let (code, stdout, stderr) = run(args);
+        assert_eq!(code, Some(8), "{args:?}: {stderr}");
+        assert_eq!(stdout, "", "{args:?}");
+        assert!(stderr.contains("SERVER_URL_MISSING"), "{args:?}: {stderr}");
+    }
+}
+
+/// Runs `planner <args>` with no server URL, no token and a configuration directory of its own;
+/// returns exit code, stdout, stderr.
 fn run(args: &[&str]) -> (Option<i32>, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_planner"))
         .args(args)
+        .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+        .env_remove("XDG_CONFIG_HOME")
         .env_remove("PLANNER_SERVER_URL")
         .env_remove("PLANNER_TOKEN")
         .output()
@@ -218,57 +309,6 @@ fn unknown_option_never_suggests_double_dash() {
     }
 }
 
-/// NFR-USE-003: a negative number given to a numeric option or positional reaches its parser,
-/// whose failure names the range, as for `--limit -1`.
-#[test]
-fn negative_numbers_get_the_argument_message() {
-    for (args, expected) in [
-        (
-            &["wi", "list", "--project", "p1", "--after", "-1"][..],
-            "invalid value '-1' for '--after <ID>': expected an id cursor: a whole number from 0 \
-             to 4294967295",
-        ),
-        (
-            &["wi", "list", "--project", "p1", "--limit", "-1"],
-            "invalid value '-1' for '--limit <N>': expected a page size: a whole number from 1 \
-             to 200",
-        ),
-        (
-            &["board", "cards", "1", "--project", "p1", "--column", "-2"],
-            "invalid value '-2' for '--column <ID>': expected a board column id",
-        ),
-        (
-            &[
-                "board",
-                "cards",
-                "1",
-                "--project",
-                "p1",
-                "--column",
-                "2",
-                "--after",
-                "-3",
-            ],
-            "invalid value '-3' for '--after <ID>': expected a Work Item id",
-        ),
-        (
-            &["wi", "show", "-1", "--project", "p1"],
-            "invalid value '-1' for '<ID>': expected a Work Item id",
-        ),
-        (
-            &["sprint", "assign", "4", "--project", "p1", "--wi", "-5"],
-            "invalid value '-5' for '--wi <ID>': expected a Work Item id",
-        ),
-    ] {
-        let detail = usage_detail(args);
-        assert!(detail.starts_with(expected), "{args:?}: {detail}");
-        assert!(
-            !detail.contains("unexpected argument"),
-            "{args:?}: {detail}"
-        );
-    }
-}
-
 /// The help of `user photo` shows its own example, not that of `user show`; that of `board
 /// reorder` maps the field `wiid` of its refusals to --wi.
 #[test]
@@ -285,58 +325,37 @@ fn user_photo_and_board_reorder_help() {
     assert!(reorder.contains("field `wiid` means --wi"), "{reorder}");
 }
 
-/// A value of the wrong letter case names the value as it must be written; the values stay
-/// upper case only (FR-CMT-003).
+/// FR-CLI-022 (cli.md, Command map): the cursor option does not exist, on any paged list; the
+/// help of each states `--limit` and `--offset` with their defaults.
 #[test]
-fn comment_kind_in_the_wrong_case_names_the_upper_case_value() {
-    let detail = usage_detail(&[
-        "comment",
-        "add",
-        "--project",
-        "p1",
-        "--wi",
-        "1",
-        "--kind",
-        "decision",
-        "--text",
-        "x",
-    ]);
-    assert!(detail.contains("[possible values: HYPOTHESIS"), "{detail}");
-    assert!(
-        detail.contains("values are case-sensitive: write 'DECISION', not 'decision'"),
-        "{detail}"
-    );
-    assert!(
-        detail.ends_with("; see planner comment add --help"),
-        "{detail}"
-    );
-}
-
-/// A negative `--limit` gets the page-size message, not an unexpected argument.
-#[test]
-fn negative_limit_gets_the_page_size_message() {
-    for args in [
-        &["wi", "list", "--project", "p1", "--limit", "-1"][..],
-        &["project", "list", "--limit", "-1"],
-        &[
-            "board",
-            "cards",
-            "--project",
-            "p1",
-            "1",
-            "--column",
-            "2",
-            "--limit",
-            "-3",
-        ],
+fn fr_cli_022_after_is_an_unknown_option_and_the_help_states_the_interval() {
+    for path in [
+        &["project", "list"][..],
+        &["member", "list"],
+        &["wi", "list"],
+        &["comment", "list"],
+        &["tag", "list"],
+        &["sprint", "list"],
+        &["release", "list"],
+        &["board", "list"],
+        &["board", "cards"],
+        &["audit", "list"],
     ] {
-        let detail = usage_detail(args);
+        let mut args = path.to_vec();
+        args.extend(["--after", "1"]);
+        let detail = usage_detail(&args);
         assert!(
-            detail.contains("expected a page size: a whole number from 1 to 200"),
-            "{args:?}: {detail}"
+            detail.starts_with("unexpected argument '--after'"),
+            "{path:?}: {detail}"
         );
-        assert!(!detail.contains("unexpected argument"), "{detail}");
+        let text = help(path);
+        for part in ["--limit <N>", "(default 50)", "--offset <N>", "(default 0)"] {
+            assert!(text.contains(part), "{path:?}: {part}: {text}");
+        }
+        assert!(!text.contains("--after"), "{path:?}: {text}");
     }
+    let cards = help(&["board", "cards"]);
+    assert!(!cards.contains("--order"), "{cards}");
 }
 
 /// The help texts the agent-driven test asked for (FR-SPR-009, FR-REL-005, FR-CLS-002/003/006,
@@ -395,71 +414,6 @@ fn help_texts_name_the_refusals_and_the_next_command() {
     assert!(show.contains("<USER>"), "{show}");
 }
 
-/// A value that differs from an allowed one only in letter case gets one wording, whichever the
-/// argument, in place of clap's "a similar value exists" tip.
-#[test]
-fn wrong_case_values_get_one_wording() {
-    for (args, expected) in [
-        (
-            &[
-                "wi",
-                "create",
-                "--project",
-                "p1",
-                "--kind",
-                "Task",
-                "--title",
-                "t",
-                "--desc",
-                "d",
-            ][..],
-            "values are case-sensitive: write 'task', not 'Task'",
-        ),
-        (
-            &["wi", "list", "--project", "p1", "--state", "OPEN"],
-            "values are case-sensitive: write 'open', not 'OPEN'",
-        ),
-        (
-            &[
-                "member",
-                "add",
-                "--project",
-                "p1",
-                "--user",
-                "3",
-                "--role",
-                "Owner",
-            ],
-            "values are case-sensitive: write 'owner', not 'Owner'",
-        ),
-        (
-            &[
-                "board",
-                "move",
-                "1",
-                "--project",
-                "p1",
-                "--wi",
-                "2",
-                "--to",
-                "3",
-                "--anchor",
-                "4",
-                "--place",
-                "Before",
-            ],
-            "values are case-sensitive: write 'before', not 'Before'",
-        ),
-    ] {
-        let detail = usage_detail(args);
-        assert!(detail.contains(expected), "{args:?}: {detail}");
-        assert!(
-            !detail.contains("a similar value exists"),
-            "{args:?}: {detail}"
-        );
-    }
-}
-
 /// NFR-USE-003: a repeatable `--wi` shows `--wi <ID>...` in its usage line; several ids in one
 /// `--wi` name the repeated form; the help of the bulk commands maps their refusals' field
 /// `wiids` to --wi (cli.md, Field names in refusals).
@@ -482,11 +436,7 @@ fn repeatable_wi_usage_and_errors() {
         if group != "board" {
             assert!(text.contains("API field `wiids`"), "{text}");
         }
-        for wi in [
-            &["--wi", "39", "31"][..],
-            &["--wi", "39,31"],
-            &["--wi=39", "31"],
-        ] {
+        for wi in [&["--wi", "39", "31"][..], &["--wi=39", "31"]] {
             let mut args = vec![group, verb, "4", "--project", "p1"];
             if group == "board" {
                 args.extend(["--column", "2"]);
@@ -504,6 +454,27 @@ fn repeatable_wi_usage_and_errors() {
     assert!(!usage.contains("--wi <ID>..."), "{usage}");
 }
 
+/// FR-KBN-083, FR-KBN-084: the help of `board update` says where --base comes from, what a refusal
+/// asks for, and which commands need none; that of the changes of one column, that they need none.
+#[test]
+fn board_configuration_help_states_the_base() {
+    let update = help(&["board", "update"]);
+    for text in [
+        "--base <JSON>",
+        "planner board show <ID>",
+        "KBN_BOARD_CHANGED",
+        "decide again",
+        "board add-column, board remove-column or board move-column",
+    ] {
+        assert!(update.contains(text), "{text}: {update}");
+    }
+    for verb in ["add-column", "remove-column", "move-column"] {
+        let text = help(&["board", verb]);
+        assert!(text.contains("no --base is needed"), "{verb}: {text}");
+        assert!(!text.contains("--base <JSON>"), "{verb}: {text}");
+    }
+}
+
 /// FR-ACC-019: `member search` lists every active user, members included.
 #[test]
 fn member_search_lists_members_too() {
@@ -512,4 +483,44 @@ fn member_search_lists_members_too() {
         text.contains("Search active users (members included)"),
         "{text}"
     );
+}
+
+/// FR-CLI-026: the help of each bulk command says that Work Items are changed one by one, the exit
+/// code of a refused one, what refuses the whole operation, the limit and that what is already so is
+/// accepted; the top-level help has the exit code with the others (FR-CLI-016). FR-CLI-024: that of
+/// `wi bulk-edit` has the rule of one tag of each name.
+#[test]
+fn fr_cli_026_the_help_of_the_bulk_commands() {
+    let top = help(&[]);
+    assert!(top.contains("\n  9  Work Items refused"), "{top}");
+    for path in [
+        ["wi", "bulk-edit"],
+        ["sprint", "assign"],
+        ["sprint", "unassign"],
+        ["release", "assign"],
+        ["release", "unassign"],
+    ] {
+        let text = help(&path);
+        for part in [
+            "changed one by one, at most 100",
+            "accepted and stays unchanged",
+            "exit 9",
+            "Refused as a whole",
+            "more than 100 (`LIMIT_EXCEEDED`)",
+            "`REPEATED`",
+        ] {
+            assert!(text.contains(part), "{path:?}: {part}: {text}");
+        }
+        assert!(!text.contains("all-or-nothing"), "{path:?}");
+    }
+    let edit = help(&["wi", "bulk-edit"]);
+    for part in [
+        "at most one tag of each name",
+        "replaced_tags",
+        "`TAG_NAME_CONFLICT`",
+        "API field `wiids`",
+        "--wi <ID>...",
+    ] {
+        assert!(edit.contains(part), "{part}: {edit}");
+    }
 }

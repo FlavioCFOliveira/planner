@@ -17,36 +17,71 @@ pub mod every_template;
 pub mod volume;
 
 use planner_business_contracts::dto::{
-    AdminUserView, AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary,
-    BoardColumnView, BoardSummary, BoardView, CallerContext, CommentView, ConsentView,
-    FilterOptions, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan,
-    GanttSprint, GanttView, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
-    ReadableProject, ReleaseOption, ReleaseView, ResultPage, SprintOption, SprintView, TagOptions,
-    TaskProgress, TokenView, UserCard, UserRef, UserSearchResult, WorkItemDetail, WorkItemTree,
-    WorkItemTreeNode,
+    ActivityItem, ActivityNames, AdminUserView, AppliedFilter, AppliedToken, AssigneeOptions,
+    AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef,
+    BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions, BoardView, BulkEditChange,
+    BulkEditFailure, BulkEditFields, BulkEditItem, BulkEditOptions, BulkEditParents,
+    BulkEditRefusal, BulkEditResult, CallerContext, CardColumnView, CardPlace, CardPlacesView,
+    ColumnName, CommentListView, CommentView, ConsentView, CreationOptions, EmptyList, FilterField,
+    FilterOp, FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel,
+    GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem,
+    PlanningItems, PlanningTarget, ProfileView, Progress, ProjectContext, ProjectMember,
+    ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView, ResultPage,
+    SpecialValue, SprintOption, SprintView, TagOptions, TokenView, UserCard, UserRef,
+    UserSearchResult, WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemPageView,
+    WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemTree, WorkItemTreeNode,
+    WorkItemView,
 };
+use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_domain::entities::{
-    AuditEntry, Board, Comment, ParentRef, ProjectSettings, Release, Sprint, Tag, WorkItem,
+    AuditChange, AuditEntry, AuditValue, Board, Comment, ParentRef, Release, Sprint, Tag, WorkItem,
 };
 use planner_domain::enums::{
     AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity, Role,
     SprintState, TokenKind, WorkItemKind,
 };
 use planner_domain::ids::{
-    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectRoleId, ReleaseId, SprintId, TagId,
-    TokenId, UserId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, TokenId, UserId,
+    WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
     CliDeviceId, Color, DeviceId, LongText, Name200, ProjectName, TagName, TagValue, Title,
+    WipLimit,
 };
-use planner_web::templates::audit::AuditOrder;
-use planner_web::templates::boards::BoardFilters;
+use planner_web::templates::activity::{Activity, ActivityAt};
 use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::identity::ProfilePath;
 use planner_web::templates::layout::{FieldError, PageCaller, SwitcherView};
-use planner_web::templates::work_items::WorkItemFilters;
+use planner_web::templates::pagination::{self, ListAt, ListOrder};
+use planner_web::templates::planning_items::PlanningSection;
+use planner_web::templates::work_items::PanelChoices;
 use time::{Date, Month, PrimitiveDateTime, Time};
+
+/// The assignee token of a filter as the former assignee filter read it: a user id, or no
+/// assignee (the helpers of the assignee filter tests).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssigneeInput {
+    /// The Work Items of this user id.
+    User(u32),
+    /// The Work Items without assignee.
+    Unassigned,
+}
+
+/// One applied token of `field` and `op` with `values`.
+#[must_use]
+pub fn token(field: FilterField, op: FilterOp, values: Vec<FilterValue>) -> AppliedToken {
+    AppliedToken { field, op, values }
+}
+
+/// A board of the switcher.
+#[must_use]
+pub fn board_ref(id: u16, name: &str) -> BoardRef {
+    BoardRef {
+        id: BoardId::new(id),
+        name: name200(name),
+    }
+}
 
 /// The request id of the error fixtures (P7).
 pub const REQUEST_ID: &str = "8f14e45f-ceea-467f-a8f1-9f2b3c1d0e7a";
@@ -228,6 +263,7 @@ impl Wi<'_> {
             self.closeddt,
             self.sprint.map(SprintId::new),
             self.release.map(ReleaseId::new),
+            None,
         )
     }
 }
@@ -322,6 +358,7 @@ pub fn board(id: u16, name: &str, tags: &[Tag], first_column: u16) -> Board {
             BoardColumnId::new(first_column + 1 + i),
             t.id,
             u8::try_from(i).expect("position"),
+            None,
         )
     });
     let closed = BoardColumnId::new(first_column + 1 + u16::try_from(tags.len()).expect("len"));
@@ -344,8 +381,70 @@ pub fn board_summary(board: &Board, tags: &[Tag]) -> BoardSummary {
                     .kind
                     .tag_id()
                     .and_then(|id| tags.iter().find(|t| t.id == id).cloned()),
+                wip_limit: column.wip_limit(),
+                wip_exceeded: false,
             })
             .collect(),
+    }
+}
+
+/// `tags` as the choices of the columns of a board whose columns are `columns` (FR-KBN-066).
+#[must_use]
+pub fn board_tags(tags: &[Tag], columns: &[BoardColumnSummary]) -> BoardTagOptions {
+    let tags: Vec<BoardTagOption> = tags
+        .iter()
+        .map(|tag| BoardTagOption {
+            tag: tag.clone(),
+            offered: columns.iter().all(|c| c.kind.tag_id() != Some(tag.id)),
+        })
+        .collect();
+    BoardTagOptions {
+        any_offered: tags.iter().any(|option| option.offered),
+        tags,
+    }
+}
+
+/// The card of `w` in the first two tag columns of its board, first in one and after the Work Item 7
+/// in the other, and in no other column.
+fn card_places(w: &World) -> CardPlacesView {
+    let columns: Vec<CardColumnView> = w
+        .board_view
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(i, column)| CardColumnView {
+            id: column.id,
+            kind: column.kind,
+            count: column.count,
+            wip_limit: column.wip_limit,
+            wip_exceeded: column.wip_exceeded,
+            place: match (column.kind, i) {
+                (BoardColumnKind::Tag(_), 1) => Some(CardPlace { after: None }),
+                (BoardColumnKind::Tag(_), 2) => Some(CardPlace {
+                    after: Some(wid(7)),
+                }),
+                _ => None,
+            },
+        })
+        .collect();
+    CardPlacesView {
+        card: columns
+            .iter()
+            .any(|c| c.place.is_some())
+            .then(|| w.card.clone()),
+        columns,
+        filter: w.board_view.filter.clone(),
+        can_move: w.board_view.can_move,
+    }
+}
+
+/// The places of no card, until [`World::new`] sets them.
+fn no_places() -> CardPlacesView {
+    CardPlacesView {
+        columns: Vec::new(),
+        card: None,
+        filter: AppliedFilter::default(),
+        can_move: false,
     }
 }
 
@@ -354,7 +453,7 @@ pub fn board_summary(board: &Board, tags: &[Tag]) -> BoardSummary {
 pub fn board_view(
     board: &Board,
     tags: &[Tag],
-    cards: &ResultPage<BoardCardView, WorkItemId>,
+    cards: &ResultPage<BoardCardView>,
     can_move: bool,
 ) -> BoardView {
     let columns = board
@@ -368,6 +467,11 @@ pub fn board_view(
                 BoardColumnKind::Open | BoardColumnKind::Closed => None,
             },
             cards: cards.clone(),
+            count: cards.total,
+            wip_limit: column.wip_limit(),
+            wip_exceeded: false,
+            can_create: can_move && column.kind != BoardColumnKind::Closed,
+            can_configure: false,
         })
         .collect();
     BoardView {
@@ -375,6 +479,8 @@ pub fn board_view(
         name: board.name.clone(),
         columns,
         can_move,
+        filter: AppliedFilter::default(),
+        switcher: BoardSwitcher::default(),
     }
 }
 
@@ -434,7 +540,7 @@ pub fn consent(user: UserRef, kind: TokenKind) -> ConsentView {
             code_challenge_method: "S256".to_owned(),
             state: "s".repeat(43),
             device_id: device().as_str().to_owned(),
-            token_kind: kind.as_db_str().to_owned(),
+            token_kind: kind.as_str().to_owned(),
         },
     }
 }
@@ -448,6 +554,16 @@ pub const LOGIN_CODE: &str = "plnr_ac_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd
 #[must_use]
 pub fn span(from: u32, to: u32, inverted: bool) -> GanttSpan {
     GanttSpan { from, to, inverted }
+}
+
+/// The progress of `total` Work Items, at least one, of which `closed` are closed.
+#[must_use]
+pub fn progress(closed: u32, total: u32) -> Progress {
+    Progress {
+        closed,
+        total,
+        percent: u8::try_from(u64::from(closed) * 100 / u64::from(total)).expect("percent"),
+    }
 }
 
 /// A Work Item tree node; `progress` is `(closed, total)`.
@@ -464,7 +580,7 @@ pub fn tree_node(
         kind,
         title: title(text),
         depth,
-        progress: progress.map(|(closed, total)| TaskProgress { closed, total }),
+        progress: progress.map(|(closed, total)| self::progress(closed, total)),
     }
 }
 
@@ -602,46 +718,88 @@ pub struct World {
     pub variant: Variant,
     pub caller: PageCaller,
     pub project: ProjectContext,
-    pub settings: ProjectSettings,
-    pub projects: ResultPage<ReadableProject, ProjectName>,
+    pub settings: ProjectSettingsView,
+    pub projects: ResultPage<ReadableProject>,
     pub project_item: ReadableProject,
-    pub members: ResultPage<ProjectMember, ProjectRoleId>,
+    pub members: ResultPage<ProjectMember>,
     pub member: ProjectMember,
     pub search: UserSearchResult,
     pub search_multiple: bool,
-    pub work_items: ResultPage<WorkItem, WorkItemId>,
+    pub work_items: ResultPage<WorkItemView>,
     pub work_item: WorkItem,
-    /// The edited Work Item of the form: `None` (create form) for the empty variant.
-    pub edited: Option<WorkItem>,
+    /// The Work Item list as its page reads it: `work_items` as rows under `wi_filter`, set by
+    /// [`World::new`].
+    pub wi_rows: WorkItemRowsView,
+    /// One row of the list, set by [`World::new`]: for the maximal variant, with every tag.
+    pub wi_row: WorkItemRowView,
+    /// `work_item` with its assignee, as a list item.
+    pub work_item_view: WorkItemView,
+    /// The assignable members of the create form (`WorkItemForm::assignees`).
+    pub assignee_options: AssigneeOptions,
+    /// The parent the create form is opened with: `None` for the empty variant.
+    pub form_parent: Option<(WorkItemId, WorkItemKind)>,
+    /// The Sprints and Releases of the bulk edit, those of `options`, and an outcome of it, set by
+    /// [`World::new`].
+    pub bulk_options: BulkEditOptions,
+    /// What the bulk edit admits: nothing but a Release (an Epic), everything (a Task), or no
+    /// parent in common (a Feature and a User Story).
+    pub bulk_fields: BulkEditFields,
+    /// What the create form offers for `form_parent`, set by [`World::new`].
+    pub creation: CreationOptions,
+    /// What the searches of Work Items find, for the parent of a bulk edit and for a blocking
+    /// link, set by [`World::new`]: the rows of the list and of `page`.
+    pub parents: WorkItemCandidates,
+    pub links: WorkItemCandidates,
+    pub bulk_result: BulkEditResult,
     pub options: FilterOptions,
-    pub wi_filters: WorkItemFilters,
+    /// The filter of the Work Item list, as applied.
+    pub wi_filter: AppliedFilter,
+    /// The canonical query of the board's filter, set by [`World::new`].
+    pub board_query: String,
+    /// The suggestions of the filter bar, with the field and operator asked for.
+    pub suggestions: FilterSuggestions,
     pub detail: WorkItemDetail,
-    pub children: ResultPage<WorkItem, WorkItemId>,
-    pub comments: ResultPage<CommentView, CommentId>,
+    /// `detail` as the board drawer shows it.
+    pub panel: WorkItemPanelView,
+    /// The rest of the item page of `panel`, set by [`World::new`].
+    pub page: WorkItemPageView,
+    /// Its activity, set by [`World::new`], and the part of it shown.
+    pub activity: WorkItemActivityView,
+    pub activity_at: ActivityAt,
+    pub children: ResultPage<WorkItemRowView>,
+    pub comments: ResultPage<CommentView>,
     pub comment_view: CommentView,
-    pub tags: ResultPage<Tag, TagId>,
+    pub tags: ResultPage<Tag>,
     pub tag_options: TagOptions,
+    /// `tag_options` for the configuration of `board`, and for a new board, set by
+    /// [`World::new`].
+    pub board_tags: BoardTagOptions,
+    pub new_board_tags: BoardTagOptions,
     pub tag: Tag,
     pub edited_tag: Option<Tag>,
-    pub boards: ResultPage<BoardSummary, BoardId>,
+    pub boards: ResultPage<BoardSummary>,
     pub board: BoardSummary,
     pub board_view: BoardView,
-    pub board_filters: BoardFilters,
     pub card: BoardCardView,
-    pub column_cards: ResultPage<BoardCardView, WorkItemId>,
-    pub sprints: ResultPage<SprintView, SprintId>,
+    pub column_cards: ResultPage<BoardCardView>,
+    /// Where `card` is on `board_view` after a move, set by [`World::new`].
+    pub places: CardPlacesView,
+    pub sprints: ResultPage<SprintView>,
     pub sprint_view: SprintView,
     pub edited_sprint: Option<Sprint>,
-    pub releases: ResultPage<ReleaseView, ReleaseId>,
+    /// The Work Items of `sprint_view` and of `release_view`.
+    pub planning_items: PlanningItems,
+    pub releases: ResultPage<ReleaseView>,
     pub release_view: ReleaseView,
     pub edited_release: Option<Release>,
-    pub project_audit: ResultPage<AuditEntryView<ProjectAuditEntity>, AuditEntryId>,
-    pub platform_audit: ResultPage<AuditEntryView<PlatformAuditEntity>, AuditEntryId>,
-    pub audit_order: AuditOrder,
-    pub tokens: ResultPage<TokenView, TokenId>,
+    pub project_audit: ResultPage<AuditEntryView<ProjectAuditEntity>>,
+    pub platform_audit: ResultPage<AuditEntryView<PlatformAuditEntity>>,
+    /// The order of every list page, as its address carries it.
+    pub order: Option<ListOrder>,
+    pub tokens: ResultPage<TokenView>,
     pub token: TokenView,
     pub consent: ConsentView,
-    pub admin_users: ResultPage<AdminUserView, UserId>,
+    pub admin_users: ResultPage<AdminUserView>,
     pub admin_user: AdminUserView,
     pub profile: ProfileView,
     pub profile_path: ProfilePath,
@@ -666,7 +824,566 @@ impl World {
             Variant::Maximal => maximal(),
         };
         w.caller.switcher = Some(switcher(&w));
+        w.board_query = planner_web::filter::canonical_query(&w.board_view.filter);
+        w.wi_rows = work_item_rows(&w);
+        if let Some(first) = w.wi_rows.page.items.first() {
+            w.wi_row = first.clone();
+        }
+        if variant == Variant::Maximal {
+            w.wi_row.tags.clone_from(&w.tag_options.tags);
+        }
+        w.board_tags = board_tags(&w.tag_options.tags, &w.board.columns);
+        w.new_board_tags = board_tags(&w.tag_options.tags, &[]);
+        for column in &mut w.board_view.columns {
+            column.can_configure = w.project.can_manage_settings && column.tag.is_some();
+        }
+        w.places = card_places(&w);
+        w.page = item_page(&w);
+        (w.activity, w.activity_at) = item_activity(&w);
+        w.bulk_options = BulkEditOptions {
+            sprints: w.options.sprints.clone(),
+            releases: w.options.releases.clone(),
+        };
+        w.bulk_result = bulk_result(variant);
+        w.bulk_fields = bulk_fields(variant);
+        w.creation = creation(&w);
+        w.parents = found(&w.wi_rows.page.items, variant);
+        w.links = found(&w.page.blocked_by, variant);
         w
+    }
+}
+
+/// The outcome of a search that found `rows`; more match in the maximal variant.
+#[must_use]
+pub fn found(rows: &[WorkItemRowView], variant: Variant) -> WorkItemCandidates {
+    WorkItemCandidates {
+        items: rows.iter().map(|row| row.item.clone()).collect(),
+        more: variant == Variant::Maximal,
+    }
+}
+
+fn bulk_fields(variant: Variant) -> BulkEditFields {
+    let parent = match variant {
+        Variant::Empty => BulkEditParents::Never,
+        Variant::Typical => BulkEditParents::Kinds(vec![
+            WorkItemKind::UserStory,
+            WorkItemKind::Defect,
+            WorkItemKind::Refactoring,
+            WorkItemKind::Spike,
+        ]),
+        Variant::Maximal => BulkEditParents::NoneInCommon,
+    };
+    BulkEditFields {
+        sprint: variant == Variant::Typical,
+        release: variant != Variant::Maximal,
+        parent,
+    }
+}
+
+/// The options of the create form opened with the parent of `w`.
+fn creation(w: &World) -> CreationOptions {
+    CreationOptions {
+        project: w.project.name.clone(),
+        parent: w.form_parent.map(|(id, _)| id),
+        kinds: w.form_parent.map_or_else(
+            || WorkItemKind::ALL.to_vec(),
+            |(_, kind)| kind.allowed_child_kinds(),
+        ),
+        sprints: w.options.sprints.clone(),
+        releases: w.options.releases.clone(),
+        assignees: w.assignee_options.members.clone(),
+    }
+}
+
+/// The Work Item `wiid` of a bulk edit.
+#[must_use]
+pub fn bulk_item(wiid: u32, title_text: Option<&str>) -> BulkEditItem {
+    BulkEditItem {
+        wiid,
+        title: title_text.map(title),
+    }
+}
+
+/// A refusal of `code` that names `extension`.
+#[must_use]
+pub fn bulk_refusal(
+    item: BulkEditItem,
+    code: Code,
+    extension: Option<ErrorExtension>,
+) -> BulkEditRefusal {
+    let error = BusinessError::new(ErrorKind::Conflict, code, "Refused.");
+    BulkEditRefusal {
+        item,
+        error: match extension {
+            Some(extension) => error.with_extension(extension),
+            None => error,
+        },
+    }
+}
+
+/// The Work Item `id`, changed by a bulk edit that replaced none of its tags.
+fn bulk_change(id: u32) -> BulkEditChange {
+    BulkEditChange {
+        id: wid(id),
+        replaced: Vec::new(),
+    }
+}
+
+/// The outcome of a bulk edit: every Work Item accepted; two refused; or, with every kind of
+/// reason, one that ended in a failure.
+fn bulk_result(variant: Variant) -> BulkEditResult {
+    match variant {
+        Variant::Empty => BulkEditResult {
+            changed: vec![bulk_change(10)],
+            ..BulkEditResult::default()
+        },
+        Variant::Typical => BulkEditResult {
+            changed: vec![bulk_change(10)],
+            unchanged: vec![wid(20)],
+            refused: vec![
+                bulk_refusal(
+                    bulk_item(24, Some("Pay by card")),
+                    Code::ClsBlockedByOpenIssue,
+                    Some(ErrorExtension::BlockingIssues(vec![25, 26])),
+                ),
+                BulkEditRefusal {
+                    item: bulk_item(27, None),
+                    error: BusinessError::new(ErrorKind::NotFound, Code::NotFound, "Gone."),
+                },
+            ],
+            failure: None,
+        },
+        Variant::Maximal => BulkEditResult {
+            changed: vec![bulk_change(10)],
+            unchanged: vec![wid(20)],
+            refused: [
+                (
+                    Code::ClsOpenChildren,
+                    Some(ErrorExtension::OpenChildren(vec![42])),
+                ),
+                (
+                    Code::ClsBlocksClosedItem,
+                    Some(ErrorExtension::ClosedItems(vec![43, 44])),
+                ),
+                (Code::ClsNewParentClosed, Some(ErrorExtension::Parent(45))),
+                (
+                    Code::SprAssignmentFrozen,
+                    Some(ErrorExtension::ClosedSprint(Some(3))),
+                ),
+                (
+                    Code::RelAssignmentFrozen,
+                    Some(ErrorExtension::ReleasedRelease(Some(4))),
+                ),
+                (
+                    Code::ClsReopenFrozen,
+                    Some(ErrorExtension::Frozen {
+                        closed_sprint: Some(3),
+                        released_release: Some(4),
+                    }),
+                ),
+                (Code::SprKindNotAllowed, None),
+            ]
+            .into_iter()
+            .zip(30..)
+            .map(|((code, extension), id)| bulk_refusal(bulk_item(id, Some(XSS)), code, extension))
+            .collect(),
+            failure: Some(BulkEditFailure {
+                error: BusinessError::new(ErrorKind::Internal, Code::Internal, "Internal error."),
+                at: bulk_item(50, Some(XSS)),
+                not_reached: vec![bulk_item(51, Some(XSS)), bulk_item(52, None)],
+            }),
+        },
+    }
+}
+
+/// The activity of `w` as its item page shows it.
+#[must_use]
+pub fn activity(w: &World) -> Activity<'_> {
+    Activity::new(
+        &w.project.name,
+        w.panel.detail.item.id,
+        &w.activity,
+        number(&w.children),
+        w.activity_at,
+    )
+}
+
+/// The Issue `id`, open or closed, as a row of the blocking links.
+#[must_use]
+pub fn issue_row(id: u32, title: &str, open: bool) -> WorkItemRowView {
+    row(Wi {
+        kind: WorkItemKind::Issue,
+        closeddt: (!open).then(|| datetime_ms((2026, 12, 1), (10, 0, 0), 0)),
+        ..Wi::minimal(id, title)
+    }
+    .build())
+}
+
+/// The item page of `panel` without entries in the audit log and without links.
+#[must_use]
+pub fn bare_page(panel: WorkItemPanelView) -> WorkItemPageView {
+    let kind = panel.detail.item.kind();
+    let admits_children = !kind.allowed_child_kinds().is_empty();
+    WorkItemPageView {
+        admits_children,
+        can_add_child: panel.detail.can_close && admits_children,
+        may_block: kind == WorkItemKind::Issue,
+        panel,
+        assignee_has_photo: false,
+        overdue: false,
+        blocked_by: Vec::new(),
+        blocks: Vec::new(),
+        created: None,
+        updated: None,
+    }
+}
+
+/// The item page of `w`: bare (empty); with a photo, a blocking Issue and its creation and last
+/// change (typical); overdue too, with links in both directions and payload titles (maximal).
+fn item_page(w: &World) -> WorkItemPageView {
+    let detail = &w.panel.detail;
+    let title = match w.variant {
+        Variant::Empty => return bare_page(w.panel.clone()),
+        Variant::Typical => "Test server unreachable".to_owned(),
+        Variant::Maximal => payload(200),
+    };
+    let maximal = w.variant == Variant::Maximal;
+    let rows = |ids: &[WorkItemId]| {
+        ids.iter()
+            .zip(0..)
+            .map(|(id, i): (_, u32)| WorkItemRowView {
+                tags: w.tag_options.tags.iter().take(1).cloned().collect(),
+                ..issue_row(id.get(), &title, i == 0)
+            })
+            .collect()
+    };
+    let wiid = detail.item.id.get();
+    let actor = || user(2, (!maximal).then_some("Ana Silva"));
+    WorkItemPageView {
+        assignee_has_photo: true,
+        overdue: maximal,
+        blocked_by: rows(&detail.blocked_by),
+        blocks: rows(&detail.blocks),
+        created: Some(change_view(1, wiid, actor(), DeviceId::Gui, None)),
+        updated: Some(change_view(
+            9,
+            wiid,
+            actor(),
+            DeviceId::Gui,
+            Some(vec![AuditChange::name_only("desc")]),
+        )),
+        ..bare_page(w.panel.clone())
+    }
+}
+
+/// An audit entry of the Work Item `wiid` with its actor: a `create` entry without `changes`,
+/// otherwise a `modify` entry with them; an empty list stands for an entry older than the change
+/// details.
+#[must_use]
+pub fn change_view(
+    id: u32,
+    wiid: u32,
+    actor: UserRef,
+    deviceid: DeviceId,
+    changes: Option<Vec<AuditChange>>,
+) -> AuditEntryView<ProjectAuditEntity> {
+    AuditEntryView {
+        entry: AuditEntry::restore(
+            AuditEntryId::new(id),
+            datetime_ms((2026, 11, 30), (14, 5, 9), 456),
+            actor.id,
+            deviceid,
+            if changes.is_some() {
+                AuditAction::Modify
+            } else {
+                AuditAction::Create
+            },
+            ProjectAuditEntity::WorkItem,
+            wiid,
+            changes.filter(|list| !list.is_empty()),
+        ),
+        user: actor,
+    }
+}
+
+/// One change of every kind of the table Lines of history (FR-VIEW-085), in the order of the
+/// fields of the log, over the names of [`every_name`].
+#[must_use]
+pub fn every_change() -> Vec<AuditChange> {
+    use AuditValue::{Absent, Date, DateTimeMs, Id, Ids, Text};
+    let at = |second| DateTimeMs(datetime_ms((2026, 12, 21), (10, 30, second), 0));
+    vec![
+        AuditChange::values("title", Text("Old title".to_owned()), Text(payload(200))),
+        AuditChange::name_only("desc"),
+        AuditChange::values("parent", Id(33), Id(34)),
+        AuditChange::values("planstart", Absent, Date(date(2026, 12, 21))),
+        AuditChange::values(
+            "planend",
+            Date(date(2026, 12, 30)),
+            Date(date(2026, 12, 31)),
+        ),
+        AuditChange::values("starteddt", at(0), at(5)),
+        AuditChange::values("closeddt", Absent, at(9)),
+        AuditChange::values("sprint", Id(3), Id(2)),
+        AuditChange::values("release", Id(1), Absent),
+        AuditChange::values("assignee", Id(1), Id(9)),
+        AuditChange::values("tags", Ids(vec![1, 2]), Ids(vec![2, 3])),
+        AuditChange::values("blocked_by", Ids(vec![]), Ids(vec![33])),
+        AuditChange::values("blocks", Ids(vec![34]), Ids(vec![])),
+        AuditChange::board_column(
+            BoardId::new(1),
+            BoardColumnId::new(1),
+            BoardColumnId::new(2),
+        ),
+    ]
+}
+
+/// Changes that name only what no longer exists (FR-VIEW-086).
+#[must_use]
+pub fn deleted_changes() -> Vec<AuditChange> {
+    use AuditValue::{Absent, Id, Ids};
+    vec![
+        AuditChange::values("parent", Absent, Id(72)),
+        AuditChange::values("sprint", Absent, Id(73)),
+        AuditChange::values("release", Id(74), Absent),
+        AuditChange::values("tags", Ids(vec![]), Ids(vec![905])),
+        AuditChange::values("blocked_by", Ids(vec![76]), Ids(vec![])),
+        AuditChange::board_column(
+            BoardId::new(907),
+            BoardColumnId::new(965),
+            BoardColumnId::new(966),
+        ),
+    ]
+}
+
+/// The names [`every_change`] refers to: users 1 and 9 (nameless), three tags, Sprints 2 and 3,
+/// Release 1, Work Items 33 and 34 titled `title`, and board 1 with its columns `Open`, tag 1 and
+/// `Closed`.
+#[must_use]
+pub fn every_name(title_text: &str) -> ActivityNames {
+    let tags = vec![
+        tag(1, "bug", None, Some(0x00d6_3a2f), None),
+        tag(2, "priority", Some("high"), Some(0x0000_7acc), None),
+        tag(3, "frontend", None, None, None),
+    ];
+    ActivityNames {
+        users: vec![
+            user(1, Some(XSS)),
+            user(2, Some("Ana Silva")),
+            user(9, None),
+        ],
+        with_photo: vec![uid(2)],
+        sprints: [2, 3]
+            .map(|id| SprintOption {
+                id: SprintId::new(id),
+                name: name200(&format!("Sprint {id}")),
+            })
+            .into(),
+        releases: vec![ReleaseOption {
+            id: ReleaseId::new(1),
+            name: name200("1.0.0"),
+        }],
+        work_items: [33, 34]
+            .map(|id| ParentTitle {
+                id: wid(id),
+                title: title(title_text),
+            })
+            .into(),
+        boards: vec![board_ref(1, "Delivery")],
+        columns: vec![
+            ColumnName {
+                id: BoardColumnId::new(1),
+                kind: BoardColumnKind::Open,
+                tag: None,
+            },
+            ColumnName {
+                id: BoardColumnId::new(2),
+                kind: BoardColumnKind::Tag(tags[0].id),
+                tag: Some(tags[0].clone()),
+            },
+            ColumnName {
+                id: BoardColumnId::new(3),
+                kind: BoardColumnKind::Closed,
+                tag: None,
+            },
+        ],
+        tags,
+    }
+}
+
+/// The activity of `w` and the part shown: none, by default (empty); comments and changes, one
+/// made by the CLI, newest first (typical); every comment type and every change, deleted objects
+/// included, oldest first at page 10 (maximal).
+fn item_activity(w: &World) -> (WorkItemActivityView, ActivityAt) {
+    let wiid = w.panel.detail.item.id.get();
+    let comments = w.comments.items.iter().cloned().map(ActivityItem::Comment);
+    match w.variant {
+        Variant::Empty => (
+            WorkItemActivityView {
+                page: whole(Vec::new()),
+                comments: 0,
+                changes: 0,
+                all: 0,
+                names: ActivityNames::default(),
+            },
+            ActivityAt::FIRST,
+        ),
+        Variant::Typical => {
+            let ana = || user(2, Some("Ana Silva"));
+            let change = |id, device, changes| {
+                ActivityItem::Change(change_view(id, wiid, ana(), device, changes))
+            };
+            let items = comments
+                .rev()
+                .chain([
+                    change(
+                        7,
+                        DeviceId::Device(device()),
+                        Some(vec![AuditChange::values(
+                            "tags",
+                            AuditValue::Ids(vec![1, 2]),
+                            AuditValue::Ids(vec![1, 3]),
+                        )]),
+                    ),
+                    change(
+                        6,
+                        DeviceId::Gui,
+                        Some(vec![
+                            AuditChange::name_only("desc"),
+                            AuditChange::values(
+                                "closeddt",
+                                AuditValue::DateTimeMs(datetime_ms((2026, 11, 30), (9, 0, 0), 0)),
+                                AuditValue::Absent,
+                            ),
+                        ]),
+                    ),
+                    change(1, DeviceId::Gui, None),
+                ])
+                .collect();
+            (
+                WorkItemActivityView {
+                    page: paged(items, 120, 1),
+                    comments: 40,
+                    changes: 80,
+                    all: 120,
+                    names: every_name("Identity and access"),
+                },
+                ActivityAt::FIRST,
+            )
+        }
+        Variant::Maximal => {
+            let payload_user = || user(1, Some(XSS));
+            let change = |id, device, changes| {
+                ActivityItem::Change(change_view(id, wiid, payload_user(), device, changes))
+            };
+            let items = [
+                change(1, DeviceId::Gui, None),
+                change(2, DeviceId::Gui, Some(every_change())),
+                change(3, DeviceId::Device(device()), Some(deleted_changes())),
+                change(4, DeviceId::Gui, Some(Vec::new())),
+            ]
+            .into_iter()
+            .chain(comments)
+            .collect();
+            (
+                WorkItemActivityView {
+                    page: paged(items, 1_000, 10),
+                    comments: 600,
+                    changes: 400,
+                    all: 1_000,
+                    names: every_name(&payload(200)),
+                },
+                ActivityAt {
+                    order: ListOrder::Asc,
+                    page: 10,
+                    ..ActivityAt::FIRST
+                },
+            )
+        }
+    }
+}
+
+/// `item` as a row of the list with nothing but its mandatory fields (FR-VIEW-056).
+#[must_use]
+pub const fn row(item: WorkItem) -> WorkItemRowView {
+    WorkItemRowView {
+        item,
+        assignee: None,
+        assignee_has_photo: false,
+        tags: Vec::new(),
+        sprint: None,
+        overdue: false,
+        open_blockers: 0,
+    }
+}
+
+/// The Work Item list of `w`: `work_items` as rows. The first row has every field of FR-VIEW-056:
+/// two tags, an overdue `planend`, open blockers and the photo of its assignee.
+fn work_item_rows(w: &World) -> WorkItemRowsView {
+    let mut items: Vec<WorkItemRowView> = w
+        .work_items
+        .items
+        .iter()
+        .map(|view| WorkItemRowView {
+            assignee: view.assignee.clone(),
+            sprint: view.item.sprint().and_then(|id| {
+                let sprints = &w.options.sprints;
+                let named = sprints.iter().find(|s| s.id == id).or(sprints.first())?;
+                Some(SprintOption {
+                    id,
+                    name: named.name.clone(),
+                })
+            }),
+            ..row(view.item.clone())
+        })
+        .collect();
+    if let Some(first) = items.first_mut() {
+        first.assignee_has_photo = true;
+        first.tags = w.tag_options.tags.iter().take(2).cloned().collect();
+        first.overdue = true;
+        first.open_blockers = 2;
+    }
+    let (open, closed) = match w.variant {
+        Variant::Empty => (0, 0),
+        Variant::Typical => (100, 20),
+        Variant::Maximal => (1_000, 200),
+    };
+    WorkItemRowsView {
+        page: ResultPage {
+            items,
+            total: w.work_items.total,
+            limit: w.work_items.limit,
+            offset: w.work_items.offset,
+            order: w.work_items.order,
+        },
+        filter: w.wi_filter.clone(),
+        open,
+        closed,
+        all: open + closed,
+        empty: matches!(w.variant, Variant::Empty).then_some(EmptyList::Project),
+    }
+}
+
+/// The rows of a list before [`World::new`] sets them.
+fn no_rows() -> WorkItemRowsView {
+    WorkItemRowsView {
+        page: whole(Vec::new()),
+        filter: AppliedFilter::default(),
+        open: 0,
+        closed: 0,
+        all: 0,
+        empty: Some(EmptyList::Project),
+    }
+}
+
+/// The activity of an item page before [`World::new`] sets it.
+fn no_activity() -> WorkItemActivityView {
+    WorkItemActivityView {
+        page: whole(Vec::new()),
+        comments: 0,
+        changes: 0,
+        all: 0,
+        names: ActivityNames::default(),
     }
 }
 
@@ -706,10 +1423,148 @@ fn current_first(projects: Vec<ReadableProject>) -> ProjectSwitcher {
     ProjectSwitcher { projects, current }
 }
 
-const fn empty_page<T, K>() -> ResultPage<T, K> {
+/// The choices of the drawer of `w`: `None` for a caller who may not write (FR-KBN-073).
+#[must_use]
+pub fn panel_choices(w: &World) -> Option<PanelChoices<'_>> {
+    w.project.can_write.then_some(PanelChoices {
+        assignees: &w.assignee_options,
+        options: &w.options,
+        tags: &w.tag_options,
+    })
+}
+
+/// `item` with no assignee, as a list item.
+pub const fn view(item: WorkItem) -> WorkItemView {
+    WorkItemView {
+        item,
+        assignee: None,
+    }
+}
+
+/// `item` with `assignee`, as a list item (FR-WI-037).
+#[must_use]
+pub const fn assigned(item: WorkItem, assignee: Option<UserRef>) -> WorkItemView {
+    WorkItemView { item, assignee }
+}
+
+/// The Work Items of a Sprint or a Release: none; the four of the acceptance criteria of
+/// sprints.md, Sprint page (2/4, 50 %); or long titles with every form of assignee (2/6, 33 %).
+fn planning_items(variant: Variant) -> PlanningItems {
+    let item = |id, kind, text: &str, assignee: Option<UserRef>| PlanningItem {
+        id: wid(id),
+        kind,
+        title: title(text),
+        assignee,
+    };
+    let ana = || Some(user(2, Some("Ana Silva")));
+    match variant {
+        Variant::Empty => PlanningItems::default(),
+        Variant::Typical => PlanningItems {
+            unstarted: vec![item(4, WorkItemKind::Task, "Write the login page", None)],
+            ongoing: vec![item(
+                5,
+                WorkItemKind::Defect,
+                "Logout keeps the session",
+                ana(),
+            )],
+            completed: vec![
+                item(6, WorkItemKind::Task, "Register the client", None),
+                item(7, WorkItemKind::Spike, "Compare the libraries", ana()),
+            ],
+            open: 2,
+            progress: Some(progress(2, 4)),
+        },
+        Variant::Maximal => {
+            let (spaced, solid) = (payload(200), "W".repeat(200));
+            let pair = |first: u32, a: Option<UserRef>, b: Option<UserRef>| {
+                vec![
+                    item(first, WorkItemKind::UserStory, &spaced, a),
+                    item(first + 1, WorkItemKind::Refactoring, &solid, b),
+                ]
+            };
+            let nameless = || Some(user(9, None));
+            let long = || Some(user(1, Some(XSS)));
+            PlanningItems {
+                unstarted: pair(16_777_210, None, None),
+                ongoing: pair(16_777_212, long(), nameless()),
+                completed: pair(16_777_214, None, long()),
+                open: 4,
+                progress: Some(progress(2, 6)),
+            }
+        }
+    }
+}
+
+/// `n` unassigned Tasks from `first`, for the counts of a group.
+#[must_use]
+pub fn planning_tasks(first: u32, n: u32) -> Vec<PlanningItem> {
+    (first..first + n)
+        .map(|id| PlanningItem {
+            id: wid(id),
+            kind: WorkItemKind::Task,
+            title: title(&format!("Task {id}")),
+            assignee: None,
+        })
+        .collect()
+}
+
+/// The section of `target` in the page of a Sprint or a Release.
+#[must_use]
+pub const fn planning_section<'a>(
+    project: &'a ProjectContext,
+    target: PlanningTarget,
+    items: &'a PlanningItems,
+) -> PlanningSection<'a> {
+    PlanningSection {
+        project: &project.name,
+        target,
+        items,
+    }
+}
+
+/// A whole list: one page, or none when it is empty.
+#[must_use]
+pub fn whole<T>(items: Vec<T>) -> ResultPage<T> {
+    let total = u32::try_from(items.len()).expect("total");
+    paged(items, total, 1)
+}
+
+/// The page `page` of a list of `total` records, of which the fixture holds `items`.
+#[must_use]
+pub fn paged<T>(items: Vec<T>, total: u32, page: u32) -> ResultPage<T> {
     ResultPage {
-        items: Vec::new(),
-        next: None,
+        items,
+        total,
+        limit: pagination::PAGE_SIZE,
+        offset: pagination::page_offset(page),
+        order: None,
+    }
+}
+
+/// The list of comments `page`, of the Work Item of its first comment.
+#[must_use]
+pub fn comment_list(page: ResultPage<CommentView>) -> CommentListView {
+    CommentListView {
+        wiid: page
+            .items
+            .first()
+            .map_or_else(|| wid(1), |view| view.comment.wiid()),
+        page,
+    }
+}
+
+/// The page number of `page`, for the fixtures: the handlers take it from the address.
+#[must_use]
+pub fn number<T>(page: &ResultPage<T>) -> u32 {
+    u32::try_from(page.offset / u64::from(pagination::PAGE_SIZE)).expect("page") + 1
+}
+
+/// The place of `page` in a list shown in the order `order`.
+#[must_use]
+pub fn at<T>(page: &ResultPage<T>, order: Option<ListOrder>) -> ListAt {
+    ListAt {
+        page: number(page),
+        order,
     }
 }
 
@@ -727,7 +1582,26 @@ fn empty() -> World {
     let released = release(1, "R", None, None, Some(date(2026, 11, 30)));
     let tag0 = tag(1, "t", None, None, None);
     let board0 = board(1, "B", &[], 1);
-    let cards = empty_page();
+    let cards = whole(Vec::new());
+    let detail = WorkItemDetail {
+        item: work_item.clone(),
+        assignee: None,
+        tags: Vec::new(),
+        blocked_by: Vec::new(),
+        blocks: Vec::new(),
+        can_close: false,
+        can_reopen: false,
+        can_block: false,
+    };
+    let panel = WorkItemPanelView {
+        detail: detail.clone(),
+        parent: None,
+        sprint: None,
+        release: None,
+        open_blockers: 0,
+        children: None,
+        assignee_assignable: false,
+    };
     World {
         variant: Variant::Empty,
         caller: PageCaller::new(CallerContext {
@@ -741,15 +1615,19 @@ fn empty() -> World {
             can_write: false,
             can_manage_settings: false,
         },
-        settings: ProjectSettings { desc: None },
-        projects: empty_page(),
+        settings: ProjectSettingsView {
+            name: project_name("demo"),
+            desc: None,
+        },
+        projects: whole(Vec::new()),
         project_item: ReadableProject {
             name: project_name("demo"),
             role: None,
         },
-        members: empty_page(),
+        members: whole(Vec::new()),
         member: ProjectMember {
             user: user(2, None),
+            email: None,
             role: Role::Viewer,
         },
         search: UserSearchResult {
@@ -757,54 +1635,87 @@ fn empty() -> World {
             more: false,
         },
         search_multiple: false,
-        work_items: empty_page(),
+        work_items: whole(Vec::new()),
+        wi_rows: no_rows(),
+        wi_row: row(work_item.clone()),
         work_item: work_item.clone(),
-        edited: None,
+        work_item_view: view(work_item.clone()),
+        // The create form offers one nameless member
+        // (FR-WI-038, `User #<id>`).
+        assignee_options: AssigneeOptions {
+            members: vec![user(2, None)],
+        },
+        form_parent: None,
+        bulk_options: BulkEditOptions::default(),
+        bulk_fields: bulk_fields(Variant::Empty),
+        creation: CreationOptions {
+            project: project_name("demo"),
+            parent: None,
+            kinds: Vec::new(),
+            sprints: Vec::new(),
+            releases: Vec::new(),
+            assignees: Vec::new(),
+        },
+        parents: WorkItemCandidates::default(),
+        links: WorkItemCandidates::default(),
+        bulk_result: BulkEditResult::default(),
         options: FilterOptions {
             sprints: Vec::new(),
             releases: Vec::new(),
+            assignees: Vec::new(),
         },
-        wi_filters: WorkItemFilters::default(),
-        detail: WorkItemDetail {
-            item: work_item,
-            tags: Vec::new(),
-            blocked_by: Vec::new(),
-            blocks: Vec::new(),
-            can_close: false,
-            can_reopen: false,
-            can_block: false,
+        wi_filter: AppliedFilter::default(),
+        board_query: String::new(),
+        suggestions: FilterSuggestions {
+            fields: FilterField::ALL[..6].to_vec(),
+            ..FilterSuggestions::default()
         },
-        children: empty_page(),
-        comments: empty_page(),
+        detail,
+        page: bare_page(panel.clone()),
+        activity: no_activity(),
+        activity_at: ActivityAt::FIRST,
+        panel,
+        children: whole(Vec::new()),
+        comments: whole(Vec::new()),
         comment_view: CommentView {
             comment: comment(1, 1, CommentKind::Note, "N", 2, None),
             author: user(2, None),
             can_edit: false,
             can_delete: false,
         },
-        tags: empty_page(),
+        tags: whole(Vec::new()),
         tag_options: TagOptions { tags: Vec::new() },
+        board_tags: BoardTagOptions::default(),
+        new_board_tags: BoardTagOptions::default(),
+        places: no_places(),
         tag: tag0,
         edited_tag: None,
-        boards: empty_page(),
+        boards: whole(Vec::new()),
         board_view: board_view(&board0, &[], &cards, false),
         board: board_summary(&board0, &[]),
-        board_filters: BoardFilters::default(),
         card: BoardCardView {
             item: Wi::minimal(1, "A").build(),
+            assignee: None,
             tags: Vec::new(),
+            assignee_has_photo: false,
+            sprint: None,
+            release: None,
+            overdue: false,
+            open_blockers: 0,
+            children: None,
         },
         column_cards: cards,
-        sprints: empty_page(),
+        sprints: whole(Vec::new()),
+        planning_items: planning_items(Variant::Empty),
         sprint_view: sprint_view(closed_sprint, false),
         edited_sprint: None,
-        releases: empty_page(),
+        releases: whole(Vec::new()),
         release_view: release_view(released, false),
         edited_release: None,
-        project_audit: empty_page(),
-        platform_audit: empty_page(),
-        audit_order: AuditOrder::Asc,
-        tokens: empty_page(),
+        project_audit: whole(Vec::new()),
+        platform_audit: whole(Vec::new()),
+        order: None,
+        tokens: whole(Vec::new()),
         token: TokenView {
             id: TokenId::new(1).expect("token id"),
             kind: TokenKind::Login,
@@ -812,10 +1723,11 @@ fn empty() -> World {
             issueddt: datetime(2026, 11, 1, 0, 0, 0),
             expiresdt: datetime(2026, 12, 1, 0, 0, 0),
             last_use: None,
+            revoked: true,
             can_revoke: false,
         },
         consent: consent(user(2, None), TokenKind::SetupToken),
-        admin_users: empty_page(),
+        admin_users: whole(Vec::new()),
         admin_user: AdminUserView {
             user: user(2, None),
             is_admin: false,
@@ -838,6 +1750,8 @@ fn empty() -> World {
         error_code: "NOT_FOUND",
         error_requirement: None,
         gantt: GanttView {
+            sprint: None,
+            release: None,
             axis: None,
             rows: Vec::new(),
             sprints: Vec::new(),
@@ -900,19 +1814,34 @@ fn typical() -> World {
         .build(),
     ];
     let detail_item = work_items[0].clone();
-    let card_page = ResultPage {
-        items: vec![
+    let card_page = paged(
+        vec![
             BoardCardView {
                 item: work_items[0].clone(),
+                assignee: Some(user(2, Some("Ana Silva"))),
                 tags: vec![tags[0].clone(), tags[1].clone()],
+                assignee_has_photo: false,
+                sprint: None,
+                release: None,
+                overdue: false,
+                open_blockers: 0,
+                children: None,
             },
             BoardCardView {
                 item: work_items[1].clone(),
+                assignee: None,
                 tags: Vec::new(),
+                assignee_has_photo: false,
+                sprint: None,
+                release: None,
+                overdue: false,
+                open_blockers: 0,
+                children: None,
             },
         ],
-        next: Some(wid(11)),
-    };
+        120,
+        1,
+    );
     let board0 = board(1, "Delivery", &tags[..2], 1);
     let sprints = vec![
         sprint(
@@ -982,6 +1911,32 @@ fn typical() -> World {
             can_delete: false,
         },
     ];
+    let detail = WorkItemDetail {
+        item: detail_item,
+        assignee: Some(user(2, Some("Ana Silva"))),
+        tags: vec![tags[0].clone()],
+        blocked_by: vec![wid(12)],
+        blocks: Vec::new(),
+        can_close: true,
+        can_reopen: false,
+        // A feature: it cannot block (FR-WI-009).
+        can_block: false,
+    };
+    let panel = WorkItemPanelView {
+        detail: detail.clone(),
+        parent: Some(ParentTitle {
+            id: wid(2),
+            title: title("Identity and access"),
+        }),
+        sprint: None,
+        release: Some(ReleaseOption {
+            id: releases[0].id,
+            name: releases[0].name().clone(),
+        }),
+        open_blockers: 2,
+        children: Some(progress(1, 3)),
+        assignee_assignable: true,
+    };
     World {
         variant: Variant::Typical,
         caller: PageCaller::new(CallerContext {
@@ -989,11 +1944,12 @@ fn typical() -> World {
             is_admin: false,
             csrf_token: CSRF.to_owned(),
         }),
-        settings: ProjectSettings {
+        settings: ProjectSettingsView {
+            name: project_name("demo"),
             desc: Some(long("The planner project.\nScrum and Kanban.")),
         },
-        projects: ResultPage {
-            items: vec![
+        projects: paged(
+            vec![
                 ReadableProject {
                     name: project_name("demo"),
                     role: Some(Role::Member),
@@ -1007,27 +1963,32 @@ fn typical() -> World {
                     role: Some(Role::Owner),
                 },
             ],
-            next: Some(project_name("website")),
-        },
+            120,
+            1,
+        ),
         project_item: ReadableProject {
             name: project_name("website"),
             role: Some(Role::Owner),
         },
-        members: ResultPage {
-            items: vec![
+        members: paged(
+            vec![
                 ProjectMember {
                     user: user(2, Some("Ana Silva")),
+                    email: Some("ana.silva@example.com".to_owned()),
                     role: Role::Owner,
                 },
                 ProjectMember {
                     user: user(3, Some("Rui Costa")),
+                    email: None,
                     role: Role::Member,
                 },
             ],
-            next: Some(ProjectRoleId::new(2).expect("role id")),
-        },
+            120,
+            1,
+        ),
         member: ProjectMember {
             user: user(3, Some("Rui Costa")),
+            email: None,
             role: Role::Member,
         },
         search: UserSearchResult {
@@ -1035,8 +1996,28 @@ fn typical() -> World {
             more: false,
         },
         search_multiple: false,
+        wi_rows: no_rows(),
+        wi_row: row(work_items[0].clone()),
         work_item: work_items[2].clone(),
-        edited: Some(work_items[1].clone()),
+        // A nameless assignee reads `User #4` (FR-IDN-031).
+        work_item_view: assigned(work_items[2].clone(), Some(user(4, None))),
+        assignee_options: AssigneeOptions {
+            members: vec![user(2, Some("Ana Silva")), user(3, Some("Rui Costa"))],
+        },
+        form_parent: Some((work_items[0].id, work_items[0].kind())),
+        bulk_options: BulkEditOptions::default(),
+        bulk_fields: bulk_fields(Variant::Empty),
+        creation: CreationOptions {
+            project: project_name("demo"),
+            parent: None,
+            kinds: Vec::new(),
+            sprints: Vec::new(),
+            releases: Vec::new(),
+            assignees: Vec::new(),
+        },
+        parents: WorkItemCandidates::default(),
+        links: WorkItemCandidates::default(),
+        bulk_result: BulkEditResult::default(),
         options: FilterOptions {
             sprints: sprints
                 .iter()
@@ -1052,74 +2033,131 @@ fn typical() -> World {
                     name: r.name().clone(),
                 })
                 .collect(),
+            assignees: vec![
+                user(2, Some("Ana Silva")),
+                user(3, Some("Rui Costa")),
+                user(4, None),
+            ],
         },
-        wi_filters: WorkItemFilters {
-            sprint: Some(2),
-            release: None,
-            parent: None,
+        board_query: String::new(),
+        wi_filter: AppliedFilter {
+            tokens: vec![
+                token(
+                    FilterField::Assignee,
+                    FilterOp::Is,
+                    vec![FilterValue::User(user(3, Some("Rui Costa")))],
+                ),
+                token(
+                    FilterField::Sprint,
+                    FilterOp::Is,
+                    vec![FilterValue::Sprint(SprintOption {
+                        id: SprintId::new(2),
+                        name: name200("Sprint 2"),
+                    })],
+                ),
+            ],
+            search: Some("sign in".to_owned()),
         },
-        detail: WorkItemDetail {
-            item: detail_item,
+        suggestions: FilterSuggestions {
+            field: Some(FilterField::Assignee),
+            op: Some(FilterOp::IsNot),
+            values: vec![
+                FilterValue::Special(SpecialValue::Me),
+                FilterValue::User(user(2, Some("Ana Silva"))),
+                FilterValue::User(user(4, None)),
+            ],
+            ..FilterSuggestions::default()
+        },
+        detail,
+        page: bare_page(panel.clone()),
+        activity: no_activity(),
+        activity_at: ActivityAt::FIRST,
+        panel,
+        children: whole(vec![WorkItemRowView {
+            assignee: Some(user(3, Some("Rui Costa"))),
+            assignee_has_photo: true,
             tags: vec![tags[0].clone()],
-            blocked_by: vec![wid(12)],
-            blocks: Vec::new(),
-            can_close: true,
-            can_reopen: false,
-            // A feature: it cannot block (FR-WI-009).
-            can_block: false,
-        },
-        children: ResultPage {
-            items: vec![work_items[1].clone()],
-            next: None,
-        },
-        comments: ResultPage {
-            items: comment_views.clone(),
-            next: Some(CommentId::new(2)),
-        },
+            sprint: Some(SprintOption {
+                id: sprints[1].id,
+                name: sprints[1].name().clone(),
+            }),
+            ..row(work_items[1].clone())
+        }]),
+        comments: paged(comment_views.clone(), 120, 1),
         comment_view: comment_views[0].clone(),
-        work_items: ResultPage {
-            items: work_items,
-            next: Some(wid(12)),
-        },
+        work_items: paged(
+            work_items
+                .into_iter()
+                .zip([
+                    Some(user(2, Some("Ana Silva"))),
+                    Some(user(3, Some("Rui Costa"))),
+                    None,
+                ])
+                .map(|(item, assignee)| assigned(item, assignee))
+                .collect(),
+            120,
+            1,
+        ),
         tag: tags[1].clone(),
         edited_tag: Some(tags[0].clone()),
-        boards: ResultPage {
-            items: vec![
-                board_summary(&board0, &tags),
-                board_summary(&board(2, "Support", &tags[2..], 10), &tags),
-            ],
-            next: None,
+        boards: whole(vec![
+            board_summary(&board0, &tags),
+            board_summary(&board(2, "Support", &tags[2..], 10), &tags),
+        ]),
+        board_view: {
+            let mut view = board_view(&board0, &tags, &card_page, true);
+            view.filter = AppliedFilter {
+                tokens: vec![
+                    token(
+                        FilterField::Assignee,
+                        FilterOp::Is,
+                        vec![FilterValue::Special(SpecialValue::None)],
+                    ),
+                    token(
+                        FilterField::Tag,
+                        FilterOp::Is,
+                        vec![FilterValue::Tag(tags[0].clone())],
+                    ),
+                ],
+                search: None,
+            };
+            view.switcher = BoardSwitcher {
+                boards: vec![board_ref(1, "Development"), board_ref(2, "Support")],
+                more: false,
+                recent: Vec::new(),
+            };
+            // FR-KBN-037: `2/1` over its limit (red, stated in text), `2/5` within it.
+            view.columns[1].wip_limit = Some(WipLimit::new(1).expect("limit"));
+            view.columns[1].wip_exceeded = true;
+            view.columns[2].wip_limit = Some(WipLimit::new(5).expect("limit"));
+            view
         },
-        board_view: board_view(&board0, &tags, &card_page, true),
         board: board_summary(&board0, &tags),
         tag_options: TagOptions { tags: tags.clone() },
-        tags: ResultPage {
-            items: tags,
-            next: None,
-        },
-        board_filters: BoardFilters {
-            sprint: Some(2),
-            release: None,
-        },
+        board_tags: BoardTagOptions::default(),
+        new_board_tags: BoardTagOptions::default(),
+        places: no_places(),
+        tags: whole(tags),
         card: card_page.items[0].clone(),
         column_cards: card_page,
+        planning_items: planning_items(Variant::Typical),
         sprint_view: sprint_view(sprints[0].clone(), true),
         edited_sprint: Some(sprints[0].clone()),
-        sprints: ResultPage {
-            items: sprints.into_iter().map(|s| sprint_view(s, true)).collect(),
-            next: Some(SprintId::new(2)),
-        },
+        sprints: paged(
+            sprints.into_iter().map(|s| sprint_view(s, true)).collect(),
+            120,
+            1,
+        ),
         release_view: release_view(releases[0].clone(), true),
         edited_release: Some(releases[0].clone()),
-        releases: ResultPage {
-            items: releases
+        releases: whole(
+            releases
                 .into_iter()
                 .map(|r| release_view(r, true))
                 .collect(),
-            next: None,
-        },
-        project_audit: ResultPage {
-            items: vec![
+        ),
+        project_audit: paged(
+            vec![
                 AuditEntryView {
                     entry: audit_entry(
                         1,
@@ -1143,35 +2181,35 @@ fn typical() -> World {
                     user: user(3, Some("Rui Costa")),
                 },
             ],
-            next: Some(AuditEntryId::new(2)),
-        },
-        platform_audit: ResultPage {
-            items: vec![AuditEntryView {
-                entry: audit_entry(
-                    1,
-                    1,
-                    DeviceId::Gui,
-                    AuditAction::Create,
-                    PlatformAuditEntity::Project,
-                    1,
-                ),
-                user: user(1, Some("Admin")),
-            }],
-            next: None,
-        },
-        audit_order: AuditOrder::Desc,
-        tokens: ResultPage {
-            items: vec![TokenView {
+            120,
+            1,
+        ),
+        platform_audit: whole(vec![AuditEntryView {
+            entry: audit_entry(
+                1,
+                1,
+                DeviceId::Gui,
+                AuditAction::Create,
+                PlatformAuditEntity::Project,
+                1,
+            ),
+            user: user(1, Some("Admin")),
+        }]),
+        order: None,
+        tokens: paged(
+            vec![TokenView {
                 id: TokenId::new(5).expect("token id"),
                 kind: TokenKind::Login,
                 deviceid: device(),
                 issueddt: datetime(2026, 11, 30, 14, 5, 9),
                 expiresdt: datetime(2026, 12, 30, 14, 5, 9),
                 last_use: Some(datetime(2026, 11, 30, 14, 5, 9)),
+                revoked: false,
                 can_revoke: true,
             }],
-            next: Some(TokenId::new(5).expect("token id")),
-        },
+            120,
+            1,
+        ),
         token: TokenView {
             id: TokenId::new(5).expect("token id"),
             kind: TokenKind::Login,
@@ -1179,11 +2217,12 @@ fn typical() -> World {
             issueddt: datetime(2026, 11, 30, 14, 5, 9),
             expiresdt: datetime(2026, 12, 30, 14, 5, 9),
             last_use: Some(datetime(2026, 12, 1, 9, 15, 0)),
+            revoked: false,
             can_revoke: true,
         },
         consent: consent(user(1, Some("Admin")), TokenKind::Login),
-        admin_users: ResultPage {
-            items: vec![
+        admin_users: paged(
+            vec![
                 AdminUserView {
                     user: user(1, Some("Admin")),
                     is_admin: true,
@@ -1203,8 +2242,9 @@ fn typical() -> World {
                     can_remove_admin: false,
                 },
             ],
-            next: Some(uid(3)),
-        },
+            120,
+            1,
+        ),
         admin_user: AdminUserView {
             user: user(3, Some("Rui Costa")),
             is_admin: false,
@@ -1233,6 +2273,8 @@ fn typical() -> World {
         error_code: "SPRINT_ALREADY_ACTIVE",
         error_requirement: Some("FR-SPR-008"),
         gantt: GanttView {
+            sprint: None,
+            release: Some(ReleaseId::new(1)),
             axis: Some(axis(date(2026, 11, 16), 30)),
             rows: vec![
                 GanttRow {
@@ -1271,6 +2313,16 @@ fn typical() -> World {
 #[must_use]
 pub fn long_project_name() -> ProjectName {
     project_name(&format!("p{}", "x_9".repeat(16) + "z"))
+}
+
+/// The assignee of the `i`-th maximal Work Item: the payload user, a nameless user, or none, in
+/// turn.
+fn maximal_assignee(i: u32) -> Option<UserRef> {
+    match i % 3 {
+        1 => Some(user(1, Some(XSS))),
+        2 => Some(user(9, None)),
+        _ => None,
+    }
 }
 
 #[allow(clippy::too_many_lines, reason = "fixture data: one field per output")]
@@ -1337,21 +2389,45 @@ fn maximal() -> World {
         .collect();
     // The card fixture carries every tag (FR-KBN-019); the board's cards carry two each, so the
     // 52 columns stay readable in the snapshot.
+    // Every element of FR-KBN-040: Sprint, Release, overdue `planend`, open blockers, child
+    // progress and the assignee's photo.
     let card = BoardCardView {
         item: work_items[0].clone(),
+        assignee: Some(user(1, Some(XSS))),
         tags: tags.clone(),
+        assignee_has_photo: true,
+        sprint: Some(SprintOption {
+            id: SprintId::new(3),
+            name: name200(&t200),
+        }),
+        release: Some(ReleaseOption {
+            id: ReleaseId::new(2),
+            name: name200(&t200),
+        }),
+        overdue: true,
+        open_blockers: 2,
+        children: Some((1, 3)),
     };
-    let cards = ResultPage {
-        items: work_items
+    let cards = paged(
+        work_items
             .iter()
             .take(3)
-            .map(|item| BoardCardView {
+            .zip([Some(user(9, None)), None, Some(user(1, Some(XSS)))])
+            .map(|(item, assignee)| BoardCardView {
                 item: item.clone(),
+                assignee,
+                assignee_has_photo: false,
                 tags: tags[..2].to_vec(),
+                sprint: None,
+                release: None,
+                overdue: false,
+                open_blockers: 0,
+                children: None,
             })
             .collect(),
-        next: Some(wid(103)),
-    };
+        1_000,
+        1,
+    );
     let board0 = board(u16::MAX - 1, &t200, &tags, 100);
     let sprints = vec![
         sprint(
@@ -1399,6 +2475,35 @@ fn maximal() -> World {
         can_grant_admin: true,
         can_remove_admin: true,
     };
+    let detail = WorkItemDetail {
+        item: work_items[9].clone(),
+        assignee: Some(user(9, None)),
+        tags: tags[..25].to_vec(),
+        blocked_by: vec![wid(1), wid(2)],
+        blocks: vec![wid(3), wid(16_777_215)],
+        can_close: true,
+        can_reopen: true,
+        can_block: true,
+    };
+    let panel = WorkItemPanelView {
+        detail: detail.clone(),
+        parent: Some(ParentTitle {
+            id: wid(99),
+            title: title(&t200),
+        }),
+        sprint: Some(SprintOption {
+            id: sprints[0].id,
+            name: sprints[0].name().clone(),
+        }),
+        release: Some(ReleaseOption {
+            id: releases[0].id,
+            name: releases[0].name().clone(),
+        }),
+        open_blockers: 1,
+        children: Some(progress(0, 1_000)),
+        // User 9 is not in `assignee_options` (FR-WI-034).
+        assignee_assignable: false,
+    };
     World {
         variant: Variant::Maximal,
         caller: PageCaller::new(CallerContext {
@@ -1412,11 +2517,12 @@ fn maximal() -> World {
             can_write: true,
             can_manage_settings: true,
         },
-        settings: ProjectSettings {
+        settings: ProjectSettingsView {
+            name: name.clone(),
             desc: Some(long(&text)),
         },
-        projects: ResultPage {
-            items: vec![
+        projects: paged(
+            vec![
                 ReadableProject {
                     name: name.clone(),
                     role: None,
@@ -1426,27 +2532,32 @@ fn maximal() -> World {
                     role: Some(Role::Owner),
                 },
             ],
-            next: Some(name.clone()),
-        },
+            1_000,
+            10,
+        ),
         project_item: ReadableProject {
             name: name.clone(),
             role: None,
         },
-        members: ResultPage {
-            items: vec![
+        members: paged(
+            vec![
                 ProjectMember {
                     user: user(1, Some(XSS)),
+                    email: Some(format!("{XSS}@example.com")),
                     role: Role::Owner,
                 },
                 ProjectMember {
                     user: user(9, None),
+                    email: None,
                     role: Role::Viewer,
                 },
             ],
-            next: Some(ProjectRoleId::new(16_777_215).expect("role id")),
-        },
+            1_000,
+            10,
+        ),
         member: ProjectMember {
             user: user(9, None),
+            email: Some("nameless@example.com".to_owned()),
             role: Role::Viewer,
         },
         search: UserSearchResult {
@@ -1462,8 +2573,28 @@ fn maximal() -> World {
             more: true,
         },
         search_multiple: true,
+        wi_rows: no_rows(),
+        wi_row: row(work_items[0].clone()),
         work_item: work_items[1].clone(),
-        edited: Some(work_items[1].clone()),
+        work_item_view: assigned(work_items[1].clone(), Some(user(9, None))),
+        // The detail's assignee (user 9) is not among them: "(not assignable)" (FR-WI-034).
+        assignee_options: AssigneeOptions {
+            members: vec![user(1, Some(XSS))],
+        },
+        form_parent: Some((wid(99), WorkItemKind::UserStory)),
+        bulk_options: BulkEditOptions::default(),
+        bulk_fields: bulk_fields(Variant::Empty),
+        creation: CreationOptions {
+            project: project_name("demo"),
+            parent: None,
+            kinds: Vec::new(),
+            sprints: Vec::new(),
+            releases: Vec::new(),
+            assignees: Vec::new(),
+        },
+        parents: WorkItemCandidates::default(),
+        links: WorkItemCandidates::default(),
+        bulk_result: BulkEditResult::default(),
         options: FilterOptions {
             sprints: sprints
                 .iter()
@@ -1479,53 +2610,145 @@ fn maximal() -> World {
                     name: r.name().clone(),
                 })
                 .collect(),
+            assignees: vec![user(1, Some(XSS)), user(9, None)],
         },
-        wi_filters: WorkItemFilters {
-            sprint: Some(2),
-            release: Some(1),
-            parent: Some(99),
+        board_query: String::new(),
+        wi_filter: AppliedFilter {
+            tokens: vec![
+                token(
+                    FilterField::Assignee,
+                    FilterOp::Is,
+                    vec![FilterValue::User(user(35, None))],
+                ),
+                token(
+                    FilterField::Assignee,
+                    FilterOp::IsNot,
+                    vec![
+                        FilterValue::Special(SpecialValue::Me),
+                        FilterValue::User(user(1, Some(XSS))),
+                    ],
+                ),
+                token(
+                    FilterField::Tag,
+                    FilterOp::IsOneOf,
+                    tags[..3].iter().cloned().map(FilterValue::Tag).collect(),
+                ),
+                token(
+                    FilterField::Release,
+                    FilterOp::IsNot,
+                    vec![FilterValue::Special(SpecialValue::Released)],
+                ),
+                token(
+                    FilterField::Kind,
+                    FilterOp::IsOneOf,
+                    vec![
+                        FilterValue::Kind(WorkItemKind::Defect),
+                        FilterValue::Kind(WorkItemKind::Issue),
+                    ],
+                ),
+                token(
+                    FilterField::Parent,
+                    FilterOp::Is,
+                    vec![FilterValue::WorkItem(wid(99))],
+                ),
+                token(
+                    FilterField::State,
+                    FilterOp::Is,
+                    vec![FilterValue::State(
+                        planner_business_contracts::dto::WorkItemState::Open,
+                    )],
+                ),
+            ],
+            search: Some(XSS.to_owned()),
         },
-        detail: WorkItemDetail {
-            item: work_items[9].clone(),
-            tags: tags[..25].to_vec(),
-            blocked_by: vec![wid(1), wid(2)],
-            blocks: vec![wid(3), wid(16_777_215)],
-            can_close: true,
-            can_reopen: true,
-            can_block: true,
+        suggestions: FilterSuggestions {
+            field: Some(FilterField::Tag),
+            op: Some(FilterOp::Is),
+            values: std::iter::once(FilterValue::Special(SpecialValue::None))
+                .chain(std::iter::once(FilterValue::Special(SpecialValue::Any)))
+                .chain(tags[..20].iter().cloned().map(FilterValue::Tag))
+                .collect(),
+            more: true,
+            ..FilterSuggestions::default()
         },
-        children: ResultPage {
-            items: work_items.clone(),
-            next: Some(wid(110)),
-        },
-        comments: ResultPage {
-            items: comment_views.clone(),
-            next: Some(CommentId::new(u32::MAX)),
-        },
+        detail,
+        page: bare_page(panel.clone()),
+        activity: no_activity(),
+        activity_at: ActivityAt::FIRST,
+        panel,
+        children: paged(
+            work_items
+                .iter()
+                .cloned()
+                .zip((1..).map(maximal_assignee))
+                .map(|(item, assignee)| WorkItemRowView {
+                    assignee,
+                    ..row(item)
+                })
+                .collect(),
+            1_000,
+            10,
+        ),
+        comments: paged(comment_views.clone(), 1_000, 10),
         comment_view: comment_views[1].clone(),
-        work_items: ResultPage {
-            items: work_items,
-            next: Some(wid(110)),
-        },
+        work_items: paged(
+            work_items
+                .into_iter()
+                .zip((1..).map(maximal_assignee))
+                .map(|(item, assignee)| assigned(item, assignee))
+                .collect(),
+            1_000,
+            10,
+        ),
         tag: tags[0].clone(),
         edited_tag: Some(tags[0].clone()),
-        boards: ResultPage {
-            items: vec![board_summary(&board0, &tags)],
-            next: Some(BoardId::new(u16::MAX - 1)),
+        boards: paged(vec![board_summary(&board0, &tags)], 1_000, 10),
+        board_view: {
+            let mut view = board_view(&board0, &tags, &cards, true);
+            view.filter = AppliedFilter {
+                tokens: vec![
+                    token(
+                        FilterField::Assignee,
+                        FilterOp::IsOneOf,
+                        vec![
+                            FilterValue::Special(SpecialValue::Me),
+                            FilterValue::User(user(9, None)),
+                        ],
+                    ),
+                    token(
+                        FilterField::Tag,
+                        FilterOp::Is,
+                        tags[..2].iter().cloned().map(FilterValue::Tag).collect(),
+                    ),
+                    token(
+                        FilterField::Sprint,
+                        FilterOp::Is,
+                        vec![FilterValue::Special(SpecialValue::Current)],
+                    ),
+                ],
+                search: Some(XSS.to_owned()),
+            };
+            view.switcher = BoardSwitcher {
+                boards: (1..=200)
+                    .map(|i| board_ref(i, &format!("Board {i}")))
+                    .collect(),
+                more: true,
+                recent: vec![board_ref(7, XSS), board_ref(3, "Board 3")],
+            };
+            if let Some(column) = view.columns.get_mut(1) {
+                column.wip_exceeded = true;
+            }
+            view
         },
-        board_view: board_view(&board0, &tags, &cards, true),
         board: board_summary(&board0, &tags),
-        board_filters: BoardFilters {
-            sprint: Some(2),
-            release: Some(1),
-        },
         card,
         column_cards: cards,
         tag_options: TagOptions { tags: tags.clone() },
-        tags: ResultPage {
-            items: tags,
-            next: Some(TagId::new(50)),
-        },
+        board_tags: BoardTagOptions::default(),
+        new_board_tags: BoardTagOptions::default(),
+        places: no_places(),
+        tags: paged(tags, 1_000, 10),
+        planning_items: planning_items(Variant::Maximal),
         sprint_view: SprintView {
             sprint: sprints[1].clone(),
             can_edit: true,
@@ -1534,10 +2757,11 @@ fn maximal() -> World {
             can_delete: true,
         },
         edited_sprint: Some(sprints[1].clone()),
-        sprints: ResultPage {
-            items: sprints.into_iter().map(|s| sprint_view(s, true)).collect(),
-            next: Some(SprintId::new(1)),
-        },
+        sprints: paged(
+            sprints.into_iter().map(|s| sprint_view(s, true)).collect(),
+            1_000,
+            10,
+        ),
         release_view: ReleaseView {
             release: releases[0].clone(),
             can_edit: true,
@@ -1545,15 +2769,16 @@ fn maximal() -> World {
             can_delete: true,
         },
         edited_release: Some(releases[0].clone()),
-        releases: ResultPage {
-            items: releases
+        releases: paged(
+            releases
                 .into_iter()
                 .map(|r| release_view(r, true))
                 .collect(),
-            next: Some(ReleaseId::new(1)),
-        },
-        project_audit: ResultPage {
-            items: [
+            1_000,
+            10,
+        ),
+        project_audit: paged(
+            [
                 ProjectAuditEntity::WorkItem,
                 ProjectAuditEntity::Comment,
                 ProjectAuditEntity::Tag,
@@ -1584,10 +2809,11 @@ fn maximal() -> World {
                 },
             })
             .collect(),
-            next: Some(AuditEntryId::new(u32::MAX)),
-        },
-        platform_audit: ResultPage {
-            items: [
+            1_000,
+            10,
+        ),
+        platform_audit: paged(
+            [
                 PlatformAuditEntity::Project,
                 PlatformAuditEntity::User,
                 PlatformAuditEntity::Role,
@@ -1600,11 +2826,12 @@ fn maximal() -> World {
                 user: user(9, None),
             })
             .collect(),
-            next: Some(AuditEntryId::new(4)),
-        },
-        audit_order: AuditOrder::Asc,
-        tokens: ResultPage {
-            items: vec![
+            1_000,
+            10,
+        ),
+        order: Some(ListOrder::Desc),
+        tokens: paged(
+            vec![
                 TokenView {
                     id: TokenId::new(16_777_215).expect("token id"),
                     kind: TokenKind::Login,
@@ -1612,6 +2839,7 @@ fn maximal() -> World {
                     issueddt: datetime(2024, 2, 29, 0, 0, 0),
                     expiresdt: datetime(2025, 2, 28, 23, 59, 59),
                     last_use: Some(datetime(2025, 1, 29, 23, 59, 59)),
+                    revoked: false,
                     can_revoke: true,
                 },
                 TokenView {
@@ -1621,11 +2849,13 @@ fn maximal() -> World {
                     issueddt: datetime(2026, 11, 30, 14, 5, 9),
                     expiresdt: datetime(2027, 11, 30, 14, 5, 9),
                     last_use: None,
+                    revoked: true,
                     can_revoke: false,
                 },
             ],
-            next: Some(TokenId::new(2).expect("token id")),
-        },
+            1_000,
+            10,
+        ),
         token: TokenView {
             id: TokenId::new(16_777_215).expect("token id"),
             kind: TokenKind::Login,
@@ -1633,19 +2863,21 @@ fn maximal() -> World {
             issueddt: datetime(2024, 2, 29, 0, 0, 0),
             expiresdt: datetime(2025, 2, 28, 23, 59, 59),
             last_use: None,
+            revoked: false,
             can_revoke: true,
         },
         consent: consent(user(9, Some(XSS)), TokenKind::SetupToken),
-        admin_users: ResultPage {
-            items: vec![
+        admin_users: paged(
+            vec![
                 nameless_admin.clone(),
                 AdminUserView {
                     user: user(1, Some(XSS)),
                     ..nameless_admin.clone()
                 },
             ],
-            next: Some(uid(16_777_215)),
-        },
+            1_000,
+            10,
+        ),
         admin_user: nameless_admin,
         profile: profile(9, Some(XSS), Some(XSS), Some(&t200), true),
         profile_path: ProfilePath::Admin(uid(16_777_215)),
@@ -1679,6 +2911,8 @@ fn maximal() -> World {
 /// Every mark of the chart, inverted bars included, over three months.
 fn maximal_gantt(t200: &str) -> GanttView {
     GanttView {
+        sprint: Some(SprintId::new(2)),
+        release: Some(ReleaseId::new(1)),
         axis: Some(axis(date(2026, 11, 16), 62)),
         rows: vec![
             GanttRow {
@@ -1706,4 +2940,20 @@ fn maximal_gantt(t200: &str) -> GanttView {
             gantt_release(2, t200, None, Some(61)),
         ],
     }
+}
+
+/// The assignee token of `filter`, read as the pages' former assignee filter: a user id, or no
+/// assignee (`assignee=None`, `assignee=none` or `no_assignee=true`); `None` without one.
+#[must_use]
+pub fn assignee_of(filter: &planner_business_contracts::dto::FilterInput) -> Option<AssigneeInput> {
+    filter
+        .pairs
+        .iter()
+        .find_map(|(key, value)| match (key.as_str(), value.as_str()) {
+            ("assignee", "None" | "none") | ("no_assignee", "true") => {
+                Some(AssigneeInput::Unassigned)
+            }
+            ("assignee", id) => id.parse().ok().map(AssigneeInput::User),
+            _ => None,
+        })
 }

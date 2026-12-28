@@ -3,13 +3,13 @@
     `color_none`; the edit form sets the well to the tag's colour, or checks `color_none` when
     the tag has none. -#}
 {%- if let Some(t) = tag %}
-<tr class="edit"><td colspan="6">
+<tr class="edit" data-restore><td colspan="6">
 <form novalidate class="card card-sm tag-form" hx-patch="/projects/{{ project.name.as_str() }}/tags/{{ t.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit tag</h2>
 </div>
 {%- else %}
-<form novalidate class="card mb-3 tag-form" hx-post="/projects/{{ project.name.as_str() }}/tags" hx-target="#tag-rows" hx-swap="afterbegin">
+<form novalidate class="card mb-3 tag-form" hx-post="/projects/{{ project.name.as_str() }}/tags" hx-swap="none">
 <div class="card-header">
 <h2 class="card-title">New tag</h2>
 </div>
@@ -19,11 +19,11 @@
 <div class="row g-3 mb-3">
 <div class="col-md-6">
 <label class="form-label" for="tag-name">Name</label>
-<input type="text" class="form-control" id="tag-name" name="name" required pattern="[a-z0-9_\-]{1,50}" value="{% if let Some(t) = tag %}{{ t.name.as_str() }}{% endif %}">
+<input type="text" class="form-control" id="tag-name" name="name" required value="{% if let Some(t) = tag %}{{ t.name.as_str() }}{% endif %}">
 </div>
 <div class="col-md-6">
 <label class="form-label" for="tag-value">Value</label>
-<input type="text" class="form-control" id="tag-value" name="value" pattern="[a-z0-9_\-]{1,50}" value="{% if let Some(t) = tag %}{% if let Some(value) = t.value %}{{ value.as_str() }}{% endif %}{% endif %}">
+<input type="text" class="form-control" id="tag-value" name="value" value="{% if let Some(t) = tag %}{% if let Some(value) = t.value %}{{ value.as_str() }}{% endif %}{% endif %}">
 <small class="form-hint">Optional: empty for a simple tag, a value for a scoped tag <code>name::value</code>.</small>
 </div>
 </div>
@@ -44,8 +44,10 @@
 </div>
 <div class="card-footer">
 <div class="btn-list justify-content-end">
-{%- if let Some(t) = tag %}
-<button type="button" class="btn" hx-get="/projects/{{ project.name.as_str() }}/tags/{{ t.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">Cancel</button>
+{%- if tag.is_some() %}
+<button type="button" class="btn" data-cancel="restore">Cancel</button>
+{%- else %}
+<button type="button" class="btn" data-cancel="slot">Cancel</button>
 {%- endif %}
 <button type="submit" class="btn btn-primary">Save</button>
 </div>

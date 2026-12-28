@@ -1,5 +1,6 @@
 //! Fake of `IPhotoStore`: the photo directory in memory.
 
+use crate::clock::now;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -87,7 +88,7 @@ impl IPhotoStore for FakePhotoStore {
                 rule: "content not empty",
             });
         }
-        self.insert(&PhotoFileName::Photo(*key), content, UtcDateTime::now());
+        self.insert(&PhotoFileName::Photo(*key), content, now());
         Ok(())
     }
 
@@ -99,11 +100,11 @@ impl IPhotoStore for FakePhotoStore {
             .map(|f| f.content.clone()))
     }
 
-    async fn touch(&self, key: &PhotoKey) -> Result<bool, DataError> {
+    async fn touch(&self, key: &PhotoKey, at: UtcDateTime) -> Result<bool, DataError> {
         self.faults.check()?;
         match self.lock().get_mut(&file_key(&PhotoFileName::Photo(*key))) {
             Some(file) => {
-                file.modified = UtcDateTime::now();
+                file.modified = at;
                 Ok(true)
             }
             None => Ok(false),

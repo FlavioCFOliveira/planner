@@ -2,29 +2,32 @@
 //! whose database does not exist, or whose runtime grants are revoked, fails with
 //! `DataError::Other`, as the server refuses it.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
 };
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page};
+use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::query::{Condition, ReleaseState, Search, WorkItemQuery};
 use planner_data::repositories::{
-    BlockingFilter, BoardCardFilter, BoardColumnFilter, BoardFilter, CommentFilter,
+    ActivityFilter, ActivityKey, ActivityPage, AssignedTo, AssignedWorkItem, BlockingFilter,
+    BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress, CommentFilter,
     IBlockingRepository, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
     ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository, IReleaseRepository,
-    ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository,
+    ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository, OutlineScope,
     ProjectAuditLogFilter, ProjectSettingsFilter, ReleaseFilter, SprintFilter, TagFilter,
-    WorkItemFilter, WorkItemOutline, WorkItemState, WorkItemTagFilter,
+    WorkItemEnds, WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
 };
 use planner_domain::entities::{
     AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
     NewAuditEntry, NewBoard, NewBoardColumn, NewComment, NewRelease, NewSprint, NewTag,
     NewWorkItem, ProjectSettings, Release, Sprint, Tag, WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, SprintState, WorkItemKind};
+use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, SprintState};
 use planner_domain::ids::{
-    AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId,
 };
 use planner_domain::values::{ProjectName, TagName, TagValue};
 
@@ -33,7 +36,7 @@ use super::state::{
     BoardRow, ProjectDb, State, check_work_item_references, delete_board, delete_board_column,
     delete_tag, delete_work_item, is_issue, require, restrict, same_name, small, unique,
 };
-use super::view::{View, check_limit, impl_read};
+use super::view::{View, check_limit, impl_read, interval, page_of};
 use super::{FakeBackend, FakeData, Faults, Tx, fake_common, other};
 
 /// Declares a fake project repository struct with its `new` and `fail_next`.
@@ -70,8 +73,6 @@ impl View for FakeProjectSettingsRepository {
     const TABLE: &'static str = "project_settings";
 
     fn key((): &()) {}
-
-    fn id((): &()) {}
 
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<((), ProjectSettings)>, DataError> {
         Ok(state
@@ -133,10 +134,6 @@ impl View for FakeSprintRepository {
 
     fn key(id: &SprintId) -> SprintId {
         *id
-    }
-
-    fn id(key: &SprintId) -> SprintId {
-        *key
     }
 
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(SprintId, Sprint)>, DataError> {
@@ -281,23 +278,6 @@ impl ISprintRepository<FakeBackend> for FakeSprintRepository {
                 .map(|s| s.id))
         })
     }
-
-    async fn list_all(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-    ) -> Result<Vec<Sprint>, DataError> {
-        self.faults.check()?;
-        self.data.read(tx, |state| {
-            Ok(state
-                .project(project)?
-                .sprints
-                .rows
-                .values()
-                .cloned()
-                .collect())
-        })
-    }
 }
 
 // --- releases --------------------------------------------------------------------------------
@@ -320,10 +300,6 @@ impl View for FakeReleaseRepository {
 
     fn key(id: &ReleaseId) -> ReleaseId {
         *id
-    }
-
-    fn id(key: &ReleaseId) -> ReleaseId {
-        *key
     }
 
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(ReleaseId, Release)>, DataError> {
@@ -426,24 +402,7 @@ impl IDeleteRepository<FakeBackend> for FakeReleaseRepository {
     }
 }
 
-impl IReleaseRepository<FakeBackend> for FakeReleaseRepository {
-    async fn list_all(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-    ) -> Result<Vec<Release>, DataError> {
-        self.faults.check()?;
-        self.data.read(tx, |state| {
-            Ok(state
-                .project(project)?
-                .releases
-                .rows
-                .values()
-                .cloned()
-                .collect())
-        })
-    }
-}
+impl IReleaseRepository<FakeBackend> for FakeReleaseRepository {}
 
 // --- work_items ------------------------------------------------------------------------------
 
@@ -468,22 +427,94 @@ fn work_item_matches(item: &WorkItem, filter: &WorkItemFilter) -> bool {
         && filter
             .parent
             .is_none_or(|p| item.parent().is_some_and(|parent| parent.id == p))
-        && (filter.kinds.is_empty() || filter.kinds.contains(&item.kind()))
-        && filter
-            .title
-            .as_deref()
-            .is_none_or(|t| title_contains(item.title.as_str(), t))
-        && filter.state.is_none_or(|state| match state {
-            WorkItemState::Open => item.closeddt().is_none(),
-            WorkItemState::Closed => item.closeddt().is_some(),
-        })
 }
 
-/// Whether `title` contains `text`, ignoring letter case only (FR-VIEW-031). The MariaDB
+/// Whether `title` contains `text`, ignoring letter case only (FR-VIEW-041). The MariaDB
 /// collation `utf8mb4_uca1400_nopad_as_ci` also equates other tertiary differences (TOQ-053);
 /// the fake compares lower-cased text, which covers the case-only examples.
 fn title_contains(title: &str, text: &str) -> bool {
     title.to_lowercase().contains(&text.to_lowercase())
+}
+
+/// A count of fake rows, which a test never makes exceed `u32`.
+fn fake_count(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// Refuses an empty list in a condition of `query`, as the data layer does (LA19).
+fn check_query(query: &WorkItemQuery) -> Result<(), DataError> {
+    let empty = query.conditions.iter().any(|c| match c {
+        Condition::AssigneeNotIn(v) | Condition::AssigneeIn(v) => v.is_empty(),
+        Condition::TagNoneOf(v) | Condition::TagAnyOf(v) => v.is_empty(),
+        Condition::KindIn(v) | Condition::KindNotIn(v) => v.is_empty(),
+        _ => false,
+    });
+    if empty {
+        Err(DataError::InvalidInput {
+            table: "work_items",
+            column: "condition",
+            rule: "non-empty list",
+        })
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether `item` of `db` meets `query` (layered-architecture.md Work Item query).
+fn query_matches(db: &ProjectDb, item: &WorkItem, query: &WorkItemQuery) -> bool {
+    let tags: BTreeSet<TagId> = db
+        .work_item_tags
+        .rows
+        .keys()
+        .filter(|(w, _)| *w == item.id)
+        .map(|(_, t)| *t)
+        .collect();
+    let released = |state: ReleaseState| {
+        item.release()
+            .and_then(|r| db.releases.rows.get(&r))
+            .is_some_and(|r| r.releaseddt().is_some() == (state == ReleaseState::Released))
+    };
+    let parent = item.parent().map(|p| p.id);
+    let linked = |blocker, blocked| db.blockings.rows.contains_key(&(blocker, blocked));
+    let condition = |c: &Condition| match c {
+        Condition::AssigneeIs(u) => item.assignee() == Some(*u),
+        Condition::AssigneeNotIn(us) => item.assignee().is_none_or(|a| !us.contains(&a)),
+        Condition::AssigneeIn(us) => item.assignee().is_some_and(|a| us.contains(&a)),
+        Condition::AssigneeNone => item.assignee().is_none(),
+        Condition::AssigneeAny => item.assignee().is_some(),
+        Condition::TagHas(t) => tags.contains(t),
+        Condition::TagNoneOf(ts) => !ts.iter().any(|t| tags.contains(t)),
+        Condition::TagAnyOf(ts) => ts.iter().any(|t| tags.contains(t)),
+        Condition::TagNone => tags.is_empty(),
+        Condition::TagAny => !tags.is_empty(),
+        Condition::SprintIs(s) => item.sprint() == Some(*s),
+        Condition::SprintNot(s) => item.sprint() != Some(*s),
+        Condition::SprintNone => item.sprint().is_none(),
+        Condition::SprintAny => item.sprint().is_some(),
+        Condition::ReleaseIs(r) => item.release() == Some(*r),
+        Condition::ReleaseNot(r) => item.release() != Some(*r),
+        Condition::ReleaseNone => item.release().is_none(),
+        Condition::ReleaseAny => item.release().is_some(),
+        Condition::ReleaseStateIs(state) => released(*state),
+        Condition::ReleaseStateNot(state) => !released(*state),
+        Condition::KindIn(ks) => ks.contains(&item.kind()),
+        Condition::KindNotIn(ks) => !ks.contains(&item.kind()),
+        Condition::ParentIs(p) => parent == Some(*p),
+        Condition::ParentNot(p) => parent != Some(*p),
+        Condition::ParentNone => parent.is_none(),
+        Condition::ParentAny => parent.is_some(),
+        Condition::IdNot(id) => item.id != *id,
+        Condition::NotBlocking(blocked) => !linked(item.id, *blocked),
+        Condition::NotBlockedBy(blocker) => !linked(*blocker, item.id),
+        Condition::Open => item.closeddt().is_none(),
+        Condition::Closed => item.closeddt().is_some(),
+        Condition::Never => false,
+    };
+    query.conditions.iter().all(condition)
+        && query.search.as_ref().is_none_or(|search| match search {
+            Search::Title(text) => title_contains(item.title.as_str(), text),
+            Search::Id(id) => item.id == *id,
+        })
 }
 
 impl View for FakeWorkItemRepository {
@@ -492,10 +523,6 @@ impl View for FakeWorkItemRepository {
 
     fn key(id: &WorkItemId) -> WorkItemId {
         *id
-    }
-
-    fn id(key: &WorkItemId) -> WorkItemId {
-        *key
     }
 
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(WorkItemId, WorkItem)>, DataError> {
@@ -534,6 +561,7 @@ impl ICreateRepository<FakeBackend> for FakeWorkItemRepository {
                 new.closeddt(),
                 new.sprint(),
                 new.release(),
+                new.assignee(),
             );
             check_work_item_references(db, &item)?;
             db.work_items.rows.insert(id, item);
@@ -568,6 +596,7 @@ impl IUpdateRepository<FakeBackend> for FakeWorkItemRepository {
                 entity.closeddt(),
                 entity.sprint(),
                 entity.release(),
+                entity.assignee(),
             );
             check_work_item_references(db, &item)?;
             db.work_items.rows.insert(entity.id, item);
@@ -587,6 +616,12 @@ impl IDeleteRepository<FakeBackend> for FakeWorkItemRepository {
         self.data
             .write(tx, |state| delete_work_item(state.project_mut(scope)?, *id))
     }
+}
+
+/// The rows of `ids` that exist, each once, in ascending id.
+fn rows_by_ids<K: Ord + Copy, V: Clone>(rows: &BTreeMap<K, V>, ids: &[K]) -> Vec<V> {
+    let ids: BTreeSet<K> = ids.iter().copied().collect();
+    ids.iter().filter_map(|id| rows.get(id).cloned()).collect()
 }
 
 /// The ids of the open Work Items of `project` meeting `select`, in ascending id.
@@ -647,29 +682,11 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
         })
     }
 
-    async fn list_all(
-        &self,
-        tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-        filter: &WorkItemFilter,
-    ) -> Result<Vec<WorkItem>, DataError> {
-        self.faults.check()?;
-        self.data.read(tx, |state| {
-            Ok(state
-                .project(project)?
-                .work_items
-                .rows
-                .values()
-                .filter(|w| work_item_matches(w, filter))
-                .cloned()
-                .collect())
-        })
-    }
-
     async fn list_outline(
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
+        scope: OutlineScope<'_>,
     ) -> Result<Vec<WorkItemOutline>, DataError> {
         self.faults.check()?;
         self.data.read(tx, |state| {
@@ -678,7 +695,7 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                 .work_items
                 .rows
                 .values()
-                .filter(|w| w.kind() != WorkItemKind::Issue)
+                .filter(|w| !scope.without.contains(&w.kind()))
                 .map(|w| {
                     let closed = w.closeddt().is_some();
                     WorkItemOutline {
@@ -686,10 +703,123 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                         kind: w.kind(),
                         parent: w.parent().map(|p| p.id),
                         closed,
-                        title: (!closed).then(|| w.title.clone()),
+                        title: (!closed || scope.closed_titles).then(|| w.title.clone()),
                     }
                 })
                 .collect())
+        })
+    }
+
+    async fn list_assigned(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        to: AssignedTo,
+    ) -> Result<Vec<AssignedWorkItem>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .work_items
+                .rows
+                .values()
+                .filter(|w| match to {
+                    AssignedTo::Sprint(id) => w.sprint() == Some(id),
+                    AssignedTo::Release(id) => w.release() == Some(id),
+                })
+                .map(|w| AssignedWorkItem {
+                    id: w.id,
+                    kind: w.kind(),
+                    title: w.title.clone(),
+                    closed: w.closeddt().is_some(),
+                    assignee: w.assignee(),
+                })
+                .collect())
+        })
+    }
+
+    async fn list_view(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        query: &WorkItemQuery,
+        page: &PageRequest,
+    ) -> Result<Page<WorkItem>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, page.limit)?;
+        check_query(query)?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            let items = db
+                .work_items
+                .rows
+                .values()
+                .filter(|w| query_matches(db, w, query))
+                .cloned()
+                .collect();
+            Ok(page_of(items, page))
+        })
+    }
+
+    async fn child_progress(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        parents: &[WorkItemId],
+    ) -> Result<Vec<ChildProgress>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            let mut out: Vec<ChildProgress> = Vec::new();
+            let wanted: BTreeSet<WorkItemId> = parents.iter().copied().collect();
+            for parent in wanted {
+                let children: Vec<&WorkItem> = db
+                    .work_items
+                    .rows
+                    .values()
+                    .filter(|w| w.parent().is_some_and(|p| p.id == parent))
+                    .collect();
+                if children.is_empty() {
+                    continue;
+                }
+                let closed = children.iter().filter(|w| w.closeddt().is_some()).count();
+                out.push(ChildProgress {
+                    parent,
+                    total: fake_count(children.len()),
+                    closed: fake_count(closed),
+                });
+            }
+            Ok(out)
+        })
+    }
+
+    async fn list_assignees(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Vec<UserId>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let ids: std::collections::BTreeSet<UserId> = state
+                .project(project)?
+                .work_items
+                .rows
+                .values()
+                .filter_map(WorkItem::assignee)
+                .collect();
+            Ok(ids.into_iter().collect())
+        })
+    }
+
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[WorkItemId],
+    ) -> Result<Vec<WorkItem>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(rows_by_ids(&state.project(project)?.work_items.rows, ids))
         })
     }
 
@@ -735,13 +865,6 @@ impl View for FakeBlockingRepository {
 
     fn key(id: &BlockingKey) -> (WorkItemId, WorkItemId) {
         (id.blocker, id.blocked)
-    }
-
-    fn id(key: &(WorkItemId, WorkItemId)) -> BlockingKey {
-        BlockingKey {
-            blocker: key.0,
-            blocked: key.1,
-        }
     }
 
     fn rows(
@@ -805,6 +928,39 @@ impl IDeleteRepository<FakeBackend> for FakeBlockingRepository {
 }
 
 impl IBlockingRepository<FakeBackend> for FakeBlockingRepository {
+    async fn open_blocker_counts(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        blocked: &[WorkItemId],
+    ) -> Result<Vec<(WorkItemId, u32)>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            let wanted: BTreeSet<WorkItemId> = blocked.iter().copied().collect();
+            let mut out = Vec::new();
+            for wiid in wanted {
+                let count = db
+                    .blockings
+                    .rows
+                    .keys()
+                    .filter(|(blocker, b)| {
+                        *b == wiid
+                            && db
+                                .work_items
+                                .rows
+                                .get(blocker)
+                                .is_some_and(|w| w.closeddt().is_none())
+                    })
+                    .count();
+                if count > 0 {
+                    out.push((wiid, fake_count(count)));
+                }
+            }
+            Ok(out)
+        })
+    }
+
     async fn lock_links_of(
         &self,
         tx: &mut Tx<'_>,
@@ -900,10 +1056,6 @@ impl View for FakeTagRepository {
 
     fn key(id: &TagId) -> TagId {
         *id
-    }
-
-    fn id(key: &TagId) -> TagId {
-        *key
     }
 
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(TagId, Tag)>, DataError> {
@@ -1018,6 +1170,25 @@ impl ITagRepository<FakeBackend> for FakeTagRepository {
                 .cloned())
         })
     }
+
+    async fn lock_ids_of_name(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        name: &TagName,
+    ) -> Result<Vec<TagId>, DataError> {
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            Ok(state
+                .project(project)?
+                .tags
+                .rows
+                .values()
+                .filter(|t| t.name == *name)
+                .map(|t| t.id)
+                .collect())
+        })
+    }
 }
 
 // --- work_item_tags --------------------------------------------------------------------------
@@ -1040,13 +1211,6 @@ impl View for FakeWorkItemTagRepository {
 
     fn key(id: &WorkItemTagKey) -> (WorkItemId, TagId) {
         (id.wiid, id.tag)
-    }
-
-    fn id(key: &(WorkItemId, TagId)) -> WorkItemTagKey {
-        WorkItemTagKey {
-            wiid: key.0,
-            tag: key.1,
-        }
     }
 
     fn rows(
@@ -1211,10 +1375,6 @@ impl View for FakeCommentRepository {
         *id
     }
 
-    fn id(key: &CommentId) -> CommentId {
-        *key
-    }
-
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(CommentId, Comment)>, DataError> {
         Ok(clone_rows(&state.project(scope)?.comments.rows))
     }
@@ -1304,7 +1464,19 @@ impl IDeleteRepository<FakeBackend> for FakeCommentRepository {
     }
 }
 
-impl ICommentRepository<FakeBackend> for FakeCommentRepository {}
+impl ICommentRepository<FakeBackend> for FakeCommentRepository {
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[CommentId],
+    ) -> Result<Vec<Comment>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(rows_by_ids(&state.project(project)?.comments.rows, ids))
+        })
+    }
+}
 
 // --- boards ----------------------------------------------------------------------------------
 
@@ -1337,7 +1509,9 @@ fn board_entity(db: &ProjectDb, id: BoardId, row: &BoardRow) -> Result<Board, Da
         match (column.kind, column.position()) {
             (BoardColumnKind::Open, None) => open = Some(column.id),
             (BoardColumnKind::Closed, None) => closed = Some(column.id),
-            (BoardColumnKind::Tag(tag), Some(position)) => tags.push((column.id, tag, position)),
+            (BoardColumnKind::Tag(tag), Some(position)) => {
+                tags.push((column.id, tag, position, column.wip_limit()));
+            }
             _ => return Err(other(format!("board {}: inconsistent column", id.get()))),
         }
     }
@@ -1357,10 +1531,6 @@ impl View for FakeBoardRepository {
 
     fn key(id: &BoardId) -> BoardId {
         *id
-    }
-
-    fn id(key: &BoardId) -> BoardId {
-        *key
     }
 
     fn rows(state: &State, scope: &ProjectName) -> Result<Vec<(BoardId, Board)>, DataError> {
@@ -1505,10 +1675,6 @@ impl View for FakeBoardColumnRepository {
         *id
     }
 
-    fn id(key: &BoardColumnId) -> BoardColumnId {
-        *key
-    }
-
     fn rows(
         state: &State,
         scope: &ProjectName,
@@ -1570,7 +1736,7 @@ impl ICreateRepository<FakeBackend> for FakeBoardColumnRepository {
                 .next_id(|n| small(n).map(BoardColumnId::new))?;
             db.board_columns.rows.insert(
                 id,
-                BoardColumn::restore(id, new.board(), new.kind(), new.position()),
+                BoardColumn::restore(id, new.board(), new.kind(), new.position(), None),
             );
             Ok(id)
         })
@@ -1591,8 +1757,13 @@ impl IUpdateRepository<FakeBackend> for FakeBoardColumnRepository {
                 return Ok(false);
             };
             // Mutable: position (R6).
-            *stored =
-                BoardColumn::restore(stored.id, stored.board(), stored.kind, entity.position());
+            *stored = BoardColumn::restore(
+                stored.id,
+                stored.board(),
+                stored.kind,
+                entity.position(),
+                entity.wip_limit(),
+            );
             Ok(true)
         })
     }
@@ -1647,17 +1818,18 @@ impl IRepository for FakeBoardCardRepository {
     type Filter = BoardCardFilter;
 }
 
-/// Whether `card` meets `filter`; the Sprint and Release conditions read its Work Item.
-fn card_matches(db: &ProjectDb, card: &BoardCard, filter: &BoardCardFilter) -> bool {
-    let item = || db.work_items.rows.get(&card.wiid());
-    filter.column.is_none_or(|c| card.column() == c)
-        && filter.wiid.is_none_or(|w| card.wiid() == w)
-        && filter
-            .sprint
-            .is_none_or(|s| item().is_some_and(|w| w.sprint() == Some(s)))
-        && filter
-            .release
-            .is_none_or(|r| item().is_some_and(|w| w.release() == Some(r)))
+/// Whether `card` meets `filter`; the Sprint, Release and assignee conditions read its Work
+/// Item.
+fn card_matches(card: &BoardCard, filter: &BoardCardFilter) -> bool {
+    filter.column.is_none_or(|c| card.column() == c) && filter.wiid.is_none_or(|w| card.wiid() == w)
+}
+
+/// Whether the Work Item of `card` meets `query`.
+fn card_query_matches(db: &ProjectDb, card: &BoardCard, query: &WorkItemQuery) -> bool {
+    db.work_items
+        .rows
+        .get(&card.wiid())
+        .is_some_and(|w| query_matches(db, w, query))
 }
 
 impl View for FakeBoardCardRepository {
@@ -1668,13 +1840,6 @@ impl View for FakeBoardCardRepository {
         (id.column, id.wiid)
     }
 
-    fn id(key: &(BoardColumnId, WorkItemId)) -> BoardCardKey {
-        BoardCardKey {
-            column: key.0,
-            wiid: key.1,
-        }
-    }
-
     fn rows(
         state: &State,
         scope: &ProjectName,
@@ -1682,15 +1847,8 @@ impl View for FakeBoardCardRepository {
         Ok(clone_rows(&state.project(scope)?.board_cards.rows))
     }
 
-    fn matches(
-        state: &State,
-        scope: &ProjectName,
-        card: &BoardCard,
-        filter: &BoardCardFilter,
-    ) -> bool {
-        state
-            .project(scope)
-            .is_ok_and(|db| card_matches(db, card, filter))
+    fn matches(_: &State, _: &ProjectName, card: &BoardCard, filter: &BoardCardFilter) -> bool {
+        card_matches(card, filter)
     }
 }
 
@@ -1831,50 +1989,97 @@ impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
         })
     }
 
-    async fn page_after(
+    async fn page(
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
         column: BoardColumnId,
-        filter: &BoardCardFilter,
-        after: Option<WorkItemId>,
+        query: &WorkItemQuery,
+        offset: u64,
         limit: u16,
-    ) -> Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError> {
+    ) -> Result<Vec<(BoardCard, WorkItem)>, DataError> {
         self.faults.check()?;
         check_limit(Self::TABLE, limit)?;
+        check_query(query)?;
         self.data.read(tx, |state| {
             let db = state.project(project)?;
-            let cursor = match after {
-                Some(wiid) => {
-                    let card = db
-                        .board_cards
-                        .rows
-                        .get(&(column, wiid))
-                        .ok_or(DataError::NotFound)?;
-                    Some((card.position(), wiid))
-                }
-                None => None,
-            };
             let mut cards: Vec<BoardCard> = db
                 .board_cards
                 .rows
                 .values()
-                .filter(|c| c.column() == column && card_matches(db, c, filter))
-                .filter(|c| cursor.is_none_or(|cur| (c.position(), c.wiid()) > cur))
+                .filter(|c| c.column() == column && card_query_matches(db, c, query))
                 .copied()
                 .collect();
             cards.sort_by_key(|c| (c.position(), c.wiid()));
-            cards.truncate(usize::from(limit));
-            let next = if cards.len() == usize::from(limit) {
-                cards.last().map(BoardCard::wiid)
-            } else {
-                None
-            };
-            let items = cards
+            Ok(interval(cards, offset, limit)
                 .into_iter()
                 .filter_map(|c| db.work_items.rows.get(&c.wiid()).map(|w| (c, w.clone())))
+                .collect())
+        })
+    }
+
+    async fn page_up_to(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        card: &BoardCard,
+        query: &WorkItemQuery,
+        limit: u16,
+    ) -> Result<Vec<(BoardCard, WorkItem)>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, limit)?;
+        check_query(query)?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            let place = (card.position(), card.wiid());
+            let mut cards: Vec<BoardCard> = db
+                .board_cards
+                .rows
+                .values()
+                .filter(|c| {
+                    c.column() == card.column()
+                        && (c.position(), c.wiid()) <= place
+                        && card_query_matches(db, c, query)
+                })
+                .copied()
                 .collect();
-            Ok(Page { items, next })
+            cards.sort_by_key(|c| std::cmp::Reverse((c.position(), c.wiid())));
+            Ok(interval(cards, 0, limit)
+                .into_iter()
+                .filter_map(|c| db.work_items.rows.get(&c.wiid()).map(|w| (c, w.clone())))
+                .collect())
+        })
+    }
+
+    async fn count_by_column(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        columns: &[BoardColumnId],
+        query: Option<&WorkItemQuery>,
+    ) -> Result<Vec<(BoardColumnId, u32)>, DataError> {
+        self.faults.check()?;
+        if let Some(query) = query {
+            check_query(query)?;
+        }
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            let wanted: BTreeSet<BoardColumnId> = columns.iter().copied().collect();
+            let mut out = Vec::new();
+            for column in wanted {
+                let count = db
+                    .board_cards
+                    .rows
+                    .values()
+                    .filter(|c| {
+                        c.column() == column && query.is_none_or(|q| card_query_matches(db, c, q))
+                    })
+                    .count();
+                if count > 0 {
+                    out.push((column, fake_count(count)));
+                }
+            }
+            Ok(out)
         })
     }
 
@@ -1924,10 +2129,6 @@ impl View for FakeProjectAuditLogRepository {
         *id
     }
 
-    fn id(key: &AuditEntryId) -> AuditEntryId {
-        *key
-    }
-
     fn rows(
         state: &State,
         scope: &ProjectName,
@@ -1946,6 +2147,17 @@ impl View for FakeProjectAuditLogRepository {
 }
 
 impl_read!(FakeProjectAuditLogRepository);
+
+/// The entries with entity `workitem` of `wiid`, in ascending id.
+fn work_item_entries(
+    db: &ProjectDb,
+    wiid: WorkItemId,
+) -> impl Iterator<Item = &AuditEntry<ProjectAuditEntity>> {
+    db.audit_log
+        .rows
+        .values()
+        .filter(move |e| e.entity() == ProjectAuditEntity::WorkItem && e.entityid() == wiid.get())
+}
 
 impl ICreateRepository<FakeBackend> for FakeProjectAuditLogRepository {
     type New = NewAuditEntry<ProjectAuditEntity>;
@@ -1977,6 +2189,91 @@ impl IProjectAuditLogRepository<FakeBackend> for FakeProjectAuditLogRepository {
                 insert_audit(&mut db.audit_log, new)?;
             }
             Ok(())
+        })
+    }
+
+    async fn list_work_item_activity(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+        filter: ActivityFilter,
+        page: &PageRequest,
+    ) -> Result<ActivityPage, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, page.limit)?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            // The order of the data layer: second, entry before comment, id.
+            let entries: Vec<_> = work_item_entries(db, wiid)
+                .map(|e| {
+                    let second = e.createddt().to_whole_seconds().get();
+                    ((second, 0, e.id.get()), ActivityKey::Entry(e.id))
+                })
+                .collect();
+            let comments: Vec<_> = db
+                .comments
+                .rows
+                .values()
+                .filter(|c| c.wiid() == wiid)
+                .map(|c| {
+                    let second = c.createddt().get();
+                    ((second, 1, c.id.get()), ActivityKey::Comment(c.id))
+                })
+                .collect();
+            let (entry_count, comment_count) =
+                (fake_count(entries.len()), fake_count(comments.len()));
+            let mut items = match filter {
+                ActivityFilter::All => entries.into_iter().chain(comments).collect(),
+                ActivityFilter::Entries => entries,
+                ActivityFilter::Comments => comments,
+            };
+            match page.order {
+                Order::Asc => items.sort_by_key(|(key, _)| *key),
+                Order::Desc => items.sort_by_key(|(key, _)| Reverse(*key)),
+            }
+            Ok(ActivityPage {
+                items: items
+                    .into_iter()
+                    .map(|(_, item)| item)
+                    .skip(usize::try_from(page.offset).unwrap_or(usize::MAX))
+                    .take(usize::from(page.limit))
+                    .collect(),
+                comments: comment_count,
+                entries: entry_count,
+            })
+        })
+    }
+
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[AuditEntryId],
+    ) -> Result<Vec<AuditEntry<ProjectAuditEntity>>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(rows_by_ids(&state.project(project)?.audit_log.rows, ids))
+        })
+    }
+
+    async fn work_item_ends(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        wiid: WorkItemId,
+    ) -> Result<WorkItemEnds, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            Ok(WorkItemEnds {
+                created: work_item_entries(db, wiid)
+                    .find(|e| e.action() == AuditAction::Create)
+                    .cloned(),
+                newest: work_item_entries(db, wiid)
+                    .max_by_key(|e| (e.createddt().get(), e.id))
+                    .cloned(),
+            })
         })
     }
 }

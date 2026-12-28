@@ -4,7 +4,6 @@
 //! (layered-architecture.md, Business units).
 
 use planner_domain::entities::Tag;
-use planner_domain::ids::TagId;
 
 use crate::caller::Caller;
 use crate::dto::{NewTagInput, PageInput, ResultPage, TagPatch};
@@ -12,15 +11,16 @@ use crate::error::BusinessError;
 
 /// The tags unit (layered-architecture.md, Business units).
 ///
-/// Reads need `read`; writes need `read+write` (FR-TAG-011).
+/// Reads need `read`; writes need `read+write` (FR-TAG-011). A `tag` is given by its id, only
+/// digits, or by its written form, resolved after the permission check (FR-TAG-021).
 pub trait ITagService: Send + Sync {
     /// The tags of the project (FR-TAG-001). `GET /projects/{p}/tags`.
     fn list_tags(
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput<u16>,
-    ) -> impl Future<Output = Result<ResultPage<Tag, TagId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<Tag>, BusinessError>> + Send;
 
     /// Creates a tag (FR-TAG-002…004, FR-TAG-007, FR-TAG-008, FR-TAG-012…015).
     /// `POST /projects/{p}/tags`.
@@ -36,7 +36,7 @@ pub trait ITagService: Send + Sync {
         &self,
         caller: &Caller,
         project: &str,
-        id: u16,
+        tag: &str,
     ) -> impl Future<Output = Result<Tag, BusinessError>> + Send;
 
     /// Edits a tag, which stays applied and keeps its board columns (FR-TAG-007, FR-TAG-009,
@@ -45,7 +45,7 @@ pub trait ITagService: Send + Sync {
         &self,
         caller: &Caller,
         project: &str,
-        id: u16,
+        tag: &str,
         patch: &TagPatch,
     ) -> impl Future<Output = Result<Tag, BusinessError>> + Send;
 
@@ -55,6 +55,6 @@ pub trait ITagService: Send + Sync {
         &self,
         caller: &Caller,
         project: &str,
-        id: u16,
+        tag: &str,
     ) -> impl Future<Output = Result<(), BusinessError>> + Send;
 }

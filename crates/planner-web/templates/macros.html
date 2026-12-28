@@ -10,51 +10,88 @@
 
 {#- A user: the name to display, or `User #<id>` when it is absent (LA32, FR-IDN-030). -#}
 {%- macro user(u) -%}
-<span class="user">{% if let Some(name) = u.display %}{{ name }}{% else %}User #{{ u.id.get() }}{% endif %}</span>
+<span class="user">{{ crate::templates::filters::user_name(u.display.as_deref(), u.id.get()) }}</span>
 {%- endmacro -%}
 
-{#- The "load more" row of a paged table: requests `url` with `after` = the `next` key of the
-    page and replaces itself with the following rows (web-api.md W3, W7 Pages). Renders nothing
-    on the last page (`next` is `None`). -#}
-{%- macro pager(url, next, cols) -%}
-{%- if let Some(key) = next -%}
-<tr class="pager"><td colspan="{{ cols }}"><button type="button" class="btn btn-sm" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>
+{#- The name to display of a user as plain text, for an attribute (FR-IDN-030). -#}
+{%- macro user_name(u) -%}
+{{ crate::templates::filters::user_name(u.display.as_deref(), u.id.get()) }}
+{%- endmacro -%}
+
+{#- The previous (`rel` "Previous") or next (`rel` "Next") control of the page control: a link to
+    the page `to`, disabled and without an address when it is `None` (FR-PLT-031). -#}
+{%- macro page_step(block, to, rel, name) -%}
+{%- if let Some(n) = to -%}
+<li class="page-item"><a class="page-link" href="{{ block.href(n) }}"{% call page_swap(block, n) %}{% endcall +%} aria-label="{{ rel +}} page">{% call icon(name, "") %}{% endcall %}</a></li>
+{%- else -%}
+<li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="{{ rel +}} page">{% call icon(name, "") %}{% endcall %}</a></li>
 {%- endif -%}
 {%- endmacro -%}
 
-{#- The pager row of a list paged by project name (web-api.md Project listing): `next` is the
-    last project name of a full page. A project name needs no escaping in JSON (FR-PRJ-005). -#}
-{%- macro name_pager(url, next, cols) -%}
-{%- if let Some(key) = next -%}
-<tr class="pager"><td colspan="{{ cols }}"><button type="button" class="btn btn-sm" hx-get="{{ url }}" hx-vals='{"after": "{{ key.as_str() }}"}' hx-target="closest tr" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></td></tr>
-{%- endif -%}
+{#- The htmx attributes of a page link that replaces its section in place: the comments of the
+    board drawer (web-api.md List pages, Drawer), or the activity of an item page, taken from the
+    page it links to (FR-VIEW-083); none for a plain link. -#}
+{%- macro page_swap(block, n) -%}
+{%- if let Some(swap) = block.swap_href(n) +%} hx-get="{{ swap.address }}"{% if swap.from_page +%} hx-select="#{{ swap.target }}"{% endif +%} hx-target="#{{ swap.target }}" hx-swap="outerHTML"{% if swap.from_page +%} hx-push-url="true"{% endif %}{% endif -%}
 {%- endmacro -%}
 
-{#- One row of the Work Item list (FR-VIEW-002, FR-VIEW-006): id, kind, title linking to the
-    detail, parent (`ParentRef`, DM7), Sprint, Release, `planstart`, `planend`, the closed
-    state and `closeddt` (LA31). `p` is the project name. Ten columns. -#}
-{%- macro wi_row(p, wi) -%}
-<tr>
-<td class="text-secondary">#{{ wi.id.get() }}</td>
-<td><span class="badge">{{ wi.kind().as_db_str() }}</span></td>
-<td><a href="/projects/{{ p.as_str() }}/workitems/{{ wi.id.get() }}">{{ wi.title.as_str() }}</a></td>
-<td>{% if let Some(parent) = wi.parent() %}<a href="/projects/{{ p.as_str() }}/workitems/{{ parent.id.get() }}">#{{ parent.id.get() }}</a> {{+ parent.kind.as_db_str() }}{% endif %}</td>
-<td>{% if let Some(sprint) = wi.sprint() %}<a href="/projects/{{ p.as_str() }}/sprints/{{ sprint.get() }}">#{{ sprint.get() }}</a>{% endif %}</td>
-<td>{% if let Some(release) = wi.release() %}<a href="/projects/{{ p.as_str() }}/releases/{{ release.get() }}">#{{ release.get() }}</a>{% endif %}</td>
-<td class="text-secondary">{{ wi.planstart|utc_date }}</td>
-<td class="text-secondary">{{ wi.planend|utc_date }}</td>
-<td>{% if wi.closeddt().is_some() %}<span class="badge bg-secondary-lt">closed</span>{% else %}<span class="badge bg-green-lt">open</span>{% endif %}</td>
-<td class="text-secondary">{{ wi.closeddt()|utc_datetime }}</td>
-</tr>
+{#- The htmx attributes of a link of the activity of an item page to `url`, another view of it: the
+    section is taken from the page it links to, whose address becomes the one shown. -#}
+{%- macro activity_swap(url) +%} hx-get="{{ url }}" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true"{% endmacro -%}
+
+{#- The state of a Work Item (FR-VIEW-068). -#}
+{%- macro state_badge(closed) -%}
+{%- if closed %}<span class="badge bg-secondary-lt">Closed</span>{% else %}<span class="badge bg-green-lt">Open</span>{% endif -%}
 {%- endmacro -%}
 
-{#- The "load more" item of a paged list (`<ul>`/`<ol>`): as `pager`, but an `<li>` that
-    replaces itself with the following items (web-api.md W3, W7 Pages); `class` holds the
-    classes the list's items carry. -#}
-{%- macro list_pager(url, next, class) -%}
-{%- if let Some(key) = next -%}
-<li class="{{ class +}} pager"><button type="button" class="btn btn-sm" hx-get="{{ url }}" hx-vals='{"after": "{{ key.get() }}"}' hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>
-{%- endif -%}
+{#- A picture of a user: the photo, else the icon of a user (FR-IDN-006). Decorative: the name of
+    the user stands beside it. -#}
+{%- macro avatar(id, photo, class) -%}
+{%- if photo %}<span class="avatar {{+ class }}" style="background-image:url(/users/{{ id.get() }}/photo)"></span>{% else %}<span class="avatar {{+ class }}">{% call icon("user", "") %}{% endcall %}</span>{% endif -%}
+{%- endmacro -%}
+
+{#- A piece of a line of history (FR-VIEW-085, FR-VIEW-086): values are emphasised, a tag is its
+    pill, and Work Items, Sprints and Releases link to their pages. `p` is the project name. -#}
+{%- macro history_part(p, part) -%}
+{%- match part -%}
+{%- when crate::templates::activity::Part::Text(t) -%}{{ t }}
+{%- when crate::templates::activity::Part::Value(v) -%}<strong>{{ v }}</strong>
+{%- when crate::templates::activity::Part::Date(v) -%}<strong>{{ v|utc_date }}</strong>
+{%- when crate::templates::activity::Part::DateTime(v) -%}<strong>{{ v|utc_datetime }}</strong>
+{%- when crate::templates::activity::Part::User(u) -%}<strong>{% call user(u) %}{% endcall %}</strong>
+{%- when crate::templates::activity::Part::UnknownUser(name) -%}<strong><span class="user">{{ name }}</span></strong>
+{%- when crate::templates::activity::Part::WorkItem with { id, title } -%}<strong><a href="/projects/{{ p.as_str() }}/workitems/{{ id }}">#{{ id +}} {{+ title }}</a></strong>
+{%- when crate::templates::activity::Part::DeletedWorkItem(id) -%}<strong>#{{ id +}} (deleted)</strong>
+{%- when crate::templates::activity::Part::Sprint with { id, name } -%}<strong><a href="/projects/{{ p.as_str() }}/sprints/{{ id }}">{{ name }}</a></strong>
+{%- when crate::templates::activity::Part::Release with { id, name } -%}<strong><a href="/projects/{{ p.as_str() }}/releases/{{ id }}">{{ name }}</a></strong>
+{%- when crate::templates::activity::Part::Tag(t) -%}{% call tag(t) %}{% endcall %}
+{%- when crate::templates::activity::Part::Deleted with { what, id } -%}<strong>a deleted {{+ what +}} (#{{ id }})</strong>
+{%- endmatch -%}
+{%- endmacro -%}
+
+{#- The pagination block, the last part of every paged list (FR-PLT-027 to FR-PLT-031;
+    architecture.md, Pagination block; Tabler's "Numbered" pagination): on the left the
+    records and pages of the whole list, on the right the page control. `block` is a
+    `pagination::PageBlock`. A new list calls this macro and has no pager of its own; the only
+    exception is a board column (`board_pager`, FR-PLT-033). -#}
+{%- macro pagination(block) -%}
+<div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">{{ block.summary() }}</p>
+<nav class="ms-auto" aria-label="{{ block.label }}">
+<ul class="pagination flex-wrap justify-content-end">
+{% call page_step(block, block.previous(), "Previous", "chevron-left") %}{% endcall %}
+{%- for entry in block.entries().into_iter().flatten() %}
+{%- match entry %}
+{%- when crate::templates::pagination::PageEntry::Number(n) %}
+<li class="page-item{% if *n == block.page +%} active{% endif %}"><a class="page-link" href="{{ block.href(n) }}"{% call page_swap(block, n) %}{% endcall +%} aria-label="Page {{+ n }}"{% if *n == block.page +%} aria-current="page"{% endif %}>{{ n }}</a></li>
+{%- when crate::templates::pagination::PageEntry::Ellipsis %}
+<li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li>
+{%- endmatch %}
+{%- endfor %}
+{% call page_step(block, block.next(), "Next", "chevron-right") %}{% endcall %}
+</ul>
+</nav>
+</div>
 {%- endmacro -%}
 
 {#- The status dot of a tag colour (Tabler "Tags with status"); the colour is the typed
@@ -77,21 +114,111 @@
 {%- endif -%}
 {%- endmacro -%}
 
-{#- The move and remove buttons of one tag column in a board form; `planner.js` acts on
-    `data-col` (W7 Request bodies). -#}
-{%- macro tag_col_buttons() -%}
-<span class="btn-list ms-auto"><button type="button" class="btn btn-sm" data-col="up">Up</button><button type="button" class="btn btn-sm" data-col="down">Down</button><button type="button" class="btn btn-sm btn-ghost-danger" data-col="del">Remove</button></span>
+{#- A tag of a card: the pill as a link `href` (FR-KBN-041). `data-card-tag` is the tag id, by
+    which `planner.js` hides the tag of the card's own column; `own` renders it hidden
+    (FR-KBN-040; architecture.md, Board page, Card tags). -#}
+{%- macro card_tag(t, href, own) -%}
+<a href="{{ href }}" class="text-reset" data-card-tag="{{ t.id.get() }}"{% if own +%} hidden{% endif %}>{% call tag(t) %}{% endcall %}</a>
 {%- endmacro -%}
 
-{#- The "add a tag column" control of a board form: a select over the project `tags` (not
-    submitted: no `name`; options are plain `name::value` text) and, per tag, the `<template>`
-    of its new column item with the pill the `tag` macro renders, which `planner.js` clones
-    into the `data-tag-cols` list (architecture.md A17, One macro). -#}
+{#- The written form of a tag, `name` or `name::value`, as plain text (BR-TAG-002). -#}
+{%- macro tag_name(t) -%}
+{{ t.written_form() }}
+{%- endmacro -%}
+
+{#- What a search of Work Items shows of one it found: kind, title, `#id`, and the state when it is
+    closed. -#}
+{%- macro found_item(item) -%}
+{% call icon(crate::templates::boards::kind_icon(item.kind()), "") %}{% endcall %}<span class="visually-hidden">{{ item.kind().as_str() +}} </span><span class="text-break">{{ item.title.as_str() }}</span> <span class="text-secondary">#{{ item.id.get() }}</span>{% if item.closeddt().is_some() +%} {% call state_badge(true) %}{% endcall %}{% endif %}
+{%- endmacro -%}
+
+{#- One tag column in the list of a board form: the hidden `tag` field, a handle, the pill and
+    `Remove`. `planner.js` reorders the rows by drag, from anywhere but `Remove`, and by the Up and
+    Down arrow keys on the handle, which `#board-columns-hint` describes; the order of the fields
+    is what the form sends. The buttons are the same in every row, so their names add the tag. -#}
+{%- macro tag_col_item(t) -%}
+<li class="list-group-item d-flex flex-wrap align-items-center gap-2" data-tag-name="{% call tag_name(t) %}{% endcall %}"><input type="hidden" name="tag" value="{{ t.id.get() }}"><button type="button" class="btn btn-action btn-sm" data-col-handle aria-label="Reorder {%+ call tag_name(t) %}{% endcall %}" aria-describedby="board-columns-hint">{% call icon("grip-vertical", "") %}{% endcall %}</button>{% call tag(t) %}{% endcall %}<button type="button" class="btn btn-sm btn-ghost-danger ms-auto" data-col="del" aria-label="Remove {%+ call tag_name(t) %}{% endcall %}">Remove</button></li>
+{%- endmacro -%}
+
+{#- What stands before the list of tag columns in a board form: how to order it, and the live
+    region in which `planner.js` states the place of a row moved with the keyboard. -#}
+{%- macro tag_col_hint() -%}
+<div class="form-hint mb-2" id="board-columns-hint">Drag to reorder, or use the Up and Down arrow keys on a handle.</div>
+<div class="visually-hidden" role="status" aria-live="polite" data-col-status></div>
+{%- endmacro -%}
+
+{#- The count of a board column, `n` or `n/limit`, red and stated in text over the WIP limit
+    (FR-KBN-035, FR-KBN-037): in its header, and in the answer to a card move, which replaces it.
+    `data-count` lets `planner.js` tell a column that changed from one that did not. -#}
+{%- macro column_count(column) -%}
+<span class="board-column-count{% if column.wip_exceeded +%} text-danger{% endif %}" data-column-count data-count="{{ column.count }}"><span data-count-value>{{ column.count }}{% if let Some(limit) = column.wip_limit %}/{{ limit.get() }}{% endif %}</span><span class="visually-hidden" data-wip-exceeded{% if !column.wip_exceeded +%} hidden{% endif %}>WIP limit exceeded</span></span>
+{%- endmacro -%}
+
+{#- A tag picker (FR-KBN-072; architecture.md, Board page, Tag picker): a select-only combobox
+    (WAI-ARIA APG) that shows its tags as pills, which a `<select>` cannot. The button `id` is the
+    control: it keeps the focus and holds the id of the chosen tag in its `value`. Its list has
+    one option per tag of `tags` (`BoardTagOptions`), in their order; those not offered are hidden
+    (FR-KBN-066). `planner.js` opens and closes the list
+    and shows the pill of the chosen option in the button, a copy of the one rendered here
+    (architecture.md A17, One macro). The written form of a tag is the accessible name of its
+    option, and part of that of the button, after `label`. With a `field`, the choice is required
+    and sent as that field, empty when there is none. The errors of the field `tags` go to the
+    button. The parts are siblings, so that the button can be a part of an `.input-group`. -#}
+{%- macro tag_picker(id, label, field, tags) -%}
+{%- let any = tags.any_offered -%}
+{%- let prompt = "Choose a tag" -%}
+{%- let none = "No tags available" -%}
+<button type="button" class="form-select tag-picker" id="{{ id }}" value="" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="{{ id }}-list" aria-label="{{ label }}, {%+ if any %}{{ prompt }}{% else %}{{ none }}{% endif %}" aria-disabled="{% if any %}false{% else %}true{% endif %}"{% if !field.is_empty() +%} aria-required="true" data-dialog-focus{% endif +%} data-error-for="tags" data-tag-picker data-label="{{ label }}" data-prompt="{{ prompt }}" data-none="{{ none }}">{% if any %}{{ prompt }}{% else %}{{ none }}{% endif %}</button>
+{%- if !field.is_empty() -%}
+<input type="hidden" id="{{ id }}-value" name="{{ field }}" value="">
+{%- endif -%}
+<div class="dropdown-menu tag-picker-list" id="{{ id }}-list" popover="manual" role="listbox" aria-label="{{ label }}">
+{%- for option in tags.tags %}{% let t = option.tag %}<div class="dropdown-item" id="{{ id }}-{{ t.id.get() }}" role="option" aria-selected="false" aria-label="{% call tag_name(t) %}{% endcall %}" data-tag-option="{{ t.id.get() }}"{% if !option.offered +%} hidden{% endif %}>{% call tag(t) %}{% endcall %}</div>{% endfor -%}
+</div>
+{%- endmacro -%}
+
+{#- The "add a tag column" control of a board form: the tag picker, whose choice is not sent, and,
+    per tag of `tags` (`BoardTagOptions`), the `<template>` of its column item, pill included, which `planner.js`
+    clones into the `data-tag-cols` list (architecture.md A17, One macro). It offers the tag of a
+    removed column again. `data-add-message` is what it shows on the picker when "Add column" is
+    chosen without a tag. -#}
 {%- macro tag_col_add(tags) -%}
-<div class="input-group mb-3"><select class="form-select" data-tag-add data-error-for="tags" aria-label="Tag of the new column"><option value="">Choose a tag</option>
-{%- for t in tags %}<option value="{{ t.id.get() }}">{{ t.name.as_str() }}{% if let Some(value) = t.value %}::{{ value.as_str() }}{% endif %}</option>{% endfor -%}
-</select><button type="button" class="btn" data-col="add">Add column</button></div>
-{%- for t in tags %}<template data-tag-tpl="{{ t.id.get() }}"><li class="list-group-item d-flex align-items-center gap-2"><input type="hidden" name="tag" value="{{ t.id.get() }}">{% call tag(t) %}{% endcall %}{% call tag_col_buttons() %}{% endcall %}</li></template>{% endfor -%}
+<div class="input-group mb-3">{% call tag_picker("board-column-tag", "Tag of the new column", "", tags) %}{% endcall %}<button type="button" class="btn" data-col="add" data-add-message="Choose a tag to add.">Add column</button></div>
+{%- for option in tags.tags %}{% let t = option.tag %}<template data-tag-tpl="{{ t.id.get() }}">{% call tag_col_item(t) %}{% endcall %}</template>{% endfor -%}
+{%- endmacro -%}
+
+{#- The kind of a new Work Item, with the definitions of the kinds (FR-WI-001): the select
+    `<prefix>-kind`, which takes the focus of the dialog that holds it with `focus`. Only `kinds`
+    are offered; without `ask`, the first one is chosen (FR-VIEW-076). -#}
+{%- macro kind_field(prefix, focus, kinds, ask) -%}
+<div class="mb-3">
+<label class="form-label" for="{{ prefix }}-kind">Kind</label>
+<select class="form-select" id="{{ prefix }}-kind" name="kind" required{% if focus +%} data-dialog-focus{% endif %}>
+{%- if ask +%}
+<option value="">Choose a kind</option>
+{%- endif %}
+{%- for kind in kinds %}
+<option value="{{ kind.as_str() }}">{{ kind.as_str() }}</option>
+{%- endfor %}
+</select>
+<details class="form-hint mt-2">
+<summary>Kinds</summary>
+<dl class="mb-0">
+{%- for (kind, definition) in crate::templates::work_items::WORK_ITEM_KINDS if kinds.contains(kind) %}
+<dt>{{ kind.as_str() }}</dt>
+<dd>{{ definition }}</dd>
+{%- endfor %}
+</dl>
+</details>
+</div>
+{%- endmacro -%}
+
+{#- The alert a form dialog shows when its request got no answer (FR-KBN-067), in a `<template>`
+    that `planner.js` clones into the error box of the dialog: the markup of
+    `fragments/error.html`, which only the server can render. `text` says what became of the
+    change, empty for the usual one. -#}
+{%- macro no_answer(text) -%}
+<template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon">{% call icon("alert-circle", "alert-icon") %}{% endcall %}</div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">{% if text.is_empty() %}The change may not have been saved. Check your connection and try again.{% else %}{{ text }}{% endif %}</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template>
 {%- endmacro -%}
 
 {#- A confirmation of a destructive action (Tabler danger modal, preview `modals.html`
@@ -123,14 +250,55 @@
 </div>
 {%- endmacro -%}
 
+{#- The confirm step of a single-action form (FR-PLT-018; Tabler modal, preview `modals.html`,
+    without the danger status): the modal `confirm-<kind>-<key>` holding `title`, `text` (empty
+    for none), the call block and a footer with the Cancel action, which only dismisses the
+    modal (FR-PLT-013), and the confirm control labelled `action` with the classes
+    `action_class`. The call block is the form `confirm-<kind>-<key>-form`, which the confirm
+    control submits through its `form` attribute, with any field of the operation (the
+    `releaseddt` of FR-REL-013). The trigger button, which opens the modal with
+    `data-bs-toggle="modal"`, is written by the caller. `planner.js` hides the modal when the
+    response replaces the content around it, or when the refusal leaves an alert that the
+    modal would cover; a field message of the form stays visible in the open modal. -#}
+{%- macro dialog(kind, key, title, text, action, action_class) -%}
+<div class="modal modal-blur fade" id="confirm-{{ kind }}-{{ key }}" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-{{ kind }}-{{ key }}-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-{{ kind }}-{{ key }}-title">{{ title }}</h3>
+{%- if !text.is_empty() %}
+<div class="text-secondary">{{ text }}</div>
+{%- endif %}
+{{ caller() }}
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-{{ kind }}-{{ key }}-form" class="btn {{+ action_class +}} w-100">{{ action }}</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+{%- endmacro -%}
+
+{#- A progress bar filled to `n` percent, a whole number from 0 to 100 (Tabler "Progress"): `span`
+    for `div`, so that it is valid in a `summary` too (security.md SE7, `style` attribute
+    values). -#}
+{%- macro progress_bar(n) -%}
+<span class="progress progress-sm"><span class="progress-bar" style="width:{{ n }}%" role="progressbar" aria-valuenow="{{ n }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ n }}% Complete"><span class="visually-hidden">{{ n }}% Complete</span></span></span>
+{%- endmacro -%}
+
 {#- One node of the Overview Work Item tree (FR-VIEW-024, FR-VIEW-025; architecture.md,
     Overview Work Item tree): kind badge, `#id`, title linking to the Work Item, then the
     progress of its descendant Tasks when it has any. Phrasing content only, since it goes in a
     `summary`. `p` is the project name. -#}
 {%- macro tree_node(p, node) -%}
-<span class="badge">{{ node.kind.as_db_str() }}</span> <span class="text-secondary">#{{ node.id.get() }}</span> <a href="/projects/{{ p.as_str() }}/workitems/{{ node.id.get() }}">{{ node.title.as_str() }}</a>
-{%- if let Some(progress) = node.progress %}
-{%- let n = crate::templates::overview::percent(progress) +%} <span class="planner-tree-progress"><span class="text-secondary">{{ progress.closed }}/{{ progress.total }}</span><span class="progress progress-sm"><span class="progress-bar" style="width:{{ n }}%" role="progressbar" aria-valuenow="{{ n }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ n }}% Complete"><span class="visually-hidden">{{ n }}% Complete</span></span></span></span>
+<span class="badge">{{ node.kind.as_str() }}</span> <span class="text-secondary">#{{ node.id.get() }}</span> <a href="/projects/{{ p.as_str() }}/workitems/{{ node.id.get() }}">{{ node.title.as_str() }}</a>
+{%- if let Some(progress) = node.progress +%} <span class="planner-tree-progress"><span class="text-secondary">{{ progress.closed }}/{{ progress.total }}</span>{% call progress_bar(progress.percent) %}{% endcall %}</span>
 {%- endif %}
 {%- endmacro -%}
 
@@ -147,4 +315,34 @@
 {%- for _ in 0..crate::templates::overview::closes(nodes, loop.index0) %}</ul></details></li>{% endfor %}
 {%- endif %}
 {%- endfor %}
+{%- endmacro -%}
+
+{#- A filter value as its token pill shows it (architecture.md, Board page, Filter bar): a user
+    by the `user` macro, a tag by the `tag` macro (A17), a Sprint or Release by its name, a
+    Work Item as `#<id>`, a kind, a state or a special value by its literal. -#}
+{%- macro filter_value(v) -%}
+{%- match v -%}
+{%- when planner_business_contracts::dto::FilterValue::User(u) -%}{% call user(u) %}{% endcall %}
+{%- when planner_business_contracts::dto::FilterValue::Tag(t) -%}{% call tag(t) %}{% endcall %}
+{%- when planner_business_contracts::dto::FilterValue::Sprint(s) -%}{{ s.name.as_str() }}
+{%- when planner_business_contracts::dto::FilterValue::Release(r) -%}{{ r.name.as_str() }}
+{%- when planner_business_contracts::dto::FilterValue::WorkItem(id) -%}#{{ id.get() }}
+{%- when planner_business_contracts::dto::FilterValue::Kind(k) -%}{{ k.as_str() }}
+{%- when planner_business_contracts::dto::FilterValue::State(s) -%}{{ s.as_str() }}
+{%- when planner_business_contracts::dto::FilterValue::Special(s) -%}{{ s.as_str() }}
+{%- endmatch -%}
+{%- endmacro -%}
+
+{#- The pager item of a board column (FR-KBN-050, FR-PLT-033; architecture.md, Board page, Load
+    more): the button requests `url` with `offset` = `next`, the offset of the following cards,
+    and replaces the item with them; it fires when clicked and once when the item scrolls into
+    the column's view (`revealed`). `planner.js` replaces the offset by the number of cards the
+    column really holds at the moment of the request. On the last page (`next` is `None`),
+    "Showing all Work Items" when `end` is true. -#}
+{%- macro board_pager(url, next, end) -%}
+{%- if let Some(offset) = next -%}
+<li class="pager"><button type="button" class="btn btn-sm w-100" hx-get="{{ url }}" hx-vals='{"offset": "{{ offset }}"}' hx-trigger="click, revealed" hx-target="closest li" hx-swap="outerHTML" hx-indicator="next .htmx-indicator">Load more</button><span class="htmx-indicator text-secondary ms-2"><span class="spinner-border spinner-border-sm" role="status"></span> Loading…</span></li>
+{%- else if end -%}
+<li class="board-cards-end">Showing all Work Items</li>
+{%- endif -%}
 {%- endmacro -%}

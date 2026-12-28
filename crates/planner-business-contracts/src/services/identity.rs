@@ -4,8 +4,6 @@
 //! first administrator, deactivation, photos; the administrator user list, `UserCard` and
 //! `ProfileView` (business-outputs.md, Administration; Users and profiles).
 
-use planner_domain::ids::UserId;
-
 use crate::caller::Caller;
 use crate::dto::{
     AdminUserView, LoginCallbackInput, LoginRedirect, LoginSession, PageInput, PhotoInput,
@@ -92,8 +90,8 @@ pub trait IIdentityService: Send + Sync {
     fn list_users(
         &self,
         caller: &Caller,
-        page: &PageInput<u32>,
-    ) -> impl Future<Output = Result<ResultPage<AdminUserView, UserId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<ResultPage<AdminUserView>, BusinessError>> + Send;
 
     /// Another user's profile; administrator session only (FR-IDN-007).
     /// `GET /admin/users/{id}`, `GET /admin/users/{id}/edit`.

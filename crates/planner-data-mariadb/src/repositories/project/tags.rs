@@ -126,11 +126,23 @@ impl IReadRepository<MariaDb> for TagRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         _filter: &TagFilter,
-        page: &PageRequest<TagId>,
-    ) -> Result<Page<Tag, TagId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(TagId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<Tag>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        _filter: &TagFilter,
+    ) -> Result<Vec<Tag>, DataError> {
+        base::list_all(tx, &self.pool, scope, &base::Filter)
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(
@@ -223,5 +235,33 @@ impl ITagRepository<MariaDb> for TagRepository {
             self.pool
         )?;
         row.as_ref().map(entity).transpose()
+    }
+
+    async fn lock_ids_of_name(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        name: &TagName,
+    ) -> Result<Vec<TagId>, DataError> {
+        validation::check(
+            &validation::project::TAGS,
+            "name",
+            Value::Text(name.as_str()),
+        )?;
+        let db = project_database(project);
+        let lock = mapping::lock_clause(LockMode::Shared);
+        // `FORCE INDEX` pins the read to the range of `name` in `uq_tags_name_value`, whose gaps
+        // are locked too. Only the `id` is read, so that index covers the statement and an S read
+        // locks no record of the primary key.
+        let mut ids: Vec<u16> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT t.`id` FROM {db}.`tags` AS t FORCE INDEX (`uq_tags_name_value`) \
+             WHERE t.`name` = ? {lock}"
+        )))
+        .bind(name.as_str())
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(crate::error_map::map_error)?;
+        ids.sort_unstable();
+        Ok(ids.into_iter().map(TagId::new).collect())
     }
 }

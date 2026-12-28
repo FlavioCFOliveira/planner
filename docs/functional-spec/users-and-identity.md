@@ -1,8 +1,8 @@
 ---
 title: Users and identity
 status: draft
-last-reviewed: 2026-12-08
-related: [actors-and-roles.md, cli-authentication.md, multi-project.md, cli.md, overview.md]
+last-reviewed: 2026-12-28
+related: [actors-and-roles.md, cli-authentication.md, multi-project.md, cli.md, overview.md, work-items.md]
 ---
 
 # Users and identity
@@ -16,7 +16,7 @@ planner delegates registration and login to an external Identity Provider and ke
 ### Delegated authentication
 
 - FR-IDN-001: The system SHALL delegate user registration and login to an external Identity Provider using OpenID Connect (OIDC).
-- FR-IDN-024: The system SHALL work with any Identity Provider that complies with the OpenID Connect standard. No specific Identity Provider vendor SHALL be required.
+- FR-IDN-024: The system SHALL work with any Identity Provider that complies with the OpenID Connect standard. No specific Identity Provider vendor SHALL be required. WHERE the system is configured with the Identity Provider's endpoints explicitly, instead of obtaining them through OpenID Connect Discovery, the system SHALL accept an ID token signed with any of the asymmetric algorithms RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 and EdDSA, verified with the keys of the JSON Web Key Set (JWKS) configured for the Identity Provider, and SHALL refuse an ID token signed with a symmetric algorithm (HS256, HS384 or HS512) or with the algorithm `none`. WHERE the system obtains the Identity Provider's endpoints through OpenID Connect Discovery, the system SHALL accept an ID token signed with an algorithm that the Identity Provider advertises in its `id_token_signing_alg_values_supported` metadata and that belongs to that same asymmetric set, verified with the keys of the Identity Provider's JSON Web Key Set (JWKS); the system SHALL refuse an ID token signed with an algorithm of that set that the Identity Provider does not advertise, and SHALL refuse an ID token signed with a symmetric algorithm (HS256, HS384 or HS512) or with the algorithm `none` even when the Identity Provider advertises it. Amended by the user's decisions of 2026-12-09 (OQ-120 for the Discovery configuration); under Discovery, accepting every algorithm of the asymmetric set whatever the Identity Provider advertises, and accepting every advertised algorithm including a symmetric one, were considered and rejected.
 - FR-IDN-002: The system SHALL NOT perform user registration or login itself.
 
 ### User profile
@@ -24,7 +24,7 @@ planner delegates registration and login to an external Identity Provider and ke
 - FR-IDN-003: The system SHALL keep a profile for each user, keyed by the user identifier provided by the Identity Provider.
 - FR-IDN-017: WHEN a user logs in successfully for the first time, the system SHALL create the user's profile.
 - FR-IDN-025: WHEN a user profile is created, the system SHALL assign it a user `id`: an automatic, increasing, numeric identifier, distinct from the IdP user id. A user `id` SHALL never be changed and SHALL never be reused; ids MAY have gaps.
-- FR-IDN-026: Wherever the WEBSITE, the WEB API or the CLI designates a user, the system SHALL designate the user by the user `id` (FR-IDN-025). This includes membership operations (FR-ACC-009, FR-ACC-015), the results of the user searches (FR-ACC-019, FR-ACC-021), a comment's `author` and an audit log entry's `user`. There is one exception: a CLI argument of a membership operation of FR-ACC-009 that designates a user MAY designate the user by the user's `email` instead ([cli.md](cli.md#arguments-that-designate-a-user), FR-CLI-018 to FR-CLI-020). Every other CLI argument that designates a user, including those of the reads of a user's `photo` and name to display (FR-AUTH-027), SHALL accept the user `id` only, and every output SHALL designate a user by the user `id`. Amended by the user's decision of 2026-12-08.
+- FR-IDN-026: Wherever the WEBSITE, the WEB API or the CLI designates a user, the system SHALL designate the user by the user `id` (FR-IDN-025). This includes membership operations (FR-ACC-009, FR-ACC-015), the results of the user searches (FR-ACC-019, FR-ACC-021) and of the member list (FR-ACC-027), a comment's `author`, a Work Item's `assignee` (FR-WI-027) and an audit log entry's `user`. There is one exception: a request through the WEB API or an argument of the CLI, in a membership operation of FR-ACC-009, in the assignment of a Work Item (FR-WI-028, FR-WI-038, FR-VIEW-104) or in the `assignee` token of the filter (FR-VIEW-040), MAY designate the user by the user's `email` instead ([cli.md](cli.md#arguments-that-designate-a-user), FR-CLI-018 to FR-CLI-020). Everything else that designates a user in the WEB API and the CLI, including the reads of a user's `photo` and name to display (FR-AUTH-027), SHALL accept the user `id` only, and every output SHALL designate a user by the user `id`. Amended by the user's decisions of 2026-12-08 and of 2026-12-09 (the Work Item `assignee`), and of 2026-12-28 (OQ-239.5), with which the WEB API is named as it already behaves.
 - FR-IDN-027: The IdP user id SHALL remain internal to the system. It SHALL NOT be shown or returned through any project-level operation, in the results of the user searches (FR-ACC-019, FR-ACC-021), or through the token reads of FR-AUTH-027.
 - FR-IDN-004: WHEN a user profile is created, the system SHALL copy the user's `name` and `email` from the Identity Provider.
 - FR-IDN-023: The values copied from the Identity Provider under FR-IDN-004 SHALL be accepted without validation, even when they do not satisfy FR-IDN-022 or are absent, with one exception: a value longer than 64 characters SHALL be truncated to its first 64 characters, counted in Unicode code points. An absent value SHALL remain absent. FR-IDN-022 SHALL apply only to edits made in planner. Data supplied by the Identity Provider SHALL never block a login.
@@ -49,6 +49,7 @@ planner delegates registration and login to an external Identity Provider and ke
 - FR-IDN-020: IF a request would deactivate the last active (not deactivated) platform administrator, THEN the system SHALL refuse it.
 - FR-IDN-012: WHEN a user is deactivated, the system SHALL revoke all of the user's tokens and remove all of the user's project roles. A later request with one of those tokens SHALL be rejected because the token is revoked, not because the user is deactivated: checks on the token come before checks on its user (FR-AUTH-029 in [cli-authentication.md](cli-authentication.md#device-binding)).
 - FR-IDN-013: WHEN a user is deactivated, the comments and audit log entries attributed to the user SHALL remain attributed to the user.
+- FR-IDN-033: WHEN a user is deactivated, every Work Item whose `assignee` is that user SHALL keep that user as its `assignee` (FR-WI-033). Decided by the user on 2026-12-09.
 - FR-IDN-014: WHILE a user is deactivated, the system SHALL NOT allow the user to log in to the WEBSITE or to obtain tokens by logging in from the CLI (FR-AUTH-036).
 - FR-IDN-015: The system SHALL allow a platform administrator to reactivate a deactivated user.
 - FR-IDN-029: IF a request would reactivate a user who is active (not deactivated), THEN the system SHALL refuse it.
@@ -77,11 +78,15 @@ User profile:
 - Given a deactivated user, when they try to log in to the WEBSITE, then login is refused.
 - Given a reactivated user who previously held the `member` role in a project, when they log in, then they hold no role in that project.
 - Given a user whose `name` was copied from the IdP, when the name is edited in planner, then the IdP is not changed.
+- Given the system configured with the Identity Provider's endpoints explicitly, when a user logs in and the Identity Provider returns an ID token signed with ES256 by a key of the configured JWKS, then the ID token is accepted; when the ID token is signed with HS256 or with the algorithm `none`, then the login is refused (FR-IDN-024).
+- Given the system configured to obtain the Identity Provider's endpoints through OpenID Connect Discovery, and an Identity Provider that advertises ES256 and HS256 in `id_token_signing_alg_values_supported`, when a user logs in and the Identity Provider returns an ID token signed with ES256 by a key of its JWKS, then the ID token is accepted; when the ID token is signed with HS256, then the login is refused (FR-IDN-024).
+- Given the system configured to obtain the Identity Provider's endpoints through OpenID Connect Discovery, and an Identity Provider that advertises only RS256 in `id_token_signing_alg_values_supported`, when the Identity Provider returns an ID token signed with ES256, then the login is refused (FR-IDN-024).
 - Given a person who has never logged in, then no profile exists for them; when they log in successfully for the first time, then their profile is created with a new user `id` distinct from their IdP user id.
 - Given an active user with user `id` 7 and `email` `ana@example.com`, when an AI agent reads the user's name to display through the CLI (FR-AUTH-027) with the argument `ana@example.com`, then the command fails and returns nothing about user `id` 7; with the argument `7`, it returns the user's name to display (FR-IDN-026).
 - Given an `owner` who searches users through the CLI (FR-ACC-019), then each user in the result is designated by the user `id`, and no IdP user id appears in the response.
 - Given a user who is the only `owner` of a project, when an administrator deactivates the user, then the request is refused.
 - Given a deactivated administrator, then the user still holds administrator status and cannot log in.
+- Given Work Items #20 and #21 in two projects, both assigned to user `id` 7, when an administrator deactivates user `id` 7, then both Work Items keep user `id` 7 as their `assignee` (FR-IDN-033).
 - Given a user, when an AI agent tries to edit the user's profile through the CLI, then the request is refused.
 - Given a user with `name` `Ana Silva` and `displayname` `ana`, then comments by the user show `ana`; when `displayname` is cleared, then they show `Ana Silva`.
 - Given a user with user `id` 42 whose `name` was absent at the Identity Provider and who has no `displayname`, when the WEBSITE shows the user (for example as a comment's author), then it shows `User #42`.
@@ -95,4 +100,4 @@ User profile:
 
 ## Glossary References
 
-[Identity Provider](glossary.md#identity-provider-idp), [User profile](glossary.md#user-profile), [Deactivated user](glossary.md#deactivated-user).
+[Identity Provider](glossary.md#identity-provider-idp), [User profile](glossary.md#user-profile), [Deactivated user](glossary.md#deactivated-user), [Assignee](glossary.md#assignee).

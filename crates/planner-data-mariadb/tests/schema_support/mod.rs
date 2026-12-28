@@ -9,8 +9,8 @@ use planner_data::migrator::{CatalogueKind, ISchemaMigrator, SchemaTarget};
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig};
 use planner_data_mariadb::migrator::SchemaMigrator;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
-use planner_domain::time::UtcDateTime;
 use planner_domain::values::ProjectName;
+use planner_testkit::clock::now;
 use planner_testkit::mariadb::{Account, DbSet, ROOT_PASSWORD};
 use sqlx::mysql::{MySqlConnection, MySqlDatabaseError};
 use sqlx::{AssertSqlSafe, Connection as _};
@@ -150,12 +150,12 @@ pub async fn run_steps(
     to: u16,
 ) {
     migrator
-        .start_migration(target, number, UtcDateTime::now())
+        .start_migration(target, number, now())
         .await
         .expect("start_migration");
     for step in from..to {
         migrator
-            .run_step(target, number, step, UtcDateTime::now())
+            .run_step(target, number, step, now())
             .await
             .unwrap_or_else(|error| panic!("run_step {number}/{step}: {error}"));
     }
@@ -171,7 +171,7 @@ pub async fn finish_migration(
     let steps = steps_of(migrator, target, number);
     run_steps(migrator, target, number, from, steps).await;
     migrator
-        .complete_migration(target, number, UtcDateTime::now())
+        .complete_migration(target, number, now())
         .await
         .expect("complete_migration");
 }
@@ -187,10 +187,7 @@ pub async fn migrate_from(migrator: &SchemaMigrator, target: &SchemaTarget, vers
 /// The initial setup of the empty central database (D26): bootstrap, then migrations 1 …
 /// expected.
 pub async fn setup_central(migrator: &SchemaMigrator) {
-    migrator
-        .bootstrap(UtcDateTime::now())
-        .await
-        .expect("bootstrap");
+    migrator.bootstrap(now()).await.expect("bootstrap");
     migrate_from(migrator, &SchemaTarget::Central, 0).await;
 }
 

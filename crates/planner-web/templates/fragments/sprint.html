@@ -1,7 +1,7 @@
 {%- import "macros.html" as m -%}
 <tr>
 <td><a href="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}">{{ view.sprint.name().as_str() }}</a></td>
-<td><span class="badge{% if view.sprint.state().as_db_str() == "active" +%} bg-green-lt{% else if view.sprint.state().as_db_str() == "closed" +%} bg-secondary-lt{% else +%} bg-blue-lt{% endif %}">{{ view.sprint.state().as_db_str() }}</span></td>
+<td><span class="badge{% if view.sprint.state().as_str() == "active" +%} bg-green-lt{% else if view.sprint.state().as_str() == "closed" +%} bg-secondary-lt{% else +%} bg-blue-lt{% endif %}">{{ view.sprint.state().as_str() }}</span></td>
 <td class="text-secondary">{{ view.sprint.startdt()|utc_date }}</td>
 <td class="text-secondary">{{ view.sprint.enddt()|utc_date }}</td>
 <td class="text-secondary">{% if let Some(goal) = view.sprint.goal() %}{{ goal.as_str() }}{% endif %}</td>
@@ -11,16 +11,16 @@
 <button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
 {%- endif %}
 {%- if view.can_activate %}
-<form novalidate hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/activate" hx-target="closest tr" hx-swap="outerHTML">
+<button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#confirm-sprint-activate-{{ view.sprint.id.get() }}">{% call m::icon("player-play", "") %}{% endcall %}Activate</button>
+{% call m::dialog("sprint-activate", view.sprint.id.get(), "Activate this Sprint?", "The Sprint becomes active.", "Activate", "btn-primary") %}<form novalidate id="confirm-sprint-activate-{{ view.sprint.id.get() }}-form" hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/activate" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<button type="submit" class="btn btn-sm btn-primary">{% call m::icon("player-play", "") %}{% endcall %}Activate</button>
-</form>
+</form>{% endcall %}
 {%- endif %}
 {%- if view.can_close %}
-<form novalidate hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/close" hx-target="closest tr" hx-swap="outerHTML">
+<button type="button" class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#confirm-sprint-close-{{ view.sprint.id.get() }}">{% call m::icon("check", "") %}{% endcall %}Close</button>
+{% call m::dialog("sprint-close", view.sprint.id.get(), "Close this Sprint?", "The Sprint is closed.", "Close", "btn-success") %}<form novalidate id="confirm-sprint-close-{{ view.sprint.id.get() }}-form" hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}/close" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<button type="submit" class="btn btn-sm btn-success">{% call m::icon("check", "") %}{% endcall %}Close</button>
-</form>
+</form>{% endcall %}
 {%- endif %}
 {%- if view.can_delete %}
 {% call m::confirm("sprint", view.sprint.id.get(), "Delete", "Delete this Sprint?", "The Sprint is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">Delete this Sprint</button>{% endcall %}

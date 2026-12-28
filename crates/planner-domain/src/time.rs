@@ -10,14 +10,40 @@
 //! write one form.
 
 use std::fmt::Write as _;
+use std::time::SystemTime;
 
-use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
+use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time};
 
 /// A calendar date, interpreted as a UTC date (FR-PLT-005); column type `DATE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct UtcDate(Date);
 
+/// The first and the last date that a field accepts (FR-PLT-037): the one place that writes them.
+const FIRST_AND_LAST: ((i32, Month, u8), (i32, Month, u8)) =
+    ((1000, Month::January, 1), (9999, Month::December, 31));
+
+/// The date of [`FIRST_AND_LAST`]; an impossible one does not compile.
+const fn constant((year, month, day): (i32, Month, u8)) -> UtcDate {
+    match Date::from_calendar_date(year, month, day) {
+        Ok(date) => UtcDate(date),
+        Err(_) => panic!("a calendar date"),
+    }
+}
+
 impl UtcDate {
+    /// The first date that a field accepts (FR-PLT-037).
+    pub const MIN: Self = constant(FIRST_AND_LAST.0);
+
+    /// The last date that a field accepts (FR-PLT-037).
+    pub const MAX: Self = constant(FIRST_AND_LAST.1);
+
+    /// Whether a field accepts this date, [`UtcDate::MIN`] and [`UtcDate::MAX`] included
+    /// (FR-PLT-037).
+    #[must_use]
+    pub fn is_accepted(self) -> bool {
+        (Self::MIN..=Self::MAX).contains(&self)
+    }
+
     /// Wraps a calendar date. A `time::Date` carries no time of day and no offset, so every
     /// value is a valid UTC date (FR-PLT-005).
     #[must_use]
@@ -56,12 +82,6 @@ impl UtcDate {
 pub struct UtcDateTime(PrimitiveDateTime);
 
 impl UtcDateTime {
-    /// The current UTC instant, truncated to whole seconds (D6).
-    #[must_use]
-    pub fn now() -> Self {
-        UtcDateTimeMs::now().to_whole_seconds()
-    }
-
     /// Wraps a date-time that already denotes a UTC instant in whole seconds, such as a
     /// `DATETIME` value read on a `time_zone = '+00:00'` connection (D6).
     ///
@@ -81,11 +101,23 @@ impl UtcDateTime {
         self.0
     }
 
+    /// Its UTC date.
+    #[must_use]
+    pub const fn date(self) -> UtcDate {
+        UtcDate(self.0.date())
+    }
+
     /// Parses `YYYY-MM-DDTHH:MM:SSZ` (W4): whole seconds, the `Z` required; `None` for any
     /// other text, another offset or a fraction.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let (at, millis) = parse_date_time(text.strip_suffix('Z')?)?;
+        Self::parse_local(text.strip_suffix('Z')?)
+    }
+
+    /// Parses [`UtcDateTime::parse`]'s form without the trailing `Z`.
+    #[must_use]
+    pub fn parse_local(text: &str) -> Option<Self> {
+        let (at, millis) = parse_date_time(text)?;
         if millis.is_some() {
             return None;
         }
@@ -112,14 +144,15 @@ impl UtcDateTime {
 pub struct UtcDateTimeMs(PrimitiveDateTime);
 
 impl UtcDateTimeMs {
-    /// The current UTC instant, truncated to the millisecond (DM8; `time` 0.3.55
-    /// `Time::truncate_to_millisecond`).
+    /// The UTC instant `at`, truncated to the millisecond (DM8; `time` 0.3.55
+    /// `Time::truncate_to_millisecond`). Reading a clock is not done here.
     #[must_use]
-    pub fn now() -> Self {
-        let now = OffsetDateTime::now_utc().to_offset(UtcOffset::UTC);
+    pub fn from_system_time(at: SystemTime) -> Self {
+        // `From<SystemTime>` gives the offset UTC.
+        let at = OffsetDateTime::from(at);
         Self(PrimitiveDateTime::new(
-            now.date(),
-            now.time().truncate_to_millisecond(),
+            at.date(),
+            at.time().truncate_to_millisecond(),
         ))
     }
 
@@ -143,6 +176,12 @@ impl UtcDateTimeMs {
         self.0
     }
 
+    /// Its UTC date.
+    #[must_use]
+    pub const fn date(self) -> UtcDate {
+        UtcDate(self.0.date())
+    }
+
     /// The milliseconds of the second, 0–999.
     #[must_use]
     pub const fn millisecond(self) -> u16 {
@@ -158,7 +197,7 @@ impl UtcDateTimeMs {
 
     /// Parses the input form of web-api.md Representation (Date-time, FR-PLT-009):
     /// `YYYY-MM-DDTHH:MM:SS`, optionally followed by `.` and 1 to 3 digits (`.25` is 250 ms),
-    /// then `Z`.
+    /// then `Z`; without its seconds, they are zero.
     ///
     /// # Errors
     ///
@@ -182,6 +221,9 @@ impl UtcDateTimeMs {
     ///
     /// As [`UtcDateTimeMs::parse`].
     pub fn parse_local(text: &str) -> Result<Self, MsParseError> {
+        // `YYYY-MM-DDTHH:MM`: a `datetime-local` control leaves out seconds that are zero.
+        let with_seconds = (text.len() == 16).then(|| format!("{text}:00"));
+        let text = with_seconds.as_deref().unwrap_or(text);
         let Some((at, millis)) = parse_date_time(text) else {
             return Err(too_precise(text));
         };

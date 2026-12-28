@@ -14,7 +14,7 @@ use planner_data::repositories::{BoardColumnFilter, IBoardColumnRepository};
 use planner_domain::entities::{BoardColumn, NewBoardColumn};
 use planner_domain::enums::BoardColumnKind;
 use planner_domain::ids::{BoardColumnId, BoardId, TagId};
-use planner_domain::values::ProjectName;
+use planner_domain::values::{ProjectName, WipLimit};
 use sqlx::AssertSqlSafe;
 
 use super::mapping::{self, Tx, run};
@@ -44,7 +44,7 @@ impl BoardColumnRepository {
 /// `tag_id`, or a `position` that does not match the kind, breaks a row check and is reported as
 /// inconsistent.
 fn entity(row: &base::Row) -> Result<BoardColumn, DataError> {
-    let kind = BoardColumnKind::from_db_str(&row.kind, row.tag_id.map(TagId::new))
+    let kind = BoardColumnKind::from_literal(&row.kind, row.tag_id.map(TagId::new))
         .ok_or_else(|| mapping::inconsistent(TABLE, "kind and tag_id (ck_board_columns_tag)"))?;
     match (kind, row.position) {
         (BoardColumnKind::Tag(_), Some(_))
@@ -53,12 +53,24 @@ fn entity(row: &base::Row) -> Result<BoardColumn, DataError> {
             BoardId::new(row.board_id),
             kind,
             row.position,
+            wip_limit(row.wip_limit)?,
         )),
         _ => Err(mapping::inconsistent(
             TABLE,
             "kind and position (ck_board_columns_position)",
         )),
     }
+}
+
+/// The WIP limit of a stored `wip_limit` (D33): NULL is no limit; 0 breaks
+/// `ck_board_columns_wip` and is reported as inconsistent.
+pub(super) fn wip_limit(stored: Option<u16>) -> Result<Option<WipLimit>, DataError> {
+    stored
+        .map(|limit| {
+            WipLimit::new(limit)
+                .map_err(|_| mapping::inconsistent(TABLE, "wip_limit (ck_board_columns_wip)"))
+        })
+        .transpose()
 }
 
 const fn key(id: BoardColumnId) -> base::Key {
@@ -105,11 +117,23 @@ impl IReadRepository<MariaDb> for BoardColumnRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         filter: &BoardColumnFilter,
-        page: &PageRequest<BoardColumnId>,
-    ) -> Result<Page<BoardColumn, BoardColumnId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(BoardColumnId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<BoardColumn>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        filter: &BoardColumnFilter,
+    ) -> Result<Vec<BoardColumn>, DataError> {
+        base::list_all(tx, &self.pool, scope, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(
@@ -151,9 +175,11 @@ impl ICreateRepository<MariaDb> for BoardColumnRepository {
     ) -> Result<BoardColumnId, DataError> {
         let row = base::NewRef {
             board_id: new.board().get(),
-            kind: new.kind().as_db_str(),
+            kind: new.kind().as_str(),
             tag_id: new.kind().tag_id().map(TagId::get),
             position: new.position(),
+            // A new column has no WIP limit (FR-KBN-036; domain-model.md NewBoardColumn).
+            wip_limit: None,
         };
         let id = base::create(tx, &self.pool, scope, &row).await?;
         Ok(BoardColumnId::new(id))
@@ -170,9 +196,10 @@ impl IUpdateRepository<MariaDb> for BoardColumnRepository {
         let row = base::RowRef {
             id: entity.id.get(),
             board_id: entity.board().get(),
-            kind: entity.kind.as_db_str(),
+            kind: entity.kind.as_str(),
             tag_id: entity.kind.tag_id().map(TagId::get),
             position: entity.position(),
+            wip_limit: entity.wip_limit().map(WipLimit::get),
         };
         base::update(tx, &self.pool, scope, &row).await
     }

@@ -1,7 +1,7 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-12-07
+last-reviewed: 2026-12-28
 related: [README.md]
 ---
 
@@ -13,9 +13,17 @@ Terms are listed alphabetically. Each term is used with this meaning throughout 
 
 The part of a token that the CLI presents with every request to the WEB API: valid for 8 hours in a login token, and for 365 days in a setup token, which has no other credential. See [cli-authentication.md](cli-authentication.md#tokens-and-credentials).
 
+### Activity
+
+On the item page of a Work Item, the list that holds its comments and the history of its changes, taken from the project audit log, in the order of their date-times. See [project-views.md](project-views.md#activity).
+
 ### AI agent
 
 An automated agent, such as Claude Code, that operates the CLI. AI agents are the primary user of the CLI. See [cli.md](cli.md).
+
+### Assignee
+
+The user responsible for a Work Item, recorded by user `id` in the Work Item's optional `assignee` field. A Work Item has at most one assignee; only a user who holds the `owner` or `member` role in the project can be assigned, and the assignee stays when that user later loses the role or is deactivated. Distinct from assigning a Work Item to a Sprint or a Release. See [work-items.md](work-items.md#assignee).
 
 ### Audit log
 
@@ -29,9 +37,17 @@ The many-to-many relationship by which an open Issue prevents another Work Item,
 
 See Kanban board.
 
+### Board switcher
+
+The WEBSITE control at the top left of a board page that shows the board shown and lets the user search the project's boards and move to another one, keeping the filter applied. See [kanban-boards.md](kanban-boards.md#board-switcher).
+
 ### Bulk assignment
 
-A single, all-or-nothing operation that assigns several Work Items to one Sprint or one Release, or unassigns them from it, offered through the WEB API and the CLI only. See [sprints.md](sprints.md#bulk-assignment) and [releases.md](releases.md#bulk-assignment).
+A single operation that assigns several Work Items to one Sprint or one Release, or unassigns them from it, offered through the WEB API and the CLI. It is a shorter form of a bulk edit and has the same rules: some Work Items can be refused while the others are changed. See [sprints.md](sprints.md#bulk-assignment) and [releases.md](releases.md#bulk-assignment).
+
+### Bulk edit
+
+The operation that applies the same changes (state, assignee, tags, Sprint, Release or parent) to several Work Items, at most 100: on the WEBSITE, those selected on the page shown of the Work Item list; through the WEB API and the CLI, those named by their `id`. Each Work Item is updated on its own, so some can be refused while the others are updated. See [project-views.md](project-views.md#bulk-edit).
 
 ### Card
 
@@ -93,6 +109,14 @@ An identifier of the origin of a request. The CLI generates a random one the fir
 
 The planner-only profile field `displayname`, distinct from the `name` copied from the Identity Provider. When set, it is shown instead of `name`. See [users-and-identity.md](users-and-identity.md#user-profile).
 
+### Draft
+
+Text that a user entered in the drawer or on the item page of a Work Item and did not save, kept by the browser and shown again to that user when the drawer or the item page next shows that Work Item. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) (FR-KBN-078) and [project-views.md](project-views.md#details-and-editing) (FR-VIEW-074).
+
+### Drawer
+
+On a WEBSITE board page and on the Work Item list of the WEBSITE, the panel that opens on the right side when the user chooses a card or a row, showing its Work Item while the board or the list stays usable. It shows and edits the main fields and the comments of the Work Item; the item page holds all the information of the Work Item, the history of its changes included. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website) and [project-views.md](project-views.md#drawer-and-keyboard).
+
 ### Epic
 
 A Work Item type: a large business initiative that cannot be delivered within a single Sprint.
@@ -104,6 +128,14 @@ The WEBSITE page that reports that the requested page cannot be shown. It keeps 
 ### Feature
 
 A Work Item type: a software component that delivers clear value to the end user and usually fits within a single Release.
+
+### Filter token
+
+One condition of the filter shared by the Work Item list and Kanban boards: a field (such as `assignee` or `tag`), an operator (`=` is, `!=` is not one of, `||` is one of) and one or more values, which may be special values such as `None`, `Any`, `Me` or `Current`. A filter combines its tokens and an optional free text with AND. See [project-views.md](project-views.md#work-item-filter).
+
+### Focus mode
+
+A state of a WEBSITE board page in which the WEBSITE's navigation, the project switcher and the page header are hidden so that the board fills the window; it is remembered for each browser. See [kanban-boards.md](kanban-boards.md#board-page-on-the-website).
 
 ### Identity Provider (IdP)
 
@@ -119,7 +151,7 @@ A Work Item type: an item that blocks the progress of the team's work. It is not
 
 ### Item page
 
-A project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint, a Release or a tag. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+A project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint, a Release or a tag. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher); for the item page of a Work Item, also called the Work Item page, see [project-views.md](project-views.md#work-item-page).
 
 ### Kanban board
 
@@ -133,6 +165,10 @@ The value the WEBSITE displays, with a means to copy it, after the user authoris
 
 A field whose value an audit log entry does not record, only its name, when it changes; the list is in FR-AUD-019. See [audit-log.md](audit-log.md#change-details).
 
+### Offset
+
+The number of elements that a request for a paged list skips from the start of the list, in the order of the list and after its filter. See [overview.md](overview.md#paged-lists).
+
 ### Open
 
 The state of a Work Item whose `closeddt` is empty.
@@ -140,6 +176,14 @@ The state of a Work Item whose `closeddt` is empty.
 ### Overview page
 
 The home page of a project on the WEBSITE, which shows the Work Item tree. It is distinct from the WEBSITE home. See [project-views.md](project-views.md#overview-page).
+
+### Paged list
+
+A list returned or shown in successive parts, each requested by a limit (the greatest number of elements to return) and an offset, with the total number of elements of the list. See [overview.md](overview.md#paged-lists).
+
+### Pagination block
+
+The block that the WEBSITE shows after the last element of a paged list: on the left, a summary with the total number of records and of pages; on the right, the page control, with the previous page, the page numbers and the next page. See [overview.md](overview.md#paged-lists).
 
 ### Parent
 
@@ -185,6 +229,10 @@ A Work Item type: internal work to improve code quality, performance or architec
 
 A version of the software that a project delivers, to which Work Items other than Issues may be assigned. A Release is released when its `releaseddt` is set. See [releases.md](releases.md).
 
+### Remembered board
+
+For each browser and each project, the board of that project last shown on that browser, with the filter applied to it, which the WEBSITE shows when the user opens the project's board list page. An address that names a board always prevails over it. See [kanban-boards.md](kanban-boards.md#remembered-board).
+
 ### Remembered project
 
 The project a user last used on a given browser, which the WEBSITE keeps across visits. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
@@ -199,7 +247,7 @@ A fixed set of permissions a user holds in a project: `owner`, `member` or `view
 
 ### Scoped tag
 
-A tag with a name and a sub-value, written `name::value`.
+A tag with a name and a sub-value, written `name::value`. A Work Item has at most one tag of each name, scoped or simple. See [tags.md](tags.md#one-tag-of-each-name-on-a-work-item).
 
 ### Setup token
 
@@ -207,7 +255,7 @@ A token of kind `setup-token`, created by `planner auth setup-token` through the
 
 ### Simple tag
 
-A tag with a name only.
+A tag with a name only. On a Work Item, it cannot be together with a scoped tag of the same name. See [tags.md](tags.md#one-tag-of-each-name-on-a-work-item).
 
 ### Spike
 
@@ -256,6 +304,10 @@ The WEBSITE's entry page. It shows the Overview page of the user's current proje
 ### Whitespace
 
 Any character that has the Unicode `White_Space` property. Leading and trailing whitespace is removed from text values entered by users before validation and storage (FR-PLT-006). See [overview.md](overview.md).
+
+### WIP limit
+
+An optional, advisory maximum number of cards set by an `owner` for a tag column of a board. The column's header shows its count against the limit and that the limit is exceeded; no operation is ever refused because of it. See [kanban-boards.md](kanban-boards.md#column-count-and-wip-limit).
 
 ### Work Item (WI)
 

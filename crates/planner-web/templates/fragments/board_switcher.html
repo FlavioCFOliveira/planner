@@ -1,0 +1,29 @@
+{#- The items of the board switcher (FR-KBN-053…058; board-dom-contract.md §2): `Recent` when the
+    business layer gives recent boards, then `All boards`, the board shown `.active` with
+    `aria-current`; each item links to its board with the canonical filter `query`, which the
+    switch keeps (FR-KBN-055). -#}
+{%- if !switcher.recent.is_empty() %}
+<div data-board-group>
+<h6 class="dropdown-header">Recent</h6>
+{%- for b in switcher.recent %}
+<a class="dropdown-item" href="/projects/{{ project_name.as_str() }}/boards/{{ b.id.get() }}{% if !query.is_empty() %}?{{ query }}{% endif %}">{{ b.name.as_str() }}</a>
+{%- endfor %}
+</div>
+{%- endif %}
+{%- if !switcher.boards.is_empty() %}
+<div data-board-group>
+<h6 class="dropdown-header">All boards</h6>
+{%- for b in switcher.boards %}
+{%- if current == Some(b.id.get()) %}
+<a class="dropdown-item active" aria-current="true" href="/projects/{{ project_name.as_str() }}/boards/{{ b.id.get() }}{% if !query.is_empty() %}?{{ query }}{% endif %}">{{ b.name.as_str() }}</a>
+{%- else %}
+<a class="dropdown-item" href="/projects/{{ project_name.as_str() }}/boards/{{ b.id.get() }}{% if !query.is_empty() %}?{{ query }}{% endif %}">{{ b.name.as_str() }}</a>
+{%- endif %}
+{%- endfor %}
+{%- if switcher.more %}
+<div class="dropdown-item-text text-secondary">Type to search more boards</div>
+{%- endif %}
+</div>
+{%- else %}
+<div class="dropdown-item-text text-secondary">No matching boards</div>
+{%- endif %}

@@ -6,7 +6,7 @@
   * `Table`: every table of the dump; the business layer keys a UNIQUE / PRIMARY violation by
     the table of the repository it called (U, 2026-11-30).
   * `Table::unique`: 1062 -> the code of the constraint in `codes` (_model.jinja, CG8), else
-    `DUPLICATE`.
+    `DUPLICATE`; `RERUN` for the constraint marked `rerun` there.
   * `foreign_key_referenced`: 1451 -> the code of the foreign key in `codes`, else `IN_USE`.
     Foreign-key names are unique within a database, so the key is the constraint alone.
   * `is_foreign_key`: 1452 -> `REFERENCE_NOT_FOUND` for every known foreign key.
@@ -76,7 +76,7 @@ impl Table {
 {%- for t in database.tables %}
 {%- for i in t.indexes if i.unique %}
 {%- set c = codes[t.name][i.name] if t.name in codes and i.name in codes[t.name] else none %}
-            (Self::{{ t.name | pascal }}, {{ i.name | json }}) => Some({% if c %}Mapped::rule(Code::{{ c.code | lower | pascal }}, {{ c.requirement | json }}){% else %}Mapped::DUPLICATE{% endif %}),
+            (Self::{{ t.name | pascal }}, {{ i.name | json }}) => Some({% if c and c.rerun is defined %}Mapped::RERUN{% elif c %}Mapped::rule(Code::{{ c.code | lower | pascal }}, {{ c.requirement | json }}){% else %}Mapped::DUPLICATE{% endif %}),
 {%- endfor %}
 {%- endfor %}
             _ => None,

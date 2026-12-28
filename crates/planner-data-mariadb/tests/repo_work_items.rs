@@ -13,18 +13,21 @@ use planner_data::capabilities::{
 };
 use planner_data::error::ForeignKeyKind;
 use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
-    IWorkItemRepository, WorkItemFilter, WorkItemOutline, WorkItemState,
+    AssignedTo, AssignedWorkItem, IWorkItemRepository, OutlineScope, WorkItemFilter,
+    WorkItemOutline,
 };
 use planner_data_mariadb::repositories::project::WorkItemRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
+use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::values::{LongText, Title};
 use support_repo::{
-    Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_other, create_release, create_sprint,
-    database, date, dt_ms, new_work_item, set_auto_increment,
+    Env, MEDIUMINT_MAX, assert_empty, assert_fk, assert_invalid, assert_other, create_release,
+    create_sprint, create_work_item, database, date, dt_ms, new_work_item, root_rows,
+    set_auto_increment,
 };
 
 #[allow(
@@ -39,9 +42,9 @@ fn ids(items: &[WorkItem]) -> Vec<WorkItemId> {
     items.iter().map(|w| w.id).collect()
 }
 
-fn page(after: Option<WorkItemId>, limit: u16, order: Order) -> PageRequest<WorkItemId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -66,6 +69,7 @@ fn restore(
         None,
         sprint,
         release,
+        None,
     )
 }
 
@@ -114,6 +118,7 @@ async fn read_create_update_delete_filters_and_list_all() {
         Some(date(2026, 12, 9)),
         Some(dt_ms(2026, 12, 1, (8, 30, 0), 0)),
         Some(sprint),
+        None,
         None,
     )
     .expect("valid");
@@ -233,7 +238,23 @@ async fn read_create_update_delete_filters_and_list_all() {
         let p = p.clone();
         async move {
             ids(&repo
-                .list(None, &p, &filter, &page(None, 50, Order::Asc))
+                .list(None, &p, &filter, &page(0, 50, Order::Asc))
+                .await
+                .expect("list")
+                .items)
+        }
+    };
+    // The view conditions (layered-architecture.md Work Item query), through `list_view`.
+    let viewed = |conditions: Vec<Condition>| {
+        let repo = repo.clone();
+        let p = p.clone();
+        async move {
+            let query = WorkItemQuery {
+                conditions,
+                search: None,
+            };
+            ids(&repo
+                .list_view(None, &p, &query, &page(0, 50, Order::Asc))
                 .await
                 .expect("list")
                 .items)
@@ -256,12 +277,7 @@ async fn read_create_update_delete_filters_and_list_all() {
         [epic, story, task]
     );
     assert_eq!(
-        filtered(WorkItemFilter {
-            release: Some(release),
-            state: Some(WorkItemState::Open),
-            ..WorkItemFilter::default()
-        })
-        .await,
+        viewed(vec![Condition::ReleaseIs(release), Condition::Open]).await,
         [epic, story]
     );
     assert_eq!(
@@ -273,19 +289,11 @@ async fn read_create_update_delete_filters_and_list_all() {
         [task]
     );
     assert_eq!(
-        filtered(WorkItemFilter {
-            kinds: vec![WorkItemKind::Issue],
-            ..WorkItemFilter::default()
-        })
-        .await,
+        viewed(vec![Condition::KindIn(vec![WorkItemKind::Issue])]).await,
         [issue]
     );
     assert_eq!(
-        filtered(WorkItemFilter {
-            state: Some(WorkItemState::Open),
-            ..WorkItemFilter::default()
-        })
-        .await,
+        viewed(vec![Condition::Open]).await,
         [epic, feature, story, issue]
     );
 
@@ -295,30 +303,27 @@ async fn read_create_update_delete_filters_and_list_all() {
             None,
             &p,
             &WorkItemFilter::default(),
-            &page(None, 2, Order::Asc),
+            &page(0, 2, Order::Asc),
         )
         .await
         .expect("page");
-    assert_eq!(
-        (ids(&first.items), first.next),
-        (vec![epic, feature], Some(feature))
-    );
+    assert_eq!((ids(&first.items), first.total), (vec![epic, feature], 5));
     let desc = repo
         .list(
             None,
             &p,
             &WorkItemFilter::default(),
-            &page(Some(story), 5, Order::Desc),
+            &page(3, 5, Order::Desc),
         )
         .await
         .expect("page");
-    assert_eq!((ids(&desc.items), desc.next), (vec![feature, epic], None));
+    assert_eq!((ids(&desc.items), desc.total), (vec![feature, epic], 5));
     assert_invalid(
         repo.list(
             None,
             &p,
             &WorkItemFilter::default(),
-            &page(None, 0, Order::Asc),
+            &page(0, 0, Order::Asc),
         )
         .await,
         "work_items",
@@ -339,7 +344,6 @@ async fn read_create_update_delete_filters_and_list_all() {
                 &p,
                 &WorkItemFilter {
                     sprint: Some(sprint),
-                    state: Some(WorkItemState::Open),
                     ..WorkItemFilter::default()
                 }
             )
@@ -640,11 +644,11 @@ async fn mediumint_ids_above_255_round_trip() {
             None,
             &p,
             &WorkItemFilter::default(),
-            &page(None, 1, Order::Asc),
+            &page(0, 1, Order::Asc),
         )
         .await
         .expect("list");
-    assert_eq!((ids(&page.items), page.next), (vec![story], Some(story)));
+    assert_eq!(ids(&page.items), [story]);
     let mut tx = env.begin().await;
     assert_eq!(
         repo.lock_open_children(&mut tx, &p, story, LockMode::Shared)
@@ -655,11 +659,17 @@ async fn mediumint_ids_above_255_round_trip() {
     env.rollback(tx).await;
 }
 
+/// The outline the business layer asks for: no Issue, no title of a closed Work Item.
+const TREE: OutlineScope<'static> = OutlineScope {
+    without: &[WorkItemKind::Issue],
+    closed_titles: false,
+};
+
 /// `list_outline` (layered-architecture.md Work Item outline; testing.md Work Item outline):
-/// every non-Issue Work Item in ascending id, no Issue, `closed` and `parent` as stored, the
-/// title on open rows only; ids above 255 (MEDIUMINT).
+/// every Work Item of the scope in ascending id, `closed` and `parent` as stored, the titles the
+/// scope asks for; ids above 255 (MEDIUMINT).
 #[tokio::test]
-async fn list_outline_reads_every_non_issue_row_with_open_titles_only() {
+async fn list_outline_reads_the_kinds_and_the_titles_of_its_scope() {
     let (env, p) = Env::project().await;
     let repo = WorkItemRepository::new(env.pool.clone());
     set_auto_increment(&env, &database(&p), "work_items", 300).await;
@@ -679,7 +689,7 @@ async fn list_outline_reads_every_non_issue_row_with_open_titles_only() {
         }
     };
     assert_eq!(
-        repo.list_outline(None, &p).await.expect("empty"),
+        repo.list_outline(None, &p, TREE).await.expect("empty"),
         Vec::<WorkItemOutline>::new()
     );
     let epic = create(new_work_item(WorkItemKind::Epic, "epic", None, None, None)).await;
@@ -741,14 +751,206 @@ async fn list_outline_reads_every_non_issue_row_with_open_titles_only() {
         outline(spike, WorkItemKind::Spike, None, Some("spike")),
     ];
     assert_eq!(
-        repo.list_outline(None, &p).await.expect("outline"),
+        repo.list_outline(None, &p, TREE).await.expect("outline"),
         expected
     );
     // Inside a transaction, the same rows.
     let mut tx = env.begin().await;
     assert_eq!(
-        repo.list_outline(Some(&mut tx), &p).await.expect("in tx"),
+        repo.list_outline(Some(&mut tx), &p, TREE)
+            .await
+            .expect("in tx"),
         expected
     );
     env.rollback(tx).await;
+
+    // Another scope: every kind, and the titles of closed Work Items.
+    let everything = repo
+        .list_outline(
+            None,
+            &p,
+            OutlineScope {
+                without: &[],
+                closed_titles: true,
+            },
+        )
+        .await
+        .expect("outline");
+    let titles: Vec<_> = everything
+        .iter()
+        .map(|row| (row.id, row.title.as_ref().map(Title::as_str)))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            (epic, Some("epic")),
+            (issue, Some("issue")),
+            (feature, Some("feature")),
+            (story, Some("story")),
+            (done, Some("done")),
+            (spike, Some("spike")),
+        ]
+    );
+}
+
+/// `list_assigned` (layered-architecture.md Assigned Work Items; FR-SPR-030…033, FR-REL-027):
+/// every Work Item of the Sprint or the Release, open and closed, in ascending id, more than any
+/// page holds, with the assignee as stored; none of another target; empty for an unknown one.
+#[tokio::test]
+async fn list_assigned_reads_every_row_of_a_sprint_or_a_release() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    let sprint = create_sprint(&env, &p, "S").await;
+    let release = create_release(&env, &p, "R").await;
+    let targets = [AssignedTo::Sprint(sprint), AssignedTo::Release(release)];
+    for to in targets {
+        assert_eq!(
+            repo.list_assigned(None, &p, to).await.expect("empty"),
+            Vec::<AssignedWorkItem>::new()
+        );
+    }
+    let user = UserId::new(MEDIUMINT_MAX).expect("user id");
+    let create = |kind, title: &str, to: Option<AssignedTo>, assignee: Option<UserId>| {
+        let new = NewWorkItem::new(
+            kind,
+            Title::new(title).expect("title"),
+            LongText::new("d").expect("text"),
+            None,
+            None,
+            None,
+            None,
+            to.and_then(|to| match to {
+                AssignedTo::Sprint(id) => Some(id),
+                AssignedTo::Release(_) => None,
+            }),
+            to.and_then(|to| match to {
+                AssignedTo::Sprint(_) => None,
+                AssignedTo::Release(id) => Some(id),
+            }),
+            assignee,
+        )
+        .expect("valid");
+        let (repo, p) = (repo.clone(), p.clone());
+        async move { repo.create(None, &p, &new).await.expect("create") }
+    };
+    create(WorkItemKind::Task, "none", None, None).await;
+    let mut expected = Vec::new();
+    for to in targets {
+        let open = create(WorkItemKind::UserStory, "open", Some(to), Some(user)).await;
+        let closed = create(WorkItemKind::Defect, "closed", Some(to), None).await;
+        let mut item = repo
+            .get(None, &p, &closed)
+            .await
+            .expect("get")
+            .expect("exists");
+        item.close(dt_ms(2026, 12, 3, (10, 0, 0), 0))
+            .expect("close");
+        assert!(repo.update(None, &p, &item).await.expect("update"));
+        let last = create(WorkItemKind::Task, "last", Some(to), None).await;
+        let row = |id, kind, title: &str, closed, assignee| AssignedWorkItem {
+            id,
+            kind,
+            title: Title::new(title).expect("title"),
+            closed,
+            assignee,
+        };
+        expected.push([
+            row(open, WorkItemKind::UserStory, "open", false, Some(user)),
+            row(closed, WorkItemKind::Defect, "closed", true, None),
+            row(last, WorkItemKind::Task, "last", false, None),
+        ]);
+    }
+    for (to, want) in targets.into_iter().zip(&expected) {
+        assert_eq!(
+            repo.list_assigned(None, &p, to).await.expect("assigned"),
+            *want
+        );
+        // Inside a transaction, the same rows.
+        let mut tx = env.begin().await;
+        assert_eq!(
+            repo.list_assigned(Some(&mut tx), &p, to)
+                .await
+                .expect("in tx"),
+            *want
+        );
+        env.rollback(tx).await;
+    }
+    for unknown in [
+        AssignedTo::Sprint(SprintId::new(u16::MAX)),
+        AssignedTo::Release(ReleaseId::new(u16::MAX)),
+    ] {
+        assert_eq!(
+            repo.list_assigned(None, &p, unknown)
+                .await
+                .expect("unknown"),
+            Vec::<AssignedWorkItem>::new()
+        );
+    }
+
+    // 300 of 5,000 more rows in each target: read whole, through the target's index.
+    let db = database(&p);
+    root_rows(
+        &env,
+        &format!(
+            "INSERT INTO {db}.work_items (kind, title, description, sprint_id, release_id) \
+             SELECT 'task', CONCAT('bulk ', seq), 'd', IF(seq <= 300, {}, NULL), \
+             IF(seq > 4700, {}, NULL) FROM {db}.seq_1_to_5000",
+            sprint.get(),
+            release.get()
+        ),
+    )
+    .await;
+    root_rows(&env, &format!("ANALYZE TABLE {db}.work_items")).await;
+    for (to, column, index, id) in [
+        (
+            targets[0],
+            "sprint_id",
+            "ix_work_items_sprint",
+            sprint.get(),
+        ),
+        (
+            targets[1],
+            "release_id",
+            "ix_work_items_release",
+            release.get(),
+        ),
+    ] {
+        let rows = repo.list_assigned(None, &p, to).await.expect("bulk");
+        assert_eq!(rows.len(), 303, "{column}");
+        assert!(rows.is_sorted_by_key(|row| row.id), "{column}");
+        // EXPLAIN columns: id, select_type, table, type, possible_keys, key, key_len, ref, rows,
+        // Extra.
+        let plan = root_rows(
+            &env,
+            &format!(
+                "EXPLAIN SELECT `id`, `kind`, `title`, `closeddt` IS NOT NULL AS `closed`, \
+                 `assignee_id` FROM {db}.`work_items` WHERE `{column}` = {id} ORDER BY `id`"
+            ),
+        )
+        .await;
+        println!("list_assigned by {column}: {plan:?}");
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert_eq!(plan[0][5].as_deref(), Some(index), "{plan:?}");
+    }
+}
+
+/// The Work Items of a set of ids: each existing one once, whole, in ascending id.
+#[tokio::test]
+async fn list_by_ids_gives_the_existing_rows_in_id_order() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    let first = create_work_item(&env, &p, WorkItemKind::Issue).await;
+    let second = create_work_item(&env, &p, WorkItemKind::Task).await;
+    let gone = WorkItemId::new(second.get() + 1).expect("in range");
+    let found = repo
+        .list_by_ids(None, &p, &[second, gone, first, second])
+        .await
+        .expect("by ids");
+    let mut expected = Vec::new();
+    for id in [first, second] {
+        expected.push(repo.get(None, &p, &id).await.expect("get").expect("exists"));
+    }
+    assert_eq!(found, expected);
+    let none = repo.list_by_ids(None, &p, &[]).await.expect("no id");
+    assert_empty(&none);
 }

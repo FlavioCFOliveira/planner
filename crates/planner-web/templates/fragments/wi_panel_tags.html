@@ -1,0 +1,8 @@
+{%- import "macros.html" as m -%}
+{#- The tags of the Work Item in the drawer: the content of `#wi-panel-tags-shown`, and the answer
+    to a tag chosen or cleared in the list (FR-KBN-076). -#}
+{%- for t in tags %}
+<span data-panel-tag="{{ t.id.get() }}">{% call m::tag(t) %}{% endcall %}</span>
+{%- else %}
+<span class="text-secondary">None</span>
+{%- endfor %}

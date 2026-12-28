@@ -3,10 +3,10 @@
 <h2 class="card-title">New project</h2>
 </div>
 <div class="card-body">
-<form novalidate id="{{ crate::templates::admin::PROJECT_ADD_FORM }}" class="mb-3" hx-post="/admin/projects" hx-target="#admin-project-rows" hx-swap="afterbegin">
+<form novalidate id="{{ crate::templates::admin::PROJECT_ADD_FORM }}" class="mb-3" hx-post="/admin/projects" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <label class="form-label" for="admin-project-name">Name</label>
-<input type="text" class="form-control" id="admin-project-name" name="name" required pattern="[a-z][a-z0-9_]{0,49}" autocomplete="off">
+<input type="text" class="form-control" id="admin-project-name" name="name" required autocomplete="off">
 </form>
 {#- The owner search sits outside the form, so its GET never carries the form's token. The
     `/admin/user-search` response is the user search fragment with checkboxes named `owner`
@@ -17,7 +17,10 @@
 </div>
 <div id="admin-project-owner-results"></div>
 </div>
-<div class="card-footer text-end">
+<div class="card-footer">
+<div class="btn-list justify-content-end">
+<button type="button" class="btn" form="{{ crate::templates::admin::PROJECT_ADD_FORM }}" data-cancel="slot">Cancel</button>
 <button type="submit" class="btn btn-primary" form="{{ crate::templates::admin::PROJECT_ADD_FORM }}">Create</button>
+</div>
 </div>
 </section>

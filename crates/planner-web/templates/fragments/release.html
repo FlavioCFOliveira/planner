@@ -10,14 +10,12 @@
 <button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
 {%- endif %}
 {%- if view.can_release %}
-<form novalidate class="release-action" hx-post="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}/release" hx-target="closest tr" hx-swap="outerHTML">
+<button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#confirm-release-{{ view.release.id.get() }}">{% call m::icon("rocket", "") %}{% endcall %}Release</button>
+{% call m::dialog("release", view.release.id.get(), "Release this Release?", "Releasing sets its release date.", "Release", "btn-primary") %}<form novalidate class="release-action mt-3 text-start" id="confirm-release-{{ view.release.id.get() }}-form" hx-post="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}/release" hx-target="closest tr" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-<div class="input-group input-group-sm flex-nowrap">
-<label class="input-group-text" for="release-date-{{ view.release.id.get() }}">Release date</label>
+<label class="form-label" for="release-date-{{ view.release.id.get() }}">Release date</label>
 <input type="date" class="form-control" id="release-date-{{ view.release.id.get() }}" name="releaseddt" required>
-<button type="submit" class="btn btn-primary">{% call m::icon("rocket", "") %}{% endcall %}Release</button>
-</div>
-</form>
+</form>{% endcall %}
 {%- endif %}
 {%- if view.can_delete %}
 {% call m::confirm("release", view.release.id.get(), "Delete", "Delete this Release?", "The Release is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/releases/{{ view.release.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">Delete this Release</button>{% endcall %}

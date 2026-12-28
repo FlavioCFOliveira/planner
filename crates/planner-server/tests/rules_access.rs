@@ -30,7 +30,7 @@ mod support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     MemberPatch, NewCommentInput, NewMemberInput, NewProjectInput, PageInput, PhotoInput,
-    ProfilePatch, ProjectSettingsPatch, UserSearchResult, WorkItemPatch,
+    ProfilePatch, ProjectSettingsPatch, UserInput, UserSearchResult, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -62,7 +62,7 @@ async fn add(
             caller,
             project,
             &NewMemberInput {
-                user: Some(user),
+                user: Some(UserInput::from(user)),
                 role: Some(role.to_owned()),
             },
         )
@@ -82,9 +82,9 @@ async fn set_role(
         .update_member(
             caller,
             project,
-            user,
+            &UserInput::from(user),
             &MemberPatch {
-                role: Some(role.to_owned()),
+                role: Some(Some(role.to_owned())),
             },
         )
         .await
@@ -101,7 +101,7 @@ async fn members(env: &Env, project: &str) -> Vec<(u32, &'static str)> {
     let mut members: Vec<_> = page
         .items
         .iter()
-        .map(|m| (m.user.id.get(), m.role.as_db_str()))
+        .map(|m| (m.user.id.get(), m.role.as_str()))
         .collect();
     members.sort_unstable();
     members
@@ -114,7 +114,7 @@ async fn create_project(env: &Env, name: &str, owners: &[u32]) -> Result<(), Bus
             &env.admin.caller,
             &NewProjectInput {
                 name: Some(name.to_owned()),
-                owners: owners.to_vec(),
+                owners: owners.iter().map(ToString::to_string).collect(),
             },
         )
         .await
@@ -214,7 +214,7 @@ async fn fr_acc_001_002_009_014_015_018_022_membership_rules() {
     assert_code(
         env.services()
             .access()
-            .remove_member(&env.admin.caller, PROJECT, env.owner.id)
+            .remove_member(&env.admin.caller, PROJECT, &UserInput::from(env.owner.id))
             .await,
         Code::AccLastOwner,
     );
@@ -306,7 +306,7 @@ async fn fr_acc_001_002_009_014_015_018_022_membership_rules() {
     let since = env.platform_audit().await.len();
     env.services()
         .access()
-        .remove_member(&second.caller, PROJECT, env.viewer.id)
+        .remove_member(&second.caller, PROJECT, &UserInput::from(env.viewer.id))
         .await
         .expect("remove");
     let central = env.platform_audit().await.split_off(since);
@@ -377,8 +377,8 @@ async fn fr_acc_007_011_013_016_fr_idn_020_administrators() {
         .platform_audit(
             &env.owner.caller,
             &PageInput {
-                after: None,
-                limit: Some(200),
+                limit: Some("200".to_owned()),
+                offset: None,
                 order: Some("desc".to_owned()),
             },
         )
@@ -387,8 +387,8 @@ async fn fr_acc_007_011_013_016_fr_idn_020_administrators() {
     let last = &central.items[0].entry;
     assert_eq!(
         (
-            last.action().as_db_str(),
-            last.entity().as_db_str(),
+            last.action().as_str(),
+            last.entity().as_str(),
             last.entityid()
         ),
         ("modify", "user", env.admin.id)
@@ -657,7 +657,7 @@ async fn fr_prj_001_to_008_010_br_prj_001_project_creation_and_settings() {
                 &env.owner.caller,
                 &NewProjectInput {
                     name: Some("mine".to_owned()),
-                    owners: vec![env.owner.id],
+                    owners: vec![env.owner.id.to_string()],
                 },
             )
             .await,
@@ -739,6 +739,7 @@ async fn fr_prj_001_to_008_010_br_prj_001_project_creation_and_settings() {
         )
         .await
         .expect("create in web_app2")
+        .item
         .id
         .get();
     assert_eq!(here, there, "the same first id in each project");
@@ -1243,8 +1244,13 @@ async fn fr_auth_038_to_043_053_refresh_reuse_and_logout_over_http() {
         (status, body["code"].as_str()),
         (400, Some("DEVICE_MISMATCH"))
     );
+    let mut current_elsewhere = body;
+    let since = env.platform_audit().await.len();
     let (status, body) = refresh(r1.clone(), DEVICE).await;
-    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        status, 200,
+        "a refresh from another device changes nothing: {body}"
+    );
     let second = fixture_of(&body, DEVICE);
     assert_ne!(second.refresh, first.refresh);
     let path = format!("/api/v1/projects/{PROJECT}");
@@ -1266,6 +1272,41 @@ async fn fr_auth_038_to_043_053_refresh_reuse_and_logout_over_http() {
     );
     let (status, _) = status_of(&env, Method::GET, &path, &second, None).await;
     assert_eq!(status, 401, "FR-AUTH-053: the whole token is revoked");
+    let revocations = env.platform_audit().await.split_off(since);
+    assert_eq!(revocations.len(), 1, "{revocations:?}");
+
+    // FR-AUTH-053 whatever the DEVICE-ID: a replaced credential from another device revokes too,
+    // and its answer is that of a current credential from another device.
+    let code = approve_over_http(&env, session, DEVICE, "login").await;
+    let (_, body) = exchange(&env, DEVICE, &code, "login").await;
+    let replaced = fixture_of(&body, DEVICE)
+        .refresh
+        .expect("refresh credential");
+    let (status, body) = refresh(replaced.clone(), DEVICE).await;
+    assert_eq!(status, 200, "{body}");
+    let current = fixture_of(&body, DEVICE);
+    let since = env.platform_audit().await.len();
+    current_elsewhere["request_id"] = Value::Null;
+    // Again when the token is revoked: the same answer, and no other entry.
+    for _ in 0..2 {
+        let (status, mut body) = refresh(replaced.clone(), OTHER_DEVICE).await;
+        assert_eq!(status, 400, "{body}");
+        body["request_id"] = Value::Null;
+        assert_eq!(body, current_elsewhere);
+        let (status, _) = status_of(&env, Method::GET, &path, &current, None).await;
+        assert_eq!(status, 401, "FR-AUTH-053: the whole token is revoked");
+    }
+    let revocations = env.platform_audit().await.split_off(since);
+    assert_eq!(revocations.len(), 1, "{revocations:?}");
+    assert_eq!(
+        (
+            revocations[0].action,
+            revocations[0].entity,
+            revocations[0].deviceid.as_str(),
+            revocations[0].user
+        ),
+        ("modify", "token", DEVICE, env.member.id)
+    );
 
     let code = approve_over_http(&env, session, DEVICE, "login").await;
     let (_, body) = exchange(&env, DEVICE, &code, "login").await;
@@ -1573,7 +1614,7 @@ async fn fr_auth_008_024_046_br_auth_001_002_token_permissions() {
     env.patch(
         wi,
         &WorkItemPatch {
-            title: Some("from the website".to_owned()),
+            title: Some(Some("from the website".to_owned())),
             ..WorkItemPatch::default()
         },
     )
@@ -1730,8 +1771,16 @@ async fn fr_auth_027_fr_idn_021_025_to_027_031_user_reads_and_no_idp_subject() {
         format!("/api/v1/projects/{PROJECT}/user-search?q=ana"),
         format!("/api/v1/users/{}", spy.id),
     ] {
-        let (status, body) = status_of(&env, Method::GET, &path, &owner_token, None).await;
+        let (status, mut body) = status_of(&env, Method::GET, &path, &owner_token, None).await;
         assert_eq!(status, 200, "{path}: {body}");
+        // FR-ACC-027: the member list carries each member's `email`, an intended output whose
+        // fixture values contain the subjects' text (`owner-1@example.test`); the scan for an
+        // `IdP` subject covers every other member of the items.
+        if path.ends_with("/members") {
+            for item in body["items"].as_array_mut().expect("items") {
+                item.as_object_mut().expect("member").remove("email");
+            }
+        }
         let text = body.to_string();
         for subject in subjects {
             assert!(!text.contains(subject), "{path} leaks {subject}: {text}");
@@ -1753,6 +1802,7 @@ async fn fr_auth_027_fr_idn_021_025_to_027_031_user_reads_and_no_idp_subject() {
         .find(|m| m["user"]["id"] == json!(spy.id))
         .expect("the spy is listed by id (FR-IDN-026)");
     assert_eq!(member["user"]["display"], "sam");
+    assert_eq!(member["email"], "sam@x.test", "FR-ACC-027");
 
     env.stop().await;
 }

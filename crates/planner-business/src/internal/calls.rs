@@ -11,32 +11,37 @@ use planner_data::backend::IDataBackend;
 use planner_data::capabilities::CentralScope;
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
+use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
-    BoardCardFilter, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
-    IBoardRepository, IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository,
-    IReleaseRepository, ISessionRepository, ISprintRepository, ITokenRepository, IUserRepository,
-    IWorkItemRepository, IWorkItemTagRepository, WorkItemFilter, WorkItemOutline,
+    ActivityFilter, ActivityPage, AssignedTo, AssignedWorkItem, ChildProgress, IAuthCodeRepository,
+    IBlockingRepository, IBoardCardRepository, IBoardRepository, ICommentRepository,
+    IProjectAuditLogRepository, IProjectRepository, IProjectRoleRepository,
+    IRefreshCredentialRepository, ISessionRepository, ISprintRepository, ITagRepository,
+    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, OutlineScope,
+    UserFound, UserSearch, WorkItemEnds, WorkItemOutline,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 use planner_domain::entities::{
-    Blocking, Board, BoardCard, NewUser, Project, ProjectRole, RefreshCredential, Release, Sprint,
-    Tag, Token, User, WorkItem, WorkItemTag,
+    AuditEntry, Blocking, Board, BoardCard, Comment, NewUser, Project, ProjectRole,
+    RefreshCredential, Sprint, Tag, Token, User, WorkItem, WorkItemTag,
 };
-use planner_domain::enums::ProjectState;
+use planner_domain::enums::{ProjectAuditEntity, ProjectState};
 use planner_domain::ids::{
-    BoardColumnId, BoardId, ProjectId, ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ReleaseId, SprintId, TagId,
+    TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
-    CliDeviceId, CredentialHash, IdpSubject, PhotoKey, ProjectName, SessionIdHash,
+    CliDeviceId, CredentialHash, IdpSubject, PhotoKey, ProjectName, SessionIdHash, TagName,
+    TagValue,
 };
 
 use crate::internal::plumbing::central::{
     auth_codes, project_roles, projects, refresh_credentials, sessions, tokens, users,
 };
 use crate::internal::plumbing::project::{
-    blockings, board_cards, boards, releases, sprints, work_item_tags, work_items,
+    audit_log, blockings, board_cards, boards, comments, sprints, tags, work_item_tags, work_items,
 };
 use crate::internal::tx_runner::{OnTable, OpError};
 
@@ -180,6 +185,29 @@ where
     }
 }
 
+/// `IWorkItemRepository::list_assignees`: the distinct assignees of the project's Work Items,
+/// ascending (FR-VIEW-034).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn list_assignees<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+) -> impl Future<Output = Result<Vec<UserId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_assignees(tx, project)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
 /// `IBoardRepository::lock_with_columns` in `tx`: the boards and columns step of L3 for the
 /// board `id`, the board locked with `board` and its columns with `columns`.
 #[expect(
@@ -253,29 +281,208 @@ where
     }
 }
 
-/// `IBoardCardRepository::page_after`, plain read, in `tx` when given: each card with its
-/// Work Item, one statement (business-outputs.md Board read). The `DataError` is returned as
-/// is, so the caller decides `NotFound` (`BOARD_CURSOR_STALE`).
+/// `IBoardCardRepository::page`, plain read, in `tx` when given: each card with its Work Item,
+/// one statement, without the total (business-outputs.md Board read).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
 )]
-pub fn page_after<'a, B, R>(
+pub fn card_page<'a, B, R>(
     repository: &'a R,
     tx: Option<&'a mut B::Tx<'_>>,
     project: &'a ProjectName,
-    (column, filter): (BoardColumnId, &'a BoardCardFilter),
-    after: Option<WorkItemId>,
+    (column, query): (BoardColumnId, &'a WorkItemQuery),
+    offset: u64,
     limit: u16,
-) -> impl Future<Output = Result<Page<(BoardCard, WorkItem), WorkItemId>, DataError>> + Send + 'a
+) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: IBoardCardRepository<B> + Sync,
 {
     async move {
         repository
-            .page_after(tx, project, column, filter, after, limit)
+            .page(tx, project, column, query, offset, limit)
             .await
+            .on(board_cards::TABLE)
+    }
+}
+
+/// `IBoardCardRepository::page_up_to`, plain read in `tx` when given: `card`, then the cards
+/// before it in its column, the nearest first, those that match `query` only.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn cards_up_to<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+    card: &'a BoardCard,
+    query: &'a WorkItemQuery,
+    limit: u16,
+) -> impl Future<Output = Result<Vec<(BoardCard, WorkItem)>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IBoardCardRepository<B> + Sync,
+{
+    async move {
+        repository
+            .page_up_to(tx, project, card, query, limit)
+            .await
+            .on(board_cards::TABLE)
+    }
+}
+
+/// `IBoardCardRepository::count_by_column`, plain read in `tx` when given: the cards of each
+/// of `columns`, under `query` when given (FR-KBN-035, FR-KBN-037).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn count_by_column<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+    columns: &'a [BoardColumnId],
+    query: Option<&'a WorkItemQuery>,
+) -> impl Future<Output = Result<BTreeMap<BoardColumnId, u32>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IBoardCardRepository<B> + Sync,
+{
+    async move {
+        Ok(repository
+            .count_by_column(tx, project, columns, query)
+            .await
+            .on(board_cards::TABLE)?
+            .into_iter()
+            .collect())
+    }
+}
+
+/// `IWorkItemRepository::list_view`, plain read: one page of the filtered Work Item list
+/// (FR-VIEW-002, FR-VIEW-035).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn list_view<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+    query: &'a WorkItemQuery,
+    page: &'a PageRequest,
+) -> impl Future<Output = Result<Page<WorkItem>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_view(tx, project, query, page)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
+/// `IWorkItemRepository::child_progress`, plain read in `tx` when given: `(closed, total)` of
+/// the children of each of `parents` that has children (FR-KBN-040).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn child_progress<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+    parents: &'a [WorkItemId],
+) -> impl Future<Output = Result<BTreeMap<WorkItemId, (u32, u32)>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        Ok(repository
+            .child_progress(tx, project, parents)
+            .await
+            .on(work_items::TABLE)?
+            .into_iter()
+            .map(
+                |ChildProgress {
+                     parent,
+                     total,
+                     closed,
+                 }| (parent, (closed, total)),
+            )
+            .collect())
+    }
+}
+
+/// `IBlockingRepository::open_blocker_counts`, plain read in `tx` when given: the open Issues
+/// blocking each of `blocked` (FR-KBN-040).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn open_blocker_counts<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+    blocked: &'a [WorkItemId],
+) -> impl Future<Output = Result<BTreeMap<WorkItemId, u32>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IBlockingRepository<B> + Sync,
+{
+    async move {
+        Ok(repository
+            .open_blocker_counts(tx, project, blocked)
+            .await
+            .on(blockings::TABLE)?
+            .into_iter()
+            .collect())
+    }
+}
+
+/// `ISprintRepository::get_active`, plain read in `tx` when given: the `active` Sprint, if any
+/// (FR-SPR-008; the `Current` special value, FR-VIEW-039).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn active_sprint<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+) -> impl Future<Output = Result<Option<Sprint>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ISprintRepository<B> + Sync,
+{
+    async move { repository.get_active(tx, project).await.on(sprints::TABLE) }
+}
+
+/// `ITagRepository::find_by_name_value`, plain read in `tx` when given: the tag written
+/// `name` or `name::value` (BR-TAG-002; the `tag` filter values, FR-VIEW-040).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn tag_by_written_form<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+    (name, value): (&'a TagName, Option<&'a TagValue>),
+) -> impl Future<Output = Result<Option<Tag>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ITagRepository<B> + Sync,
+{
+    async move {
+        repository
+            .find_by_name_value(tx, project, name, value)
+            .await
+            .on(tags::TABLE)
     }
 }
 
@@ -326,6 +533,30 @@ where
             .list_tags_of_work_items(tx, project, wiids)
             .await
             .on(work_item_tags::TABLE)
+    }
+}
+
+/// `ITagRepository::lock_ids_of_name`: the ids of every tag with this name, S on the range of the
+/// name.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn lock_ids_of_name<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    name: &'a TagName,
+) -> impl Future<Output = Result<Vec<TagId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ITagRepository<B> + Sync,
+{
+    async move {
+        repository
+            .lock_ids_of_name(tx, project, name)
+            .await
+            .on(tags::TABLE)
     }
 }
 
@@ -415,64 +646,7 @@ where
     }
 }
 
-/// `ISprintRepository::list_all`, plain read: every Sprint in ascending id (FR-VIEW-007,
-/// FR-VIEW-006).
-#[expect(
-    clippy::manual_async_fn,
-    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
-)]
-pub fn all_sprints<'a, B, R>(
-    repository: &'a R,
-    project: &'a ProjectName,
-) -> impl Future<Output = Result<Vec<Sprint>, OpError>> + Send + 'a
-where
-    B: IDataBackend,
-    R: ISprintRepository<B> + Sync,
-{
-    async move { repository.list_all(None, project).await.on(sprints::TABLE) }
-}
-
-/// `IReleaseRepository::list_all`, plain read: every Release in ascending id (FR-VIEW-008,
-/// FR-VIEW-009, FR-VIEW-006).
-#[expect(
-    clippy::manual_async_fn,
-    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
-)]
-pub fn all_releases<'a, B, R>(
-    repository: &'a R,
-    project: &'a ProjectName,
-) -> impl Future<Output = Result<Vec<Release>, OpError>> + Send + 'a
-where
-    B: IDataBackend,
-    R: IReleaseRepository<B> + Sync,
-{
-    async move { repository.list_all(None, project).await.on(releases::TABLE) }
-}
-
-/// `IWorkItemRepository::list_all`, plain read: every Work Item matching `filter`, in
-/// ascending id (FR-VIEW-006, FR-VIEW-015).
-#[expect(
-    clippy::manual_async_fn,
-    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
-)]
-pub fn all_work_items<'a, B, R>(
-    repository: &'a R,
-    project: &'a ProjectName,
-    filter: &'a WorkItemFilter,
-) -> impl Future<Output = Result<Vec<WorkItem>, OpError>> + Send + 'a
-where
-    B: IDataBackend,
-    R: IWorkItemRepository<B> + Sync,
-{
-    async move {
-        repository
-            .list_all(None, project, filter)
-            .await
-            .on(work_items::TABLE)
-    }
-}
-
-/// `IWorkItemRepository::list_outline`, plain read: the outline of every non-Issue Work Item,
+/// `IWorkItemRepository::list_outline`, plain read: the outline of every Work Item of `scope`,
 /// open and closed, in ascending id (business-outputs.md, Work Item tree).
 #[expect(
     clippy::manual_async_fn,
@@ -481,6 +655,7 @@ where
 pub fn work_item_outline<'a, B, R>(
     repository: &'a R,
     project: &'a ProjectName,
+    scope: OutlineScope<'a>,
 ) -> impl Future<Output = Result<Vec<WorkItemOutline>, OpError>> + Send + 'a
 where
     B: IDataBackend,
@@ -488,7 +663,30 @@ where
 {
     async move {
         repository
-            .list_outline(None, project)
+            .list_outline(None, project, scope)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
+/// `IWorkItemRepository::list_assigned`, plain read: every Work Item assigned to `to`, open and
+/// closed, in ascending id (business-outputs.md, Planning items).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn list_assigned<'a, B, R>(
+    repository: &'a R,
+    project: &'a ProjectName,
+    to: AssignedTo,
+) -> impl Future<Output = Result<Vec<AssignedWorkItem>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_assigned(None, project, to)
             .await
             .on(work_items::TABLE)
     }
@@ -575,8 +773,8 @@ where
     }
 }
 
-/// `ICreateRepository::create` on `users` in `tx`; the `DataError` is returned as is, so the
-/// caller maps `uq_users_idp_subject` (FR-IDN-004).
+/// `ICreateRepository::create` on `users` in `tx`; the `DataError` is returned as is, so that the
+/// caller re-runs a login that lost to another of the same `sub` (FR-IDN-004).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
@@ -599,14 +797,15 @@ where
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
 )]
-pub fn active_emails<B, R>(
-    repository: &R,
-) -> impl Future<Output = Result<Vec<(UserId, String)>, OpError>> + Send + '_
+pub fn active_emails<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+) -> impl Future<Output = Result<Vec<(UserId, String)>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: IUserRepository<B> + Sync,
 {
-    async move { repository.list_active_emails(None).await.on(users::TABLE) }
+    async move { repository.list_active_emails(tx).await.on(users::TABLE) }
 }
 
 /// `IUserRepository::search_by_display_name`, plain read (FR-ACC-007, FR-ACC-018).
@@ -616,16 +815,15 @@ where
 )]
 pub fn search_users<'a, B, R>(
     repository: &'a R,
-    term: &'a str,
-    limit: u16,
-) -> impl Future<Output = Result<Vec<(UserId, Option<String>)>, OpError>> + Send + 'a
+    search: &'a UserSearch<'_>,
+) -> impl Future<Output = Result<Vec<UserFound>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: IUserRepository<B> + Sync,
 {
     async move {
         repository
-            .search_by_display_name(None, term, limit)
+            .search_by_display_name(None, search)
             .await
             .on(users::TABLE)
     }
@@ -774,8 +972,8 @@ pub fn active_tokens_of_user<'a, B, R>(
     repository: &'a R,
     user: UserId,
     now: UtcDateTime,
-    page: &'a PageRequest<TokenId>,
-) -> impl Future<Output = Result<Page<Token, TokenId>, OpError>> + Send + 'a
+    page: &'a PageRequest,
+) -> impl Future<Output = Result<Page<Token>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: ITokenRepository<B> + Sync,
@@ -956,5 +1154,123 @@ where
             .delete_all_of_user(Some(tx), user)
             .await
             .on(sessions::TABLE)
+    }
+}
+
+/// `IWorkItemRepository::list_by_ids`, plain read in `tx`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn work_items_by_ids<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    ids: &'a [WorkItemId],
+) -> impl Future<Output = Result<Vec<WorkItem>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_by_ids(Some(tx), project, ids)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
+/// `ICommentRepository::list_by_ids`, plain read in `tx`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn comments_by_ids<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    ids: &'a [CommentId],
+) -> impl Future<Output = Result<Vec<Comment>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ICommentRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_by_ids(Some(tx), project, ids)
+            .await
+            .on(comments::TABLE)
+    }
+}
+
+/// `IProjectAuditLogRepository::list_by_ids`, plain read in `tx`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn entries_by_ids<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    ids: &'a [AuditEntryId],
+) -> impl Future<Output = Result<Vec<AuditEntry<ProjectAuditEntity>>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectAuditLogRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_by_ids(Some(tx), project, ids)
+            .await
+            .on(audit_log::TABLE)
+    }
+}
+
+/// `IProjectAuditLogRepository::list_work_item_activity`, plain read in `tx`: one page of the
+/// comments and entries of `wiid` by key, and the count of each (FR-CMT-002, FR-AUD-010).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn work_item_activity<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    (wiid, filter): (WorkItemId, ActivityFilter),
+    page: &'a PageRequest,
+) -> impl Future<Output = Result<ActivityPage, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectAuditLogRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_work_item_activity(Some(tx), project, wiid, filter, page)
+            .await
+            .on(audit_log::TABLE)
+    }
+}
+
+/// `IProjectAuditLogRepository::work_item_ends`, plain read in `tx`: the `create` entry and the
+/// newest entry of `wiid` (FR-AUD-002).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn work_item_ends<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    wiid: WorkItemId,
+) -> impl Future<Output = Result<WorkItemEnds, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectAuditLogRepository<B> + Sync,
+{
+    async move {
+        repository
+            .work_item_ends(Some(tx), project, wiid)
+            .await
+            .on(audit_log::TABLE)
     }
 }

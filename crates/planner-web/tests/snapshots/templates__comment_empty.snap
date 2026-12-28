@@ -2,7 +2,7 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<li class="list-group-item comment" id="comment-1">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">NOTE</span> <strong><span class="user">User #2</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span></div>
-<div class="comment-text">N</div>
+<li class="wi-activity-comment comment" id="comment-1">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #2</span></strong> <span class="badge bg-blue-lt">NOTE</span> <a class="wi-activity-time" href="/projects/demo/workitems/1#comment-1">2026-11-30 14:05:09 UTC</a></div>
+<div class="comment-text" data-stored="text">N</div>
 </li>

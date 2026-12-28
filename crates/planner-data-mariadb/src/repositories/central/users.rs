@@ -5,7 +5,7 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{IUserRepository, UserFilter};
+use planner_data::repositories::{IUserRepository, UserFilter, UserFound, UserSearch};
 use planner_domain::entities::{NewUser, User};
 use planner_domain::ids::UserId;
 use planner_domain::values::{IdpSubject, Name200, PhotoKey};
@@ -112,11 +112,23 @@ impl IReadRepository<MariaDb> for UserRepository {
         tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         _filter: &UserFilter,
-        page: &PageRequest<UserId>,
-    ) -> Result<Page<User, UserId>, DataError> {
-        let request = mapping::request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, &base::Filter, &request).await?;
-        mapping::page(rows, entity, |k| user_id(k.id))
+        page: &PageRequest,
+    ) -> Result<Page<User>, DataError> {
+        let rows = base::list(tx, &self.pool, &base::Filter, page).await?;
+        mapping::page(rows, entity)
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        _filter: &UserFilter,
+    ) -> Result<Vec<User>, DataError> {
+        base::list_all(tx, &self.pool, &base::Filter)
+            .await?
+            .into_iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(
@@ -235,32 +247,39 @@ impl IUserRepository<MariaDb> for UserRepository {
     async fn search_by_display_name(
         &self,
         tx: Option<&mut Tx<'_>>,
-        term: &str,
-        limit: u16,
-    ) -> Result<Vec<(UserId, Option<String>)>, DataError> {
-        validation::check_limit(&USERS, limit)?;
-        let pattern = like_pattern(term);
-        // The SQL of web-api.md User search, with the LIMIT given by the caller. `idp_subject`,
-        // `name` and `email` are never selected (FR-IDN-027). A user with neither `displayname`
-        // nor `name` sorts as `User #<id>` and keeps `display` NULL (FR-ACC-020, FR-IDN-030,
-        // FR-IDN-031; [S89]).
+        search: &UserSearch<'_>,
+    ) -> Result<Vec<UserFound>, DataError> {
+        validation::check_limit(&USERS, search.limit)?;
+        let pattern = like_pattern(search.term);
+        // The SQL of web-api.md User search; who may be found, the LIMIT and the text that orders
+        // a user with neither `displayname` nor `name` are the caller's, and so is the choice of
+        // the name to display: both come as stored (FR-IDN-021; [S89]). `idp_subject` and
+        // `email` are never selected (FR-IDN-027).
         let query = sqlx::query!(
-            "SELECT id AS `id: u32`, COALESCE(displayname, name) AS display \
+            "SELECT id AS `id: u32`, name, displayname \
              FROM `planner`.`users` \
-             WHERE is_deactivated = 0 \
+             WHERE (is_deactivated = 0 OR NOT ?) \
                AND (   name        COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
                     OR displayname COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
                     OR email       COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') \
-             ORDER BY COALESCE(displayname, name, CONCAT('User #', id)) COLLATE utf8mb4_uca1400_ai_ci, id \
+             ORDER BY COALESCE(displayname, name, CONCAT(?, id)) COLLATE utf8mb4_uca1400_ai_ci, id \
              LIMIT ?",
+            search.active_only,
             pattern,
             pattern,
             pattern,
-            limit
+            search.nameless_prefix,
+            search.limit
         );
         run!(query, tx, self.pool, fetch_all)?
             .into_iter()
-            .map(|row| Ok((user_id(row.id)?, row.display)))
+            .map(|row| {
+                Ok(UserFound {
+                    id: user_id(row.id)?,
+                    name: row.name,
+                    displayname: row.displayname,
+                })
+            })
             .collect()
     }
 

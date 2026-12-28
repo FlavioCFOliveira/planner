@@ -1,0 +1,13 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="wi-row-body" data-wiid="1" hx-swap-oob="outerHTML:.wi-row-body[data-wiid='1']">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="wi-row-1-title" data-card-title><span class="icon ti ti-checkbox" aria-hidden="true"></span><span class="visually-hidden">task</span> <a href="/projects/demo/workitems/1">A</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#1</span></div>
+</div>
+<div class="wi-row-meta"><span class="visually-hidden">Open</span><span class="wi-row-item wi-row-assignee"><span class="icon ti ti-user" aria-hidden="true"></span><span class="visually-hidden">No assignee</span></span>
+</div>
+</div>

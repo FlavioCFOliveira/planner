@@ -12,12 +12,13 @@
 
 #![allow(dead_code, reason = "each rule suite uses a part of the support")]
 
+use planner_testkit::clock::now;
 use std::fmt::Debug;
 use std::num::NonZeroU32;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewMemberInput, NewWorkItemInput, PageInput, WorkItemDetail, WorkItemPatch,
+    NewMemberInput, NewWorkItemInput, PageInput, UserInput, WorkItemDetail, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -104,7 +105,7 @@ impl Env {
     /// Panics when the grant is refused.
     pub async fn add_member(&self, user_id: u32, role: &str) {
         let input = NewMemberInput {
-            user: Some(user_id),
+            user: Some(UserInput::from(user_id)),
             role: Some(role.to_owned()),
         };
         self.services()
@@ -140,7 +141,7 @@ impl Env {
             .work_items()
             .create_work_item(caller, PROJECT, input)
             .await
-            .map(|item| item.id.get())
+            .map(|view| view.item.id.get())
     }
 
     /// Reads Work Item `id` as the member.
@@ -196,9 +197,8 @@ impl Env {
     pub async fn audit(&self) -> Vec<Entry> {
         let mut entries = Vec::new();
         let mut page = PageInput {
-            after: None,
-            limit: Some(200),
-            order: None,
+            limit: Some("200".to_owned()),
+            ..PageInput::default()
         };
         loop {
             let result = self
@@ -208,16 +208,20 @@ impl Env {
                 .await
                 .unwrap_or_else(|e| panic!("read the project audit log: {e}"));
             entries.extend(result.items.iter().map(|view| Entry {
-                action: view.entry.action().as_db_str(),
-                entity: view.entry.entity().as_db_str(),
+                action: view.entry.action().as_str(),
+                entity: view.entry.entity().as_str(),
                 entityid: view.entry.entityid(),
                 deviceid: view.entry.deviceid().as_str().to_owned(),
                 user: view.entry.user().get(),
             }));
-            match result.next {
-                Some(next) => page.after = Some(next.get()),
-                None => break,
+            if entries.len() >= result.total as usize {
+                break;
             }
+            assert!(
+                !result.items.is_empty(),
+                "a page before the total has items"
+            );
+            page.offset = Some(entries.len().to_string());
         }
         entries
     }
@@ -226,9 +230,8 @@ impl Env {
     pub async fn platform_audit(&self) -> Vec<Entry> {
         let mut entries = Vec::new();
         let mut page = PageInput {
-            after: None,
-            limit: Some(200),
-            order: None,
+            limit: Some("200".to_owned()),
+            ..PageInput::default()
         };
         loop {
             let result = self
@@ -238,16 +241,20 @@ impl Env {
                 .await
                 .unwrap_or_else(|e| panic!("read the central audit log: {e}"));
             entries.extend(result.items.iter().map(|view| Entry {
-                action: view.entry.action().as_db_str(),
-                entity: view.entry.entity().as_db_str(),
+                action: view.entry.action().as_str(),
+                entity: view.entry.entity().as_str(),
                 entityid: view.entry.entityid(),
                 deviceid: view.entry.deviceid().as_str().to_owned(),
                 user: view.entry.user().get(),
             }));
-            match result.next {
-                Some(next) => page.after = Some(next.get()),
-                None => break,
+            if entries.len() >= result.total as usize {
+                break;
             }
+            assert!(
+                !result.items.is_empty(),
+                "a page before the total has items"
+            );
+            page.offset = Some(entries.len().to_string());
         }
         entries
     }
@@ -321,7 +328,7 @@ pub fn new_wi(kind: &str, parent: Option<u32>) -> NewWorkItemInput {
         kind: Some(kind.to_owned()),
         title: Some(format!("a {kind}")),
         desc: Some(format!("the {kind} description")),
-        parent,
+        parent: parent.map(|id| id.to_string()),
         ..NewWorkItemInput::default()
     }
 }
@@ -376,7 +383,7 @@ pub fn today() -> String {
 /// The UTC date `days` days from the current one (negative: in the past), `YYYY-MM-DD`.
 #[must_use]
 pub fn days_from_today(days: i32) -> String {
-    let mut date = UtcDateTime::now().get().date();
+    let mut date = now().get().date();
     for _ in 0..days.unsigned_abs() {
         date = if days > 0 {
             date.next_day().expect("a representable date")

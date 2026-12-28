@@ -5,9 +5,9 @@ use planner_api_types::dto::ProjectPatchRequest;
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, Order, ProjectArg};
-use crate::cmd::designators::{self, PageLimit};
+use crate::cmd::args::{self, IntervalArgs, ProjectArg};
 use crate::exit::Exit;
+use crate::limits::{Choice, ORDER};
 use crate::output::CliError;
 use crate::schema::{Meta, Sends};
 
@@ -22,25 +22,14 @@ pub enum ProjectCommand {
     Update(UpdateArgs),
 }
 
-/// `project list`: paged by project name, not by id (web-api.md Project listing).
+/// `project list`: ordered by project name, not by id (web-api.md Project listing).
 #[derive(Debug, Args)]
 pub struct ListArgs {
-    /// Start after this project name, exclusive: the `next` of the previous page; an empty
-    /// page or `next: null` ends the listing.
-    #[arg(long, value_name = "NAME")]
-    after: Option<String>,
-    #[arg(
-        long,
-        value_name = "N",
-        default_value_t = PageLimit::DEFAULT,
-        value_parser = designators::page_limit,
-        allow_negative_numbers = true,
-        help = args::LIMIT_HELP
-    )]
-    limit: PageLimit,
-    /// Order by project name.
-    #[arg(long, value_enum, default_value_t = Order::Asc)]
-    order: Order,
+    #[command(flatten)]
+    interval: IntervalArgs,
+    /// Order by project name (default asc).
+    #[arg(long, value_name = "ORDER", value_parser = ORDER)]
+    order: Option<Choice>,
 }
 
 /// `project show`.
@@ -71,10 +60,8 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<ProjectItem>",
         sends: Sends::Get,
-        // The cursor --after is a project name the CLI does not check: one that is not a
-        // valid project name is refused (field after, W3).
-        codes: &["VALIDATION_FAILED"],
-        field_codes: &["MALFORMED"],
+        codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "show",
@@ -100,10 +87,10 @@ pub fn run(command: ProjectCommand, ctx: &Context) -> Result<Exit, CliError> {
 /// The request of a `project` command.
 pub(super) fn request(command: ProjectCommand) -> Result<ApiRequest, CliError> {
     Ok(match command {
-        ProjectCommand::List(a) => ApiRequest::get(&["projects"])
-            .query_opt("after", a.after)
-            .query("limit", a.limit)
-            .query("order", a.order.as_str()),
+        ProjectCommand::List(a) => a
+            .interval
+            .apply(ApiRequest::get(&["projects"]))
+            .query_opt("order", a.order.map(|order| order.0)),
         ProjectCommand::Show(a) => ApiRequest::get(&["projects", &a.project.project]),
         ProjectCommand::Update(a) => {
             let patch = ProjectPatchRequest {

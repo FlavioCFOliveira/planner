@@ -246,10 +246,11 @@ mod tests {
     #[test]
     fn api_v1_holds_no_w5_exclusion() {
         let routes: Vec<(String, String)> = API_MODULES.iter().flat_map(|s| routes(s)).collect();
-        // The resource map of web-api.md: 37 paths, 60 path–method pairs (the four bulk
-        // assignment paths of W11 included), besides `POST /oauth/token`, registered by
-        // `api/oauth.rs` outside the token authentication.
-        assert_eq!(routes.len(), 60, "{routes:#?}");
+        // The resource map of web-api.md: 41 paths, 65 path–method pairs (the four bulk
+        // assignment paths of W11, the bulk edit of W25, the column WIP limit `PATCH` of W22
+        // (FR-KBN-036) and the three changes of a single column (FR-KBN-084) included), besides `POST /oauth/token`, registered by `api/oauth.rs` outside the
+        // token authentication.
+        assert_eq!(routes.len(), 65, "{routes:#?}");
         for (method, path) in &routes {
             let excluded =
                 // FR-AUTH-045: tokens; FR-IDN-007: profile edit; FR-ACC-007…021: administration,
@@ -269,6 +270,14 @@ mod tests {
             "PUT".to_owned(),
             "/projects/{p}/boards/{id}/columns/{column_id}/order".to_owned()
         )));
+        assert!(routes.contains(&(
+            "PATCH".to_owned(),
+            "/projects/{p}/boards/{id}/columns/{column_id}".to_owned()
+        )));
+        let mut paths: Vec<&str> = routes.iter().map(|(_, p)| p.as_str()).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        assert_eq!(paths.len(), 41, "{paths:#?}");
     }
 
     #[test]

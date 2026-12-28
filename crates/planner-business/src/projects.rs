@@ -8,17 +8,16 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSwitcher,
-    ReadableProject, ResultPage,
+    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSettingsView,
+    ProjectSwitcher, ReadableProject, ResultPage,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::projects::IProjectService;
 use planner_data::backend::IDataBackend;
-use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::page::{LockMode, Order, Page};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{
-    IProjectAuditLogRepository, IProjectRoleRepository, IProjectSettingsRepository,
-    ProjectRoleFilter,
+    IProjectAuditLogRepository, IProjectSettingsRepository, ProjectRoleFilter,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewProject, NewProjectRole, Project, ProjectSettings, User};
@@ -33,17 +32,26 @@ use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
-use crate::internal::input::{Fields, MAX_LIMIT, name_page_request, project_path};
+use crate::internal::input::{Fields, PageAsked, page_request, project_path};
 use crate::internal::permission::{
     CallerKind, LockModes, Need, PermissionGrant, effective_permission,
 };
 use crate::internal::plumbing::central::{project_roles, projects, users};
 use crate::internal::plumbing::project::project_settings;
 use crate::internal::refusal::{
-    conflict, from_check, from_op, internal, project_not_found, require_session,
+    conflict, from_check, from_op, internal, project_not_found, require_session, user_deactivated,
 };
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::{TxRunner, map_data_error};
+use crate::internal::unit::result_page;
+
+/// The output of `settings`, those of the project `name` (FR-PRJ-010).
+fn settings_view(name: &ProjectName, settings: ProjectSettings) -> ProjectSettingsView {
+    ProjectSettingsView {
+        name: name.clone(),
+        desc: settings.desc,
+    }
+}
 
 /// The Projects unit (LA2 naming: `IProjectService` / `ProjectService`), over the data source
 /// `D`, the clock `C`, the central repositories `R`, the project settings `S`, the project
@@ -362,44 +370,6 @@ where
     }
 }
 
-/// Every role of `user`, by project (a user holds at most one role per project,
-/// `uq_project_roles`).
-pub(crate) async fn roles_of_user<B, P>(
-    repository: &P,
-    user: UserId,
-) -> Result<BTreeMap<ProjectId, Role>, BusinessError>
-where
-    B: IDataBackend,
-    P: IProjectRoleRepository<B> + Sync,
-{
-    let filter = ProjectRoleFilter {
-        project: None,
-        user: Some(user),
-    };
-    let mut roles = BTreeMap::new();
-    let mut after = None;
-    loop {
-        let page = project_roles::list::<B, P>(
-            repository,
-            None,
-            &filter,
-            &PageRequest {
-                after,
-                limit: MAX_LIMIT,
-                order: Order::Asc,
-            },
-        )
-        .await
-        .map_err(from_op)?;
-        roles.extend(page.items.iter().map(|r| (r.project(), r.role)));
-        match page.next {
-            Some(next) => after = Some(next),
-            None => break,
-        }
-    }
-    Ok(roles)
-}
-
 /// Every active project `caller` can read, with the caller's role, in ascending id
 /// (security.md, Authorisation): for an administrator every project, otherwise those where
 /// the caller holds a role; for a token, those where its user holds a role, administrators
@@ -413,7 +383,20 @@ where
     B: IDataBackend,
     R: ICentralRepositories<B>,
 {
-    let roles = roles_of_user::<B, R::ProjectRoles>(central.project_roles(), user.id).await?;
+    // A user holds at most one role per project (`uq_project_roles`).
+    let roles: BTreeMap<ProjectId, Role> = project_roles::list_all::<B, R::ProjectRoles>(
+        central.project_roles(),
+        None,
+        &ProjectRoleFilter {
+            project: None,
+            user: Some(user.id),
+        },
+    )
+    .await
+    .map_err(from_op)?
+    .iter()
+    .map(|r| (r.project(), r.role))
+    .collect();
     let active =
         calls::projects_in_state::<B, R::Projects>(central.projects(), ProjectState::Active)
             .await
@@ -441,32 +424,25 @@ pub(crate) fn sort_by_name(projects: &mut [ReadableProject]) {
     projects.sort_unstable_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
 }
 
-/// One page of `projects`, which are sorted by name, after the name cursor of `request`
-/// (web-api.md Project listing): the names after `after` (before it with `desc`, in
-/// descending order), at most `limit`; `next` is the last name of a full page.
-pub(crate) fn name_page(
-    projects: Vec<ReadableProject>,
-    request: &PageRequest<ProjectName>,
-) -> ResultPage<ReadableProject, ProjectName> {
-    let limit = usize::from(request.limit);
-    let after = request.after.as_ref().map(ProjectName::as_str);
-    let items: Vec<ReadableProject> = match request.order {
-        Order::Asc => projects
+/// The page `request` of `projects`, which are sorted by name: the interval
+/// `[offset, offset + limit)` of the list, reversed with `desc`, and its total (web-api.md
+/// Project listing).
+pub(crate) fn listing_page(
+    mut projects: Vec<ReadableProject>,
+    request: &PageAsked,
+) -> ResultPage<ReadableProject> {
+    if request.order == Order::Desc {
+        projects.reverse();
+    }
+    let page = Page {
+        total: u32::try_from(projects.len()).unwrap_or(u32::MAX),
+        items: projects
             .into_iter()
-            .filter(|p| after.is_none_or(|after| p.name.as_str() > after))
-            .take(limit)
-            .collect(),
-        Order::Desc => projects
-            .into_iter()
-            .rev()
-            .filter(|p| after.is_none_or(|after| p.name.as_str() < after))
-            .take(limit)
+            .skip(usize::try_from(request.offset).unwrap_or(usize::MAX))
+            .take(usize::from(request.limit))
             .collect(),
     };
-    let next = (items.len() == limit)
-        .then(|| items.last().map(|p| p.name.clone()))
-        .flatten();
-    ResultPage { items, next }
+    result_page(page, request, |project| project)
 }
 
 /// The current project of FR-PRJ-016: `remembered` when it parses as a project name and names
@@ -491,7 +467,7 @@ fn owner_refusal(user: Option<&User>) -> Result<(), BusinessError> {
             "FR-ACC-018",
             "A named owner has no profile.",
         )),
-        Some(user) if user.is_deactivated() => Err(crate::access::user_deactivated()),
+        Some(user) if user.is_deactivated() => Err(user_deactivated()),
         Some(_) => Ok(()),
     }
 }
@@ -506,8 +482,8 @@ fn new_project(input: &NewProjectInput) -> Result<(ProjectName, Vec<UserId>), Bu
     let mut owners = BTreeSet::new();
     let mut repeated = false;
     let mut out_of_range = false;
-    for id in &input.owners {
-        match UserId::new(*id) {
+    for id in fields.numbers("owners", &input.owners, "FR-ACC-015") {
+        match UserId::new(id) {
             Ok(id) => repeated |= !owners.insert(id),
             // An id beyond the `users` id range names no profile (FR-ACC-018).
             Err(_) => out_of_range = true,
@@ -565,11 +541,11 @@ where
     async fn list_projects(
         &self,
         caller: &Caller,
-        page: &PageInput<String>,
-    ) -> Result<ResultPage<ReadableProject, ProjectName>, BusinessError> {
-        let request = name_page_request(page)?;
+        page: &PageInput,
+    ) -> Result<ResultPage<ReadableProject>, BusinessError> {
+        let request = page_request(page)?;
         let readable = self.readable_by_name(caller).await?;
-        Ok(name_page(readable, &request))
+        Ok(listing_page(readable, &request))
     }
 
     async fn project_switcher(
@@ -607,16 +583,22 @@ where
         self.context(caller, project, Need::OwnerWrite).await
     }
 
+    fn project_name(&self, project: &str) -> Result<ProjectName, BusinessError> {
+        project_path(project)
+    }
+
     async fn get_settings(
         &self,
         caller: &Caller,
         project: &str,
-    ) -> Result<ProjectSettings, BusinessError> {
+    ) -> Result<ProjectSettingsView, BusinessError> {
         let grant = self.check_read(caller, project, Need::Read).await?;
-        project_settings::get::<B, S>(&*self.settings, None, grant.project.name(), &())
+        let name = grant.project.name();
+        let settings = project_settings::get::<B, S>(&*self.settings, None, name, &())
             .await
             .map_err(from_op)?
-            .ok_or_else(|| internal("an active project has no project_settings row"))
+            .ok_or_else(|| internal("an active project has no project_settings row"))?;
+        Ok(settings_view(name, settings))
     }
 
     async fn update_settings(
@@ -624,7 +606,7 @@ where
         caller: &Caller,
         project: &str,
         patch: &ProjectSettingsPatch,
-    ) -> Result<ProjectSettings, BusinessError> {
+    ) -> Result<ProjectSettingsView, BusinessError> {
         let name = project_path(project)?;
         let desc = new_desc(patch)?;
         let central = &*self.central;
@@ -674,7 +656,7 @@ where
                             .write_project::<B, A>(&mut tx, audit_log, name)
                             .await?;
                     }
-                    Ok(current)
+                    Ok(settings_view(name, current))
                 }
                 .await;
                 (tx, result)

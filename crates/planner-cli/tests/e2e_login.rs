@@ -12,12 +12,12 @@
 //! `PLANNER_PUBLIC_URL`. Where only access matters, fixture tokens are written into the
 //! isolated configuration instead.
 //!
-//! Linux only (T8): the whole file sits in the module `e2e`, skipped by the filter
-//! `--skip e2e::` and compiled on Linux only.
+//! Linux and macOS (T8): the whole file sits in the module `e2e`, skipped by the filter
+//! `--skip e2e::`.
 
 mod support;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::Stdio;

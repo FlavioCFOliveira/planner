@@ -44,14 +44,14 @@ fn entity(row: &Row) -> Result<Project, DataError> {
     Ok(Project::restore(
         ProjectId::new(row.id),
         stored(t, "name", ProjectName::new(&row.name))?,
-        known(t, "state", ProjectState::from_db_str(&row.state))?,
+        known(t, "state", ProjectState::from_literal(&row.state))?,
     ))
 }
 
 /// The base filter of `filter`.
 fn filter(filter: &ProjectFilter) -> base::Filter<'static> {
     base::Filter {
-        state: filter.state.map(ProjectState::as_db_str),
+        state: filter.state.map(ProjectState::as_str),
     }
 }
 
@@ -90,11 +90,23 @@ impl IReadRepository<MariaDb> for ProjectRepository {
         tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         filter: &ProjectFilter,
-        page: &PageRequest<ProjectId>,
-    ) -> Result<Page<Project, ProjectId>, DataError> {
-        let request = mapping::request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, &self::filter(filter), &request).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(ProjectId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<Project>, DataError> {
+        let rows = base::list(tx, &self.pool, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        filter: &ProjectFilter,
+    ) -> Result<Vec<Project>, DataError> {
+        base::list_all(tx, &self.pool, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(
@@ -137,7 +149,7 @@ impl ICreateRepository<MariaDb> for ProjectRepository {
     ) -> Result<ProjectId, DataError> {
         let row = NewRef {
             name: new.name().as_str(),
-            state: new.state().as_db_str(),
+            state: new.state().as_str(),
         };
         base::create(tx, &self.pool, &row).await.map(ProjectId::new)
     }
@@ -153,7 +165,7 @@ impl IUpdateRepository<MariaDb> for ProjectRepository {
         let row = RowRef {
             id: entity.id.get(),
             name: entity.name().as_str(),
-            state: entity.state().as_db_str(),
+            state: entity.state().as_str(),
         };
         base::update(tx, &self.pool, &row).await
     }
@@ -194,12 +206,12 @@ impl IProjectRepository<MariaDb> for ProjectRepository {
         tx: Option<&mut Tx<'_>>,
         state: ProjectState,
     ) -> Result<Vec<Project>, DataError> {
-        validation::check(&PROJECTS, "state", Value::Text(state.as_db_str()))?;
+        validation::check(&PROJECTS, "state", Value::Text(state.as_str()))?;
         let query = sqlx::query_as!(
             Row,
             "SELECT t.`id`, t.`name`, t.`state` FROM `planner`.`projects` AS t \
              WHERE t.`state` = ? ORDER BY t.`id` ASC",
-            state.as_db_str()
+            state.as_str()
         );
         run!(query, tx, self.pool, fetch_all)?
             .iter()

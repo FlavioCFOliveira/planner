@@ -7,7 +7,7 @@ use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IRepository, IUpdateRepository,
 };
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::repositories::{ISprintRepository, SprintFilter};
 use planner_domain::entities::{NewSprint, Sprint};
 use planner_domain::enums::SprintState;
@@ -49,7 +49,7 @@ fn entity(row: &base::Row) -> Result<Sprint, DataError> {
             .map_err(mapping::corrupt)?,
         mapping::date(row.startdt),
         mapping::date(row.enddt),
-        SprintState::from_db_str(&row.state)
+        SprintState::from_literal(&row.state)
             .ok_or_else(|| mapping::unknown_literal(TABLE, "state", &row.state))?,
     ))
 }
@@ -65,7 +65,7 @@ fn row(sprint: &Sprint) -> base::RowRef<'_> {
         goal: sprint.goal().map(LongText::as_str),
         startdt: sprint.startdt().get(),
         enddt: sprint.enddt().get(),
-        state: sprint.state().as_db_str(),
+        state: sprint.state().as_str(),
     }
 }
 
@@ -75,7 +75,7 @@ fn new_row(new: &NewSprint) -> base::NewRef<'_> {
         goal: new.goal().map(LongText::as_str),
         startdt: UtcDate::get(new.startdt()),
         enddt: UtcDate::get(new.enddt()),
-        state: new.state().as_db_str(),
+        state: new.state().as_str(),
     }
 }
 
@@ -113,11 +113,23 @@ impl IReadRepository<MariaDb> for SprintRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         _filter: &SprintFilter,
-        page: &PageRequest<SprintId>,
-    ) -> Result<Page<Sprint, SprintId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(SprintId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<Sprint>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        _filter: &SprintFilter,
+    ) -> Result<Vec<Sprint>, DataError> {
+        base::list_all(tx, &self.pool, scope, &base::Filter)
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(
@@ -223,31 +235,5 @@ impl ISprintRepository<MariaDb> for SprintRepository {
         .await
         .map_err(crate::error_map::map_error)?;
         Ok(id.map(SprintId::new))
-    }
-
-    async fn list_all(
-        &self,
-        mut tx: Option<&mut Tx<'_>>,
-        project: &ProjectName,
-    ) -> Result<Vec<Sprint>, DataError> {
-        // Pages of the largest `limit` until a short one: one page for any real project
-        // (`sprints.id` is `SMALLINT UNSIGNED`).
-        let mut items = Vec::new();
-        let mut page = PageRequest {
-            after: None,
-            limit: u16::MAX,
-            order: Order::Asc,
-        };
-        loop {
-            let rows =
-                base::list(tx.as_deref_mut(), &self.pool, project, &base::Filter, &page).await?;
-            for row in &rows.items {
-                items.push(entity(row)?);
-            }
-            match rows.next {
-                Some(next) => page.after = Some(next),
-                None => return Ok(items),
-            }
-        }
     }
 }

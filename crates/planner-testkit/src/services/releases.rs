@@ -2,12 +2,11 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, BulkAssignmentResult, NewReleaseInput, PageInput, ReleaseInput,
-    ReleasePatch, ReleaseView, ResultPage,
+    BulkAssignmentInput, BulkEditResult, NewReleaseInput, PageInput, ReleaseInput, ReleasePatch,
+    ReleaseView, ResultPage,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::releases::IReleaseService;
-use planner_domain::ids::ReleaseId;
 
 use super::fake_service;
 
@@ -17,8 +16,8 @@ fake_service! {
         fn list_releases(
             caller: &Caller => Caller,
             project: &str => String,
-            page: &PageInput<u16> => PageInput<u16>,
-        ) -> ResultPage<ReleaseView, ReleaseId>;
+            page: &PageInput => PageInput,
+        ) -> ResultPage<ReleaseView>;
         fn create_release(
             caller: &Caller => Caller,
             project: &str => String,
@@ -47,12 +46,12 @@ fake_service! {
             project: &str => String,
             id: u16 => u16,
             input: &BulkAssignmentInput => BulkAssignmentInput,
-        ) -> BulkAssignmentResult;
+        ) -> BulkEditResult;
         fn unassign(
             caller: &Caller => Caller,
             project: &str => String,
             id: u16 => u16,
             input: &BulkAssignmentInput => BulkAssignmentInput,
-        ) -> BulkAssignmentResult;
+        ) -> BulkEditResult;
     }
 }

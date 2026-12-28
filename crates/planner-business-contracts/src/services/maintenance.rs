@@ -38,4 +38,8 @@ pub trait IMaintenanceService: Send + Sync {
     /// `IDataSource::ping` succeeds; `false` before the startup completes; an error when the
     /// ping fails (layered-architecture.md P9; operations.md, Observability).
     fn readiness(&self) -> impl Future<Output = Result<bool, BusinessError>> + Send;
+
+    /// The end of the service, once no request is served: closes the data source, waiting for
+    /// the operations in progress (`IDataSource::close`). No operation works after it.
+    fn shutdown(&self) -> impl Future<Output = ()> + Send;
 }

@@ -6,8 +6,8 @@
 <div class="container-xl">
 <div class="row g-2 align-items-center">
 <div class="col">
-<div class="page-pretitle">{{ project.name.as_str() }}</div>
-<h1 class="page-title">Release {{+ view.release.name().as_str() }}</h1>
+<div class="page-pretitle text-break">{{ project.name.as_str() }}</div>
+<h1 class="page-title text-break">Release {{+ view.release.name().as_str() }}</h1>
 </div>
 
 </div>
@@ -16,8 +16,8 @@
 {%- endblock -%}
 {%- block content %}
 {%- let csrf_token = caller.csrf_token.as_str() %}
-<div class="card">
-<div class="table-responsive">
+<div class="card mb-3">
+<div class="table-responsive position-relative">
 <table class="table table-vcenter card-table">
 <thead><tr><th>Name</th><th>Description</th><th>Planned</th><th>Released</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
 <tbody>
@@ -26,4 +26,5 @@
 </table>
 </div>
 </div>
+{% include "fragments/planning_items.html" %}
 {%- endblock %}

@@ -3,25 +3,30 @@
 //! `remove` takes the user `id` or the user's `email`, which the server resolves
 //! (FR-CLI-018…020; cli.md, User arguments, C18).
 
-use clap::{Args, Subcommand, ValueEnum};
-use planner_api_types::dto::{MemberCreateRequest, MemberPatchRequest, MemberUser};
+use clap::{Args, Subcommand};
+use planner_api_types::dto::{MemberCreateRequest, MemberPatchRequest};
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
 use crate::cmd::args::{self, PageArgs, ProjectArg};
-use crate::cmd::designators::{self, UserArg};
+use crate::cmd::designators::UserArg;
 use crate::exit::Exit;
+use crate::limits::{Choice, ROLE};
 use crate::output::{CliError, DetailRewrite, DetailText};
 use crate::schema::{Meta, Sends};
 
 /// `planner member <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum MemberCommand {
-    /// List the project's members and their roles (a page).
+    /// List the project's members with their e-mail addresses and roles (a page; every role).
+    ///
+    /// Each item is {user: {id, display}, email, role}, email null when the user has none
+    /// (FR-ACC-027). The user ids are what `wi assign --user` and the --assignee arguments take
+    /// (an e-mail address works too); only owner and member can be assigned (FR-WI-030).
     List(ListArgs),
     /// Search active users (members included), by name, display name or e-mail (role owner).
     ///
-    /// Prints the first 20 matches, each {id, display}, and `more`: true when there are more
+    /// Prints the first {user-search-results} matches, each {id, display}, and `more`: true when there are more
     /// (refine --q); users who already hold a role in the project are listed too. The id is
     /// what `member add --user` takes (an e-mail address works too).
     Search(SearchArgs),
@@ -40,27 +45,6 @@ pub enum MemberCommand {
     Remove(RemoveArgs),
 }
 
-/// A project role (FR-ACC-002).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum Role {
-    /// Everything a member can, and also changes the project's settings (FR-ACC-003).
-    Owner,
-    /// Uses the project: Work Items, comments, tags, Sprints, Releases, card moves (FR-ACC-004).
-    Member,
-    /// Consults everything in the project and modifies nothing (FR-ACC-005).
-    Viewer,
-}
-
-impl Role {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Owner => "owner",
-            Self::Member => "member",
-            Self::Viewer => "viewer",
-        }
-    }
-}
-
 /// `member list`.
 #[derive(Debug, Args)]
 pub struct ListArgs {
@@ -75,7 +59,7 @@ pub struct ListArgs {
 pub struct SearchArgs {
     #[command(flatten)]
     project: ProjectArg,
-    /// Search term: at least 2 characters; case and accents ignored.
+    /// Search term: at least {search-term-min} characters; case and accents ignored.
     #[arg(long, value_name = "TEXT")]
     q: String,
 }
@@ -91,11 +75,11 @@ const USER_HELP: &str = "The user: user id (digits only, from `planner member se
 pub struct AddArgs {
     #[command(flatten)]
     project: ProjectArg,
-    #[arg(long, value_name = "USER", value_parser = designators::member_user, help = USER_HELP)]
+    #[arg(long, value_name = "USER", help = USER_HELP)]
     user: UserArg,
     /// Role to give.
-    #[arg(long, value_enum)]
-    role: Role,
+    #[arg(long, value_name = "ROLE", value_parser = ROLE)]
+    role: Choice,
 }
 
 /// `member set-role`.
@@ -103,11 +87,11 @@ pub struct AddArgs {
 pub struct SetRoleArgs {
     #[command(flatten)]
     project: ProjectArg,
-    #[arg(long, value_name = "USER", value_parser = designators::member_user, help = USER_HELP)]
+    #[arg(long, value_name = "USER", help = USER_HELP)]
     user: UserArg,
     /// New role.
-    #[arg(long, value_enum)]
-    role: Role,
+    #[arg(long, value_name = "ROLE", value_parser = ROLE)]
+    role: Choice,
 }
 
 /// `member remove`.
@@ -115,7 +99,7 @@ pub struct SetRoleArgs {
 pub struct RemoveArgs {
     #[command(flatten)]
     project: ProjectArg,
-    #[arg(long, value_name = "USER", value_parser = designators::member_user, help = USER_HELP)]
+    #[arg(long, value_name = "USER", help = USER_HELP)]
     user: UserArg,
 }
 
@@ -125,10 +109,8 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<Member>",
         sends: Sends::Get,
-        // A --after cursor beyond 16777215, the range of a membership id, is refused (field
-        // after, W3; database-schema.md D2).
-        codes: &["VALIDATION_FAILED"],
-        field_codes: &["OUT_OF_RANGE"],
+        codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "search",
@@ -145,22 +127,23 @@ pub const META: &[Meta] = &[
             "ACC_ALREADY_MEMBER",
             "ACC_USER_DEACTIVATED",
             "ACC_USER_AMBIGUOUS",
+            "VALIDATION_FAILED",
         ],
-        field_codes: &[],
+        field_codes: &["REQUIRED", "MALFORMED"],
     },
     Meta {
         verb: "set-role",
         output: "Member",
         sends: Sends::WriteBody,
-        codes: &["ACC_LAST_OWNER", "ACC_USER_AMBIGUOUS"],
-        field_codes: &[],
+        codes: &["ACC_LAST_OWNER", "ACC_USER_AMBIGUOUS", "VALIDATION_FAILED"],
+        field_codes: &["REQUIRED", "MALFORMED"],
     },
     Meta {
         verb: "remove",
         output: "{}",
         sends: Sends::Write,
-        codes: &["ACC_LAST_OWNER", "ACC_USER_AMBIGUOUS"],
-        field_codes: &[],
+        codes: &["ACC_LAST_OWNER", "ACC_USER_AMBIGUOUS", "VALIDATION_FAILED"],
+        field_codes: &["MALFORMED"],
     },
 ];
 
@@ -172,7 +155,7 @@ pub fn run(command: MemberCommand, ctx: &Context) -> Result<Exit, CliError> {
     if let MemberCommand::Add(AddArgs { project, user, .. })
     | MemberCommand::SetRole(SetRoleArgs { project, user, .. })
     | MemberCommand::Remove(RemoveArgs { project, user }) = &command
-        && let UserArg::Email(value) = user
+        && let Some(value) = user.email()
     {
         ctx.rewrite_failure_detail(no_user_rewrite(&project.project, value));
     }
@@ -193,7 +176,7 @@ fn already_member_rewrite(project: &str, user: &UserArg) -> DetailRewrite {
         detail: DetailText::Append(format!(
             "; to change it, run planner member set-role --project {project} --user {} --role \
              <ROLE>",
-            user.segment()
+            user.0
         )),
     }
 }
@@ -227,27 +210,21 @@ pub(super) fn request(command: MemberCommand) -> Result<ApiRequest, CliError> {
             ApiRequest::get(&["projects", &a.project.project, "user-search"]).query("q", a.q)
         }
         MemberCommand::Add(a) => {
-            let user = match a.user {
-                UserArg::Id(id) => MemberUser::Id(id),
-                UserArg::Email(email) => MemberUser::Email(email),
-            };
             let body = MemberCreateRequest {
-                user: Some(user),
-                role: Some(a.role.as_str().to_owned()),
+                user: Some(a.user.member()),
+                role: Some(a.role.0),
             };
             ApiRequest::post(&["projects", &a.project.project, "members"]).json(args::body(&body)?)
         }
         MemberCommand::SetRole(a) => {
             let body = MemberPatchRequest {
-                role: Some(a.role.as_str().to_owned()),
+                role: Some(Some(a.role.0)),
             };
-            ApiRequest::patch(&["projects", &a.project.project, "members"])
-                .strict_segment(&a.user.segment())
+            ApiRequest::patch(&["projects", &a.project.project, "members", &a.user.0])
                 .json(args::body(&body)?)
         }
         MemberCommand::Remove(a) => {
-            ApiRequest::delete(&["projects", &a.project.project, "members"])
-                .strict_segment(&a.user.segment())
+            ApiRequest::delete(&["projects", &a.project.project, "members", &a.user.0])
         }
     })
 }
@@ -315,18 +292,6 @@ mod tests {
         let request = member_request(&["member", "remove", "--project", "p1", "--user", "9"]);
         assert_eq!(request.method(), Method::DELETE);
         assert_eq!(target(&request), "/api/v1/projects/p1/members/9");
-        // Digits beyond an unsigned 32-bit integer are a usage failure before any request.
-        assert!(
-            parse(&[
-                "member",
-                "remove",
-                "--project",
-                "p1",
-                "--user",
-                "4294967296"
-            ])
-            .is_err()
-        );
     }
 
     /// FR-CLI-019: the replacement `detail` states that the value is no user id and no active
@@ -351,14 +316,8 @@ mod tests {
     /// server's `detail`.
     #[test]
     fn fr_acc_025_already_member_names_set_role() {
-        for (user, written) in [
-            (UserArg::Id(35), "35"),
-            (
-                UserArg::Email("ana@example.com".to_owned()),
-                "ana@example.com",
-            ),
-        ] {
-            let rewrite = already_member_rewrite("p1", &user);
+        for written in ["35", "ana@example.com"] {
+            let rewrite = already_member_rewrite("p1", &UserArg(written.to_owned()));
             assert_eq!((rewrite.status, rewrite.requirement), (409, "FR-ACC-025"));
             assert_eq!(
                 rewrite.detail,
@@ -366,41 +325,6 @@ mod tests {
                     "; to change it, run planner member set-role --project p1 --user {written} \
                      --role <ROLE>"
                 ))
-            );
-        }
-    }
-
-    /// FR-CLI-018: `--user ""` can match no user, so it is a usage failure before any request.
-    #[test]
-    fn fr_cli_018_empty_user_is_a_usage_failure() {
-        for verb in [
-            &[
-                "member",
-                "add",
-                "--project",
-                "p1",
-                "--user",
-                "",
-                "--role",
-                "member",
-            ][..],
-            &[
-                "member",
-                "set-role",
-                "--project",
-                "p1",
-                "--user",
-                "",
-                "--role",
-                "owner",
-            ],
-            &["member", "remove", "--project", "p1", "--user", ""],
-        ] {
-            let err = parse(verb).expect_err("empty --user");
-            assert_eq!(
-                err.kind(),
-                clap::error::ErrorKind::ValueValidation,
-                "{verb:?}"
             );
         }
     }

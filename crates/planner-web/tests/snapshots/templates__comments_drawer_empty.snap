@@ -1,0 +1,7 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="card mb-3 comments" id="comments">
+<div class="card-header">
+<h2 class="card-title">Comments</h2></div><p class="card-body text-secondary mb-0">No comments yet</p></section>

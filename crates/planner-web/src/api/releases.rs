@@ -9,18 +9,16 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use planner_api_types::dto::{
-    BulkAssignmentRequest, BulkAssignmentResponse, Release, ReleaseCreateRequest,
-    ReleaseListResponse, ReleasePatchRequest, ReleaseReleaseRequest,
+    BulkAssignmentRequest, BulkResult, Release, ReleaseCreateRequest, ReleaseListResponse,
+    ReleasePatchRequest, ReleaseReleaseRequest,
 };
 use planner_api_types::pagination::PageQuery;
-use planner_business_contracts::dto::{
-    BulkAssignmentInput, NewReleaseInput, ReleaseInput, ReleasePatch,
-};
+use planner_business_contracts::dto::{NewReleaseInput, ReleaseInput, ReleasePatch};
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::releases::IReleaseService;
 
-use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT};
+use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
+use super::{bulk, convert};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -43,13 +41,13 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/releases` (`after`, `limit`, `order`) (FR-REL-002).
+/// `GET /projects/{p}/releases` (`limit`, `offset`, `order`) (FR-REL-002).
 async fn list_releases<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> ApiResult<Json<ReleaseListResponse>> {
-    let page = api.page_input::<u16>(query)?;
+    let page = page_input(query);
     let releases = api
         .services
         .releases()
@@ -79,10 +77,11 @@ async fn create_release<S: IServices>(
         .create_release(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Created::at(
-        format_args!("/projects/{project}/releases/{}", release.release.id.get()),
+    api.created(
+        &project,
+        format_args!("/releases/{}", release.release.id.get()),
         convert::release(&release),
-    ))
+    )
 }
 
 /// `GET /projects/{p}/releases/{id}`.
@@ -153,36 +152,34 @@ async fn release_release<S: IServices>(
     Ok(Json(convert::release(&release)))
 }
 
-/// `POST /projects/{p}/releases/{id}/assign` (`{"wiids": [...]}`): the bulk assignment, 200
-/// `{"changed", "unchanged"}` (FR-REL-022…026; W11).
+/// `POST /projects/{p}/releases/{id}/assign` (`{"wiids": [...]}`): the bulk assignment
+/// (FR-REL-022…026; W11).
 async fn assign<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u16)>,
     ApiJson(body): ApiJson<BulkAssignmentRequest>,
-) -> ApiResult<Json<BulkAssignmentResponse>> {
-    let input = BulkAssignmentInput { wiids: body.wiids };
+) -> ApiResult<Json<BulkResult>> {
     let result = api
         .services
         .releases()
-        .assign(&api.caller, &project, id, &input)
+        .assign(&api.caller, &project, id, &bulk::assignment(body))
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::bulk_result(&result)))
+    bulk::answer(&api, result)
 }
 
-/// `POST /projects/{p}/releases/{id}/unassign` (`{"wiids": [...]}`): the bulk unassignment,
-/// 200 `{"changed", "unchanged"}` (FR-REL-022…026; W11).
+/// `POST /projects/{p}/releases/{id}/unassign` (`{"wiids": [...]}`): the bulk
+/// unassignment (FR-REL-022…026; W11).
 async fn unassign<S: IServices>(
     api: Api<S>,
     ApiPath((project, id)): ApiPath<(String, u16)>,
     ApiJson(body): ApiJson<BulkAssignmentRequest>,
-) -> ApiResult<Json<BulkAssignmentResponse>> {
-    let input = BulkAssignmentInput { wiids: body.wiids };
+) -> ApiResult<Json<BulkResult>> {
     let result = api
         .services
         .releases()
-        .unassign(&api.caller, &project, id, &input)
+        .unassign(&api.caller, &project, id, &bulk::assignment(body))
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::bulk_result(&result)))
+    bulk::answer(&api, result)
 }

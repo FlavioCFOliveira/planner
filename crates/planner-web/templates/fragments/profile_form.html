@@ -1,4 +1,4 @@
-<form novalidate class="card mb-3 profile" hx-patch="{{ base }}" hx-target="this" hx-swap="outerHTML">
+<form novalidate class="card mb-3 profile" data-restore hx-patch="{{ base }}" hx-target="this" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="card-header">
 <h2 class="card-title">Profile</h2>
@@ -10,7 +10,7 @@
 </div>
 <div class="mb-3">
 <label class="form-label" for="profile-email">E-mail</label>
-<input type="email" class="form-control" id="profile-email" name="email" autocomplete="email" value="{% if let Some(email) = profile.email %}{{ email }}{% endif %}">
+<input type="text" class="form-control" id="profile-email" name="email" inputmode="email" autocomplete="email" value="{% if let Some(email) = profile.email %}{{ email }}{% endif %}">
 </div>
 <div>
 <label class="form-label" for="profile-displayname">Display name</label>
@@ -19,7 +19,7 @@
 </div>
 <div class="card-footer">
 <div class="btn-list justify-content-end">
-<a class="btn" href="{{ base }}">Cancel</a>
+<button type="button" class="btn" data-cancel="restore">Cancel</button>
 <button type="submit" class="btn btn-primary">Save</button>
 </div>
 </div>

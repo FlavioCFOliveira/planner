@@ -155,7 +155,7 @@ fn success(issued: IssuedToken) -> Response {
             token_type: "Bearer".to_owned(),
             expires_in: issued.expires_in,
             refresh_token: issued.refresh_token,
-            token_kind: issued.kind.as_db_str().to_owned(),
+            token_kind: issued.kind.as_str().to_owned(),
             access_expiresdt: convert::datetime(issued.access_expiresdt),
             expiresdt: convert::datetime(issued.expiresdt),
             device_id: issued.deviceid.as_str().to_owned(),

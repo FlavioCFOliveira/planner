@@ -34,13 +34,15 @@ use planner_data::migrator::{MigrationChecksum, SchemaTarget, StepKind};
 use planner_domain::values::ProjectName;
 use sha2::{Digest, Sha256};
 
+use crate::migrator::PROJECT_DATABASE_PREFIX;
+
 /// The central schema version this binary expects (D23): the number of the last migration of
 /// [`CENTRAL_CATALOGUE`].
 pub const CENTRAL_SCHEMA_VERSION: u16 = 3;
 
 /// The project schema version this binary expects (D23): the number of the last migration of
 /// [`PROJECT_CATALOGUE`].
-pub const PROJECT_SCHEMA_VERSION: u16 = 2;
+pub const PROJECT_SCHEMA_VERSION: u16 = 4;
 
 /// Placeholder of the project name in project-catalogue templates.
 pub const PROJECT_PLACEHOLDER: &str = "{project}";
@@ -575,7 +577,46 @@ pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[
         app_version: "0.1.0",
         steps: PROJECT_MIGRATION_2,
     },
+    CatalogueMigration {
+        number: 3,
+        name: "work_item_assignee",
+        app_version: "0.2.0",
+        steps: PROJECT_MIGRATION_3,
+    },
+    CatalogueMigration {
+        number: 4,
+        name: "board_wip_limit",
+        app_version: "0.2.0",
+        steps: PROJECT_MIGRATION_4,
+    },
 ];
+
+/// Migration 4 of the project catalogue, `board_wip_limit` (database-schema.md Project
+/// migration 4, D33): the optional WIP limit of a tag column (FR-KBN-036) and its CHECK. Two
+/// atomic `ALTER TABLE`: the column carries `IF NOT EXISTS` and the constraint its guard, so a
+/// re-run is a no-op (D20). No GRANT step: the runtime account's table-level grant on
+/// `board_columns` covers the new column. Provisioning replays it after migration 3.
+const PROJECT_MIGRATION_4: &[Step] = &[
+    ddl(
+        r"ALTER TABLE `planner_{project}`.`board_columns` ADD COLUMN IF NOT EXISTS wip_limit SMALLINT UNSIGNED NULL AFTER position",
+    ),
+    Step::Ddl {
+        statement: r"ALTER TABLE `planner_{project}`.`board_columns` ADD CONSTRAINT ck_board_columns_wip CHECK (wip_limit IS NULL OR (kind = 'tag' AND wip_limit >= 1))",
+        guard: Some(DdlGuard::ConstraintAbsent {
+            table: "board_columns",
+            constraint: "ck_board_columns_wip",
+        }),
+    },
+];
+
+/// Migration 3 of the project catalogue, `work_item_assignee` (database-schema.md Project
+/// migration 3, D32): the Work Item's optional assignee, a logical reference to `users` (D10),
+/// and its index. Both clauses carry `IF NOT EXISTS`, so a re-run is a no-op (D20). No GRANT
+/// step: the runtime account's table-level grant on `work_items` covers the new column.
+/// Provisioning replays it after migration 2.
+const PROJECT_MIGRATION_3: &[Step] = &[ddl(
+    r"ALTER TABLE `planner_{project}`.`work_items` ADD COLUMN IF NOT EXISTS assignee_id MEDIUMINT UNSIGNED NULL AFTER release_id, ADD INDEX IF NOT EXISTS ix_work_items_assignee (assignee_id)",
+)];
 
 /// Migration 2 of the project catalogue, `ms_dates_audit_changes` (database-schema.md Project
 /// migration 2, D30, D31): the Work Item state dates and the audit `createddt` gain
@@ -836,7 +877,7 @@ const PROJECT_MIGRATION_1: &[Step] = &[
 #[must_use]
 pub fn create_database_statement(project: &ProjectName) -> String {
     format!(
-        "CREATE DATABASE IF NOT EXISTS `planner_{}` CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
+        "CREATE DATABASE IF NOT EXISTS `{PROJECT_DATABASE_PREFIX}{}` CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
         project.as_str()
     )
 }

@@ -53,7 +53,7 @@ use planner_business::internal::identity_provider::{IdentityProvider, IdentityPr
 use planner_business::internal::repositories::CentralRepositories;
 use planner_business::maintenance::{MaintenanceService, MaintenanceSettings};
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{NewMemberInput, NewProjectInput, PhotoInput};
+use planner_business_contracts::dto::{NewMemberInput, NewProjectInput, PhotoInput, UserInput};
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::authentication::IAuthenticationService;
@@ -64,7 +64,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_data::error::DataError;
 use planner_data::migrator::{
     CatalogueDescription, CatalogueKind, ISchemaMigrator, MigrationStepError, SchemaState,
-    SchemaTarget, StepKind,
+    SchemaTarget, StepKind, StepUndone,
 };
 use planner_data::photo_store::{IPhotoStore, PhotoFile, PhotoFileName};
 use planner_data_fs::photo_store::PhotoStore;
@@ -223,7 +223,7 @@ impl Instance {
                 .expect("the listener task")
                 .expect("the listener");
         }
-        self.container.close().await;
+        self.container.maintenance().shutdown().await;
     }
 }
 
@@ -273,7 +273,7 @@ async fn create_project(instance: &Instance, db: &DbSet, name: &str, owner: u32)
     let caller = session_caller(instance.services(), &session).await;
     let input = NewProjectInput {
         name: Some(name.to_owned()),
-        owners: vec![owner],
+        owners: vec![owner.to_string()],
     };
     instance
         .services()
@@ -660,7 +660,7 @@ async fn o3_ready_503_until_ready() {
     instance.startup(None).await.expect("startup");
     assert_eq!(status("/ready").await, StatusCode::OK);
     // The runtime pool closed: the ping fails.
-    instance.container.close().await;
+    instance.container.maintenance().shutdown().await;
     assert_eq!(status("/ready").await, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(status("/health").await, StatusCode::OK);
     instance.stop().await;
@@ -978,8 +978,8 @@ async fn d22_migration_failed_logged_with_every_field_and_non_zero_exit() {
 }
 
 /// The real migrator, except that step `fail_step` of migration 1 of the central catalogue
-/// fails with `message` before running (database-schema.md › History: the Maintenance unit
-/// truncates the summary before recording it).
+/// fails with `message` before running (database-schema.md › History: the migrator cuts the
+/// summary to the column).
 struct FailingMigrator {
     inner: SchemaMigrator,
     fail_step: u16,
@@ -993,6 +993,10 @@ impl ISchemaMigrator<MariaDb> for FailingMigrator {
 
     async fn bootstrap(&self, at: UtcDateTime) -> Result<(), DataError> {
         self.inner.bootstrap(at).await
+    }
+
+    fn database_name(&self, target: &SchemaTarget) -> String {
+        self.inner.database_name(target)
     }
 
     fn catalogue(&self, kind: CatalogueKind) -> &CatalogueDescription {
@@ -1021,6 +1025,7 @@ impl ISchemaMigrator<MariaDb> for FailingMigrator {
                 migration,
                 step,
                 step_kind: Some(StepKind::Dml),
+                undone: Some(StepUndone::RolledBack),
                 statement: "SIGNAL SQLSTATE '45000'".to_owned(),
                 db_error_code: Some(1644),
                 sqlstate: Some("45000".to_owned()),
@@ -1484,8 +1489,8 @@ impl IPhotoStore for CrashingStore {
         self.inner.read(key).await
     }
 
-    async fn touch(&self, key: &PhotoKey) -> Result<bool, DataError> {
-        let touched = self.inner.touch(key).await?;
+    async fn touch(&self, key: &PhotoKey, at: UtcDateTime) -> Result<bool, DataError> {
+        let touched = self.inner.touch(key, at).await?;
         if self.crash == Crash::AfterTouch {
             return Err(crashed());
         }
@@ -1595,6 +1600,7 @@ async fn photo_replacement_crash_between_steps_leaves_only_unreferenced_files() 
             }),
             IdpSubject::new(FIRST_ADMIN_SUB).expect("subject"),
             Duration::from_hours(7 * 24),
+            planner_web::website::oauth::CONSENT_PATH.to_owned(),
         );
         assert!(
             identity.set_own_photo(&caller, &input).await.is_err(),
@@ -1865,7 +1871,7 @@ async fn fr_acc_019_020_user_search_end_to_end() {
                 &admin_caller,
                 "srch",
                 &NewMemberInput {
-                    user: Some(user),
+                    user: Some(UserInput::from(user)),
                     role: Some(role.to_owned()),
                 },
             )

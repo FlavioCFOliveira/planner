@@ -1,0 +1,40 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="card mb-3 comments" id="comments">
+<div class="card-header">
+<h2 class="card-title">Comments</h2><div class="card-actions">
+<button type="button" class="btn btn-sm btn-primary" data-comment-new hx-get="/projects/demo/workitems/10/comments/new?drawer=1" hx-target="#comment-form-slot" hx-swap="innerHTML"><span class="icon ti ti-message-plus" aria-hidden="true"></span>New comment</button>
+</div></div><div class="px-3" id="comment-form-slot" data-form-slot></div>
+<ol class="list-group list-group-flush comments" id="comment-list"><li class="list-group-item comment" id="comment-1">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">DECISION</span> <strong><span class="user">Ana Silva</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/demo/comments/1/edit?drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-1">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-1-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/demo/comments/1?drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">Use the authorization code flow.</div>
+</li><li class="list-group-item comment" id="comment-2">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">TEST</span> <strong><span class="user">Rui Costa</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-01 08:00:00 UTC)</span></div>
+<div class="comment-text" data-stored="text">All tests pass.</div>
+</li></ol><div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">120 records, 3 pages</p>
+<nav class="ms-auto" aria-label="Comments pagination">
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item active"><a class="page-link" href="/projects/demo/workitems/10?activity=comments&#38;activity_order=asc#activity" hx-get="/projects/demo/workitems/10/comments" hx-target="#comments" hx-swap="outerHTML" aria-label="Page 1" aria-current="page">1</a></li><li class="page-item"><a class="page-link" href="/projects/demo/workitems/10?activity=comments&#38;activity_order=asc&#38;activity_page=2#activity" hx-get="/projects/demo/workitems/10/comments?page=2" hx-target="#comments" hx-swap="outerHTML" aria-label="Page 2">2</a></li><li class="page-item"><a class="page-link" href="/projects/demo/workitems/10?activity=comments&#38;activity_order=asc&#38;activity_page=3#activity" hx-get="/projects/demo/workitems/10/comments?page=3" hx-target="#comments" hx-swap="outerHTML" aria-label="Page 3">3</a></li><li class="page-item"><a class="page-link" href="/projects/demo/workitems/10?activity=comments&#38;activity_order=asc&#38;activity_page=2#activity" hx-get="/projects/demo/workitems/10/comments?page=2" hx-target="#comments" hx-swap="outerHTML" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+</div></section>

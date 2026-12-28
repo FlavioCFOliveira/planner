@@ -49,13 +49,6 @@ const fn key(key: BlockingKey) -> base::Key {
     }
 }
 
-fn domain_key(key: base::Key) -> Result<BlockingKey, DataError> {
-    Ok(BlockingKey {
-        blocker: work_item_id(key.blocker_id)?,
-        blocked: work_item_id(key.blocked_id)?,
-    })
-}
-
 fn filter(filter: &BlockingFilter) -> base::Filter {
     base::Filter {
         involving: filter.involving.map(WorkItemId::get),
@@ -105,11 +98,23 @@ impl IReadRepository<MariaDb> for BlockingRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         filter: &BlockingFilter,
-        page: &PageRequest<BlockingKey>,
-    ) -> Result<Page<Blocking, BlockingKey>, DataError> {
-        let page = mapping::page_request(page, |k| key(*k));
-        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), &page).await?;
-        mapping::page(rows, |row| entity(&row), domain_key)
+        page: &PageRequest,
+    ) -> Result<Page<Blocking>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        filter: &BlockingFilter,
+    ) -> Result<Vec<Blocking>, DataError> {
+        base::list_all(tx, &self.pool, scope, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(
@@ -153,7 +158,7 @@ impl ICreateRepository<MariaDb> for BlockingRepository {
         // foreign key `fk_blockings_blocker` checks it against the blocker's row.
         let row = base::RowRef {
             blocker_id: new.blocker().get(),
-            blocker_kind: WorkItemKind::Issue.as_db_str(),
+            blocker_kind: WorkItemKind::Issue.as_str(),
             blocked_id: new.blocked().get(),
         };
         base::create(tx, &self.pool, scope, &row).await?;
@@ -261,5 +266,40 @@ impl IBlockingRepository<MariaDb> for BlockingRepository {
         .await
         .map_err(crate::error_map::map_error)?;
         Ok(found.is_some())
+    }
+
+    async fn open_blocker_counts(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        blocked: &[WorkItemId],
+    ) -> Result<Vec<(WorkItemId, u32)>, DataError> {
+        if blocked.is_empty() {
+            return Ok(Vec::new());
+        }
+        for wiid in blocked {
+            validation::check(
+                &validation::project::BLOCKINGS,
+                "blocked_id",
+                Value::Unsigned(u64::from(wiid.get())),
+            )?;
+        }
+        let db = project_database(project);
+        let marks = super::work_items::marks(blocked.len());
+        // `ix_blockings_blocked` (blocked_id): one range per Work Item, then the blocker's
+        // primary key for its `closeddt`; every blocker is an Issue (FR-WI-009).
+        let mut statement = sqlx::query_as::<_, (u32, u64)>(AssertSqlSafe(format!(
+            "SELECT b.`blocked_id`, CAST(COUNT(*) AS UNSIGNED) FROM {db}.`blockings` AS b \
+             JOIN {db}.`work_items` AS w ON w.`id` = b.`blocker_id` \
+             WHERE b.`blocked_id` IN ({marks}) AND w.`closeddt` IS NULL \
+             GROUP BY b.`blocked_id` ORDER BY b.`blocked_id`"
+        )));
+        for wiid in blocked {
+            statement = statement.bind(wiid.get());
+        }
+        let rows = mapping::run!(statement, fetch_all, tx, self.pool)?;
+        rows.into_iter()
+            .map(|(wiid, count)| Ok((work_item_id(wiid)?, super::work_items::count(count)?)))
+            .collect()
     }
 }

@@ -2,14 +2,14 @@
 //! types; database-schema.md D2).
 
 use planner_domain::ids::{
-    AuditEntryId, BoardColumnId, BoardId, CommentId, IdOutOfRange, MEDIUMINT_UNSIGNED_MAX,
-    ProjectId, ProjectRoleId, ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, IdOutOfRange, ProjectId, ProjectRoleId,
+    ReleaseId, SprintId, THREE_BYTE_ID_MAX, TagId, TokenId, UserId, WorkItemId,
 };
 
 #[test]
 fn d2_mediumint_max_is_16_777_215() {
-    assert_eq!(MEDIUMINT_UNSIGNED_MAX, 16_777_215);
-    assert_eq!(MEDIUMINT_UNSIGNED_MAX, (1 << 24) - 1);
+    assert_eq!(THREE_BYTE_ID_MAX, 16_777_215);
+    assert_eq!(THREE_BYTE_ID_MAX, (1 << 24) - 1);
 }
 
 #[test]
@@ -26,7 +26,7 @@ fn d2_smallint_ids_accept_the_whole_u16_range() {
 
 #[test]
 fn d2_int_ids_accept_the_whole_u32_range() {
-    for value in [0, 1, MEDIUMINT_UNSIGNED_MAX + 1, u32::MAX] {
+    for value in [0, 1, THREE_BYTE_ID_MAX + 1, u32::MAX] {
         assert_eq!(CommentId::new(value).get(), value);
         // AuditEntryId serves both logs; the central MEDIUMINT range is the data layer's (LA19).
         assert_eq!(AuditEntryId::new(value).get(), value);
@@ -39,18 +39,15 @@ fn check_mediumint<T: std::fmt::Debug>(
     new: impl Fn(u32) -> Result<T, IdOutOfRange>,
     get: impl Fn(&T) -> u32,
 ) {
-    for value in [0, 1, MEDIUMINT_UNSIGNED_MAX - 1, MEDIUMINT_UNSIGNED_MAX] {
+    for value in [0, 1, THREE_BYTE_ID_MAX - 1, THREE_BYTE_ID_MAX] {
         let id = new(value).unwrap_or_else(|e| panic!("{name} {value} refused: {e}"));
         assert_eq!(get(&id), value);
     }
-    for value in [MEDIUMINT_UNSIGNED_MAX + 1, u32::MAX] {
-        let err = new(value).expect_err("above MEDIUMINT UNSIGNED must be refused");
+    for value in [THREE_BYTE_ID_MAX + 1, u32::MAX] {
+        let err = new(value).expect_err("above three bytes must be refused");
         assert_eq!(err.id_type(), name);
         assert_eq!(err.value(), value);
-        assert_eq!(
-            err.to_string(),
-            format!("{name} {value} exceeds 16777215 (database-schema.md D2)")
-        );
+        assert_eq!(err.to_string(), format!("{name} {value} exceeds 16777215"));
     }
 }
 

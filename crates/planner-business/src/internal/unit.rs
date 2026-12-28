@@ -14,15 +14,18 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::ResultPage;
 use planner_business_contracts::error::BusinessError;
 use planner_data::backend::IDataBackend;
-use planner_data::page::{Order, Page, PageRequest};
+use planner_data::page::Page;
 use planner_data::source::IDataSource;
+use planner_domain::ids::UserId;
 use planner_domain::values::ProjectName;
 
 use crate::internal::audit_writer::AuditWriter;
+use crate::internal::calls;
 use crate::internal::clock::IClock;
-use crate::internal::input::{MAX_LIMIT, project_path};
+use crate::internal::designators::{NamedUser, user_of_email};
+use crate::internal::input::{PageAsked, project_path};
 use crate::internal::permission::{LockModes, Need, PermissionGrant};
-use crate::internal::refusal::from_check;
+use crate::internal::refusal::{from_check, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::{OpError, TxRunner};
 
@@ -76,6 +79,28 @@ where
             .check_read::<B>(caller, &name, need)
             .await
             .map_err(from_check)
+    }
+
+    /// The user id of `user`, named for an assignment in `project` (web-api.md Work Item assignee,
+    /// steps 2 and 3): an `email` is looked up after the permission check of the write, by plain
+    /// reads, so that a caller without the permission gets the refusal that an `id` gives
+    /// (FR-CLI-018, FR-WI-032).
+    pub async fn assignee_id(
+        &self,
+        caller: &Caller,
+        project: &str,
+        user: NamedUser,
+    ) -> Result<u32, BusinessError> {
+        match user {
+            NamedUser::Id(id) => Ok(id),
+            NamedUser::Email(email) => {
+                self.check_read(caller, project, Need::Write).await?;
+                let active = calls::active_emails::<B, R::Users>(self.central.users(), None)
+                    .await
+                    .map_err(from_op)?;
+                user_of_email(&active, &email).map(UserId::get)
+            }
+        }
     }
 
     /// The transaction runner over the data source.
@@ -168,35 +193,17 @@ where
     }
 }
 
-/// Every item of a keyset list read page by page with `fetch` (largest page, ascending), for
-/// a read that needs the whole list outside a transaction.
-pub async fn all_pages<T, K, F, Fut>(mut fetch: F) -> Result<Vec<T>, OpError>
-where
-    K: Copy,
-    F: FnMut(PageRequest<K>) -> Fut,
-    Fut: Future<Output = Result<Page<T, K>, OpError>>,
-{
-    let mut items = Vec::new();
-    let mut after = None;
-    loop {
-        let page = fetch(PageRequest {
-            after,
-            limit: MAX_LIMIT,
-            order: Order::Asc,
-        })
-        .await?;
-        items.extend(page.items);
-        match page.next {
-            Some(next) => after = Some(next),
-            None => return Ok(items),
-        }
-    }
-}
-
-/// The output page of a data-layer page, its items mapped by `map`.
-pub fn result_page<T, U, K>(page: Page<T, K>, map: impl FnMut(T) -> U) -> ResultPage<U, K> {
+/// The output page of a data-layer page read with `request`, its items mapped by `map`.
+pub fn result_page<T, U>(
+    page: Page<T>,
+    request: &PageAsked,
+    map: impl FnMut(T) -> U,
+) -> ResultPage<U> {
     ResultPage {
         items: page.items.into_iter().map(map).collect(),
-        next: page.next,
+        total: page.total,
+        limit: request.limit,
+        offset: request.offset,
+        order: request.given,
     }
 }

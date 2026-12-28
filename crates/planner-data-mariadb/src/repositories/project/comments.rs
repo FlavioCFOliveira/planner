@@ -17,6 +17,7 @@ use super::work_items::work_item_id;
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::comments as base;
+use crate::repositories::base::project_database;
 
 const TABLE: &str = "comments";
 
@@ -38,7 +39,7 @@ fn entity(row: &base::Row) -> Result<Comment, DataError> {
     Ok(Comment::restore(
         CommentId::new(row.id),
         work_item_id(row.work_item_id)?,
-        CommentKind::from_db_str(&row.kind)
+        CommentKind::from_literal(&row.kind)
             .ok_or_else(|| mapping::unknown_literal(TABLE, "kind", &row.kind))?,
         LongText::new(&row.text).map_err(mapping::corrupt)?,
         UserId::new(row.author_id).map_err(mapping::corrupt)?,
@@ -63,7 +64,7 @@ fn row(comment: &Comment) -> base::RowRef<'_> {
     base::RowRef {
         id: comment.id.get(),
         work_item_id: comment.wiid().get(),
-        kind: comment.kind().as_db_str(),
+        kind: comment.kind().as_str(),
         text: comment.text().as_str(),
         author_id: comment.author().get(),
         createddt: comment.createddt().get(),
@@ -74,7 +75,7 @@ fn row(comment: &Comment) -> base::RowRef<'_> {
 fn new_row(new: &NewComment) -> base::NewRef<'_> {
     base::NewRef {
         work_item_id: new.wiid().get(),
-        kind: new.kind().as_db_str(),
+        kind: new.kind().as_str(),
         text: new.text().as_str(),
         author_id: new.author().get(),
         createddt: new.createddt().get(),
@@ -116,11 +117,23 @@ impl IReadRepository<MariaDb> for CommentRepository {
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
         filter: &CommentFilter,
-        page: &PageRequest<CommentId>,
-    ) -> Result<Page<Comment, CommentId>, DataError> {
-        let page = mapping::page_request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), &page).await?;
-        mapping::page(rows, |row| entity(&row), |k| Ok(CommentId::new(k.id)))
+        page: &PageRequest,
+    ) -> Result<Page<Comment>, DataError> {
+        let rows = base::list(tx, &self.pool, scope, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        scope: &ProjectName,
+        filter: &CommentFilter,
+    ) -> Result<Vec<Comment>, DataError> {
+        base::list_all(tx, &self.pool, scope, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(
@@ -187,4 +200,20 @@ impl IDeleteRepository<MariaDb> for CommentRepository {
     }
 }
 
-impl ICommentRepository<MariaDb> for CommentRepository {}
+impl ICommentRepository<MariaDb> for CommentRepository {
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        ids: &[CommentId],
+    ) -> Result<Vec<Comment>, DataError> {
+        let select = format!(
+            "SELECT `id`, `work_item_id`, `kind`, `text`, `author_id`, `createddt`, `editeddt` \
+             FROM {}.`comments`",
+            project_database(project)
+        );
+        let ids = ids.iter().map(|id| id.get()).collect();
+        let rows: Vec<base::Row> = mapping::rows_by_ids(tx, &self.pool, &select, ids).await?;
+        rows.iter().map(entity).collect()
+    }
+}

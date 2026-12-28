@@ -1,8 +1,8 @@
 ---
 title: CLI authentication and DEVICE-ID
 status: draft
-last-reviewed: 2026-12-09
-related: [cli.md, actors-and-roles.md, users-and-identity.md, audit-log.md, multi-project.md, open-questions.md]
+last-reviewed: 2026-12-10
+related: [overview.md, cli.md, actors-and-roles.md, users-and-identity.md, audit-log.md, multi-project.md, open-questions.md]
 ---
 
 # CLI authentication and DEVICE-ID
@@ -21,7 +21,7 @@ These rules were decided by the user on 2026-12-04, together with the answers to
 
 - FR-AUTH-030: WHEN the user runs `planner auth login` or `planner auth setup-token`, the CLI SHALL start a login (FR-AUTH-054) and send with it, without the user entering it, its `DEVICE-ID` for `planner auth login`, or the `DEVICE-ID` generated for the setup token for `planner auth setup-token` (FR-AUTH-058). A device-code flow, in which the user types on the WEBSITE a code shown by the CLI, was considered and rejected by the user on 2026-12-04.
 - FR-AUTH-031: IF the user is not signed in to the WEBSITE when the login reaches it, THEN the WEBSITE SHALL first have the user sign in through the Identity Provider (FR-IDN-001) and SHALL then show the consent page.
-- FR-AUTH-032: The consent page SHALL show the `DEVICE-ID` of the device that requests the authorisation, the signed-in user's name to display (FR-IDN-021, FR-IDN-030), and a statement that the client will have the user's access in every project where the user holds a role. It SHALL let the user either authorise the CLI or refuse.
+- FR-AUTH-032: The consent page SHALL show the `DEVICE-ID` of the device that requests the authorisation, the signed-in user's name to display (FR-IDN-021, FR-IDN-030), and a statement that the client will have the user's access in every project where the user holds a role. It SHALL let the user either authorise the CLI or refuse. The action that refuses is the page's Cancel action, labelled `Cancel` ([FR-PLT-022](overview.md#website-forms)).
 - FR-AUTH-033: WHEN the user authorises the CLI on the consent page and WHERE the browser runs on the CLI's device, the WEBSITE SHALL hand the authorisation back automatically to the CLI that started the login, without the user copying anything. WHEN the CLI completes the login, by that hand-back or by exchanging a login code (FR-AUTH-054 to FR-AUTH-056), the system SHALL create a token for the signed-in user, of the kind the command asks for (FR-AUTH-062), bound to the `DEVICE-ID` sent with the login (FR-AUTH-009). Under the code flow, the token is therefore created when the CLI exchanges the code, a moment after the user authorises; a login code that is never exchanged SHALL create no token. For `planner auth login`, the CLI SHALL then keep the token on the device (FR-AUTH-065) and report that the login succeeded; for `planner auth setup-token`, FR-AUTH-060 applies.
 - FR-AUTH-035: IF the user refuses on the consent page, THEN the system SHALL create no token, the WEBSITE SHALL display no login code, and the CLI that receives the refusal automatically SHALL report that the login was refused.
 - FR-AUTH-036: IF the user who signs in is deactivated, THEN the login SHALL fail and no token SHALL be created (FR-IDN-014).

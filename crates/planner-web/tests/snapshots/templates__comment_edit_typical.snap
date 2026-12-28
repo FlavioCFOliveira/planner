@@ -2,16 +2,16 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<li class="list-group-item comment" id="comment-1">
-<form novalidate class="comment-form" hx-patch="/projects/demo/comments/1" hx-target="closest li" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<div class="mb-2 comment-meta"><span class="badge bg-blue-lt">DECISION</span></div>
+<li class="wi-activity-comment comment" id="comment-1" data-restore>
+<form novalidate class="comment-form" hx-patch="/projects/demo/comments/1?place=page" hx-target="closest li" hx-swap="outerHTML" data-draft="demo.10.comment-1">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"><div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div>
+<div class="mb-2 comment-meta"><strong><span class="user">Ana Silva</span></strong> <span class="badge bg-blue-lt">DECISION</span> <span class="text-secondary">2026-11-30 14:05:09 UTC</span></div>
 <div class="mb-3">
 <label class="form-label" for="comment-edit-1">Text</label>
-<textarea class="form-control" id="comment-edit-1" name="text" rows="6" required>Use the authorization code flow.</textarea>
+<textarea class="form-control" id="comment-edit-1" name="text" rows="6" required data-edit-focus>Use the authorization code flow.</textarea>
 </div>
 <div class="btn-list justify-content-end">
-<button type="button" class="btn" hx-get="/projects/demo/comments/1" hx-target="closest li" hx-swap="outerHTML">Cancel</button>
+<button type="button" class="btn" data-cancel="restore">Cancel</button>
 <button type="submit" class="btn btn-primary">Save</button>
 </div>
 </form>

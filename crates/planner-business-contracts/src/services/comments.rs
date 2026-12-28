@@ -2,10 +2,10 @@
 //!
 //! functional-spec/comments.md.
 
-use planner_domain::ids::CommentId;
+use planner_domain::ids::WorkItemId;
 
 use crate::caller::Caller;
-use crate::dto::{CommentPatch, CommentView, NewCommentInput, PageInput, ResultPage};
+use crate::dto::{CommentListView, CommentPatch, CommentView, NewCommentInput, PageInput};
 use crate::error::BusinessError;
 
 /// The comments unit (layered-architecture.md, Business units).
@@ -17,8 +17,8 @@ pub trait ICommentService: Send + Sync {
         caller: &Caller,
         project: &str,
         work_item_id: u32,
-        page: &PageInput<u32>,
-    ) -> impl Future<Output = Result<ResultPage<CommentView, CommentId>, BusinessError>> + Send;
+        page: &PageInput,
+    ) -> impl Future<Output = Result<CommentListView, BusinessError>> + Send;
 
     /// Creates a comment authored by the caller; needs `read+write` (FR-CMT-002…005,
     /// FR-CMT-011). `POST /projects/{p}/workitems/{id}/comments`.
@@ -58,12 +58,13 @@ pub trait ICommentService: Send + Sync {
         patch: &CommentPatch,
     ) -> impl Future<Output = Result<CommentView, BusinessError>> + Send;
 
-    /// Deletes a comment, with the rights of the edit (FR-CMT-007, FR-CMT-010).
+    /// Deletes a comment, with the rights of the edit (FR-CMT-007, FR-CMT-010), and gives the
+    /// Work Item it was on.
     /// `DELETE /projects/{p}/comments/{id}`.
     fn delete_comment(
         &self,
         caller: &Caller,
         project: &str,
         id: u32,
-    ) -> impl Future<Output = Result<(), BusinessError>> + Send;
+    ) -> impl Future<Output = Result<WorkItemId, BusinessError>> + Send;
 }

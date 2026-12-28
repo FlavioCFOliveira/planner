@@ -1,0 +1,360 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<section class="card mb-3 comments" id="comments">
+<div class="card-header">
+<h2 class="card-title">Comments</h2><div class="card-actions">
+<button type="button" class="btn btn-sm btn-primary" data-comment-new hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments/new?drawer=1" hx-target="#comment-form-slot" hx-swap="innerHTML"><span class="icon ti ti-message-plus" aria-hidden="true"></span>New comment</button>
+</div></div><div class="px-3" id="comment-form-slot" data-form-slot></div>
+<ol class="list-group list-group-flush comments" id="comment-list"><li class="list-group-item comment" id="comment-1">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">HYPOTHESIS</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-1">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-1-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-2">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">TEST</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-2">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-2-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-2-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-3">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">FINDING</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-3">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-3-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-3-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-4">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">DECISION</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-4">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-4" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-4-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-4-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-5">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">PROGRESS</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-5">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-5" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-5-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-5-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-6">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">UPDATE</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-6">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-6" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-6-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-6-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-7">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">NOTE</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-7">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-7" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-7-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-7-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-8">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">QUESTION</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-8">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-8" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-8-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-8-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-9">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">FOLLOW-UP</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-9">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-9" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-9-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-9-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-10">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">BLOCKER</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-10">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-10" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-10-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-10-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-11">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">HANDOFF</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-11">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-11" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-11-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-11-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-12">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">ASSUMPTION</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-12">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-12" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-12-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-12-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-13">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">RISK</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-13">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-13" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-13-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-13-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-14">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">REVIEW</span> <strong><span class="user">User #9</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-14">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-14" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-14-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-14-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="list-group-item comment" id="comment-15">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="badge bg-blue-lt">DEBT</span> <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="text-secondary">2026-11-30 14:05:09 UTC</span> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15/edit?page=10&#38;drawer=1" hx-target="closest li" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-comment-15">Delete</button>
+<div class="modal modal-blur fade" id="delete-comment-15" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-comment-15-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-status bg-danger"></div>
+<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-comment-15-title">Delete this comment?</h3>
+<div class="text-secondary">The comment is deleted.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15?page=10&#38;drawer=1" hx-target="#comments" hx-swap="outerHTML">Delete this comment</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li></ol><div class="card-footer d-flex flex-wrap align-items-center gap-2">
+<p class="m-0 text-secondary">1000 records, 20 pages</p>
+<nav class="ms-auto" aria-label="Comments pagination">
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?activity=comments&#38;activity_order=asc&#38;activity_page=9#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments?page=9" hx-target="#comments" hx-swap="outerHTML" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?activity=comments&#38;activity_order=asc#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments" hx-target="#comments" hx-swap="outerHTML" aria-label="Page 1">1</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?activity=comments&#38;activity_order=asc&#38;activity_page=9#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments?page=9" hx-target="#comments" hx-swap="outerHTML" aria-label="Page 9">9</a></li><li class="page-item active"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?activity=comments&#38;activity_order=asc&#38;activity_page=10#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments?page=10" hx-target="#comments" hx-swap="outerHTML" aria-label="Page 10" aria-current="page">10</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?activity=comments&#38;activity_order=asc&#38;activity_page=11#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments?page=11" hx-target="#comments" hx-swap="outerHTML" aria-label="Page 11">11</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?activity=comments&#38;activity_order=asc&#38;activity_page=20#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments?page=20" hx-target="#comments" hx-swap="outerHTML" aria-label="Page 20">20</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?activity=comments&#38;activity_order=asc&#38;activity_page=11#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments?page=11" hx-target="#comments" hx-swap="outerHTML" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+</div></section>

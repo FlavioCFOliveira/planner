@@ -1,0 +1,5 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="list-group"><label class="list-group-item d-flex align-items-center gap-2"><input class="form-check-input m-0" type="radio" name="wiid" value="12" form="links-form" data-block-url="/projects/demo/workitems/12/blocks/10?shown=10&#38;place=page"><span class="icon ti ti-alert-octagon" aria-hidden="true"></span><span class="visually-hidden">issue </span><span class="text-break">Test server unreachable</span> <span class="text-secondary">#12</span></label></div>

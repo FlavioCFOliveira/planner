@@ -1,6 +1,6 @@
 {#-
   SQL of the capability operations of one table (architecture.md CG6, layered-architecture.md
-  Capability traits R1, R5, R6, R7), included into `repositories::base::<db>::<table>` next to
+  Capability traits R1, R5…R8), included into `repositories::base::<db>::<table>` next to
   data-mariadb/row. Render with --table <name> --set db=central|project.
 
   Only the operations the table's Caps allow (_model.jinja) exist; a table without a
@@ -68,6 +68,7 @@
 {%- endfor -%}
 {%- set by_key = pkns.where | join(" AND ") -%}
 {%- set by_key_plain = pkns.plain | join(" AND ") -%}
+{%- set count_sql = "SELECT CAST(COUNT(*) AS UNSIGNED)" ~ (" AS `total!: u64`" if central else "") ~ " FROM " ~ dbq ~ "." ~ (table.name | quote) ~ " AS t" -%}
 {%- macro order_by(dir) -%}
 ORDER BY {% for k in pk %}t.{{ k | quote }} {{ dir }}{% if not loop.last %}, {% endif %}{% endfor %}
 {%- endmacro -%}
@@ -102,30 +103,20 @@ ORDER BY {% for k in pk %}t.{{ k | quote }} {{ dir }}{% if not loop.last %}, {% 
 {%- endfor -%}
 {%- set filter_lt = "<'a>" if ns.filter_ref else "" -%}
 {%- set filter_arg = ("filter: &Filter" ~ ("<'_>" if ns.filter_ref else "")) if ns.conds else "_filter: &Filter" -%}
-{#- Keyset conditions after a cursor `after` (R1). -#}
-{%- macro after_cond(op) -%}
-{%- if pk | length == 1 -%}t.{{ pk[0] | quote }} {{ op }} ?
-{%- elif pk | length == 2 -%}(t.{{ pk[0] | quote }} {{ op }} ? OR (t.{{ pk[0] | quote }} = ? AND t.{{ pk[1] | quote }} {{ op }} ?))
-{%- else -%}{{ fail("data-mariadb/sql: keyset pages need a key of one or two columns: " ~ table.name) }}
-{%- endif -%}
-{%- endmacro -%}
-{%- set abinds = [] -%}
-{%- if pk | length == 1 -%}
-  {%- set abinds = [types.key_bind(column(table.name, pk[0]), "after." ~ pk[0])] -%}
-{%- else -%}
-  {%- set abinds = [types.key_bind(column(table.name, pk[0]), "after." ~ pk[0]), types.key_bind(column(table.name, pk[0]), "after." ~ pk[0]), types.key_bind(column(table.name, pk[1]), "after." ~ pk[1])] -%}
-{%- endif -%}
 {%- macro where_clause(conds) -%}
 {%- if conds %} WHERE {{ conds | join(" AND ") }}{% endif -%}
 {%- endmacro -%}
-{#- A statement value: `kind` "row" decodes `Row`, "plain" returns rows or a result. -#}
+{#- A statement value: `kind` "row" decodes `Row`, "count" one `u64` (the count aliased by
+    `count_sql`), "plain" returns rows or a result. -#}
 {%- macro query(kind, sql, binds) -%}
 {%- if central -%}
   {%- if kind == "row" -%}::sqlx::query_as!(Row, "{{ sql }}"{% for b in binds %}, {{ b }}{% endfor %})
+  {%- elif kind == "count" -%}::sqlx::query_scalar!("{{ sql }}"{% for b in binds %}, {{ b }}{% endfor %})
   {%- else -%}::sqlx::query!("{{ sql }}"{% for b in binds %}, {{ b }}{% endfor %})
   {%- endif -%}
 {%- else -%}
   {%- if kind == "row" -%}::sqlx::query_as::<_, Row>(::sqlx::AssertSqlSafe(::std::format!("{{ sql }}")))
+  {%- elif kind == "count" -%}::sqlx::query_scalar::<_, u64>(::sqlx::AssertSqlSafe(::std::format!("{{ sql }}")))
   {%- else -%}::sqlx::query(::sqlx::AssertSqlSafe(::std::format!("{{ sql }}")))
   {%- endif -%}
   {%- for b in binds %}.bind({{ b }}){% endfor -%}
@@ -185,42 +176,62 @@ pub async fn exists(
     Ok(found.is_some())
 }
 
-/// A keyset page of the rows of `{{ table.name }}` matching `filter`, in key order (R1): at most
-/// `page.limit` rows after `page.after`; `next` is the key of the last row of a full page.
+/// A page of the rows of `{{ table.name }}` matching `filter`, in key order, and their total (R1),
+/// both read in one snapshot: in `tx`, or in one read-only transaction when it is `None`.
 /// Refuses `limit` = 0 (LA19).
 pub async fn list(
     {{ txp }}{{ projp }}
-    {{ filter_arg }},
-    page: &::planner_data::page::PageRequest<Key>,
-) -> Result<::planner_data::page::Page<Row, Key>, {{ err }}> {
+    filter: &Filter{{ "<'_>" if ns.filter_ref }},
+    page: &::planner_data::page::PageRequest,
+) -> Result<::planner_data::page::Page<Row>, {{ err }}> {
     crate::validation::check_limit(&{{ rules }}, page.limit)?;
+    crate::repositories::base::in_snapshot!(tx, pool, |tx| {
+        list_in(tx, {{ "" if central else "project, " }}filter, page).await
+    })
+}
+
+/// The statements of [`list`]: the interval, then the count unless the interval gives the total.
+async fn list_in(
+    {{ ltxp }}{{ projp }}
+    {{ filter_arg }},
+    page: &::planner_data::page::PageRequest,
+) -> Result<::planner_data::page::Page<Row>, {{ err }}> {
 {%- if not central %}
     let db = crate::repositories::base::project_database(project);
 {%- endif %}
-    let rows = match (&page.after, page.order) {
-        (None, ::planner_data::page::Order::Asc) => {
-            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("ASC") ~ " LIMIT ?", ns.cbinds + ["page.limit"]) }};
-            {{ run("fetch_all") | indent(8) }}
+    let items = match page.order {
+        ::planner_data::page::Order::Asc => {
+            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("ASC") ~ " LIMIT ? OFFSET ?", ns.cbinds + ["page.limit", "page.offset"]) }};
+            query.fetch_all(&mut **tx).await
         }
-        (Some(after), ::planner_data::page::Order::Asc) => {
-            let query = {{ query("row", select ~ where_clause(ns.conds + [after_cond(">")]) ~ " " ~ order_by("ASC") ~ " LIMIT ?", ns.cbinds + abinds + ["page.limit"]) }};
-            {{ run("fetch_all") | indent(8) }}
+        ::planner_data::page::Order::Desc => {
+            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("DESC") ~ " LIMIT ? OFFSET ?", ns.cbinds + ["page.limit", "page.offset"]) }};
+            query.fetch_all(&mut **tx).await
         }
-        (None, ::planner_data::page::Order::Desc) => {
-            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("DESC") ~ " LIMIT ?", ns.cbinds + ["page.limit"]) }};
-            {{ run("fetch_all") | indent(8) }}
-        }
-        (Some(after), ::planner_data::page::Order::Desc) => {
-            let query = {{ query("row", select ~ where_clause(ns.conds + [after_cond("<")]) ~ " " ~ order_by("DESC") ~ " LIMIT ?", ns.cbinds + abinds + ["page.limit"]) }};
-            {{ run("fetch_all") | indent(8) }}
-        }
-    }?;
-    let next = if rows.len() == usize::from(page.limit) {
-        rows.last().map(Row::key)
+    }
+    .map_err(crate::error_map::map_error)?;
+    let total = if let Some(total) = crate::repositories::base::known_total(page, items.len()) {
+        total
     } else {
-        None
+        let query = {{ query("count", count_sql ~ where_clause(ns.conds), ns.cbinds) }};
+        query.fetch_one(&mut **tx).await.map_err(crate::error_map::map_error)?
     };
-    Ok(::planner_data::page::Page { items: rows, next })
+    Ok(::planner_data::page::Page {
+        items,
+        total: crate::repositories::base::total(total)?,
+    })
+}
+
+/// Every row of `{{ table.name }}` matching `filter`, in ascending key, in one statement (R8).
+pub async fn list_all(
+    {{ txp }}{{ projp }}
+    {{ filter_arg }},
+) -> Result<Vec<Row>, {{ err }}> {
+{%- if not central %}
+    let db = crate::repositories::base::project_database(project);
+{%- endif %}
+    let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("ASC"), ns.cbinds) }};
+    {{ run("fetch_all") }}
 }
 
 /// The row of `{{ table.name }}` with this key, read with a `mode` lock (L1, R5).

@@ -35,7 +35,7 @@ use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_domain::enums::WorkItemKind;
-use planner_domain::time::UtcDateTime;
+use planner_testkit::clock::now;
 use rules_support::{
     Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, new_wi, today, within,
 };
@@ -96,21 +96,21 @@ async fn release(env: &Env, name: &str) -> u16 {
 
 fn set_sprint(sprint: Option<u16>) -> WorkItemPatch {
     WorkItemPatch {
-        sprint: Some(sprint),
+        sprint: Some(sprint.map(|id| id.to_string())),
         ..WorkItemPatch::default()
     }
 }
 
 fn set_release(release: Option<u16>) -> WorkItemPatch {
     WorkItemPatch {
-        release: Some(release),
+        release: Some(release.map(|id| id.to_string())),
         ..WorkItemPatch::default()
     }
 }
 
 fn set_parent(parent: Option<u32>) -> WorkItemPatch {
     WorkItemPatch {
-        parent: Some(parent),
+        parent: Some(parent.map(|id| id.to_string())),
         ..WorkItemPatch::default()
     }
 }
@@ -131,7 +131,7 @@ async fn fr_wi_001_to_006_and_025_kinds_ids_and_mandatory_fields() {
         );
         previous = id;
         let detail = env.get(id).await;
-        assert_eq!(detail.item.kind().as_db_str(), kind);
+        assert_eq!(detail.item.kind().as_str(), kind);
         assert_eq!(detail.item.title.as_str(), format!("a {kind}"));
         assert!(detail.item.closeddt().is_none(), "FR-WI-006");
     }
@@ -167,7 +167,7 @@ async fn fr_wi_001_to_006_and_025_kinds_ids_and_mandatory_fields() {
     long.title = Some("é".repeat(200));
     let id = env.create(caller, &long).await.expect("200 code points");
     let too_long = WorkItemPatch {
-        title: Some("é".repeat(201)),
+        title: Some(Some("é".repeat(201))),
         ..WorkItemPatch::default()
     };
     let error = assert_field(env.patch(id, &too_long).await, "title", FieldCode::TooLong);
@@ -193,6 +193,37 @@ async fn fr_wi_025_too_long_title_at_creation_cites_fr_wi_025() {
     env.stop().await;
 }
 
+/// FR-WI-016: the dialog that creates a Work Item, opened with a parent that admits no child, is
+/// refused with the kinds that admit one; no child is chosen yet, so none is named.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_wi_016_the_create_dialog_names_the_kinds_that_admit_a_child() {
+    let env = Env::start().await;
+    let task = env.wi("task", None).await;
+    let response = env
+        .server
+        .client()
+        .web(
+            Method::GET,
+            &format!("/projects/{PROJECT}/workitems/new?parent={task}"),
+            &env.member.session,
+        )
+        .header("hx-request", "true")
+        .send()
+        .await
+        .expect("the create dialog");
+    assert_eq!(response.status().as_u16(), 409);
+    let page = response.text().await.expect("body");
+    assert!(page.contains("WI_PARENT_NOT_ALLOWED"), "{page}");
+    assert!(
+        page.contains(
+            "Kinds allowed as parent: epic, feature, userstory, defect, refactoring, spike."
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("Its kind"), "{page}");
+    env.stop().await;
+}
+
 /// FR-WI-010 / `WI_KIND_IMMUTABLE`: a Task's kind cannot become `defect`.
 /// FR-WI-016, BR-WI-014, BR-WI-015, BR-WI-016 / `WI_PARENT_NOT_ALLOWED`: an Epic cannot parent a
 /// Task; a Defect cannot take a Feature parent; Epics and Issues never take a parent; every
@@ -203,7 +234,7 @@ async fn fr_wi_010_016_022_kind_immutable_and_hierarchy() {
     let env = Env::start().await;
     let task = env.wi("task", None).await;
     let kind = WorkItemPatch {
-        kind: Some("defect".to_owned()),
+        kind: Some(Some("defect".to_owned())),
         ..WorkItemPatch::default()
     };
     assert_code(env.patch(task, &kind).await, Code::WiKindImmutable);
@@ -280,9 +311,9 @@ async fn uc_cls_001_fr_wi_007_008_fr_cls_007_008_close_and_reopen() {
     env.close(story).await.expect("close the story");
 
     let since = env.audit().await.len();
-    let before = UtcDateTime::now();
+    let before = now();
     let closed = env.close(feature).await.expect("close the feature");
-    let after = UtcDateTime::now();
+    let after = now();
     let closeddt = closed.item.closeddt().expect("closeddt set (FR-WI-007)");
     assert!(
         within(closeddt.to_whole_seconds(), before, after),
@@ -652,7 +683,7 @@ async fn fr_wi_021_br_wi_017_fr_aud_014_deletion_effects_and_audit() {
         .get();
     services
         .work_items()
-        .apply_tag(caller, PROJECT, story, tag)
+        .apply_tag(caller, PROJECT, story, &tag.to_string())
         .await
         .expect("apply tag");
     let issue = env.wi("issue", None).await;
@@ -698,7 +729,7 @@ async fn fr_wi_021_br_wi_017_fr_aud_014_deletion_effects_and_audit() {
         assert!(detail.item.parent().is_none(), "FR-WI-021: parentless");
         // BR-WI-017: a parentless Task is valid: it can be edited and closed.
         let title = WorkItemPatch {
-            title: Some("still valid".to_owned()),
+            title: Some(Some("still valid".to_owned())),
             ..WorkItemPatch::default()
         };
         env.patch(task, &title).await.expect("BR-WI-017");
@@ -708,7 +739,7 @@ async fn fr_wi_021_br_wi_017_fr_aud_014_deletion_effects_and_audit() {
     // The tag survives; only its assignment went with the Work Item.
     services
         .tags()
-        .get_tag(caller, PROJECT, tag)
+        .get_tag(caller, PROJECT, &tag.to_string())
         .await
         .expect("the tag itself remains");
 
@@ -743,7 +774,8 @@ async fn fr_wi_021_br_wi_017_fr_aud_014_deletion_effects_and_audit() {
 }
 
 /// FR-TAG-005, FR-TAG-006 / `TAG_ALREADY_APPLIED`, BR-TAG-001: a tag is applied once, a second
-/// application is refused; two scoped tags of one name apply together; removal works; apply and
+/// application is refused; tags of different names stay together, and of two with one name the
+/// last applied stays (the rest of that rule: `rules_tag_names.rs`); removal works; apply and
 /// remove are audited as `modify` `workitem`.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_tag_005_006_apply_and_remove_tags() {
@@ -776,24 +808,31 @@ async fn fr_tag_005_006_apply_and_remove_tags() {
     for tag in &tags {
         services
             .work_items()
-            .apply_tag(caller, PROJECT, task, *tag)
+            .apply_tag(caller, PROJECT, task, &(*tag).to_string())
             .await
             .expect("apply");
     }
-    assert_eq!(env.get(task).await.tags.len(), 3, "FR-TAG-005");
+    let held: Vec<u16> = env
+        .get(task)
+        .await
+        .tags
+        .iter()
+        .map(|t| t.id.get())
+        .collect();
+    assert_eq!(held, [tags[0], tags[2]], "FR-TAG-005, FR-TAG-016");
     assert_code(
         services
             .work_items()
-            .apply_tag(caller, PROJECT, task, tags[0])
+            .apply_tag(caller, PROJECT, task, &tags[0].to_string())
             .await,
         Code::TagAlreadyApplied,
     );
     let detail = services
         .work_items()
-        .remove_tag(caller, PROJECT, task, tags[0])
+        .remove_tag(caller, PROJECT, task, &tags[0].to_string())
         .await
         .expect("remove");
-    assert_eq!(detail.tags.len(), 2);
+    assert_eq!(detail.tags.len(), 1);
     let entries = env.audit_after(since).await;
     assert_eq!(entries.len(), 4, "{entries:?}");
     assert!(
@@ -863,8 +902,8 @@ async fn fr_wi_011_012_014_br_wi_018_dates_and_independent_assignments() {
     env.patch(
         story,
         &WorkItemPatch {
-            sprint: Some(Some(s1)),
-            release: Some(Some(r1)),
+            sprint: Some(Some(s1.to_string())),
+            release: Some(Some(r1.to_string())),
             ..WorkItemPatch::default()
         },
     )
@@ -874,8 +913,8 @@ async fn fr_wi_011_012_014_br_wi_018_dates_and_independent_assignments() {
         .patch(
             child,
             &WorkItemPatch {
-                sprint: Some(Some(s2)),
-                release: Some(Some(r2)),
+                sprint: Some(Some(s2.to_string())),
+                release: Some(Some(r2.to_string())),
                 ..WorkItemPatch::default()
             },
         )

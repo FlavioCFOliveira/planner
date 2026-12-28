@@ -106,15 +106,23 @@ impl IReadRepository<MariaDb> for RefreshCredentialRepository {
         tx: Option<&mut Tx<'_>>,
         _scope: &CentralScope,
         filter: &RefreshCredentialFilter,
-        page: &PageRequest<RefreshCredentialId>,
-    ) -> Result<Page<RefreshCredential, RefreshCredentialId>, DataError> {
-        let request = mapping::request(page, |id| key(*id));
-        let rows = base::list(tx, &self.pool, &self::filter(filter), &request).await?;
-        mapping::page(
-            rows,
-            |row| entity(&row),
-            |k| Ok(RefreshCredentialId::new(k.id)),
-        )
+        page: &PageRequest,
+    ) -> Result<Page<RefreshCredential>, DataError> {
+        let rows = base::list(tx, &self.pool, &self::filter(filter), page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn list_all(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        _scope: &CentralScope,
+        filter: &RefreshCredentialFilter,
+    ) -> Result<Vec<RefreshCredential>, DataError> {
+        base::list_all(tx, &self.pool, &self::filter(filter))
+            .await?
+            .iter()
+            .map(entity)
+            .collect()
     }
 
     async fn get_locked(

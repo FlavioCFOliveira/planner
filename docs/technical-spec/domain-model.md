@@ -1,7 +1,7 @@
 ---
 title: Domain model
 status: draft
-last-reviewed: 2026-12-09
+last-reviewed: 2026-12-28
 related: [layered-architecture.md, database-schema.md, data-integrity-and-concurrency.md, security.md, web-api.md, ../functional-spec/work-items.md, ../functional-spec/audit-log.md, ../functional-spec/glossary.md]
 ---
 
@@ -9,7 +9,7 @@ related: [layered-architecture.md, database-schema.md, data-integrity-and-concur
 
 ## Overview
 
-These are the server's domain types, at modelling level, in Rust (NFR-ARCH-002). The model's only crate is `time` 0.3.55, behind `UtcDate` and `UtcDateTime` ([architecture.md](architecture.md#decisions) A8). The types live in the `planner-domain` crate, which belongs to the business layer. The data and presentation layers use the types; only the business layer constructs them from input and validates functional rules. The data layer separately validates what it writes against the storage schema ([layered-architecture.md](layered-architecture.md) LA8, LA10, LA19, LA21). Column definitions are in [database-schema.md](database-schema.md). Locks and multi-row rules are in [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md).
+These are the server's domain types, at modelling level, in Rust (NFR-ARCH-002). The model's only crate is `time` 0.3.55, behind `UtcDate` and `UtcDateTime` ([architecture.md](architecture.md#decisions) A8). The types live in the `planner-domain` crate, which belongs to the business layer. They are the shared vocabulary of the server: the data and application layers read and pass them; only the business layer builds them from input or applies their rules. The data layer separately validates what it writes against the storage schema ([layered-architecture.md](layered-architecture.md) LA8, LA10, LA19, LA21). Column definitions are in [database-schema.md](database-schema.md). Locks and multi-row rules are in [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md).
 
 Invariant placement key, used in every table below:
 
@@ -43,7 +43,7 @@ pub struct UtcDateTime(time::PrimitiveDateTime); // UTC by construction, whole s
 pub struct UtcDateTimeMs(time::PrimitiveDateTime); // UTC, truncated to the millisecond; DATETIME(3), FR-PLT-009 (DM8)
 
 // Ids: AUTO_INCREMENT, never reused, gaps allowed; width per entity (database-schema.md D2).
-// u16 = SMALLINT UNSIGNED; u32 = MEDIUMINT UNSIGNED (checked ≤ 16,777,215) or INT UNSIGNED.
+// u16 = SMALLINT UNSIGNED; u32 = MEDIUMINT UNSIGNED (checked ≤ THREE_BYTE_ID_MAX, 16,777,215) or INT UNSIGNED.
 pub struct ProjectId(u16);     pub struct SprintId(u16);       pub struct ReleaseId(u16);
 pub struct BoardId(u16);       pub struct BoardColumnId(u16);  pub struct TagId(u16);
 pub struct UserId(u32);        pub struct ProjectRoleId(u32);  pub struct TokenId(u32);   // MEDIUMINT
@@ -52,13 +52,13 @@ pub struct CommentId(u32);     pub struct RefreshCredentialId(u32);             
 pub struct AuditEntryId(u32);  // INT in project databases, MEDIUMINT in the central database
 ```
 
-sqlx maps `time::Date` to `DATE` and `time::PrimitiveDateTime` to `DATETIME` [S29], microseconds included in the binary protocol [S156]. `PrimitiveDateTime` carries no offset; `UtcDateTime` is constructed only from a UTC instant truncated to whole seconds, and `UtcDateTimeMs` only from one truncated to the millisecond (`Time::truncate_to_millisecond` [S155]), or from a stored or parsed value whose sub-millisecond part is zero, so every value either holds is UTC (NFR-DATA-001). `UtcDateTimeMs::to_whole_seconds()` truncates; there is no conversion the other way.
+sqlx maps `time::Date` to `DATE` and `time::PrimitiveDateTime` to `DATETIME` [S29], microseconds included in the binary protocol [S156]. `PrimitiveDateTime` carries no offset; `UtcDateTime` is constructed only from a UTC instant truncated to whole seconds, and `UtcDateTimeMs` only from one truncated to the millisecond (`Time::truncate_to_millisecond` [S155]), or from a stored or parsed value whose sub-millisecond part is zero, so every value either holds is UTC (NFR-DATA-001). `UtcDateTimeMs::to_whole_seconds()` truncates; there is no conversion the other way. Neither type reads a clock: `UtcDateTimeMs::from_system_time` converts the instant it is given. `parse_local`, on both types, parses the form of `parse` without the final `Z`.
 
 Ids are distinct types, so ids of different entities cannot be confused at compile time. Project-scoped ids are unique only within their project (BR-PRJ-001). They are meaningful only together with the `ProjectId` of the request.
 
 ## Enumerations
 
-Each variant maps one-to-one to the ENUM literal in the schema.
+Each variant maps one-to-one to the ENUM literal in the schema. `as_str` gives the literal and `from_literal` reads it: it is the same in the API, the pages and the storage.
 
 | Enum | Variants → DB literal | Source |
 |------|-----------------------|--------|
@@ -78,6 +78,14 @@ Each variant maps one-to-one to the ENUM literal in the schema.
 ```rust
 impl WorkItemKind {
     pub const fn may_have_parent_of(self, parent: WorkItemKind) -> bool; // BR-WI-014, BR-WI-016
+    pub fn may_have_parent(self) -> bool;                                // some kind may be its parent; BR-WI-014, BR-WI-016
+    pub fn allowed_parent_kinds(self) -> Vec<WorkItemKind>;              // `common_parent_kinds` of this kind alone
+    pub fn common_parent_kinds(kinds: &[WorkItemKind]) -> Vec<WorkItemKind>; // those that all of `kinds` may have as parent; FR-VIEW-096
+    pub fn allowed_child_kinds(self) -> Vec<WorkItemKind>;               // those that may have it as parent; FR-VIEW-076
+    pub const fn longest_parent_chain(self) -> u8;                       // the most ancestors it can have; BR-WI-014
+    pub fn parent_kinds() -> Vec<WorkItemKind>;                          // those that admit a child; FR-WI-016
+    pub const fn may_block(self) -> bool;                                // FR-WI-009
+    pub fn blocking_kinds() -> Vec<WorkItemKind>;                        // those that may block
     pub const fn may_join_sprint(self) -> bool;                          // FR-SPR-011
     pub const fn may_join_release(self) -> bool;                         // FR-REL-007
 }
@@ -107,6 +115,7 @@ All text value objects except `IdpSubject` (DM1) receive the input after trimmin
 | `PkceChallenge` | `^[A-Za-z0-9_-]{43}$`, BASE64URL(SHA256(verifier)) | SE9, [S37 §4.2] | `CHAR(43)` ascii, CHECK |
 | `RedirectTarget` | `enum { Loopback(NonZeroU16), PastedCode }`: `http://127.0.0.1:<port>/callback` or `PLANNER_PUBLIC_URL` + `/oauth/code` | SE9 | `redirect_port`, NULL for `PastedCode`, CHECK |
 | `SessionIdHash` | `[u8; 32]`, SHA-256 of the session cookie value | decision U ([security.md](security.md#website-sessions)) | `BINARY(32)` PK |
+| `WipLimit` | Whole number 1–65,535 (`NonZeroU16`) | FR-KBN-036; maximum: [database-schema.md](database-schema.md#decisions) D33 (P, rmp #223) | `SMALLINT UNSIGNED`, CHECK `ck_board_columns_wip` |
 
 An optional text that is empty after trimming becomes `None` and is stored as NULL, never `''` (FR-PLT-006). Optional text columns carry `CHECK (col IS NULL OR col <> '')`.
 
@@ -131,6 +140,7 @@ pub struct WorkItem {
     closeddt: Option<UtcDateTimeMs>,   // changed only by close/reopen (FR-WI-007, FR-WI-008, FR-WI-013, FR-WI-026)
     sprint: Option<SprintId>,          // `sprint_id`
     release: Option<ReleaseId>,        // `release_id`
+    assignee: Option<UserId>,          // `assignee_id` (D32); a logical reference to `users` (D10)
 }
 pub struct ParentRef { pub id: WorkItemId, pub kind: WorkItemKind }
 ```
@@ -139,10 +149,11 @@ Tags (`work_item_tags`), blocking links (`blockings`), comments and board cards 
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
-| `NewWorkItem::new(kind, title, desc, parent, planstart, planend, starteddt, sprint, release)` | Open: no `closeddt`. `parent` is a `ParentRef` (DM7). Refuses a parent pair outside `may_have_parent_of`, a Sprint for an Epic or Feature, and a Release for an Issue. | FR-WI-003, FR-WI-005, FR-WI-006, FR-WI-013, FR-WI-016, FR-SPR-011, FR-REL-007 |
+| `NewWorkItem::new(kind, title, desc, parent, planstart, planend, starteddt, sprint, release, assignee)` | Open: no `closeddt`. `parent` is a `ParentRef` (DM7). Refuses a parent pair outside `may_have_parent_of`, a Sprint for an Epic or Feature, and a Release for an Issue. | FR-WI-003, FR-WI-005, FR-WI-006, FR-WI-013, FR-WI-016, FR-SPR-011, FR-REL-007 |
 | `set_parent(Option<ParentRef>)` | Sets, changes or clears `parent`. Refuses a pair outside `may_have_parent_of`. | FR-WI-022, FR-WI-016, DM7 |
 | `set_sprint(Option<SprintId>)` | Assigns, moves or removes. Refuses a Sprint for an Epic or Feature. | FR-SPR-010, FR-SPR-011, FR-SPR-012 |
 | `set_release(Option<ReleaseId>)` | Assigns, moves or removes. Refuses a Release for an Issue. | FR-REL-006, FR-REL-007 |
+| `set_assignee(Option<UserId>)` | Assigns, replaces or clears the assignee. No **T** refusal: eligibility is **S**. | FR-WI-027, FR-WI-028, FR-WI-034 |
 | `close(at: UtcDateTimeMs)` | `closeddt` = `at`, the UTC instant of the close operation, with its milliseconds. Refuses a closed Work Item, leaving `closeddt` unchanged. | FR-WI-007, FR-WI-026, FR-CLS-007 |
 | `reopen()` | Clears `closeddt`. Refuses an open Work Item. | FR-WI-008, FR-CLS-008 |
 
@@ -159,6 +170,8 @@ Tags (`work_item_tags`), blocking links (`blockings`), comments and board cards 
 | Closing rules, reopen rules, parent and blocker state | BR-CLS-001, BR-CLS-002, FR-CLS-002…006 | S |
 | Assignment frozen for a closed Sprint or released Release | FR-SPR-020, FR-REL-015 | S |
 | Deletion refused when frozen | FR-WI-024 | S |
+| A newly given assignee exists (FR-WI-031) and holds `owner` or `member` in the project at the request (FR-WI-030); never re-checked afterwards (FR-WI-033) | FR-WI-030, FR-WI-031, FR-WI-033, FR-WI-038 | S ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)) |
+| The assignee is independent of closed state and of a closed Sprint or released Release | FR-WI-035 | none, by design: `set_assignee` checks neither |
 | Blocking: only Issues block, no self-link, no cycle, open Issue → closed WI refused | FR-WI-009, FR-WI-023, FR-CLS-004 | T (blocker kind, not-self: [`Blocking::new`](#link-tables)), S (cycle, state), D (blocker kind, not-self; safety net, [layered-architecture.md](layered-architecture.md#decisions) LA22) |
 
 ### Comment
@@ -207,6 +220,7 @@ pub struct Tag {
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
 | `NewTag::new(name, value, color, desc)` | No rule beyond the value types. | FR-TAG-002, FR-TAG-012…015 |
+| `Tag::written()`, `written_form()`, `cmp_written(other)` | The written form, `name` or `name::value`, as text and as a value to display; and its order, by bytes. No other code writes or orders it. | BR-TAG-002 |
 
 Every field is editable (FR-TAG-009) and its rules are those of its type, so the fields stay public.
 
@@ -237,6 +251,7 @@ pub struct Sprint {
 | `set_dates(startdt, enddt)` | Sets both dates. Refuses a closed Sprint and `enddt` < `startdt`. | FR-SPR-017, FR-SPR-022 |
 | `activate()` | `planned → active`; refuses any other current state. | FR-SPR-007 |
 | `close()` | `active → closed`; refuses any other current state. | FR-SPR-007 |
+| `is_closed()`, `can_edit()`, `can_activate()`, `can_close()`, `can_delete()` | What the state allows. The methods above, the refusal of the deletion and the flags of `SprintView` all ask these (rmp #302). | FR-SPR-007, FR-SPR-022, FR-SPR-023 |
 
 | Invariant | Source | Where |
 |-----------|--------|-------|
@@ -265,6 +280,7 @@ pub struct Release {
 | `NewRelease::new(name, desc, plandt)` | Always unreleased: takes no `releaseddt`. | FR-REL-004, FR-REL-010, FR-REL-011, FR-REL-013, DM6 |
 | `rename(name)`, `set_desc(desc)`, `set_plandt(plandt)` | Refuse a released Release. | FR-REL-019 |
 | `release(date)` | `releaseddt` = `date`. Refuses a released Release. | FR-REL-013, FR-REL-019 |
+| `is_released()`, `can_edit()`, `can_release()`, `can_delete()` | As for a Sprint, for the methods, the deletion and the flags of `ReleaseView` (rmp #302). | FR-REL-019, FR-REL-020 |
 
 | Invariant | Source | Where |
 |-----------|--------|-------|
@@ -287,20 +303,25 @@ pub struct BoardColumn {
     board: BoardId,                    // `board_id`; accessor `board()`
     pub kind: BoardColumnKind,
     position: Option<u8>,              // `position`: 1…n for the tag columns in order, None for open/closed
+    wip_limit: Option<WipLimit>,       // `wip_limit`: None for open/closed and for a tag column without one (D33)
 }
-pub struct NewBoardColumn { board: BoardId, kind: BoardColumnKind, position: Option<u8> }
+pub struct NewBoardColumn { board: BoardId, kind: BoardColumnKind, position: Option<u8> }  // wip_limit None
 ```
 
-`IBoardRepository` writes only the `boards` row. Every column write is made by the business layer through `IBoardColumnRepository`, in the same transaction and under the X lock on the `boards` row ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)), from values the `Board` methods produce: `create` takes a `NewBoardColumn`, `delete` the removed column's id, and `update` a `BoardColumn` whose `position` a method changed. `position` therefore changes only through the `Board` methods. (U, 2026-11-30)
+`IBoardRepository` writes only the `boards` row. Every column write is made by the business layer through `IBoardColumnRepository`, in the same transaction and under the X lock on the `boards` row ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)), from values the `Board` methods produce: `create` takes a `NewBoardColumn`, `delete` the removed column's id, and `update` a `BoardColumn` whose `position` or `wip_limit` a method changed. `position` and `wip_limit` therefore change only through the `Board` methods. (U, 2026-11-30; `wip_limit`: P, rmp #223)
 
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
-| `NewBoard::new(name, tags)` | Columns `open`, one per tag in the given order, `closed`. Refuses a tag given twice and more than 50 tags. | FR-KBN-002, FR-KBN-003, FR-KBN-020, FR-KBN-022, FR-KBN-023, FR-KBN-024 |
+| `check_tag_columns(tags)` | The tags of the tag columns, in column order. Refuses a tag given twice and more than 50 tags. | FR-KBN-020, FR-KBN-024 |
+| `NewBoard::new(name, tags)` | Columns `open`, one per tag in the given order, `closed`. Refuses as `check_tag_columns`. | FR-KBN-002, FR-KBN-003, FR-KBN-020, FR-KBN-022, FR-KBN-023, FR-KBN-024 |
 | `NewBoard::columns(board)` | After `create` returns the board's id: the `NewBoardColumn` values `open` (no position), each tag at positions 1…n in order, `closed` (no position). The business layer creates each one. | FR-KBN-002, FR-KBN-023 |
 | `add_tag_column(tag, index)` | Returns `NewBoardColumn`, the tag column to create at `index`, with position `index` + 1, and the existing columns whose position changed (id, new position). `index` counts from 0 among the tag columns and accepts `0..=n`, where n is the number of tag columns; n appends after the last one. The tag columns from `index` on move up one position; the business layer updates each returned column through `IBoardColumnRepository::update`. Refuses a tag that already defines a column of the board, a board that already has 50 tag columns, and `index` > n. | FR-KBN-003, FR-KBN-020, FR-KBN-023, FR-KBN-024 |
 | `remove_tag_column(column)` | Removes a tag column; the tag columns after it move down one position. Returns the existing columns whose position changed (id, new position); the business layer deletes the column and updates each returned one. Refuses `open` and `closed` (FR-KBN-002). A column not on the board is not found: `NOT_FOUND`, 404 ([web-api.md](web-api.md#status-mapping)); no requirement applies. (U, 2026-11-30) | FR-KBN-002, FR-KBN-003 |
+| `move_tag_column(column, anchor, place: Place)` | Moves a tag column immediately before or after (`Place::Before`, `Place::After`) the tag column `anchor`, or after the last one when `anchor` is the column itself or not a tag column of the board. The others keep their order; positions become 1…n. Returns the columns whose position changed. Refuses `column` as `remove_tag_column`. (U, 2026-12-27; beside itself: coordinator default, OQ-243) | FR-KBN-047, FR-KBN-070, FR-KBN-084 |
+| `tags()` | The tags of the tag columns, in column order. | FR-KBN-023 |
 | `reorder_tag_columns(order)` | Sets the order of the tag columns and their positions 1…n. Returns the columns whose position changed (id, new position); the business layer updates each one. Refuses any `order` that is not a permutation of the board's tag column ids. | FR-KBN-002, FR-KBN-023 |
-| `BoardColumn::restore(id, board, kind, position)` | Rebuilds a stored column; the data layer's rebuild path for `BoardColumn` (DM4). (U, 2026-11-30) | LA8 |
+| `set_wip_limit(column, limit: Option<WipLimit>)` | Sets or clears the WIP limit of a tag column. Returns the column and its previous value; equal values return `None`, so no write and no audit entry follow (FR-WI-034 principle, TOQ-052). Refuses `open` and `closed` (FR-KBN-036): field error `NOT_SETTABLE` on `wip_limit` ([web-api.md](web-api.md#board-column-pages)). A column not on the board: `NOT_FOUND`, as `remove_tag_column`. (P, rmp #223) | FR-KBN-036, FR-KBN-039 |
+| `BoardColumn::restore(id, board, kind, position, wip_limit)` | Rebuilds a stored column; the data layer's rebuild path for `BoardColumn` (DM4). (U, 2026-11-30) | LA8 |
 | `restore(id, name, open, tags, closed)` | Rebuilds a stored board: `open`, the tag columns (id, tag, `position`) in `position` order, `closed`. Refuses a repeated tag (DM4). | LA8, FR-KBN-002, FR-KBN-020 |
 
 The removal of a column whose tag is deleted is a database cascade, not a `Board` operation (FR-KBN-017).
@@ -310,8 +331,9 @@ The removal of a column whose tag is deleted is a database cascade, not a `Board
 | Name present and unique, ignoring case and diacritics | FR-KBN-022 | T, D |
 | First column `open`, last column `closed`, exactly one of each | FR-KBN-002 | T (every constructor builds both; no method removes or moves them), D (`fixed_kind`), S (created in the same transaction) |
 | No tag twice | FR-KBN-020 | T, D |
-| At most 50 tag columns | FR-KBN-024 | T (`NewBoard::new`, `add_tag_column`, on the board as read) |
-| Order of the intermediate columns | FR-KBN-023 | T (`add_tag_column`, `remove_tag_column`, `reorder_tag_columns`: positions 1…n in order), D (`position`) |
+| At most 50 tag columns | FR-KBN-024 | T (`check_tag_columns` in `NewBoard::new`, `add_tag_column`, on the board as read) |
+| WIP limit only on tag columns, ≥ 1 | FR-KBN-036 | T (`WipLimit`, `set_wip_limit`), D (`ck_board_columns_wip`) |
+| Order of the intermediate columns | FR-KBN-023 | T (`add_tag_column`, `remove_tag_column`, `move_tag_column`, `reorder_tag_columns`: positions 1…n in order), D (`position`) |
 | Column contents follow FR-KBN-004…006; persisted order; append at bottom | FR-KBN-015, FR-KBN-021 | S ([board card maintenance](data-integrity-and-concurrency.md#board-card-maintenance)) |
 
 ### ProjectSettings
@@ -341,6 +363,7 @@ pub enum ChangeDetail {
     NameOnly,                                                          // long-text field, FR-AUD-019
     CardOrder { column: BoardColumnId },                               // FR-AUD-019, FR-KBN-015
     BoardColumn { board: BoardId, before: BoardColumnId, after: BoardColumnId }, // FR-AUD-021
+    WipLimit { tag: TagId, before: Option<WipLimit>, after: Option<WipLimit> },  // FR-KBN-039 (P, rmp #223)
 }
 pub enum AuditValue { Absent, Bool(bool), Id(u32), Ids(Vec<u32>), Text(String), Literal(&'static str),
                       Date(UtcDate), DateTime(UtcDateTime), DateTimeMs(UtcDateTimeMs), Color(Color) }
@@ -360,7 +383,7 @@ How a business unit builds the `changes` of a `modify` entry, inside the operati
 
 1. **Before.** The unit reads the object with the locking read the operation already takes (L1, L2): the entity row under X, or, for an association set (a Work Item's tags or blocking links), a locking read of that set's index range (L8). It keeps an immutable copy.
 2. **Apply.** It calls the entity methods (DM2) or writes the association rows, as today.
-3. **Diff.** A per-entity function of the business layer, `changes_of(before, after) -> Vec<AuditChange>`, compares the two copies field by field, in the order of [web-api.md](web-api.md#audit-entries), and emits `Values` for a changed field, `NameOnly` for a changed long-text field (FR-AUD-019), nothing for an unchanged one (FR-AUD-017). Association sets are compared as sets. The card move adds `BoardColumn` from its source, given or inferred, and its target (FR-AUD-021); a reorder adds `CardOrder` per column.
+3. **Diff.** A per-entity function of the business layer, `changes_of(before, after) -> Vec<AuditChange>`, compares the two copies field by field, in the order of [web-api.md](web-api.md#audit-entries), and emits `Values` for a changed field, `NameOnly` for a changed long-text field (FR-AUD-019), nothing for an unchanged one (FR-AUD-017). Association sets are compared as sets. The card move adds `BoardColumn` from its source, given or inferred, and its target (FR-AUD-021); a reorder adds `CardOrder` per column; a WIP limit change adds `WipLimit` for the column's tag (FR-KBN-039).
 4. **Record.** When the diff is empty, the unit writes no `modify` entry for that object (U, 2026-12-07, TOQ-052). Otherwise it passes the changes to the audit writer with the entry ([layered-architecture.md](layered-architecture.md#internal-components)); the writer stamps every entry with the operation's one instant (L5, L9).
 
 Consequence entries (FR-AUD-014) follow the same steps on the affected object. The functions are hand-written, like the audit entries themselves (CG7); a unit test per entity checks that every field of the entity, and no other, is compared.
@@ -381,7 +404,7 @@ pub struct BoardCardKey { pub column: BoardColumnId, pub wiid: WorkItemId }
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
 | `Blocking::new(blocker, blocked)` | `blocker` is the blocking Work Item's id and kind. Refuses a blocker that is not an Issue, and `blocker` = `blocked`. | FR-WI-009, FR-WI-017 |
-| `WorkItemTag::new(wiid, tag)` | No rule beyond the types. | FR-TAG-005 |
+| `WorkItemTag::new(wiid, tag)` | No rule beyond the types. That a Work Item has one tag of each `name` spans rows, so the business layer keeps it ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#one-tag-of-each-name)). | FR-TAG-005 |
 | `BoardCard::new(column, wiid, position)` | `position` is computed by the business layer (`MAX(position) + 1`). | FR-KBN-021 |
 | `BoardCard::set_position(position)` | Manual reorder: the business layer renumbers the column `1…n`. | FR-KBN-015 |
 
@@ -481,6 +504,7 @@ pub struct AuthCode { code_hash: CredentialHash, user: UserId, kind: TokenKind, 
 | `NewToken::login(user, deviceid, access_hash, at)` | `kind` `Login`; `issueddt` = `refresheddt` = `at`; `access_expiresdt` = `at` + 8 h; `expiresdt` = `at` + 30 days; not revoked. The business layer creates the first `NewRefreshCredential` (`issueddt` = `at`) in the same transaction. | FR-AUTH-002, FR-AUTH-009, FR-AUTH-025, FR-AUTH-026, FR-AUTH-049 |
 | `NewToken::setup(user, deviceid, access_hash, at)` | `kind` `SetupToken`; `issueddt` = `refresheddt` = `at`; `access_expiresdt` = `expiresdt` = `at` + 365 days. | FR-AUTH-058, FR-AUTH-059 |
 | `refresh(access_hash, at)` | New `access_hash`; `access_expiresdt` = `at` + 8 h; `refresheddt` = `at`; `expiresdt` = `at` + 30 days. Refuses a `SetupToken`, a revoked token, and `at` ≥ `expiresdt`. | FR-AUTH-039, FR-AUTH-040, FR-AUTH-049, FR-AUTH-059 |
+| `is_expired(now)`, `is_access_expired(now)`, `AuthCode::is_expired(now)` | Expired from the moment `now` reaches the expiry: the only comparisons of an expiry in the server, but the SQL ones (rmp #302). | FR-AUTH-002, FR-AUTH-026, FR-AUTH-041, FR-AUTH-052 |
 | `revoke()` | `revoked` = true. Refuses a revoked token. Deactivation revokes only the user's tokens not yet revoked, so FR-AUTH-028 never refuses it. | FR-AUTH-004, FR-AUTH-028, FR-AUTH-043, FR-IDN-012 |
 | `RefreshCredential::replace()` | `replaced` = true. Refuses a replaced credential: its reuse is detected by the business layer before (FR-AUTH-053). | FR-AUTH-039 |
 | `NewAuthCode::new(…, at)` | `createddt` = `at`, `expiresdt` = `at` + 10 min, not used. | FR-AUTH-052 |

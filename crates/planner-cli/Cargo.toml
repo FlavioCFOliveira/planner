@@ -28,11 +28,16 @@ rand.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 # The TLS error type reqwest returns, to detect a server certificate that cannot be verified
 # by type (cli.md C22, FR-CLI-021); already in Cargo.lock through reqwest.
-rustls = { version = "=0.23.46", default-features = false }
+rustls = { version = "=0.23.49", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
+
+# The roots of SSL_CERT_FILE and SSL_CERT_DIR on macOS (cli.md, Server certificate), read by the
+# crate that reads them on Linux, where rustls-platform-verifier calls it; already in Cargo.lock.
+[target.'cfg(target_os = "macos")'.dependencies]
+rustls-native-certs = "=0.8.5"
 
 # Owner-only protected DACL of the configuration (cli.md C10, Protection).
 [target.'cfg(windows)'.dependencies]
@@ -48,9 +53,9 @@ windows-sys = { workspace = true, features = [
 [dev-dependencies]
 assert_cmd.workspace = true
 
-# End-to-end tests against the real server (testing.md T3); Linux only (T8): the MariaDB test
-# container of planner-testkit needs Linux containers.
-[target.'cfg(target_os = "linux")'.dev-dependencies]
+# End-to-end tests against the real server (testing.md T3), on the two systems a development
+# machine runs (T8): the CLI and the server run natively, MariaDB in a container (T5).
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
 planner-testkit.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util"] }
 rcgen.workspace = true

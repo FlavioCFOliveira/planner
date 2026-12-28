@@ -19,7 +19,7 @@ use planner_data::error::DataError;
 use planner_data::migrator::{
     CatalogueDescription, CatalogueKind, ISchemaMigrator, MigrationChecksum, MigrationDescription,
     MigrationHistoryRow, MigrationKind, MigrationStatus, MigrationStepError, SchemaState,
-    SchemaTarget, StepKind, VersionedSchema,
+    SchemaTarget, StepKind, StepUndone, VersionedSchema,
 };
 use planner_domain::time::UtcDateTime;
 use sqlx::mysql::{MySqlConnection, MySqlDatabaseError};
@@ -36,7 +36,7 @@ use crate::config::MariaDbConfig;
 use crate::error_map::map_error;
 use crate::pool::{MigrationConnection, open_migration};
 use crate::provisioner::is_missing_grant;
-use crate::validation::{self, TableRules, Value};
+use crate::validation::{self, LengthUnit, TableRules, Value};
 
 /// Name of the version table (D15).
 const SCHEMA_VERSION_TABLE: &str = "schema_version";
@@ -181,6 +181,10 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         .await
         .map_err(map_error)?;
         Ok(())
+    }
+
+    fn database_name(&self, target: &SchemaTarget) -> String {
+        database_name(target)
     }
 
     fn catalogue(&self, kind: CatalogueKind) -> &CatalogueDescription {
@@ -396,9 +400,8 @@ impl ISchemaMigrator<MariaDb> for SchemaMigrator {
         summary: &str,
     ) -> Result<(), DataError> {
         let database = database_name(target);
-        // `last_error` is TEXT (65,535 bytes): a longer summary is refused like any other input
-        // (LA19). The Maintenance unit truncates it before calling (database-schema.md D21).
         let rules = history_rules(target);
+        let summary = fitting(rules, "last_error", summary);
         validation::check(rules, "version", Value::Unsigned(migration.into()))?;
         validation::check(rules, "last_error", Value::Text(summary))?;
         let mut guard = self.connection.lock().await;
@@ -453,12 +456,35 @@ async fn open<'slot>(
     }
 }
 
+/// `text` cut on a character boundary to the bytes that `column` of `rules` holds
+/// (database-schema.md D21).
+fn fitting<'a>(rules: &'static TableRules, column: &str, text: &'a str) -> &'a str {
+    match rules.column(column).and_then(|rule| rule.ty.max_length()) {
+        Some((max, LengthUnit::Bytes)) => &text[..text.floor_char_boundary(max as usize)],
+        _ => text,
+    }
+}
+
+/// What a failed step of `kind` leaves behind (database-schema.md, Step kinds; D20): MariaDB
+/// runs each DDL statement of the catalogue atomically and commits a GRANT or REVOKE at once.
+const fn undone(kind: StepKind) -> StepUndone {
+    match kind {
+        StepKind::Dml => StepUndone::RolledBack,
+        StepKind::Ddl => StepUndone::StatementReversed,
+        StepKind::Grant | StepKind::Revoke => StepUndone::NotTransactional,
+    }
+}
+
+/// What precedes the name of a project in the name of its database (DA2). The catalogue templates
+/// carry the same name with a placeholder.
+pub(crate) const PROJECT_DATABASE_PREFIX: &str = "planner_";
+
 /// The database name of `target`: `planner` or `planner_<project>` (DA2). A project name is a
 /// validated `ProjectName`, `[a-z][a-z0-9_]{0,49}`, so it is safe inside backquotes.
 pub(crate) fn database_name(target: &SchemaTarget) -> String {
     match target {
         SchemaTarget::Central => "planner".to_owned(),
-        SchemaTarget::Project(project) => format!("planner_{}", project.as_str()),
+        SchemaTarget::Project(project) => format!("{PROJECT_DATABASE_PREFIX}{}", project.as_str()),
     }
 }
 
@@ -587,6 +613,7 @@ impl StepAt<'_> {
             migration: self.migration,
             step: self.step,
             step_kind: self.kind,
+            undone: self.kind.map(undone),
             statement,
             db_error_code,
             sqlstate,
@@ -853,6 +880,8 @@ impl Error for ConnectionClosed {}
 
 #[cfg(test)]
 mod tests {
+    use planner_testkit::clock::now;
+
     use super::*;
     use crate::validation::RULE_MAX_LENGTH;
 
@@ -865,7 +894,7 @@ mod tests {
 
     #[test]
     fn history_rows_are_checked_against_the_column_lengths() {
-        let at = UtcDateTime::now();
+        let at = now();
         let valid = &CENTRAL_CATALOGUE[0];
         for rules in [
             &validation::central::SCHEMA_MIGRATIONS,
@@ -915,6 +944,13 @@ mod tests {
         assert_eq!(
             refused_column(validation::check(rules, "last_error", Value::Text(&over))),
             Some(("last_error", RULE_MAX_LENGTH))
+        );
+        // A longer summary is cut to them, never inside a character.
+        assert_eq!(fitting(rules, "last_error", &over), fits);
+        assert_eq!(fitting(rules, "last_error", &fits), fits);
+        assert_eq!(
+            fitting(rules, "last_error", &"é".repeat(32_768)).len(),
+            65_534
         );
     }
 }

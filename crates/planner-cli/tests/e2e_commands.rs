@@ -1,12 +1,12 @@
 //! Every command of the command map against the real server (testing.md T3, End-to-end CLI
 //! tests; cli.md, Command map; FR-CLI-001, FR-CLI-003, BR-CLI-001).
 //!
-//! Linux only (T8): the whole file sits in the module `e2e`, skipped on macOS and Windows by
-//! the CI filter `--skip e2e::` and compiled on Linux only.
+//! Linux and macOS (T8): the whole file sits in the module `e2e`, skipped by the filter
+//! `--skip e2e::`.
 
 mod support;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod e2e {
     use std::collections::BTreeSet;
 
@@ -115,8 +115,13 @@ mod e2e {
 
         // project
         let page = agent.ok(&["project", "list"]);
-        assert_eq!(page["items"], json!([{ "name": PROJECT, "role": "owner" }]));
-        assert!(page["next"].is_null());
+        assert_eq!(
+            page,
+            json!({
+                "items": [{ "name": PROJECT, "role": "owner" }],
+                "total": 1, "limit": 50, "offset": 0
+            })
+        );
         let project = agent.ok_p(&["project", "show"]);
         assert_eq!(project["name"], PROJECT);
         let project = agent.ok_p(&["project", "update", "--desc", "Driven by the CLI"]);
@@ -295,21 +300,27 @@ mod e2e {
         // Bulk assignment (FR-SPR-025…027, FR-REL-022…024, web-api.md W11): out and back in, so
         // the Story keeps its Sprint and Release for the life cycle below.
         let story_n = story["id"].clone();
+        let all_changed = |id: &Value| {
+            json!({
+                "outcome": "all", "changed": [id], "unchanged": [], "replaced_tags": [],
+                "refused": [],
+            })
+        };
         assert_eq!(
             agent.ok_p(&["sprint", "unassign", &sprint_id, "--wi", &story_id]),
-            json!({ "changed": [story_n], "unchanged": [] })
+            all_changed(&story_n)
         );
         assert_eq!(
             agent.ok_p(&["sprint", "assign", &sprint_id, "--wi", &story_id]),
-            json!({ "changed": [story_n], "unchanged": [] })
+            all_changed(&story_n)
         );
         assert_eq!(
             agent.ok_p(&["release", "unassign", &release_id, "--wi", &story_id]),
-            json!({ "changed": [story_n], "unchanged": [] })
+            all_changed(&story_n)
         );
         assert_eq!(
             agent.ok_p(&["release", "assign", &release_id, "--wi", &story_id]),
-            json!({ "changed": [story_n], "unchanged": [] })
+            all_changed(&story_n)
         );
         let issue = agent.ok_p(&[
             "wi", "create", "--kind", "issue", "--title", "Issue", "--desc", "i",
@@ -345,8 +356,32 @@ mod e2e {
         ]);
         assert_eq!(detail["title"], "Story 2");
         assert!(detail["planend"].is_null());
+        // C23: assign the story to its owner (an owner can be assigned, FR-WI-030), then
+        // unassign it; both print the Work Item with its `assignee`.
+        let owner_id = owner.to_string();
+        let detail = agent.ok_p(&["wi", "assign", &story_id, "--user", &owner_id]);
+        assert_eq!(detail["assignee"]["id"], owner, "{detail}");
+        let detail = agent.ok_p(&["wi", "unassign", &story_id]);
+        assert!(detail["assignee"].is_null(), "{detail}");
+        // FR-VIEW-104: the bulk edit, with a change that is already so (FR-VIEW-100).
+        let result = agent.ok_p(&["wi", "bulk-edit", "--wi", &story_id, "--clear-assignee"]);
+        assert_eq!(result["outcome"], "all", "{result}");
+        assert_eq!(result["unchanged"], json!([story_n]), "{result}");
         let detail = agent.ok_p(&["wi", "tag", &story_id, "--tag", &tag_id]);
         assert_eq!(detail["tags"][0]["name"], "area");
+        assert_eq!(detail["replaced_tags"], json!([]), "FR-CLI-024");
+        // FR-TAG-016, FR-CLI-024: another tag of the name replaces it, and the output names it.
+        let area = id(&agent.ok_p(&["tag", "create", "--name", "area"]));
+        let detail = agent.ok_p(&["wi", "tag", &story_id, "--tag", "area"]);
+        assert_eq!(detail["tags"][0]["id"].to_string(), area, "{detail}");
+        assert_eq!(detail["tags"].as_array().map(Vec::len), Some(1));
+        assert_eq!(detail["replaced_tags"][0]["value"], "cli", "{detail}");
+        assert_eq!(
+            agent.ok_p(&["wi", "tag", &story_id, "--tag", &tag_id])["replaced_tags"][0]["id"]
+                .to_string(),
+            area
+        );
+        assert_eq!(agent.ok_p(&["tag", "delete", &area]), json!({}));
         let detail = agent.ok_p(&["wi", "untag", &story_id, "--tag", &tag_id]);
         assert_eq!(detail["tags"], json!([]));
         assert_eq!(
@@ -447,8 +482,58 @@ mod e2e {
             ]),
             json!({})
         );
-        let board = agent.ok_p(&["board", "update", &board_id, "--name", "Flow 2"]);
+        // C25, FR-KBN-036: set and clear the WIP limit of the tag column; the output is the
+        // board as `board list` gives it.
+        let limited = agent.ok_p(&[
+            "board",
+            "wip-limit",
+            &board_id,
+            "--column",
+            &tag_col,
+            "--limit",
+            "3",
+        ]);
+        assert!(
+            limited["columns"]
+                .as_array()
+                .expect("columns")
+                .iter()
+                .any(|c| c["wip_limit"] == 3),
+            "{limited}"
+        );
+        agent.ok_p(&[
+            "board",
+            "wip-limit",
+            &board_id,
+            "--column",
+            &tag_col,
+            "--clear",
+        ]);
+        let base = view["base"].to_string();
+        let board = agent.ok_p(&[
+            "board", "update", &board_id, "--name", "Flow 2", "--base", &base,
+        ]);
         assert_eq!(board["name"], "Flow 2");
+        // FR-KBN-084: one column at a time, without --base; each prints the board.
+        let spare = id(&agent.ok_p(&["tag", "create", "--name", "spare"]));
+        let added = agent.ok_p(&["board", "add-column", &board_id, "--column-tag", "spare"]);
+        let spare_col = id(&added["columns"][2]);
+        assert_eq!(added["columns"][2]["tag"]["name"], "spare", "{added}");
+        let moved = agent.ok_p(&[
+            "board",
+            "move-column",
+            &board_id,
+            "--column",
+            &spare_col,
+            "--anchor",
+            &tag_col,
+            "--place",
+            "before",
+        ]);
+        assert_eq!(id(&moved["columns"][1]), spare_col, "{moved}");
+        let removed = agent.ok_p(&["board", "remove-column", &board_id, "--column", &spare_col]);
+        assert_eq!(removed["base"], board["base"], "{removed}");
+        assert_eq!(agent.ok_p(&["tag", "delete", &spare]), json!({}));
 
         // gantt
         let gantt = agent.ok_p(&["gantt", "show"]);
@@ -692,5 +777,74 @@ mod e2e {
             .refused(2, "VALIDATION_FAILED");
         assert_eq!(problem["errors"][0]["field"], "color", "{problem}");
         drop(server);
+    }
+
+    /// FR-CLI-022, FR-PLT-024, FR-PLT-025, FR-PLT-033 (testing.md, Pagination tests, CLI): with
+    /// 120 Work Items, `wi list --limit 50 --offset 100` prints the last 20 and the total 120, an
+    /// offset beyond the total succeeds with no item, and `board cards --offset` continues
+    /// `board show`; a tag of the second page of 200 is resolved by its written form (C17).
+    #[test]
+    fn fr_cli_022_lists_are_read_by_limit_and_offset() {
+        let mut server = TestServer::start();
+        let sandbox = server.sandbox();
+        let token = server.insert_login_token(server.owner_id, &sandbox.device_id());
+        let refresh = token.refresh.as_deref().expect("refresh credential");
+        sandbox.store_login(&server.url(), &token.secret, FUTURE, refresh, FUTURE);
+        let mut agent = Agent {
+            sandbox: &sandbox,
+            covered: BTreeSet::new(),
+        };
+        let interval = |page: &Value| {
+            (
+                page["total"].as_u64(),
+                page["limit"].as_u64(),
+                page["offset"].as_u64(),
+            )
+        };
+
+        let ids: Vec<u64> = (1..=120)
+            .map(|n| {
+                let title = format!("Item {n}");
+                let item = agent.ok_p(&[
+                    "wi", "create", "--kind", "task", "--title", &title, "--desc", "d",
+                ]);
+                item["id"].as_u64().expect("id")
+            })
+            .collect();
+        let page = agent.ok_p(&["wi", "list"]);
+        assert_eq!(page_ids(&page), ids[..50]);
+        assert_eq!(interval(&page), (Some(120), Some(50), Some(0)));
+        let page = agent.ok_p(&["wi", "list", "--limit", "50", "--offset", "100"]);
+        assert_eq!(page_ids(&page), ids[100..]);
+        assert_eq!(interval(&page), (Some(120), Some(50), Some(100)));
+        let page = agent.ok_p(&["wi", "list", "--offset", "200"]);
+        assert_eq!(page_ids(&page), [0_u64; 0]);
+        assert_eq!(interval(&page), (Some(120), Some(50), Some(200)));
+
+        // The pages of the open column hold every card once, in the order of `board show`.
+        let board = agent.ok_p(&["board", "create", "--name", "Flow"]);
+        let (board_id, open) = (id(&board), id(&board["columns"][0]));
+        let view = agent.ok_p(&["board", "show", &board_id]);
+        let first = &view["columns"][0];
+        assert_eq!(first["count"], 120, "{first}");
+        assert_eq!(interval(&first["cards"]), (Some(120), Some(50), Some(0)));
+        let mut cards = page_ids(&first["cards"]);
+        for offset in ["50", "100"] {
+            let page = agent.ok_p(&[
+                "board", "cards", &board_id, "--column", &open, "--offset", offset,
+            ]);
+            assert_eq!(page["total"], 120, "{offset}");
+            cards.extend(page_ids(&page));
+        }
+        assert_eq!(cards.len(), 120);
+        cards.sort_unstable();
+        assert_eq!(cards, ids);
+
+        // 201 tags: the last one is alone on the second page of the listing.
+        for n in 1..=201 {
+            agent.ok_p(&["tag", "create", "--name", &format!("t{n}")]);
+        }
+        let item = agent.ok_p(&["wi", "tag", &ids[0].to_string(), "--tag", "t201"]);
+        assert_eq!(item["tags"][0]["name"], "t201", "{item}");
     }
 }

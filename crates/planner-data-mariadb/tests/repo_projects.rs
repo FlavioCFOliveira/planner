@@ -30,9 +30,9 @@ fn ids(projects: &[Project]) -> Vec<ProjectId> {
     projects.iter().map(|p| p.id).collect()
 }
 
-fn page(after: Option<ProjectId>, limit: u16, order: Order) -> PageRequest<ProjectId> {
+fn page(offset: u64, limit: u16, order: Order) -> PageRequest {
     PageRequest {
-        after,
+        offset,
         limit,
         order,
     }
@@ -126,51 +126,45 @@ async fn read_create_update_delete_and_pages() {
         Vec::<Project>::new()
     );
 
-    // Keyset pages with and without the state filter.
+    // Pages with and without the state filter.
     let all = ProjectFilter::default();
     let first = repo
-        .list(None, &S, &all, &page(None, 2, Order::Asc))
+        .list(None, &S, &all, &page(0, 2, Order::Asc))
         .await
         .expect("page");
-    assert_eq!((ids(&first.items), first.next), (vec![a, b], Some(b)));
+    assert_eq!((ids(&first.items), first.total), (vec![a, b], 3));
     let rest = repo
-        .list(None, &S, &all, &page(Some(b), 2, Order::Asc))
+        .list(None, &S, &all, &page(2, 2, Order::Asc))
         .await
         .expect("page");
-    assert_eq!((ids(&rest.items), rest.next), (vec![c], None));
+    assert_eq!((ids(&rest.items), rest.total), (vec![c], 3));
     let desc = repo
-        .list(None, &S, &all, &page(None, 3, Order::Desc))
+        .list(None, &S, &all, &page(0, 3, Order::Desc))
         .await
         .expect("page");
-    assert_eq!((ids(&desc.items), desc.next), (vec![c, b, a], Some(a)));
+    assert_eq!((ids(&desc.items), desc.total), (vec![c, b, a], 3));
     let provisioning = ProjectFilter {
         state: Some(ProjectState::Provisioning),
     };
     let filtered = repo
-        .list(None, &S, &provisioning, &page(None, 10, Order::Asc))
+        .list(None, &S, &provisioning, &page(0, 10, Order::Asc))
         .await
         .expect("filtered page");
-    assert_eq!(ids(&filtered.items), [b, c]);
+    assert_eq!((ids(&filtered.items), filtered.total), (vec![b, c], 2));
     assert_invalid(
-        repo.list(None, &S, &all, &page(None, 0, Order::Asc)).await,
+        repo.list(None, &S, &all, &page(0, 0, Order::Asc)).await,
         "projects",
         "limit",
         RULE_LIMIT,
     );
     let closed = ProjectRepository::new(env.closed_pool().await);
     assert_invalid(
-        closed
-            .list(None, &S, &all, &page(None, 0, Order::Asc))
-            .await,
+        closed.list(None, &S, &all, &page(0, 0, Order::Asc)).await,
         "projects",
         "limit",
         RULE_LIMIT,
     );
-    assert_other(
-        closed
-            .list(None, &S, &all, &page(None, 1, Order::Asc))
-            .await,
-    );
+    assert_other(closed.list(None, &S, &all, &page(0, 1, Order::Asc)).await);
 
     // Delete.
     assert!(repo.delete(None, &S, &c).await.expect("delete"));

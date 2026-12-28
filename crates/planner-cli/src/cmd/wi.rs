@@ -1,17 +1,22 @@
 //! `wi`: Work Item commands (FR-WI-*, FR-CLS-*, FR-TAG-005, FR-TAG-006, FR-VIEW-002,
-//! FR-VIEW-006, FR-VIEW-028…033, FR-CLI-001).
+//! FR-VIEW-035…046, FR-CLI-001). The assignee arguments take a user id or an `email`, which
+//! the server resolves (cli.md, Assignee arguments, C23; FR-CLI-018…020); `wi list` takes the
+//! filter options (C24); `wi create --tag` applies tags in the same operation (C25, FR-WI-039);
+//! `wi bulk-edit` is the bulk edit (C27, FR-VIEW-104, FR-CLI-025).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use clap::{Args, Subcommand, ValueEnum};
-use planner_api_types::dto::{WorkItemCreateRequest, WorkItemPatchRequest};
+use clap::{Args, Subcommand};
+use planner_api_types::dto::{BulkEditRequest, WorkItemCreateRequest, WorkItemPatchRequest};
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, PageArgs, ProjectArg};
-use crate::cmd::designators::{self, TagArg};
+use crate::cmd::args::{self, PageArgs, ProjectArg, WorkItemFilterArgs};
+use crate::cmd::designators::{Id16, Id32, TagArg, UserArg};
 use crate::exit::Exit;
-use crate::output::{CliError, ErrorCode};
+use crate::limits::{Choice, KIND, STATE};
+use crate::output::CliError;
 use crate::schema::{Meta, Sends};
 
 /// `planner wi <verb>`.
@@ -19,15 +24,62 @@ use crate::schema::{Meta, Sends};
 pub enum WiCommand {
     /// List Work Items by id (a page), optionally filtered.
     ///
-    /// Filters: Sprint, Release, parent, kind, title text and open or closed state; the given
-    /// filters combine with AND (FR-VIEW-033).
-    List(ListArgs),
+    /// The filter options (assignee, tag, sprint, release, kind, parent, each with its --not-
+    /// and, where it exists, --or- form; --state; --search) combine with AND (FR-VIEW-043): see
+    /// the `filter` convention of planner schema. Each Work Item carries `assignee`: {id,
+    /// display} or null.
+    List(Box<ListArgs>),
     /// Show a Work Item with its tags and blocking links.
     Show(IdArgs),
-    /// Create a Work Item.
+    /// Create a Work Item, optionally assigned to a user (--assignee) and tagged (--tag).
+    ///
+    /// The tags are applied in the same operation: a tag that does not exist refuses the whole
+    /// creation and nothing is created (FR-WI-039). A Work Item has at most one tag of each name,
+    /// simple or scoped: two different tags with the same name, such as prioridade and
+    /// `prioridade::2-alta`, are refused with `TAG_NAME_CONFLICT` (exit 6), whose
+    /// `conflicting_tags` lists them, and nothing is created (FR-TAG-017).
     Create(CreateArgs),
     /// Change a Work Item's fields; omitted fields are unchanged.
+    ///
+    /// The assignee is not changed here: use `wi assign` and `wi unassign`.
     Update(UpdateArgs),
+    /// Make the same changes to several Work Items, one by one; exit 9 when any is refused.
+    #[command(long_about = concat!(
+        "Make the same changes to several Work Items: the state, the assignee, tags to add and to \
+         remove, the Sprint, the Release and the parent. An option not given changes nothing.\n\n",
+        bulk_rules!(),
+        "\n\nFor each Work Item every change is made or none, the state first; every rule of the \
+         command on one Work Item applies, except that closing a closed Work Item, reopening an \
+         open one and adding a tag that it has are accepted. The order of the --wi does not matter: \
+         a Work Item and its children, or a blocked one and its Issues, close together.\n\n\
+         A Work Item has at most one tag of each name, simple or scoped: --add-tag \
+         prioridade::2-alta removes prioridade or prioridade::1-critica from it, and replaced_tags \
+         names, for each Work Item changed, the tags so removed (FR-TAG-016, FR-CLI-024). Two tags \
+         to add with the same name are refused (`TAG_NAME_CONFLICT`, FR-TAG-017). A tag to add and \
+         to remove ends removed.\n\n\
+         Refused as a whole: no Work Item, more than {bulk-items-max} (`LIMIT_EXCEEDED`) or one \
+         given twice (`REPEATED`); no change (field changes, `REQUIRED`); a user who cannot be \
+         assigned; a tag, Sprint, Release or parent that does not exist (`NOT_FOUND` with \
+         missing_tags, `REFERENCE_NOT_FOUND` with missing_reference); two tags to add with the same \
+         name; no permission to write. A closed Sprint or a released Release refuses each Work Item \
+         on its own."
+    ))]
+    BulkEdit(Box<BulkEditArgs>),
+    /// Assign a Work Item to a user, replacing any current assignee; prints the Work Item.
+    ///
+    /// --user is the user id or the user's e-mail address. Only a user who holds the owner or
+    /// member role in the project can be assigned: a viewer, a non-member, a deactivated user
+    /// or an administrator without a role is `WI_ASSIGNEE_INELIGIBLE` with `user_id` (exit 6,
+    /// FR-WI-030); a user id that is no user's is `NOT_FOUND` with requirement FR-WI-031 and
+    /// `user_id` (exit 5). Assigning the current assignee again changes nothing. Allowed for
+    /// any kind, open or closed, and in a closed Sprint or a released Release (FR-WI-035).
+    /// Needs the owner or member role (FR-WI-029).
+    Assign(AssignArgs),
+    /// Remove the assignee of a Work Item; prints the Work Item.
+    ///
+    /// A Work Item without assignee is left unchanged (FR-WI-034). Needs the owner or member
+    /// role (FR-WI-029).
+    Unassign(IdArgs),
     /// Delete a Work Item, its comments, links and tag assignments.
     ///
     /// Refused with `WI_DELETE_FROZEN` while it is in a closed Sprint or a released Release
@@ -50,6 +102,12 @@ pub enum WiCommand {
     /// FR-CLS-006).
     Reopen(IdArgs),
     /// Apply a tag to a Work Item: `--tag` is the tag id or its name / `name::value`.
+    ///
+    /// A Work Item has at most one tag of each name, simple or scoped: applying
+    /// `prioridade::2-alta` removes prioridade or `prioridade::1-critica` from it, in the same
+    /// operation (FR-TAG-016). Prints the Work Item with its tags after the operation, and in
+    /// `replaced_tags` the tags removed, [] when there was none (FR-CLI-024). A tag that it
+    /// already has is refused with `TAG_ALREADY_APPLIED` (exit 6) and changes nothing.
     Tag(TagArgs),
     /// Remove a tag from a Work Item: `--tag` is the tag id or its name / `name::value`.
     Untag(TagArgs),
@@ -59,101 +117,39 @@ pub enum WiCommand {
     Unblock(BlockArgs),
 }
 
-/// A Work Item type, `kind` (FR-WI-001, BR-WI-001…008).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum Kind {
-    /// Epic: a large business initiative that cannot be delivered within one Sprint; broken down
-    /// into Features (BR-WI-001).
-    #[value(name = "epic")]
-    Epic,
-    /// Feature: a software component that delivers clear value to the end user, usually within one
-    /// Release (BR-WI-002).
-    #[value(name = "feature")]
-    Feature,
-    /// User Story: a user need from that user's point of view: who, what and why (BR-WI-003).
-    #[value(name = "userstory")]
-    UserStory,
-    /// Task: the technical breakdown of a User Story, Defect, Refactoring or Spike: the actual
-    /// work (BR-WI-004).
-    #[value(name = "task")]
-    Task,
-    /// Defect: a problem or failure that makes the software behave differently from what is expected
-    /// (BR-WI-005).
-    #[value(name = "defect")]
-    Defect,
-    /// Refactoring: internal work on code quality, performance or architecture without visible behaviour
-    /// change: technical debt (BR-WI-006).
-    #[value(name = "refactoring")]
-    Refactoring,
-    /// Spike: research or a prototype, needed before the real work can be estimated (BR-WI-007).
-    #[value(name = "spike")]
-    Spike,
-    /// Issue: a Work Item that blocks the progress of the team's work (BR-WI-008).
-    #[value(name = "issue")]
-    Issue,
-}
-
-impl Kind {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Epic => "epic",
-            Self::Feature => "feature",
-            Self::UserStory => "userstory",
-            Self::Task => "task",
-            Self::Defect => "defect",
-            Self::Refactoring => "refactoring",
-            Self::Spike => "spike",
-            Self::Issue => "issue",
-        }
-    }
-}
-
-/// The state filter of `wi list` (FR-VIEW-032).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum State {
-    /// Open Work Items: closeddt is null.
-    Open,
-    /// Closed Work Items: closeddt is set.
-    Closed,
-}
-
-impl State {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Closed => "closed",
-        }
-    }
-}
-
-/// `wi list`. `--kind` and `--state` are value enums, so a value outside them is refused
-/// locally with `USAGE` before any request (cli.md C15).
+/// `wi list`.
 #[derive(Debug, Args)]
 pub struct ListArgs {
     #[command(flatten)]
     project: ProjectArg,
-    /// Only Work Items of this Sprint id.
-    #[arg(long, value_name = "ID", value_parser = designators::sprint_id)]
-    sprint: Option<u16>,
-    /// Only Work Items of this Release id.
-    #[arg(long, value_name = "ID", value_parser = designators::release_id)]
-    release: Option<u16>,
-    /// Only the children of this Work Item id.
-    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
-    parent: Option<u32>,
-    /// Only Work Items of this type, written in lower case as listed; repeat for several types
-    /// (a Work Item of any of them).
-    #[arg(long = "kind", value_enum, value_name = "KIND")]
-    kinds: Vec<Kind>,
+    #[command(flatten)]
+    filter: WorkItemFilterArgs,
+    /// Only open (closeddt null) or only closed (closeddt set) Work Items; repeating it is
+    /// refused (`SINGLE_VALUE`).
+    #[arg(long, value_name = "STATE", value_parser = STATE)]
+    state: Vec<Choice>,
     /// Only Work Items whose title contains this text, ignoring letter case but not accents;
-    /// the server trims it, and an empty text applies no filter.
-    #[arg(long, value_name = "TEXT")]
-    title: Option<String>,
-    /// Only open (closeddt null) or only closed (closeddt set) Work Items.
-    #[arg(long, value_enum)]
-    state: Option<State>,
+    /// `#<id>` selects only that Work Item; the server trims it, and an empty text applies no
+    /// filter (FR-VIEW-041). Repeating it is refused (`SINGLE_VALUE`).
+    #[arg(long, value_name = "TEXT", alias = "title")]
+    search: Vec<String>,
     #[command(flatten)]
     page: PageArgs,
+}
+
+/// `wi assign`.
+#[derive(Debug, Args)]
+pub struct AssignArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// Work Item id.
+    id: Id32,
+    #[arg(
+        long,
+        value_name = "USER",
+        help = args::ASSIGNEE_HELP
+    )]
+    user: UserArg,
 }
 
 /// A command on one Work Item.
@@ -162,8 +158,7 @@ pub struct IdArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Work Item id.
-    #[arg(value_parser = designators::work_item_id)]
-    id: u32,
+    id: Id32,
 }
 
 /// The required description of `wi create`: inline or from a file.
@@ -185,9 +180,9 @@ pub struct CreateArgs {
     project: ProjectArg,
     /// Work Item type, written in lower case as listed (e.g. userstory); cannot be changed
     /// later.
-    #[arg(long, value_enum)]
-    kind: Kind,
-    /// Title, 1 to 200 characters.
+    #[arg(long, value_name = "KIND", value_parser = KIND)]
+    kind: Choice,
+    /// Title, 1 to {title-max} characters.
     #[arg(long, value_name = "TEXT")]
     title: String,
     #[command(flatten)]
@@ -196,8 +191,8 @@ pub struct CreateArgs {
     /// under feature; task under userstory, defect, refactoring or spike. epic, issue, defect,
     /// refactoring and spike never take a parent (BR-WI-014, BR-WI-016); a refused pair is
     /// `WI_PARENT_NOT_ALLOWED`, whose `allowed_parent_kinds` lists the allowed kinds.
-    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
-    parent: Option<u32>,
+    #[arg(long, value_name = "ID")]
+    parent: Option<Id32>,
     /// Planned start date, YYYY-MM-DD (UTC). Not checked against --planend: a start after the
     /// end is accepted (FR-WI-014).
     #[arg(long, value_name = "DATE")]
@@ -206,18 +201,27 @@ pub struct CreateArgs {
     /// start is accepted (FR-WI-014).
     #[arg(long, value_name = "DATE")]
     planend: Option<String>,
-    /// Start date-time, UTC, with the trailing Z: YYYY-MM-DDTHH:MM:SSZ, or with 1 to 3
-    /// fractional second digits (YYYY-MM-DDTHH:MM:SS.sssZ; .25 is 250 ms). A value without the Z is
-    /// refused before sending (`USAGE`); more than 3 digits are refused by the server
-    /// (`VALIDATION_FAILED`, `MALFORMED`, FR-WI-026).
-    #[arg(long, value_name = "DATETIME_MS", value_parser = designators::datetime_ms)]
+    /// Start date-time, UTC: YYYY-MM-DDTHH:MM:SSZ, or with 1 to 3 fractional second
+    /// digits (YYYY-MM-DDTHH:MM:SS.sssZ; .25 is 250 ms). The seconds and the Z may be left out;
+    /// another offset and more than 3 digits are refused (`MALFORMED`, FR-WI-026).
+    #[arg(long, value_name = "DATETIME_MS")]
     starteddt: Option<String>,
     /// Sprint id to assign it to.
-    #[arg(long, value_name = "ID", value_parser = designators::sprint_id)]
-    sprint: Option<u16>,
+    #[arg(long, value_name = "ID")]
+    sprint: Option<Id16>,
     /// Release id to assign it to.
-    #[arg(long, value_name = "ID", value_parser = designators::release_id)]
-    release: Option<u16>,
+    #[arg(long, value_name = "ID")]
+    release: Option<Id16>,
+    /// The assignee, who must hold the owner or member role in the project (else
+    /// `WI_ASSIGNEE_INELIGIBLE`, exit 6): user id (digits only; planner member list --project
+    /// <NAME> lists the members with their user ids) or the user's e-mail address, compared
+    /// ignoring letter case among active users. Omitted: no assignee.
+    #[arg(long, value_name = "USER")]
+    assignee: Option<UserArg>,
+    /// A tag to apply in the same operation: its id or its name / `name::value`; repeat for
+    /// several, each applied once (FR-WI-039) and no two with the same name (FR-TAG-017).
+    #[arg(long = "tag", value_name = "TAG")]
+    tags: Vec<TagArg>,
 }
 
 /// The optional description of `wi update`: inline or from a file.
@@ -244,9 +248,8 @@ pub struct UpdateArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Work Item id.
-    #[arg(value_parser = designators::work_item_id)]
-    id: u32,
-    /// New title, 1 to 200 characters.
+    id: Id32,
+    /// New title, 1 to {title-max} characters.
     #[arg(long, value_name = "TEXT")]
     title: Option<String>,
     #[command(flatten)]
@@ -254,8 +257,8 @@ pub struct UpdateArgs {
     /// New parent Work Item id; the allowed parent kinds are those of `wi create --parent`
     /// (epic, issue, defect, refactoring and spike never take a parent). A closed parent for
     /// an open Work Item is `CLS_NEW_PARENT_CLOSED`, whose `parent` gives its id (FR-CLS-005).
-    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
-    parent: Option<u32>,
+    #[arg(long, value_name = "ID")]
+    parent: Option<Id32>,
     /// Clear the parent (sends null).
     #[arg(long, conflicts_with = "parent")]
     clear_parent: bool,
@@ -273,27 +276,82 @@ pub struct UpdateArgs {
     /// Clear the planned end date (sends null).
     #[arg(long, conflicts_with = "planend")]
     clear_planend: bool,
-    /// New start date-time, UTC, with the trailing Z: YYYY-MM-DDTHH:MM:SSZ, or with 1 to 3
-    /// fractional second digits (YYYY-MM-DDTHH:MM:SS.sssZ; .25 is 250 ms). A value without the Z is
-    /// refused before sending (`USAGE`); more than 3 digits are refused by the server
-    /// (`VALIDATION_FAILED`, `MALFORMED`, FR-WI-026).
-    #[arg(long, value_name = "DATETIME_MS", value_parser = designators::datetime_ms)]
+    /// New start date-time, UTC: YYYY-MM-DDTHH:MM:SSZ, or with 1 to 3 fractional second
+    /// digits (YYYY-MM-DDTHH:MM:SS.sssZ; .25 is 250 ms). The seconds and the Z may be left out;
+    /// another offset and more than 3 digits are refused (`MALFORMED`, FR-WI-026).
+    #[arg(long, value_name = "DATETIME_MS")]
     starteddt: Option<String>,
     /// Clear the start date-time (sends null).
     #[arg(long, conflicts_with = "starteddt")]
     clear_starteddt: bool,
     /// New Sprint id.
-    #[arg(long, value_name = "ID", value_parser = designators::sprint_id)]
-    sprint: Option<u16>,
+    #[arg(long, value_name = "ID")]
+    sprint: Option<Id16>,
     /// Remove it from its Sprint (sends null).
     #[arg(long, conflicts_with = "sprint")]
     clear_sprint: bool,
     /// New Release id.
-    #[arg(long, value_name = "ID", value_parser = designators::release_id)]
-    release: Option<u16>,
+    #[arg(long, value_name = "ID")]
+    release: Option<Id16>,
     /// Remove it from its Release (sends null).
     #[arg(long, conflicts_with = "release")]
     clear_release: bool,
+}
+
+/// `wi bulk-edit`: `--<field>` sets a field, `--clear-<field>` sends `null`, an omitted field is
+/// unchanged, as in `wi update`.
+#[derive(Debug, Args)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one independent `--clear-<field>` flag per clearable field"
+)]
+pub struct BulkEditArgs {
+    #[command(flatten)]
+    project: ProjectArg,
+    /// Work Item id; repeat --wi for each Work Item (at least one, at most {bulk-items-max}):
+    /// --wi 39 --wi 31. Sent in the order given as the API field `wiids`, the name a refusal gives it
+    /// (errors[].field); an id given twice refuses the whole operation (`REPEATED`, its duplicates
+    /// listing them).
+    #[arg(long = "wi", value_name = "ID", required = true)]
+    wis: Vec<Id32>,
+    /// Close the Work Items (closed) or reopen them (open), subject to the closing rules.
+    #[arg(long, value_name = "STATE", value_parser = STATE)]
+    state: Option<Choice>,
+    #[arg(
+        long,
+        value_name = "USER",
+        help = args::ASSIGNEE_HELP
+    )]
+    assignee: Option<UserArg>,
+    /// Remove the assignee (sends null).
+    #[arg(long, conflicts_with = "assignee")]
+    clear_assignee: bool,
+    /// A tag to add: its id or its name / `name::value`; repeat for several, no two with the same
+    /// name (FR-TAG-017). Sent as the API field `add_tags`.
+    #[arg(long = "add-tag", value_name = "TAG")]
+    add_tags: Vec<TagArg>,
+    /// A tag to remove: its id or its name / `name::value`; repeat for several. Sent as the API
+    /// field `remove_tags`.
+    #[arg(long = "remove-tag", value_name = "TAG")]
+    remove_tags: Vec<TagArg>,
+    /// New Sprint id.
+    #[arg(long, value_name = "ID")]
+    sprint: Option<Id16>,
+    /// Remove them from their Sprint (sends null).
+    #[arg(long, conflicts_with = "sprint")]
+    clear_sprint: bool,
+    /// New Release id.
+    #[arg(long, value_name = "ID")]
+    release: Option<Id16>,
+    /// Remove them from their Release (sends null).
+    #[arg(long, conflicts_with = "release")]
+    clear_release: bool,
+    /// New parent Work Item id; the allowed parent kinds are those of `wi create --parent`.
+    #[arg(long, value_name = "ID")]
+    parent: Option<Id32>,
+    /// Clear the parent (sends null).
+    #[arg(long, conflicts_with = "parent")]
+    clear_parent: bool,
 }
 
 /// `wi tag` and `wi untag`.
@@ -302,11 +360,10 @@ pub struct TagArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Work Item id.
-    #[arg(value_parser = designators::work_item_id)]
-    id: u32,
+    id: Id32,
     /// The tag: its id (digits only) or its written form, `name` for a simple tag or
     /// `name::value` for a scoped tag, matched exactly (e.g. `bug`, `prioridade::1-critica`).
-    #[arg(long, value_name = "TAG", value_parser = designators::tag)]
+    #[arg(long, value_name = "TAG")]
     tag: TagArg,
 }
 
@@ -316,11 +373,10 @@ pub struct BlockArgs {
     #[command(flatten)]
     project: ProjectArg,
     /// Id of the blocking Work Item, which must be an Issue.
-    #[arg(value_parser = designators::work_item_id)]
-    issue_id: u32,
+    issue_id: Id32,
     /// Id of the blocked Work Item.
-    #[arg(long, value_name = "ID", value_parser = designators::work_item_id)]
-    blocked: u32,
+    #[arg(long, value_name = "ID")]
+    blocked: Id32,
 }
 
 /// The codes of a change that moves cards on the boards (FR-KBN-021).
@@ -332,11 +388,15 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<WorkItem>",
         sends: Sends::Get,
-        // A --after cursor beyond 16777215, the range of a Work Item id, is refused (field
-        // after, W3; database-schema.md D2); --kind and --state are value enums checked before
-        // sending, so their MALFORMED cannot happen.
-        codes: &["VALIDATION_FAILED"],
-        field_codes: &["OUT_OF_RANGE"],
+        // The filter's field codes are reachable through special values, repeated single-valued
+        // options and the limits (C24).
+        codes: &["ACC_USER_AMBIGUOUS", "VALIDATION_FAILED"],
+        field_codes: &[
+            "OPERATOR_NOT_ALLOWED",
+            "MALFORMED",
+            "SINGLE_VALUE",
+            "LIMIT_EXCEEDED",
+        ],
     },
     Meta {
         verb: "show",
@@ -359,9 +419,12 @@ pub const META: &[Meta] = &[
             "REFERENCE_NOT_FOUND",
             "ID_SPACE_EXHAUSTED",
             POSITION,
+            "WI_ASSIGNEE_INELIGIBLE",
+            "ACC_USER_AMBIGUOUS",
+            "TAG_NAME_CONFLICT",
             "VALIDATION_FAILED",
         ],
-        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED", "OUT_OF_RANGE"],
     },
     Meta {
         verb: "update",
@@ -378,7 +441,41 @@ pub const META: &[Meta] = &[
             POSITION,
             "VALIDATION_FAILED",
         ],
-        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED"],
+        field_codes: &["REQUIRED", "TOO_LONG", "MALFORMED", "OUT_OF_RANGE"],
+    },
+    Meta {
+        verb: "bulk-edit",
+        output: "BulkResult",
+        sends: Sends::WriteBody,
+        // Those of the whole operation; those of a Work Item refused are in
+        // `schema::REFUSED_CODES`.
+        codes: &[
+            "WORK_ITEMS_REFUSED",
+            "REFERENCE_NOT_FOUND",
+            "WI_ASSIGNEE_INELIGIBLE",
+            "ACC_USER_AMBIGUOUS",
+            "TAG_NAME_CONFLICT",
+            "VALIDATION_FAILED",
+        ],
+        field_codes: &["REQUIRED", "MALFORMED", "REPEATED", "LIMIT_EXCEEDED"],
+    },
+    Meta {
+        verb: "assign",
+        output: "WorkItemDetail",
+        sends: Sends::WriteBody,
+        codes: &[
+            "WI_ASSIGNEE_INELIGIBLE",
+            "ACC_USER_AMBIGUOUS",
+            "VALIDATION_FAILED",
+        ],
+        field_codes: &["MALFORMED"],
+    },
+    Meta {
+        verb: "unassign",
+        output: "WorkItemDetail",
+        sends: Sends::WriteBody,
+        codes: &[],
+        field_codes: &[],
     },
     Meta {
         verb: "delete",
@@ -414,7 +511,7 @@ pub const META: &[Meta] = &[
     },
     Meta {
         verb: "tag",
-        output: "WorkItemDetail",
+        output: "TagApplication",
         sends: Sends::Write,
         codes: &["TAG_ALREADY_APPLIED", POSITION],
         field_codes: &[],
@@ -448,51 +545,95 @@ pub const META: &[Meta] = &[
     },
 ];
 
-/// Runs a `wi` command; a tag given by its written form is resolved first (C17).
+/// Runs a `wi` command. A tag id of a filter option is resolved to its written form first (C24). A
+/// 404 of FR-CLI-019 for an assignee argument given as an e-mail address gets a `detail` naming
+/// `planner member list`, and one of a tag that does not exist, a `detail` naming `planner tag
+/// list` (cli.md, Assignee arguments, Tag arguments).
 pub fn run(command: WiCommand, ctx: &Context) -> Result<Exit, CliError> {
-    let tags = match &command {
-        WiCommand::Tag(a) | WiCommand::Untag(a) => {
-            match ctx.resolve_tags(&a.project.project, std::slice::from_ref(&a.tag))? {
-                Ok(ids) => ids,
-                Err(exit) => return Ok(exit),
-            }
-        }
-        _ => Vec::new(),
+    let emails: Option<(&ProjectArg, Vec<&str>)> = match &command {
+        WiCommand::List(a) => Some((&a.project, a.filter.emails())),
+        WiCommand::Create(a) => Some((
+            &a.project,
+            a.assignee.iter().filter_map(UserArg::email).collect(),
+        )),
+        WiCommand::Assign(a) => Some((&a.project, a.user.email().into_iter().collect())),
+        WiCommand::BulkEdit(a) => Some((
+            &a.project,
+            a.assignee.iter().filter_map(UserArg::email).collect(),
+        )),
+        _ => None,
     };
-    ctx.call(&request(command, &tags)?)
+    if let Some((project, emails)) = emails
+        && !emails.is_empty()
+    {
+        ctx.rewrite_failure_detail(args::assignee_not_found_rewrite(
+            &project.project,
+            &emails.join(", "),
+        ));
+    }
+    match &command {
+        WiCommand::Tag(TagArgs { project, .. }) | WiCommand::Untag(TagArgs { project, .. }) => {
+            ctx.rewrite_failure_detail(args::tag_not_found_rewrite(&project.project, "FR-TAG-021"));
+        }
+        WiCommand::BulkEdit(a) => {
+            ctx.rewrite_failure_detail(args::tag_not_found_rewrite(
+                &a.project.project,
+                "FR-TAG-021",
+            ));
+        }
+        WiCommand::Create(CreateArgs { project, .. }) => {
+            ctx.rewrite_failure_detail(args::tag_not_found_rewrite(&project.project, "FR-WI-039"));
+        }
+        _ => {}
+    }
+    let written = match &command {
+        WiCommand::List(a) => ctx.tag_written_forms(&a.project.project, &a.filter.tag_ids())?,
+        _ => Ok(BTreeMap::new()),
+    };
+    let bulk = matches!(command, WiCommand::BulkEdit(_));
+    match written {
+        Ok(written) if bulk => ctx.call_bulk(&request(command, &written)?),
+        Ok(written) => ctx.call(&request(command, &written)?),
+        Err(exit) => Ok(exit),
+    }
 }
 
-/// The request of a `wi` command; `tags` holds the resolved id of the `--tag` of `wi tag` and
-/// `wi untag`.
-pub(super) fn request(command: WiCommand, tags: &[u16]) -> Result<ApiRequest, CliError> {
+/// The request of a `wi` command, `written` holding the written forms of the tag ids of the filter
+/// options.
+pub(super) fn request(
+    command: WiCommand,
+    written: &BTreeMap<String, String>,
+) -> Result<ApiRequest, CliError> {
     Ok(match command {
         WiCommand::List(a) => {
-            // `kind` once per value, in the order given (web-api.md W10).
-            let request = a.kinds.iter().fold(
-                ApiRequest::get(&["projects", &a.project.project, "workitems"])
-                    .query_opt("sprint", a.sprint)
-                    .query_opt("release", a.release)
-                    .query_opt("parent", a.parent),
-                |request, kind| request.query("kind", kind.as_str()),
+            let request = a.filter.apply(
+                ApiRequest::get(&["projects", &a.project.project, "workitems"]),
+                written,
             );
-            a.page.apply(
-                request
-                    .query_opt("title", a.title)
-                    .query_opt("state", a.state.map(State::as_str)),
-            )
+            let request = a
+                .state
+                .iter()
+                .fold(request, |request, state| request.query("state", &state.0));
+            let request = a
+                .search
+                .iter()
+                .fold(request, |request, text| request.query("search", text));
+            a.page.apply(request)
         }
-        WiCommand::Show(a) => ApiRequest::get(&item(&a.project, a.id)),
+        WiCommand::Show(a) => ApiRequest::get(&item(&a.project, &a.id)),
         WiCommand::Create(a) => {
             let body = WorkItemCreateRequest {
-                kind: Some(a.kind.as_str().to_owned()),
+                kind: Some(a.kind.0),
                 title: Some(a.title),
                 desc: args::text(a.desc.desc, a.desc.desc_file.as_deref())?,
-                parent: a.parent,
+                parent: a.parent.map(Id32::number),
                 planstart: a.planstart,
                 planend: a.planend,
                 starteddt: a.starteddt,
-                sprint: a.sprint,
-                release: a.release,
+                sprint: a.sprint.map(Id16::number),
+                release: a.release.map(Id16::number),
+                assignee: a.assignee.map(UserArg::member),
+                tags: a.tags.into_iter().map(TagArg::number).collect(),
             };
             ApiRequest::post(&["projects", &a.project.project, "workitems"])
                 .json(args::body(&body)?)
@@ -500,63 +641,87 @@ pub(super) fn request(command: WiCommand, tags: &[u16]) -> Result<ApiRequest, Cl
         WiCommand::Update(a) => {
             let body = WorkItemPatchRequest {
                 kind: None,
-                title: a.title,
-                desc: args::text(a.desc.desc, a.desc.desc_file.as_deref())?,
-                parent: args::patch(a.parent, a.clear_parent),
+                title: a.title.map(Some),
+                desc: args::text(a.desc.desc, a.desc.desc_file.as_deref())?.map(Some),
+                parent: args::patch(a.parent.map(Id32::number), a.clear_parent),
                 planstart: args::patch(a.planstart, a.clear_planstart),
                 planend: args::patch(a.planend, a.clear_planend),
                 starteddt: args::patch(a.starteddt, a.clear_starteddt),
-                sprint: args::patch(a.sprint, a.clear_sprint),
-                release: args::patch(a.release, a.clear_release),
+                starteddt_stored: None,
+                sprint: args::patch(a.sprint.map(Id16::number), a.clear_sprint),
+                release: args::patch(a.release.map(Id16::number), a.clear_release),
+                assignee: None,
             };
-            ApiRequest::patch(&item(&a.project, a.id)).json(args::body(&body)?)
+            ApiRequest::patch(&item(&a.project, &a.id)).json(args::body(&body)?)
         }
-        WiCommand::Delete(a) => ApiRequest::delete(&item(&a.project, a.id)),
-        WiCommand::Close(a) => ApiRequest::post(&action(&a.project, a.id, "close")),
-        WiCommand::Reopen(a) => ApiRequest::post(&action(&a.project, a.id, "reopen")),
-        WiCommand::Tag(a) => ApiRequest::put(&link(&a.project, a.id, "tags", tag_id(tags)?)),
-        WiCommand::Untag(a) => ApiRequest::delete(&link(&a.project, a.id, "tags", tag_id(tags)?)),
-        WiCommand::Block(a) => ApiRequest::put(&link(&a.project, a.issue_id, "blocks", a.blocked)),
+        WiCommand::BulkEdit(a) => {
+            let body = BulkEditRequest {
+                wiids: a.wis.into_iter().map(Id32::number).collect(),
+                state: a.state.map(|state| Some(state.0)),
+                assignee: args::patch(a.assignee.map(UserArg::member), a.clear_assignee),
+                add_tags: a.add_tags.into_iter().map(TagArg::number).collect(),
+                remove_tags: a.remove_tags.into_iter().map(TagArg::number).collect(),
+                sprint: args::patch(a.sprint.map(Id16::number), a.clear_sprint),
+                release: args::patch(a.release.map(Id16::number), a.clear_release),
+                parent: args::patch(a.parent.map(Id32::number), a.clear_parent),
+            };
+            ApiRequest::post(&["projects", &a.project.project, "workitems", "bulk"])
+                .json(args::body(&body)?)
+        }
+        WiCommand::Assign(a) => {
+            let body = WorkItemPatchRequest {
+                assignee: Some(Some(a.user.member())),
+                ..WorkItemPatchRequest::default()
+            };
+            ApiRequest::patch(&item(&a.project, &a.id)).json(args::body(&body)?)
+        }
+        WiCommand::Unassign(a) => {
+            let body = WorkItemPatchRequest {
+                assignee: Some(None),
+                ..WorkItemPatchRequest::default()
+            };
+            ApiRequest::patch(&item(&a.project, &a.id)).json(args::body(&body)?)
+        }
+        WiCommand::Delete(a) => ApiRequest::delete(&item(&a.project, &a.id)),
+        WiCommand::Close(a) => ApiRequest::post(&action(&a.project, &a.id, "close")),
+        WiCommand::Reopen(a) => ApiRequest::post(&action(&a.project, &a.id, "reopen")),
+        WiCommand::Tag(a) => ApiRequest::put(&link(&a.project, &a.id, "tags", &a.tag.0)),
+        WiCommand::Untag(a) => ApiRequest::delete(&link(&a.project, &a.id, "tags", &a.tag.0)),
+        WiCommand::Block(a) => {
+            ApiRequest::put(&link(&a.project, &a.issue_id, "blocks", &a.blocked.0))
+        }
         WiCommand::Unblock(a) => {
-            ApiRequest::delete(&link(&a.project, a.issue_id, "blocks", a.blocked))
+            ApiRequest::delete(&link(&a.project, &a.issue_id, "blocks", &a.blocked.0))
         }
     })
 }
 
-/// The one resolved tag id of `wi tag` or `wi untag`.
-fn tag_id(tags: &[u16]) -> Result<u32, CliError> {
-    tags.first()
-        .map(|id| u32::from(*id))
-        .ok_or_else(|| CliError::new(ErrorCode::IoError, "the tag argument was not resolved"))
-}
-
 /// `projects/{p}/workitems/{id}`.
-fn item(project: &ProjectArg, id: u32) -> Vec<String> {
+fn item(project: &ProjectArg, Id32(id): &Id32) -> Vec<String> {
     vec![
         "projects".to_owned(),
         project.project.clone(),
         "workitems".to_owned(),
-        id.to_string(),
+        id.clone(),
     ]
 }
 
 /// `projects/{p}/workitems/{id}/{verb}`.
-fn action(project: &ProjectArg, id: u32, verb: &str) -> Vec<String> {
+fn action(project: &ProjectArg, id: &Id32, verb: &str) -> Vec<String> {
     let mut path = item(project, id);
     path.push(verb.to_owned());
     path
 }
 
 /// `projects/{p}/workitems/{id}/{relation}/{other}`.
-fn link(project: &ProjectArg, id: u32, relation: &str, other: u32) -> Vec<String> {
+fn link(project: &ProjectArg, id: &Id32, relation: &str, other: &str) -> Vec<String> {
     let mut path = action(project, id, relation);
-    path.push(other.to_string());
+    path.push(other.to_owned());
     path
 }
 
 #[cfg(test)]
 mod tests {
-    use clap::error::ErrorKind;
     use reqwest::Method;
     use serde_json::json;
 
@@ -566,13 +731,13 @@ mod tests {
 
     fn wi_request(args: &[&str]) -> ApiRequest {
         match parse(args) {
-            Ok(Command::Wi(verb)) => request(verb, &[12]).expect("request"),
+            Ok(Command::Wi(verb)) => request(verb, &BTreeMap::new()).expect("request"),
             other => panic!("not a wi command: {other:?}"),
         }
     }
 
-    /// FR-VIEW-028…033, web-api.md W10: `kind` once per value in the order given, then
-    /// `title` as given and `state`, before the page parameters.
+    /// FR-VIEW-035…041, web-api.md W21 (superseding W10): `kind` once per value in the order
+    /// given, `state`, then `--title` as `search`, before the page parameters.
     #[test]
     fn list_sends_the_filters_with_repeated_kind() {
         let request = wi_request(&[
@@ -596,82 +761,209 @@ mod tests {
         assert_eq!(request.method(), Method::GET);
         assert_eq!(
             target(&request),
+            // `--title` sends `search` (cli.md Filter options; FR-VIEW-041), after `--state`.
             "/api/v1/projects/p1/workitems?sprint=3&kind=userstory&kind=defect&kind=userstory\
-             &title=+Password+reset%26x+&state=open&limit=50&order=asc"
+             &state=open&search=+Password+reset%26x+"
         );
         let request = wi_request(&["wi", "list", "--project", "p1", "--state", "closed"]);
         assert_eq!(
             target(&request),
-            "/api/v1/projects/p1/workitems?state=closed&limit=50&order=asc"
+            "/api/v1/projects/p1/workitems?state=closed"
         );
         let request = wi_request(&["wi", "list", "--project", "p1"]);
+        assert_eq!(target(&request), "/api/v1/projects/p1/workitems");
+        // FR-CLI-022: the page parameters given, after the filter; an offset of any size.
+        let request = wi_request(&[
+            "wi",
+            "list",
+            "--project",
+            "p1",
+            "--state",
+            "closed",
+            "--order",
+            "desc",
+            "--offset",
+            "100000000000000000000",
+            "--limit",
+            "200",
+        ]);
         assert_eq!(
             target(&request),
-            "/api/v1/projects/p1/workitems?limit=50&order=asc"
+            "/api/v1/projects/p1/workitems?state=closed&limit=200\
+             &offset=100000000000000000000&order=desc"
         );
     }
 
-    /// cli.md C15: an unknown `--kind` or `--state` is a parse error (`USAGE`, exit 2), so no
-    /// request is built; the error names the value.
+    /// FR-PLT-034, cli.md Local validation: the CLI refuses no value. What the server refuses is
+    /// sent as given: a number as a JSON number, any other text as a string (FR-PLT-036).
     #[test]
-    fn list_refuses_unknown_kind_and_state_locally() {
-        for (flag, value) in [
-            ("--kind", "story"),
-            ("--kind", "Task"),
-            ("--state", "done"),
-            ("--state", "OPEN"),
-        ] {
-            let err = parse(&["wi", "list", "--project", "p1", flag, value])
-                .expect_err("refused before any request");
-            assert_eq!(err.kind(), ErrorKind::InvalidValue, "{flag} {value}");
-            assert!(
-                err.to_string().contains(&format!("'{value}'")),
-                "{flag} {value}: {err}"
-            );
-        }
-    }
-
-    /// FR-CLI-014 (C17): `--tag` takes an id or a written form; the request carries the
-    /// resolved id.
-    #[test]
-    fn fr_cli_014_wi_tag_sends_the_resolved_tag_id() {
-        let Ok(Command::Wi(WiCommand::Tag(args))) = parse(&[
+    fn fr_plt_034_values_are_sent_as_given() {
+        let request = wi_request(&[
             "wi",
-            "tag",
+            "list",
             "--project",
             "p1",
-            "5",
-            "--tag",
-            "prioridade::1-critica",
-        ]) else {
-            panic!("not wi tag");
-        };
-        assert_eq!(args.tag, TagArg::Written("prioridade::1-critica".into()));
-        let request = request(WiCommand::Tag(args), &[12]).expect("request");
-        assert_eq!(request.method(), Method::PUT);
-        assert_eq!(target(&request), "/api/v1/projects/p1/workitems/5/tags/12");
-    }
-
-    /// The `DATETIME_MS` format of `planner schema`: a value without the trailing Z is refused
-    /// before any request, as `--help` says.
-    #[test]
-    fn starteddt_without_z_is_refused_locally() {
-        let err = parse(&[
+            "--kind",
+            "Task",
+            "--state",
+            "OPEN",
+            "--assignee",
+            "",
+            "--no-assignee",
+            "--sprint",
+            "-1",
+            "--limit",
+            "0",
+            "--offset",
+            "-1",
+            "--order",
+            "up",
+        ]);
+        assert_eq!(
+            target(&request),
+            "/api/v1/projects/p1/workitems?assignee=&assignee=None&sprint=-1&kind=Task&state=OPEN\
+             &limit=0&offset=-1&order=up"
+        );
+        let request = wi_request(&[
             "wi",
             "create",
             "--project",
             "p1",
             "--kind",
-            "task",
+            "bug",
             "--title",
-            "t",
+            "",
             "--desc",
             "d",
+            "--parent",
+            "abc",
+            "--sprint",
+            "-1",
+            "--release",
+            "70000",
+            "--assignee",
+            "4294967296",
             "--starteddt",
-            "2026-12-07T10:11:12",
-        ])
-        .expect_err("no Z");
-        assert_eq!(err.kind(), ErrorKind::ValueValidation);
+            "2026-12-07T10:11",
+            "--tag",
+            "3",
+            "--tag",
+            "prioridade::1-critica",
+            "--tag",
+            "1e2",
+        ]);
+        assert_eq!(
+            request.body(),
+            Some(&json!({
+                "kind": "bug", "title": "", "desc": "d", "parent": "abc", "sprint": "-1",
+                "release": 70_000, "assignee": 4_294_967_296_u64,
+                "starteddt": "2026-12-07T10:11",
+                "tags": [3, "prioridade::1-critica", "1e2"],
+            }))
+        );
+        let request = wi_request(&["wi", "show", "--project", "p1", "abc"]);
+        assert_eq!(target(&request), "/api/v1/projects/p1/workitems/abc");
+    }
+
+    /// FR-CLI-014 (C17): `--tag` is passed on as given; the server resolves it (FR-TAG-021).
+    #[test]
+    fn fr_cli_014_wi_tag_sends_the_tag_as_given() {
+        for (given, segment) in [("12", "12"), ("prioridade::1", "prioridade%3A%3A1")] {
+            let request = wi_request(&["wi", "tag", "--project", "p1", "5", "--tag", given]);
+            assert_eq!(request.method(), Method::PUT);
+            assert_eq!(
+                target(&request),
+                format!("/api/v1/projects/p1/workitems/5/tags/{segment}")
+            );
+        }
+    }
+
+    /// FR-VIEW-104 (C27): each option is its member of the request, as given; an option not given is
+    /// absent, and `--clear-<field>` sends `null`.
+    #[test]
+    fn fr_view_104_bulk_edit_sends_the_changes_given() {
+        let request = wi_request(&[
+            "wi",
+            "bulk-edit",
+            "--project",
+            "p1",
+            "--wi",
+            "12",
+            "--wi",
+            "abc",
+            "--wi",
+            "12",
+            "--state",
+            "closed",
+            "--assignee",
+            "ana@example.com",
+            "--add-tag",
+            "3",
+            "--add-tag",
+            "prioridade::2-alta",
+            "--remove-tag",
+            "bug",
+            "--sprint",
+            "4",
+            "--clear-release",
+            "--parent",
+            "9",
+        ]);
+        assert_eq!(request.method(), Method::POST);
+        assert_eq!(target(&request), "/api/v1/projects/p1/workitems/bulk");
+        assert_eq!(
+            request.body(),
+            Some(&json!({
+                "wiids": [12, "abc", 12], "state": "closed", "assignee": "ana@example.com",
+                "add_tags": [3, "prioridade::2-alta"], "remove_tags": ["bug"], "sprint": 4,
+                "release": null, "parent": 9,
+            }))
+        );
+        let request = wi_request(&[
+            "wi",
+            "bulk-edit",
+            "--project",
+            "p1",
+            "--wi",
+            "12",
+            "--clear-assignee",
+            "--clear-sprint",
+            "--clear-parent",
+        ]);
+        assert_eq!(
+            request.body(),
+            Some(&json!({"wiids": [12], "assignee": null, "sprint": null, "parent": null}))
+        );
+        // No change at all is the server's to refuse (FR-VIEW-102).
+        let request = wi_request(&["wi", "bulk-edit", "--project", "p1", "--wi", "12"]);
+        assert_eq!(request.body(), Some(&json!({"wiids": [12]})));
+    }
+
+    /// FR-VIEW-040: a tag id of a filter option is sent as its written form.
+    #[test]
+    fn fr_view_040_a_tag_id_of_the_filter_is_sent_as_its_written_form() {
+        let Ok(Command::Wi(verb)) = parse(&[
+            "wi",
+            "list",
+            "--project",
+            "p1",
+            "--tag",
+            "12",
+            "--not-tag",
+            "bug",
+            "--or-tag",
+            "7",
+        ]) else {
+            panic!("not a wi command");
+        };
+        let written = BTreeMap::from([
+            ("12".to_owned(), "prioridade::1".to_owned()),
+            ("7".to_owned(), "ui".to_owned()),
+        ]);
+        assert_eq!(
+            target(&request(verb, &written).expect("request")),
+            "/api/v1/projects/p1/workitems?tag=prioridade%3A%3A1&not%5Btag%5D=bug&or%5Btag%5D=ui"
+        );
     }
 
     /// web-api.md W15: a `starteddt` is passed as given, fractional digits included.

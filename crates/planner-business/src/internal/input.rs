@@ -6,22 +6,22 @@
 //! refuses them together with one `VALIDATION_FAILED` ([`Fields::finish`]).
 
 use std::borrow::Cow;
+use std::ops::RangeInclusive;
 
-use planner_business_contracts::dto::PageInput;
-use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
+use planner_business_contracts::dto::{DEFAULT_PAGE_LIMIT, ListOrder, MAX_PAGE_LIMIT, PageInput};
+use planner_business_contracts::error::{BusinessError, DateRange, FieldCode, FieldError};
 use planner_data::page::{Order, PageRequest};
-use planner_domain::ids::UserId;
+use planner_domain::ids::{UserId, WorkItemId};
 use planner_domain::time::{MsParseError, UtcDate, UtcDateTime, UtcDateTimeMs};
-use planner_domain::values::{ProjectName, ValueError, ValueRule, optional_text};
-use time::{Date, Month, PrimitiveDateTime, Time};
+use planner_domain::values::{ProjectName, ValueError, ValueRule, WipLimit, optional_text};
 
-use crate::internal::refusal::{project_not_found, user_not_found};
+use crate::internal::refusal::{project_not_found, user_not_found, work_item_not_found};
 
 /// The default page size (web-api.md Pagination).
-pub const DEFAULT_LIMIT: u16 = 50;
+pub const DEFAULT_LIMIT: u16 = DEFAULT_PAGE_LIMIT;
 
 /// The largest page size (web-api.md Pagination).
-pub const MAX_LIMIT: u16 = 200;
+pub const MAX_LIMIT: u16 = MAX_PAGE_LIMIT;
 
 /// The field-error code of a refused value (web-api.md Field-error codes).
 #[must_use]
@@ -120,6 +120,16 @@ impl Fields {
         value
     }
 
+    /// The text of a member of a `PATCH` that cannot be cleared: omitted is `None` (unchanged);
+    /// `null` is `REQUIRED`, as a text empty after trimming, citing FR-PLT-006 (FR-PLT-038).
+    pub fn not_cleared<'v>(
+        &mut self,
+        field: &'static str,
+        value: Option<&'v Option<String>>,
+    ) -> Option<&'v str> {
+        self.required(field, value?.as_deref(), "FR-PLT-006")
+    }
+
     /// The value of a required text member: `REQUIRED` citing `required` when absent, then
     /// the constructor `new` on the text, a refusal citing `rule`, the requirement of the
     /// field's rule (empty after trimming: `REQUIRED` citing FR-PLT-006).
@@ -169,20 +179,108 @@ impl Fields {
         }
     }
 
+    /// An optional number member (FR-PLT-036; web-api.md Field numbers): absent or empty after
+    /// trimming is `None`; anything else that is not the digits of a `T` is `MALFORMED` citing
+    /// `requirement`.
+    pub fn number<T: TryFrom<u64>>(
+        &mut self,
+        field: &'static str,
+        value: Option<&str>,
+        requirement: &'static str,
+    ) -> Option<T> {
+        let number = whole(trimmed(value)?);
+        if number.is_none() {
+            self.refuse(field, FieldCode::Malformed, requirement);
+        }
+        number
+    }
+
+    /// A required number member: `REQUIRED` when absent or empty, otherwise [`Fields::number`].
+    pub fn required_number<T: TryFrom<u64>>(
+        &mut self,
+        field: &'static str,
+        value: Option<&str>,
+        requirement: &'static str,
+    ) -> Option<T> {
+        if trimmed(value).is_none() {
+            self.refuse(field, FieldCode::Required, requirement);
+        }
+        self.number(field, value, requirement)
+    }
+
+    /// The change of an optional number member of a `PATCH` ([`Fields::patch`] semantics,
+    /// [`Fields::number`] forms).
+    #[allow(
+        clippy::option_option,
+        reason = "PATCH: omitted is unchanged, null clears (web-api.md Representation)"
+    )]
+    pub fn patch_number<T: TryFrom<u64>>(
+        &mut self,
+        field: &'static str,
+        value: Option<&Option<String>>,
+        requirement: &'static str,
+    ) -> Option<Option<T>> {
+        match trimmed(value?.as_deref()) {
+            None => Some(None),
+            Some(text) => self.number(field, Some(text), requirement).map(Some),
+        }
+    }
+
+    /// The numbers of a list member, in order: one that is not the digits of a `T`, an empty one
+    /// included, is `MALFORMED` citing `requirement`, once for the list.
+    pub fn numbers<T: TryFrom<u64>>(
+        &mut self,
+        field: &'static str,
+        values: &[String],
+        requirement: &'static str,
+    ) -> Vec<T> {
+        let numbers: Vec<T> = values.iter().filter_map(|v| whole(v.trim())).collect();
+        if numbers.len() < values.len() {
+            self.refuse(field, FieldCode::Malformed, requirement);
+        }
+        numbers
+    }
+
     /// A date member `YYYY-MM-DD` (web-api.md Representation): absent or empty after trimming
-    /// is `None`; another form is `MALFORMED` citing `requirement`.
+    /// is `None`; another form is `MALFORMED` citing `requirement`, and a date that no field
+    /// accepts is `OUT_OF_RANGE`, stating those accepted (FR-PLT-037).
     pub fn date(
         &mut self,
         field: &'static str,
         value: Option<&str>,
         requirement: &'static str,
     ) -> Option<UtcDate> {
-        let text = trimmed(value)?;
-        let date = parse_date(text);
-        if date.is_none() {
-            self.refuse(field, FieldCode::Malformed, requirement);
+        let parse = |text: &str| UtcDate::parse(text).ok_or(requirement);
+        self.accepted(field, accepted_date(trimmed(value)?, parse, |date| *date))
+    }
+
+    /// The value of `result`, or `None` after recording why the date was refused: outside those
+    /// accepted, or not of its form, citing the requirement given.
+    fn accepted<T>(
+        &mut self,
+        field: &'static str,
+        result: Result<T, DateRefusal<&'static str>>,
+    ) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(DateRefusal::NotAccepted) => {
+                self.refuse_date(field);
+                None
+            }
+            Err(DateRefusal::Form(requirement)) => {
+                self.refuse(field, FieldCode::Malformed, requirement);
+                None
+            }
         }
-        date
+    }
+
+    /// Records that `field` accepts only the dates of [`DateRange::ACCEPTED`], which the refusal
+    /// states (FR-PLT-037).
+    fn refuse_date(&mut self, field: &'static str) {
+        self.push(
+            FieldError::new(field, FieldCode::OutOfRange, "FR-PLT-037")
+                .with_accepted(DateRange::ACCEPTED),
+        );
     }
 
     /// A required date member: `REQUIRED` citing `required` when absent (FR-PLT-006 when empty
@@ -210,51 +308,46 @@ impl Fields {
 
     /// A date-time member `YYYY-MM-DDTHH:MM:SS`, optionally followed by `Z`, in UTC (web-api.md
     /// Representation, WEBSITE routes): absent or empty after trimming is `None`; another form,
-    /// another offset or a fraction is `MALFORMED` citing `requirement`.
+    /// another offset or a fraction is `MALFORMED` citing `requirement`; the date is one of those
+    /// accepted, as in [`Fields::date`].
     pub fn date_time(
         &mut self,
         field: &'static str,
         value: Option<&str>,
         requirement: &'static str,
     ) -> Option<UtcDateTime> {
-        let text = trimmed(value)?;
-        let at = parse_date_time(text);
-        if at.is_none() {
-            self.refuse(field, FieldCode::Malformed, requirement);
-        }
-        at
+        let parse = |text: &str| parse_date_time(text).ok_or(requirement);
+        let at = accepted_date(trimmed(value)?, parse, |at| at.date());
+        self.accepted(field, at)
     }
 
     /// A millisecond date-time member, `starteddt` (web-api.md Representation, Date-time
     /// FR-PLT-009): `YYYY-MM-DDTHH:MM:SS`, optionally `.` and 1 to 3 digits, optionally `Z`;
-    /// absent or empty after trimming is `None`. Four or more fractional digits or another
-    /// offset are `MALFORMED` citing FR-WI-026, so no value is truncated; any other form is
-    /// `MALFORMED` citing `requirement`.
+    /// `YYYY-MM-DDTHH:MM` is the whole minute (FR-WI-012); absent or empty after trimming is `None`.
+    /// Four or more fractional digits or another offset are `MALFORMED` citing FR-WI-026, so no
+    /// value is truncated; any other form is `MALFORMED` citing `requirement`. The date, in UTC,
+    /// is one of those accepted, as in [`Fields::date`].
     pub fn date_time_ms(
         &mut self,
         field: &'static str,
         value: Option<&str>,
         requirement: &'static str,
     ) -> Option<UtcDateTimeMs> {
-        let text = trimmed(value)?;
-        let parsed = match text.strip_suffix('Z') {
-            Some(body) => UtcDateTimeMs::parse_local(body),
-            None => UtcDateTimeMs::parse(text).or_else(|e| match e {
-                MsParseError::Precision => Err(e),
-                MsParseError::Malformed => UtcDateTimeMs::parse_local(text),
-            }),
+        let parse = |text: &str| {
+            match text.strip_suffix('Z') {
+                Some(body) => UtcDateTimeMs::parse_local(body),
+                None => UtcDateTimeMs::parse(text).or_else(|e| match e {
+                    MsParseError::Precision => Err(e),
+                    MsParseError::Malformed => UtcDateTimeMs::parse_local(text),
+                }),
+            }
+            .map_err(|e| match e {
+                MsParseError::Precision => "FR-WI-026",
+                MsParseError::Malformed => requirement,
+            })
         };
-        match parsed {
-            Ok(at) => Some(at),
-            Err(MsParseError::Precision) => {
-                self.refuse(field, FieldCode::Malformed, "FR-WI-026");
-                None
-            }
-            Err(MsParseError::Malformed) => {
-                self.refuse(field, FieldCode::Malformed, requirement);
-                None
-            }
-        }
+        let at = accepted_date(trimmed(value)?, parse, |at| at.date());
+        self.accepted(field, at)
     }
 
     /// The change of an optional millisecond date-time member of a `PATCH` ([`Fields::patch`]
@@ -338,6 +431,40 @@ impl Fields {
     }
 }
 
+/// Why the text of a date or a date-time is refused.
+enum DateRefusal<E> {
+    /// It is outside the dates accepted (FR-PLT-037).
+    NotAccepted,
+    /// It is not of its form.
+    Form(E),
+}
+
+/// What `parse` reads in `text`, when its UTC date, `date`, is one of those accepted (FR-PLT-037).
+/// The forms have years of four digits, so a year with more, which a date control of a browser can
+/// send, is after the last date accepted when the rest is of the form.
+fn accepted_date<T, E>(
+    text: &str,
+    parse: impl Fn(&str) -> Result<T, E>,
+    date: impl Fn(&T) -> UtcDate,
+) -> Result<T, DateRefusal<E>> {
+    match parse(text) {
+        Ok(value) if date(&value).is_accepted() => Ok(value),
+        Ok(_) => Err(DateRefusal::NotAccepted),
+        Err(error) => {
+            let later = text
+                .split_once('-')
+                .filter(|(year, _)| is_digits(year) && year.trim_start_matches('0').len() > 4)
+                // Any year of four digits will do; this one has a 29 February.
+                .is_some_and(|(_, rest)| parse(&format!("2000-{rest}")).is_ok());
+            Err(if later {
+                DateRefusal::NotAccepted
+            } else {
+                DateRefusal::Form(error)
+            })
+        }
+    }
+}
+
 /// A one-field `VALIDATION_FAILED` refusal.
 #[must_use]
 pub fn invalid_field(
@@ -350,92 +477,139 @@ pub fn invalid_field(
     BusinessError::validation("One or more fields are invalid.", fields.errors)
 }
 
-/// The page request of `page` with its cursor converted by `key` (web-api.md Pagination, W3):
-/// `limit` defaults to 50 and above 200 is refused (`limit`, `OUT_OF_RANGE`, W3); 0 is refused
-/// the same way, as a number outside the allowed range; `order` is `asc` (default) or `desc`,
-/// anything else `MALFORMED` (W3). A cursor that `key` refuses is `OUT_OF_RANGE` on `after`.
-pub fn page_request<A: Copy, K>(
-    page: &PageInput<A>,
-    key: impl FnOnce(A) -> Option<K>,
-) -> Result<PageRequest<K>, BusinessError> {
-    let after = match page.after.map(key) {
-        None => Ok(None),
-        Some(Some(after)) => Ok(Some(after)),
-        Some(None) => Err(()),
-    };
-    checked_page(
-        page.limit,
-        page.order.as_deref(),
-        after,
-        FieldCode::OutOfRange,
-    )
+/// The page of a list that a request asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageAsked {
+    /// What the data layer reads, the defaults included.
+    pub request: PageRequest,
+    /// The order given, for the output (`ResultPage::order`).
+    pub given: Option<ListOrder>,
 }
 
-/// The page request of the project listing, whose cursor is a project name (web-api.md
-/// Project listing): `limit` and `order` as [`page_request`]; an `after` that is not a valid
-/// project name (FR-PRJ-005) is refused with `VALIDATION_FAILED`, field `after`, `MALFORMED`,
-/// requirement W3. It need not name an existing project.
-pub fn name_page_request(
-    page: &PageInput<String>,
-) -> Result<PageRequest<ProjectName>, BusinessError> {
-    let after = page
-        .after
-        .as_deref()
-        .map(ProjectName::new)
-        .transpose()
-        .map_err(|_| ());
-    checked_page(
-        page.limit,
-        page.order.as_deref(),
-        after,
-        FieldCode::Malformed,
-    )
-}
+impl std::ops::Deref for PageAsked {
+    type Target = PageRequest;
 
-/// The page request of the parsed parts of a page input, or the `VALIDATION_FAILED` refusal
-/// of every part that failed: `limit` (`OUT_OF_RANGE`), `order` (`MALFORMED`) and `after`
-/// (`after_code`), each with requirement W3.
-fn checked_page<K>(
-    limit: Option<u32>,
-    order: Option<&str>,
-    after: Result<Option<K>, ()>,
-    after_code: FieldCode,
-) -> Result<PageRequest<K>, BusinessError> {
-    let limit = match limit {
-        None => Ok(DEFAULT_LIMIT),
-        Some(limit) => u16::try_from(limit)
-            .ok()
-            .filter(|l| (1..=MAX_LIMIT).contains(l))
-            .ok_or(()),
-    };
-    let order = match order.map(str::trim) {
-        None | Some("asc") => Ok(Order::Asc),
-        Some("desc") => Ok(Order::Desc),
-        Some(_) => Err(()),
-    };
-    match (limit, order, after) {
-        (Ok(limit), Ok(order), Ok(after)) => Ok(PageRequest {
-            after,
-            limit,
-            order,
-        }),
-        (limit, order, after) => {
-            let mut fields = Fields::new();
-            if limit.is_err() {
-                fields.refuse("limit", FieldCode::OutOfRange, "W3");
-            }
-            if order.is_err() {
-                fields.refuse("order", FieldCode::Malformed, "W3");
-            }
-            if after.is_err() {
-                fields.refuse("after", after_code, "W3");
-            }
-            Err(BusinessError::validation(
-                "One or more fields are invalid.",
-                fields.errors,
-            ))
-        }
+    fn deref(&self) -> &PageRequest {
+        &self.request
     }
+}
+
+/// The order that `text` names, the spaces around it aside; `None` for any other text.
+#[must_use]
+pub fn list_order(text: &str) -> Option<ListOrder> {
+    let text = text.trim();
+    [ListOrder::Asc, ListOrder::Desc]
+        .into_iter()
+        .find(|order| order.as_param() == text)
+}
+
+/// The page request of `page`, for every list (web-api.md Pagination): `limit` a whole number
+/// from 1 to 200, 50 when absent; `offset` a whole number of at least 0, 0 when absent, read as
+/// 2⁶⁴ − 1 beyond it, so that it gives the empty page of FR-PLT-025; `order` `asc` (default) or
+/// `desc`.
+///
+/// # Errors
+///
+/// One `VALIDATION_FAILED` with every refused parameter: `limit` and `offset` as `MALFORMED` or
+/// `OUT_OF_RANGE` with their `value` (FR-PLT-024), `order` as `MALFORMED` (W3).
+pub fn page_request(page: &PageInput) -> Result<PageAsked, BusinessError> {
+    let mut fields = Fields::new();
+    let mut number = |field, text: Option<&str>, default, range: RangeInclusive<u64>| {
+        let Some(text) = text else { return default };
+        let read = Whole::read(text).ok_or(FieldCode::Malformed);
+        match read.and_then(|number| number.within(range)) {
+            Ok(number) => number,
+            Err(code) => {
+                fields.refuse_value(field, code, "FR-PLT-024", text);
+                default
+            }
+        }
+    };
+    let limit = number(
+        "limit",
+        page.limit.as_deref(),
+        u64::from(DEFAULT_LIMIT),
+        1..=u64::from(MAX_LIMIT),
+    );
+    let offset = number("offset", page.offset.as_deref(), 0, 0..=u64::MAX);
+    let given = page.order.as_deref().and_then(list_order);
+    if page.order.is_some() && given.is_none() {
+        fields.refuse("order", FieldCode::Malformed, "W3");
+    }
+    fields.finish()?;
+    Ok(PageAsked {
+        request: PageRequest {
+            offset,
+            // Within 1..=MAX_LIMIT by the range above.
+            limit: u16::try_from(limit).unwrap_or(MAX_LIMIT),
+            order: match given {
+                None | Some(ListOrder::Asc) => Order::Asc,
+                Some(ListOrder::Desc) => Order::Desc,
+            },
+        },
+        given,
+    })
+}
+
+/// A whole number written in digits: the one form in which a field takes a number (FR-PLT-036).
+/// No space, no `+`, no fraction and no exponent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Whole {
+    /// Written with a `-`.
+    minus: bool,
+    /// The number without its sign; `None` beyond 64 bits.
+    magnitude: Option<u64>,
+}
+
+impl Whole {
+    /// The number that `text` writes: an optional `-` and ASCII digits.
+    fn read(text: &str) -> Option<Self> {
+        let digits = text.strip_prefix('-');
+        let minus = digits.is_some();
+        let digits = digits.unwrap_or(text);
+        // Digits only, so parsing fails on overflow alone.
+        is_digits(digits).then(|| Self {
+            minus,
+            magnitude: digits.parse().ok(),
+        })
+    }
+
+    /// The number, read as 2⁶⁴ − 1 beyond it, when it is in `range`; else `OUT_OF_RANGE`.
+    fn within(self, range: RangeInclusive<u64>) -> Result<u64, FieldCode> {
+        let number = self.magnitude.unwrap_or(u64::MAX);
+        let negative = self.minus && number != 0;
+        (!negative && range.contains(&number))
+            .then_some(number)
+            .ok_or(FieldCode::OutOfRange)
+    }
+}
+
+/// The WIP limit that `text`, trimmed and not empty, writes (FR-KBN-036, D33): `MALFORMED` when it
+/// is no whole number, `OUT_OF_RANGE` outside 1 to [`WipLimit::MAX`]. A number that a signed
+/// 64-bit integer does not hold is `MALFORMED`: read from JSON it has an exponent, and the refusal
+/// is the same on every interface (FR-PLT-034).
+pub fn wip_limit(text: &str) -> Result<WipLimit, FieldCode> {
+    let number = Whole::read(text)
+        .filter(|n| n.magnitude.is_some_and(|m| i64::try_from(m).is_ok()))
+        .ok_or(FieldCode::Malformed)?
+        .within(1..=u64::from(WipLimit::MAX))?;
+    u16::try_from(number)
+        .ok()
+        .and_then(|limit| WipLimit::new(limit).ok())
+        .ok_or(FieldCode::OutOfRange)
+}
+
+/// Whether `text` is only digits, and not empty.
+#[must_use]
+pub fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The number of type `T` that `text`, only digits, writes: no sign, no space, no fraction.
+#[must_use]
+pub fn whole<T: TryFrom<u64>>(text: &str) -> Option<T> {
+    let number = Whole::read(text).filter(|number| !number.minus)?;
+    T::try_from(number.magnitude?).ok()
 }
 
 /// The trimmed text of an optional input member, `None` when absent or empty after trimming
@@ -457,47 +631,15 @@ pub fn user_path(id: u32) -> Result<UserId, BusinessError> {
     UserId::new(id).map_err(|_| user_not_found())
 }
 
-/// The decimal number of the ASCII digits `text`, or `None` when one is not a digit.
-fn digits(text: &str) -> Option<u32> {
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    text.parse().ok()
-}
-
-/// A date `YYYY-MM-DD` (RFC 3339 `full-date`), or `None` for any other text or an impossible
-/// calendar date.
-#[must_use]
-pub fn parse_date(text: &str) -> Option<UtcDate> {
-    let bytes = text.as_bytes();
-    if bytes.len() != 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
-        return None;
-    }
-    let year = i32::try_from(digits(text.get(0..4)?)?).ok()?;
-    let month = Month::try_from(u8::try_from(digits(text.get(5..7)?)?).ok()?).ok()?;
-    let day = u8::try_from(digits(text.get(8..10)?)?).ok()?;
-    Date::from_calendar_date(year, month, day)
-        .ok()
-        .map(UtcDate::new)
+/// The Work Item named by a path parameter; an id beyond the `work_items` id range names no
+/// Work Item, `NOT_FOUND`.
+pub fn work_item_path(id: u32) -> Result<WorkItemId, BusinessError> {
+    WorkItemId::new(id).map_err(|_| work_item_not_found())
 }
 
 /// A UTC date-time `YYYY-MM-DDTHH:MM:SS`, optionally followed by `Z`, whole seconds; `None`
 /// for any other text, another offset or a fraction (web-api.md Representation).
 #[must_use]
 pub fn parse_date_time(text: &str) -> Option<UtcDateTime> {
-    let text = text.strip_suffix('Z').unwrap_or(text);
-    let bytes = text.as_bytes();
-    if bytes.len() != 19
-        || bytes.get(10) != Some(&b'T')
-        || bytes.get(13) != Some(&b':')
-        || bytes.get(16) != Some(&b':')
-    {
-        return None;
-    }
-    let date = parse_date(text.get(0..10)?)?;
-    let hour = u8::try_from(digits(text.get(11..13)?)?).ok()?;
-    let minute = u8::try_from(digits(text.get(14..16)?)?).ok()?;
-    let second = u8::try_from(digits(text.get(17..19)?)?).ok()?;
-    let time = Time::from_hms(hour, minute, second).ok()?;
-    UtcDateTime::from_whole_seconds(PrimitiveDateTime::new(date.get(), time))
+    UtcDateTime::parse_local(text.strip_suffix('Z').unwrap_or(text))
 }

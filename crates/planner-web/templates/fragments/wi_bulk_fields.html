@@ -1,0 +1,18 @@
+{#- Which fields the bulk edit admits for the kinds selected (FR-VIEW-096), as the business layer
+    says: the reason of each one that it does not, and the kinds that the parent may have.
+    `planner.js` puts the reasons at their fields. -#}
+<div data-parents="{% if let BulkEditParents::Kinds(kinds) = fields.parent %}{% for kind in kinds %}{% if !loop.first +%} {%+ endif %}{{ kind.as_str() }}{% endfor %}{% endif %}">
+{%- if !fields.sprint %}
+<p data-bulk-why="sprint">Epics and Features cannot be assigned to a Sprint.</p>
+{%- endif %}
+{%- if !fields.release %}
+<p data-bulk-why="release">Issues cannot be assigned to a Release.</p>
+{%- endif %}
+{%- match fields.parent %}
+{%- when BulkEditParents::Never %}
+<p data-bulk-why="parent">Epics, Defects, Refactorings, Spikes and Issues have no parent.</p>
+{%- when BulkEditParents::NoneInCommon %}
+<p data-bulk-why="parent">No kind of Work Item can be the parent of all the selected ones.</p>
+{%- when BulkEditParents::Kinds(_) %}
+{%- endmatch %}
+</div>

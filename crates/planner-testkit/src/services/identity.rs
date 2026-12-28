@@ -7,7 +7,6 @@ use planner_business_contracts::dto::{
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::identity::IIdentityService;
-use planner_domain::ids::UserId;
 
 use super::fake_service;
 
@@ -30,8 +29,8 @@ fake_service! {
         fn remove_own_photo(caller: &Caller => Caller) -> ProfileView;
         fn list_users(
             caller: &Caller => Caller,
-            page: &PageInput<u32> => PageInput<u32>,
-        ) -> ResultPage<AdminUserView, UserId>;
+            page: &PageInput => PageInput,
+        ) -> ResultPage<AdminUserView>;
         fn user_profile(caller: &Caller => Caller, user_id: u32 => u32) -> ProfileView;
         fn update_user_profile(
             caller: &Caller => Caller,

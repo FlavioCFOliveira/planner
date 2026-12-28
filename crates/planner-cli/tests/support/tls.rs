@@ -1,5 +1,4 @@
-//! The https front of the end-to-end test server (testing.md, End-to-end CLI tests; Linux
-//! only, T8).
+//! The https front of the end-to-end test server (testing.md, End-to-end CLI tests; T8).
 //!
 //! `PLANNER_PUBLIC_URL` is an `https` origin (security.md SE1, SE3) and `planner-server`
 //! serves plain HTTP behind a TLS-terminating reverse proxy (operations.md, Caddy). The harness
@@ -14,9 +13,8 @@
 //! connection and the client opens a new one for the next: the front never parses a response.
 //!
 //! Clients trust the CA through their ordinary trust mechanism: the CLI through
-//! `SSL_CERT_FILE`, which rustls-platform-verifier honours on Linux by way of
-//! `rustls-native-certs` ([`TlsFront::ca_file`]); the harness's own HTTP client through
-//! `reqwest`'s root certificates ([`TlsFront::ca_pem`]).
+//! `SSL_CERT_FILE` ([`TlsFront::ca_file`]; cli.md, Server certificate); the harness's own HTTP
+//! client through `reqwest`'s root certificates ([`TlsFront::ca_pem`]).
 
 use std::fmt::Write as _;
 use std::io;
@@ -125,6 +123,12 @@ impl TlsFront {
     pub fn ca_file(&self) -> &Path {
         &self.ca_file
     }
+}
+
+/// The certificate (PEM) of a new CA that signed no server's certificate.
+#[must_use]
+pub fn unrelated_ca() -> String {
+    certificates().0
 }
 
 /// The CA certificate (PEM), the server's chain and its key.
