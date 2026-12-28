@@ -26,7 +26,7 @@ Client/server, both written in **Rust**:
 
 - [Functional specification](docs/functional-spec/README.md) — the single source of truth for requirements, business rules, actors, use cases and vocabulary.
 - [Changelog](CHANGELOG.md) — notable changes in each release.
-- [Release notes for 0.1.0](docs/releases/v0.1.0.md) — highlights, requirements, how to get the release and its known limitations.
+- [Release notes for 0.2.0](docs/releases/v0.2.0.md) — highlights, requirements, how to get the release, how to upgrade from 0.1.0 and its known limitations. Earlier: [0.1.0](docs/releases/v0.1.0.md).
 
 ## License
 

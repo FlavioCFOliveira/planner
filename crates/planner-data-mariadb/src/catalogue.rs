@@ -580,13 +580,13 @@ pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[
     CatalogueMigration {
         number: 3,
         name: "work_item_assignee",
-        app_version: "0.1.1",
+        app_version: "0.2.0",
         steps: PROJECT_MIGRATION_3,
     },
     CatalogueMigration {
         number: 4,
         name: "board_wip_limit",
-        app_version: "0.1.1",
+        app_version: "0.2.0",
         steps: PROJECT_MIGRATION_4,
     },
 ];
