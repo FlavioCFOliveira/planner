@@ -2059,7 +2059,9 @@ fn limits_typed(text: &str) -> Vec<String> {
         .into_iter()
         .filter(|literal| literal.contains(' ') && !reasons.contains(literal))
         .filter(|literal| {
+            // `step 2` names a step of a document.
             literal
+                .replace("step ", "step-")
                 .split_whitespace()
                 .map(|word| word.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
                 .any(|word| {
@@ -2158,6 +2160,7 @@ fn the_searches_of_the_second_audit_find_every_form() {
         "f(\"at most {MAX} columns\")",
         "#[expect(x, reason = \"see 100013 there\")]",
         "f(\"1 Work Item\")",
+        "f(\"operations.md Deployment step 2, then\")",
     ] {
         assert_eq!(limits_typed(text), Vec::<String>::new(), "{text}");
     }

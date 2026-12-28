@@ -7669,7 +7669,10 @@ async fn an_answer_gives_addresses_with_the_name_of_the_project() {
             "/projects/demo/boards/1",
         ),
         (
-            Req::new(Method::DELETE, "/projects/%20demo%0A/workitems/10"),
+            Req::new(
+                Method::DELETE,
+                "/projects/%20demo%0A/workitems/10?place=page",
+            ),
             "hx-redirect",
             "/projects/demo/workitems?",
         ),

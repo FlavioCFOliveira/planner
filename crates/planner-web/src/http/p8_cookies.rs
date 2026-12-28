@@ -289,16 +289,16 @@ pub fn remembered_board(headers: &HeaderMap) -> Option<BoardCookie> {
         .and_then(|cookie| parse_board_cookie(cookie.value()))
 }
 
-/// The remembered-board cookie of `project`: `board` with the canonical filter query `query`
+/// The remembered-board cookie of the project `name`: `board` with the canonical filter query `query`
 /// and the boards shown before it, `Secure; HttpOnly; SameSite=Lax;
 /// Path=/projects/<p>/boards; Max-Age=31536000` (security.md, Remembered-board cookie).
 #[must_use]
-pub fn remember_board(project: &str, board: u16, query: &str, recent: &[u16]) -> Cookie<'static> {
+pub fn remember_board(name: &str, board: u16, query: &str, recent: &[u16]) -> Cookie<'static> {
     Cookie::build((BOARD_COOKIE, board_cookie_value(board, query, recent)))
         .http_only(true)
         .secure(true)
         .same_site(SameSite::Lax)
-        .path(format!("/projects/{project}/boards"))
+        .path(format!("/projects/{name}/boards"))
         .max_age(time::Duration::seconds(BOARD_MAX_AGE_SECS))
         .build()
 }

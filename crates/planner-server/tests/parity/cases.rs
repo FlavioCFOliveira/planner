@@ -1636,7 +1636,7 @@ fn names_with_spaces() -> Vec<Case> {
         named("a name with spaces: edit the project", "PATCH /", json!({"desc": "New."})),
         named("a name with spaces: new tag", "POST /tags", json!({"name": "spaced"})),
         named("a name with spaces: new board", "POST /boards", json!({"name": "Spaced", "tags": []})),
-        named("a name with spaces: edit a board", &format!("PATCH /boards/{BOARD}"), json!({"name": "Spaced"})),
+        named("a name with spaces: edit a board", &format!("PATCH /boards/{BOARD}"), json!({"base": base(), "name": "Spaced"})),
         named("a name with spaces: delete a board", &format!("DELETE /boards/{PLAIN_BOARD}"), Value::Null),
         named("a name with spaces: delete a Work Item", &format!("DELETE /workitems/{PLAIN}"), Value::Null),
     ]

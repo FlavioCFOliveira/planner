@@ -219,13 +219,7 @@ pub fn of_field<'a>(error: &'a FieldError, message: &str) -> [Option<Named<'a>>;
         limit
             .filter(|limit| !message.contains(&limit.to_string()))
             .map(|limit| ("Limit", Values::Number(limit))),
-        accepted
-            .filter(|dates| {
-                ![dates.from, dates.to]
-                    .iter()
-                    .all(|date| message.contains(&date.format()))
-            })
-            .map(|dates| ("Dates accepted", Values::Dates(dates))),
+        accepted.map(|dates| ("Dates accepted", Values::Dates(dates))),
     ]
     .map(|named| named.map(|(label, values)| Named { label, values }))
 }
@@ -420,11 +414,6 @@ mod tests {
                 error(FieldCode::OutOfRange).with_accepted(DateRange::ACCEPTED),
                 "M.",
                 "M. Dates accepted: 1000-01-01 to 9999-12-31.",
-            ),
-            (
-                error(FieldCode::OutOfRange).with_accepted(DateRange::ACCEPTED),
-                "From 1000-01-01 to 9999-12-31.",
-                "From 1000-01-01 to 9999-12-31.",
             ),
         ] {
             assert_eq!(sentence(message, of_field(&error, message)), expected);

@@ -1130,7 +1130,7 @@ mod tests {
                 vec![row(1, Epic, None, true), row(2, Feature, Some(1), false)],
             ),
             (
-                "parent chain longer than 3 links",
+                "parent chain longer than the kinds admit",
                 vec![
                     row(1, Feature, Some(4), false),
                     row(2, UserStory, Some(1), false),

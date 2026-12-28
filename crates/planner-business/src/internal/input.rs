@@ -234,7 +234,7 @@ impl Fields {
 
     /// A date member `YYYY-MM-DD` (web-api.md Representation): absent or empty after trimming
     /// is `None`; another form is `MALFORMED` citing `requirement`, and a date that no field
-    /// accepts [`Fields::refuse_date`].
+    /// accepts is `OUT_OF_RANGE`, stating those accepted (FR-PLT-037).
     pub fn date(
         &mut self,
         field: &'static str,

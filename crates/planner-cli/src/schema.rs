@@ -3442,7 +3442,7 @@ mod tests {
                 "USAGE",
                 "VALIDATION_FAILED",
             ],
-            &["MALFORMED", "REQUIRED"],
+            &["MALFORMED", "OUT_OF_RANGE", "REQUIRED"],
         ),
         (
             &["wi", "reopen"],
