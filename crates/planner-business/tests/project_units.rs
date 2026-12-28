@@ -15,13 +15,14 @@ use std::time::Duration;
 
 use planner_business_contracts::dto::{
     ActivityInput, ActivityItem, ActivityShow, BoardBase, BoardPatch, BoardReadInput,
-    CardColumnView, CardMoveInput, CardPageInput, CardPlace, CardPlacesView, ColumnOrderInput,
-    ColumnPatch, ColumnPlaceInput, CommentPatch, FilterInput, GanttFilterInput, NewBoardInput,
-    NewColumnInput, NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput,
-    NewWorkItemInput, PageInput, PlanningItem, PlanningItems, PlanningTarget, ReleaseInput,
-    ReleasePatch, SprintPatch, TagPatch, UserInput, WorkItemListInput, WorkItemPatch,
+    BulkEditFields, BulkEditInput, BulkEditParents, CardColumnView, CardMoveInput, CardPageInput,
+    CardPlace, CardPlacesView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch,
+    CreationOptions, FilterInput, GanttFilterInput, LinkRole, NewBoardInput, NewColumnInput,
+    NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, PageInput,
+    PlanningItem, PlanningItems, PlanningTarget, Progress, ReleaseInput, ReleasePatch, SprintPatch,
+    TagPatch, UserInput, WorkItemCandidates, WorkItemListInput, WorkItemPatch,
 };
-use planner_business_contracts::error::{Code, FieldCode};
+use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
 use planner_business_contracts::services::audit::IAuditService as _;
 use planner_business_contracts::services::boards::IBoardService as _;
@@ -42,7 +43,9 @@ use planner_data::page::{Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore as _, PhotoFileName};
 use planner_data::repositories::BoardCardFilter;
 use planner_domain::entities::{NewProject, Session};
-use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, Role};
+use planner_domain::enums::{
+    AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, Role, WorkItemKind,
+};
 use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId};
 use planner_domain::values::{PhotoKey, ProjectName, SessionIdHash};
 use support::*;
@@ -774,7 +777,15 @@ async fn fr_kbn_073_074_work_item_panel_with_every_value() {
     let shown = panel.release.as_ref().expect("release");
     assert_eq!((shown.id.get(), shown.name.as_str()), (release, "R1"));
     assert_eq!(panel.open_blockers, 2, "the closed Issue does not count");
-    assert_eq!(panel.children, Some((1, 3)));
+    assert_eq!(
+        panel.children,
+        Some(Progress {
+            closed: 1,
+            total: 3,
+            percent: 33
+        })
+    );
+    assert!(panel.assignee_assignable);
     assert_eq!(
         panel.detail.assignee.as_ref().map(|user| user.id),
         Some(p.member)
@@ -813,6 +824,7 @@ async fn fr_kbn_074_work_item_panel_without_values() {
     assert_eq!(panel.open_blockers, 0);
     assert_eq!(panel.children, None);
     assert_eq!(panel.detail.assignee, None);
+    assert!(!panel.assignee_assignable);
     assert_empty(&panel.detail.tags);
 }
 
@@ -843,6 +855,498 @@ async fn fr_kbn_073_work_item_panel_rights_and_unknown_item() {
 }
 
 /// The input of the list under `filter`, `limit` rows from `offset`.
+/// FR-WI-030, FR-WI-033, FR-WI-034: an assignee who became a `viewer`, lost the role or was
+/// deactivated stays the assignee and may no longer be assigned.
+#[tokio::test]
+async fn fr_wi_034_the_panel_says_whether_the_assignee_may_still_be_assigned() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let access = p.w.access();
+    let (viewer, former, gone) = (
+        p.w.user("Viewer", false).await,
+        p.w.user("Former", false).await,
+        p.w.user("Gone", false).await,
+    );
+    let mut items = Vec::new();
+    for user in [viewer, former, gone] {
+        p.w.role(p.id, user, Role::Member).await;
+        items.push(
+            p.wi_with("task", "T", |i| {
+                i.assignee = Some(UserInput::from(user.get()));
+            })
+            .await,
+        );
+    }
+    let assignable = async |id| {
+        let panel = wi
+            .work_item_panel(&p.viewer_c(), p.name, id)
+            .await
+            .expect("panel");
+        assert!(panel.detail.assignee.is_some());
+        panel.assignee_assignable
+    };
+    for id in &items {
+        assert!(assignable(*id).await);
+    }
+    access
+        .update_member(
+            &p.owner_c(),
+            p.name,
+            &UserInput::from(viewer.get()),
+            &planner_business_contracts::dto::MemberPatch {
+                role: Some("viewer".to_owned()),
+            },
+        )
+        .await
+        .expect("viewer");
+    access
+        .remove_member(&p.owner_c(), p.name, &UserInput::from(former.get()))
+        .await
+        .expect("removed");
+    p.w.deactivate(gone).await;
+    for id in &items {
+        assert!(!assignable(*id).await, "#{id}");
+    }
+}
+
+/// FR-VIEW-076, FR-VIEW-077, BR-WI-014, FR-CLS-002: which Work Items admit children, who may add
+/// one, and which may block others.
+#[tokio::test]
+async fn fr_view_076_077_what_the_page_of_each_kind_admits() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    for kind in WorkItemKind::ALL {
+        let id = p.wi(kind.as_str(), "W").await;
+        let page = async |caller| {
+            let page = wi.work_item_page(&caller, p.name, id).await.expect("page");
+            (page.admits_children, page.can_add_child, page.may_block)
+        };
+        let admits = !matches!(kind, WorkItemKind::Task | WorkItemKind::Issue);
+        let issue = kind == WorkItemKind::Issue;
+        assert_eq!(
+            page(p.member_c()).await,
+            (admits, admits, issue),
+            "{kind:?}"
+        );
+        assert_eq!(page(p.viewer_c()).await, (admits, false, issue), "{kind:?}");
+        p.close(id).await;
+        assert_eq!(page(p.member_c()).await, (admits, false, issue), "{kind:?}");
+    }
+}
+
+/// FR-VIEW-063, FR-VIEW-076: the create dialog offers every kind, or those the parent admits, which
+/// the creation then accepts; a parent that admits none, or does not exist, is refused, and so is a
+/// caller who may not create.
+#[tokio::test]
+async fn fr_view_063_076_the_options_of_the_create_dialog() {
+    let p = Proj::new().await;
+    let (views, wi) = (p.w.views(), p.w.work_items_unit());
+    let sprint = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let release = p.release("R1", None).await;
+    let options = views
+        .creation_options(&p.member_c(), p.name, None)
+        .await
+        .expect("options");
+    let assignable = views
+        .assignee_options(&p.member_c(), p.name)
+        .await
+        .expect("members")
+        .members;
+    let all = views
+        .filter_options(&p.member_c(), p.name)
+        .await
+        .expect("every Sprint and Release");
+    assert_eq!(
+        (all.sprints[0].id.get(), all.releases[0].id.get()),
+        (sprint, release)
+    );
+    assert_eq!(
+        options,
+        CreationOptions {
+            project: ProjectName::new(p.name).expect("name"),
+            parent: None,
+            kinds: WorkItemKind::ALL.to_vec(),
+            sprints: all.sprints,
+            releases: all.releases,
+            assignees: assignable,
+        }
+    );
+    for kind in WorkItemKind::ALL {
+        let parent = p.wi(kind.as_str(), "Parent").await;
+        let result = views
+            .creation_options(&p.member_c(), p.name, Some(&parent.to_string()))
+            .await;
+        if matches!(kind, WorkItemKind::Task | WorkItemKind::Issue) {
+            assert_code(result, Code::WiParentNotAllowed);
+            continue;
+        }
+        let offered = result.expect("options");
+        assert_eq!(
+            offered.parent.map(planner_domain::ids::WorkItemId::get),
+            Some(parent)
+        );
+        for child in WorkItemKind::ALL {
+            let input = NewWorkItemInput {
+                parent: Some(parent.to_string()),
+                ..wi_input(child.as_str())
+            };
+            let created = wi.create_work_item(&p.member_c(), p.name, &input).await;
+            assert_eq!(
+                created.is_ok(),
+                offered.kinds.contains(&child),
+                "{child:?} under {kind:?}"
+            );
+        }
+    }
+    for unknown in [999, 16_777_216] {
+        assert_code(
+            views
+                .creation_options(&p.member_c(), p.name, Some(&unknown.to_string()))
+                .await,
+            Code::NotFound,
+        );
+    }
+    // FR-PLT-036: a parent that is no number, before the permission check.
+    let error = assert_code(
+        views
+            .creation_options(&p.viewer_c(), p.name, Some("x"))
+            .await,
+        Code::ValidationFailed,
+    );
+    assert_eq!(error.errors()[0].field, "parent");
+    assert_role_refusal(
+        views.creation_options(&p.viewer_c(), p.name, None).await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+}
+
+/// The literals of `kinds`, as an application passes them.
+fn literals(kinds: &[WorkItemKind]) -> Vec<String> {
+    kinds.iter().map(|k| k.as_str().to_owned()).collect()
+}
+
+/// FR-VIEW-096, FR-SPR-011, FR-REL-007, BR-WI-014: for every set of one or two kinds, a field is
+/// admitted exactly when the bulk edit accepts it on a Work Item of each kind.
+#[tokio::test]
+async fn fr_view_096_a_field_is_admitted_when_the_bulk_edit_accepts_it() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let caller = p.member_c();
+    let sprint = p.sprint("S1", "2026-06-01", "2026-06-14").await;
+    let release = p.release("R1", None).await;
+    let mut items = Vec::new();
+    let mut parents = Vec::new();
+    for kind in WorkItemKind::ALL {
+        items.push(p.wi(kind.as_str(), "Item").await);
+        parents.push(p.wi(kind.as_str(), "Parent").await);
+    }
+    for (i, a) in WorkItemKind::ALL.into_iter().enumerate() {
+        for (j, b) in WorkItemKind::ALL.into_iter().enumerate().skip(i) {
+            let mut wiids = vec![items[i], items[j]];
+            wiids.dedup();
+            let accepted = async |input: BulkEditInput| {
+                let input = BulkEditInput {
+                    wiids: wiids.iter().map(ToString::to_string).collect(),
+                    ..input
+                };
+                wi.bulk_update_work_items(&caller, p.name, &input)
+                    .await
+                    .expect("bulk edit")
+                    .refused
+                    .is_empty()
+            };
+            let fields = wi
+                .bulk_edit_fields(&caller, p.name, &literals(&[a, b]))
+                .await
+                .expect("fields");
+            let input = BulkEditInput {
+                sprint: Some(Some(sprint.to_string())),
+                ..BulkEditInput::default()
+            };
+            assert_eq!(fields.sprint, accepted(input).await, "{a:?} {b:?}");
+            let input = BulkEditInput {
+                release: Some(Some(release.to_string())),
+                ..BulkEditInput::default()
+            };
+            assert_eq!(fields.release, accepted(input).await, "{a:?} {b:?}");
+            let mut allowed = Vec::new();
+            for (kind, parent) in WorkItemKind::ALL.into_iter().zip(&parents) {
+                let input = BulkEditInput {
+                    parent: Some(Some(parent.to_string())),
+                    ..BulkEditInput::default()
+                };
+                if accepted(input).await {
+                    allowed.push(kind);
+                }
+            }
+            let expected = match &fields.parent {
+                BulkEditParents::Kinds(kinds) => kinds.clone(),
+                BulkEditParents::Never | BulkEditParents::NoneInCommon => Vec::new(),
+            };
+            assert_eq!(allowed, expected, "{a:?} {b:?}");
+        }
+    }
+    // Why there is no parent: a kind that never has one, or no kind in common.
+    let why = async |kinds: &[WorkItemKind]| {
+        wi.bulk_edit_fields(&caller, p.name, &literals(kinds))
+            .await
+            .expect("fields")
+    };
+    assert_eq!(
+        why(&[WorkItemKind::Epic, WorkItemKind::Issue]).await,
+        BulkEditFields {
+            sprint: false,
+            release: false,
+            parent: BulkEditParents::Never
+        }
+    );
+    assert_eq!(
+        why(&[WorkItemKind::Feature, WorkItemKind::UserStory])
+            .await
+            .parent,
+        BulkEditParents::NoneInCommon
+    );
+}
+
+/// The ids found, and whether more match; `None` without a text.
+fn found(result: Result<Option<WorkItemCandidates>, BusinessError>) -> Option<(Vec<u32>, bool)> {
+    result.expect("candidates").map(|found| {
+        (
+            found.items.iter().map(|item| item.id.get()).collect(),
+            found.more,
+        )
+    })
+}
+
+/// FR-VIEW-095, FR-VIEW-041: the parents found are open and of a kind allowed for every kind given,
+/// by title or `#<id>`; the first 20.
+#[tokio::test]
+async fn fr_view_095_the_candidates_for_a_parent() {
+    use WorkItemKind::{Epic, Feature, Task, UserStory};
+
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let story = p.wi("userstory", "Pay by card").await;
+    let defect = p.wi("defect", "Pay twice").await;
+    let closed = p.wi("userstory", "Pay later").await;
+    p.close(closed).await;
+    let feature = p.wi("feature", "Pay").await;
+    p.wi("task", "Pay the invoice").await;
+    let search = async |kinds: &[WorkItemKind], q: &str| {
+        found(
+            wi.parent_candidates(&p.member_c(), p.name, &literals(kinds), q)
+                .await,
+        )
+    };
+    let some = |ids: &[u32]| Some((ids.to_vec(), false));
+    assert_eq!(search(&[Task, Task], " PAY ").await, some(&[story, defect]));
+    assert_eq!(search(&[UserStory], "pay").await, some(&[feature]));
+    assert_eq!(
+        search(&[Task], &format!("#{defect}")).await,
+        some(&[defect])
+    );
+    for q in [
+        format!("#{closed}"),
+        "#99999999999".to_owned(),
+        "none".to_owned(),
+    ] {
+        assert_eq!(search(&[Task], &q).await, some(&[]), "{q}");
+    }
+    for kinds in [vec![Epic], vec![Feature, UserStory]] {
+        assert_eq!(search(&kinds, "pay").await, some(&[]), "{kinds:?}");
+    }
+    for q in ["", "  "] {
+        assert_eq!(search(&[Task], q).await, None);
+    }
+    for _ in 0..18 {
+        p.wi("spike", "Pay").await;
+    }
+    let (ids, more) = search(&[Task], "pay").await.expect("a text");
+    assert_eq!((ids.len(), more), (20, false), "exactly 20 is whole");
+    p.wi("spike", "Pay").await;
+    let (ids, more) = search(&[Task], "pay").await.expect("a text");
+    assert_eq!((ids.len(), more), (20, true));
+}
+
+/// FR-VIEW-096: the kinds are judged by the business layer: none, or a text that is no kind, is
+/// refused; both reads have the level of the bulk edit.
+#[tokio::test]
+async fn fr_view_096_the_refusals_of_the_kinds() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let member = p.member_c();
+    let text = |list: &[&str]| -> Vec<String> { list.iter().map(|k| (*k).to_owned()).collect() };
+    for (kinds, code) in [
+        (text(&[]), FieldCode::Required),
+        (text(&["task", ""]), FieldCode::Required),
+        (text(&["Task"]), FieldCode::Malformed),
+    ] {
+        assert_field(
+            wi.bulk_edit_fields(&member, p.name, &kinds).await,
+            "kind",
+            code,
+        );
+        assert_field(
+            wi.parent_candidates(&member, p.name, &kinds, "a").await,
+            "kind",
+            code,
+        );
+    }
+    let task = text(&["task"]);
+    assert_role_refusal(
+        wi.bulk_edit_fields(&p.viewer_c(), p.name, &task).await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+    assert_role_refusal(
+        wi.parent_candidates(&p.viewer_c(), p.name, &task, "a")
+            .await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+}
+
+/// FR-VIEW-078, FR-WI-009: what a new blocking link may name in each direction: neither the Work
+/// Item itself nor one already linked in that direction, and only Issues for what blocks it.
+#[tokio::test]
+async fn fr_view_078_the_candidates_for_a_blocking_link() {
+    use LinkRole::{BlockedBy, Blocks};
+
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let (own, other, linked) = (
+        p.wi("issue", "Server").await,
+        p.wi("issue", "Server down").await,
+        p.wi("issue", "Server slow").await,
+    );
+    let task = p.wi("task", "Move the server").await;
+    p.block(linked, own).await;
+    let search = async |id, role, q: &str| {
+        found(wi.link_candidates(&p.member_c(), p.name, id, role, q).await)
+    };
+    let some = |ids: &[u32]| Some((ids.to_vec(), false));
+    assert_eq!(search(own, BlockedBy, " server").await, some(&[other]));
+    // The link in the other direction does not leave it out: the write refuses the cycle.
+    assert_eq!(
+        search(own, Blocks, "server").await,
+        some(&[other, linked, task])
+    );
+    p.block(own, task).await;
+    assert_eq!(search(own, Blocks, "server").await, some(&[other, linked]));
+    assert_eq!(
+        search(task, BlockedBy, "server").await,
+        some(&[other, linked])
+    );
+    assert_eq!(
+        search(task, BlockedBy, &format!("#{other}")).await,
+        some(&[other])
+    );
+    for q in [format!("#{own}"), format!("#{task}")] {
+        assert_eq!(search(task, BlockedBy, &q).await, some(&[]), "{q}");
+    }
+    assert_eq!(search(own, BlockedBy, " ").await, None);
+    // The Work Items left out never hide the others, however many they are.
+    for _ in 0..25 {
+        let issue = p.wi("issue", "Server").await;
+        p.block(issue, own).await;
+    }
+    let last = p.wi("issue", "Server").await;
+    assert_eq!(search(own, BlockedBy, "server").await, some(&[other, last]));
+    assert_code(
+        wi.link_candidates(&p.member_c(), p.name, task, Blocks, "server")
+            .await,
+        Code::WiBlockerNotIssue,
+    );
+    assert_code(
+        wi.link_candidates(&p.member_c(), p.name, 999, BlockedBy, "server")
+            .await,
+        Code::NotFound,
+    );
+    assert_role_refusal(
+        wi.link_candidates(&p.viewer_c(), p.name, own, BlockedBy, "server")
+            .await,
+        Some(Role::Viewer),
+        Role::Member,
+    );
+}
+
+/// TOQ-050, FR-WI-026, FR-AUD-017: a start edited by a control that shows whole seconds keeps its
+/// milliseconds when it was left as shown, with no entry in the audit log.
+#[tokio::test]
+async fn toq_050_a_start_left_as_shown_keeps_its_milliseconds() {
+    let p = Proj::new().await;
+    let wi = p.w.work_items_unit();
+    let stored = "2026-06-07T09:00:00.250Z";
+    let id = p
+        .wi_with("task", "T", |i| i.starteddt = Some(stored.to_owned()))
+        .await;
+    let edit = async |given: Option<&str>, base: Option<&str>| {
+        let patch = WorkItemPatch {
+            starteddt: given.map(|text| Some(text.to_owned())),
+            starteddt_stored: base.map(str::to_owned),
+            ..WorkItemPatch::default()
+        };
+        wi.update_work_item(&p.member_c(), p.name, id, &patch)
+            .await
+            .map(|detail| {
+                detail
+                    .item
+                    .starteddt
+                    .map(planner_domain::time::UtcDateTimeMs::format)
+            })
+    };
+    let since = p.log().await.len();
+    for given in ["2026-06-07T09:00:00", " 2026-06-07T09:00:00Z "] {
+        assert_eq!(
+            edit(Some(given), Some(stored)).await.expect("edit"),
+            Some(stored.to_owned()),
+            "{given}"
+        );
+    }
+    assert_eq!(
+        edit(None, Some(stored)).await.expect("no start given"),
+        Some(stored.to_owned())
+    );
+    assert_eq!(p.log().await.len(), since, "nothing changed");
+    for (given, base, want) in [
+        (
+            "2026-06-07T09:00:01",
+            Some(stored),
+            Some("2026-06-07T09:00:01.000Z"),
+        ),
+        (
+            "2026-06-07T09:00:00.100",
+            Some(stored),
+            Some("2026-06-07T09:00:00.100Z"),
+        ),
+        (
+            "2026-06-07T09:00:00",
+            Some(""),
+            Some("2026-06-07T09:00:00.000Z"),
+        ),
+        (
+            "2026-06-07T09:00:00",
+            None,
+            Some("2026-06-07T09:00:00.000Z"),
+        ),
+        ("", Some(stored), None),
+    ] {
+        assert_eq!(
+            edit(Some(given), base).await.expect("edit").as_deref(),
+            want,
+            "{given} from {base:?}"
+        );
+    }
+    for base in ["junk", "2026-06-07T09:00:00Z", "2026-06-07T09:00:00.25Z"] {
+        assert_field(
+            edit(Some("2026-06-07T09:00:00"), Some(base)).await,
+            "starteddt_stored",
+            FieldCode::Malformed,
+        );
+    }
+}
+
 fn rows_input(filter: &[(&str, &str)], limit: &str, offset: &str) -> WorkItemListInput {
     WorkItemListInput {
         filter: FilterInput {
@@ -3822,6 +4326,17 @@ async fn fr_spr_030_032_fr_rel_027_planning_items_by_group() {
         assert_eq!(planning_rows(&items.unstarted), unstarted, "{target:?}");
         assert_eq!(planning_rows(&items.ongoing), in_progress, "{target:?}");
         assert_eq!(planning_rows(&items.completed), completed, "{target:?}");
+        // FR-SPR-034: 2 of 6 in the Sprint, 2 of 7 in the Release.
+        let total = u32::try_from(2 + unstarted.len() + in_progress.len()).expect("total");
+        assert_eq!(
+            items.progress,
+            Some(Progress {
+                closed: 2,
+                total,
+                percent: if total == 6 { 33 } else { 28 }
+            }),
+            "{target:?}"
+        );
     }
 }
 
@@ -3852,6 +4367,14 @@ async fn fr_spr_034_planning_items_leave_out_unassigned_children() {
         [(story, "userstory", "Story", None)]
     );
     assert_eq!((items.ongoing.len(), items.completed.len()), (0, 0));
+    assert_eq!(
+        items.progress,
+        Some(Progress {
+            closed: 0,
+            total: 1,
+            percent: 0
+        })
+    );
 }
 
 /// FR-SPR-031, FR-SPR-036, FR-REL-029: a target without a Work Item gives three empty groups; an

@@ -128,8 +128,8 @@
 
 {#- What a search of Work Items shows of one it found: kind, title, `#id`, and the state when it is
     closed. -#}
-{%- macro found_item(row) -%}
-{% call icon(crate::templates::boards::kind_icon(row.item.kind()), "") %}{% endcall %}<span class="visually-hidden">{{ row.item.kind().as_str() +}} </span><span class="text-break">{{ row.item.title.as_str() }}</span> <span class="text-secondary">#{{ row.item.id.get() }}</span>{% if row.item.closeddt().is_some() +%} {% call state_badge(true) %}{% endcall %}{% endif %}
+{%- macro found_item(item) -%}
+{% call icon(crate::templates::boards::kind_icon(item.kind()), "") %}{% endcall %}<span class="visually-hidden">{{ item.kind().as_str() +}} </span><span class="text-break">{{ item.title.as_str() }}</span> <span class="text-secondary">#{{ item.id.get() }}</span>{% if item.closeddt().is_some() +%} {% call state_badge(true) %}{% endcall %}{% endif %}
 {%- endmacro -%}
 
 {#- One tag column in the list of a board form: the hidden `tag` field, a handle, the pill and
@@ -188,24 +188,23 @@
 {%- endmacro -%}
 
 {#- The kind of a new Work Item, with the definitions of the kinds (FR-WI-001): the select
-    `<prefix>-kind`, which takes the focus of the dialog that holds it with `focus`. Under a
-    `parent` of a given kind, only the kinds it admits are offered, the first one chosen
-    (BR-WI-014, FR-VIEW-076). -#}
-{%- macro kind_field(prefix, focus, parent) -%}
+    `<prefix>-kind`, which takes the focus of the dialog that holds it with `focus`. Only `kinds`
+    are offered; without `ask`, the first one is chosen (FR-VIEW-076). -#}
+{%- macro kind_field(prefix, focus, kinds, ask) -%}
 <div class="mb-3">
 <label class="form-label" for="{{ prefix }}-kind">Kind</label>
 <select class="form-select" id="{{ prefix }}-kind" name="kind" required{% if focus +%} data-dialog-focus{% endif %}>
-{%- if parent.is_none() +%}
+{%- if ask +%}
 <option value="">Choose a kind</option>
 {%- endif %}
-{%- for (kind, _) in crate::templates::work_items::WORK_ITEM_KINDS if crate::templates::work_items::admits(parent, kind) %}
+{%- for kind in kinds %}
 <option value="{{ kind.as_str() }}">{{ kind.as_str() }}</option>
 {%- endfor %}
 </select>
 <details class="form-hint mt-2">
 <summary>Kinds</summary>
 <dl class="mb-0">
-{%- for (kind, definition) in crate::templates::work_items::WORK_ITEM_KINDS if crate::templates::work_items::admits(parent, kind) %}
+{%- for (kind, definition) in crate::templates::work_items::WORK_ITEM_KINDS if kinds.contains(kind) %}
 <dt>{{ kind.as_str() }}</dt>
 <dd>{{ definition }}</dd>
 {%- endfor %}
@@ -299,8 +298,7 @@
     `summary`. `p` is the project name. -#}
 {%- macro tree_node(p, node) -%}
 <span class="badge">{{ node.kind.as_str() }}</span> <span class="text-secondary">#{{ node.id.get() }}</span> <a href="/projects/{{ p.as_str() }}/workitems/{{ node.id.get() }}">{{ node.title.as_str() }}</a>
-{%- if let Some(progress) = node.progress %}
-{%- let n = crate::templates::overview::percent(progress) +%} <span class="planner-tree-progress"><span class="text-secondary">{{ progress.closed }}/{{ progress.total }}</span>{% call progress_bar(n) %}{% endcall %}</span>
+{%- if let Some(progress) = node.progress +%} <span class="planner-tree-progress"><span class="text-secondary">{{ progress.closed }}/{{ progress.total }}</span>{% call progress_bar(progress.percent) %}{% endcall %}</span>
 {%- endif %}
 {%- endmacro -%}
 

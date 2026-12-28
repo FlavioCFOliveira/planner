@@ -6,7 +6,7 @@
 //! `<details>` or to close the levels that end after it. Integer arithmetic only, so the render
 //! keeps its single allocation (testing.md T9).
 
-use planner_business_contracts::dto::{TaskProgress, WorkItemTreeNode};
+use planner_business_contracts::dto::WorkItemTreeNode;
 
 /// The `depth` of node `i`, 0 past the end of the list.
 fn depth(nodes: &[WorkItemTreeNode], i: usize) -> u8 {
@@ -28,23 +28,14 @@ pub fn closes(nodes: &[WorkItemTreeNode], i: &usize) -> u8 {
     depth(nodes, *i).saturating_sub(depth(nodes, i.saturating_add(1)))
 }
 
-/// The filled share of a progress bar, ⌊100 × `closed` / `total`⌋ (FR-VIEW-025); 0 for a
-/// `total` of 0, which the business layer never returns.
-#[must_use]
-pub fn percent(progress: &TaskProgress) -> u64 {
-    (u64::from(progress.closed) * 100)
-        .checked_div(u64::from(progress.total))
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
-    use planner_business_contracts::dto::{TaskProgress, WorkItemTreeNode};
+    use planner_business_contracts::dto::WorkItemTreeNode;
     use planner_domain::enums::WorkItemKind;
     use planner_domain::ids::WorkItemId;
     use planner_domain::values::Title;
 
-    use super::{closes, has_children, percent};
+    use super::{closes, has_children};
 
     fn nodes(depths: &[u8]) -> Vec<WorkItemTreeNode> {
         depths
@@ -69,14 +60,5 @@ mod tests {
         assert_eq!(ends, [0, 0, 0, 0, 2, 1, 0]);
         let deep = nodes(&[0, 1, 2, 3]);
         assert_eq!(closes(&deep, &3), 3, "past the end, depth is 0");
-    }
-
-    #[test]
-    fn percent_is_the_floor() {
-        let p = |closed, total| percent(&TaskProgress { closed, total });
-        assert_eq!(
-            [p(1, 3), p(2, 3), p(2, 2), p(0, 5), p(0, 0)],
-            [33, 66, 100, 0, 0]
-        );
     }
 }

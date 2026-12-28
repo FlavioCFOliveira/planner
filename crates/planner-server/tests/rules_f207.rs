@@ -935,6 +935,47 @@ async fn fr_wi_026_starteddt_keeps_its_milliseconds_and_closes_keep_their_order(
         json!([{"field": "starteddt", "code": "MALFORMED", "requirement": "FR-WI-026"}])
     );
 
+    // TOQ-050: the value shown by a control of whole seconds, with the one it was opened with, says
+    // the same through the WEBSITE and the WEB API: unchanged, with no entry in the audit log.
+    let shown = "2026-12-07T09:00:00";
+    for (path_of, stored) in [
+        ("api", "2026-12-07T09:00:00.250Z"),
+        ("web", "2026-12-07T09:00:00.750Z"),
+    ] {
+        env.patch(
+            wi,
+            &planner_business_contracts::dto::WorkItemPatch {
+                starteddt: Some(Some(stored.to_owned())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("a start with milliseconds");
+        let since = log(&env).await.len();
+        let response = if path_of == "api" {
+            client
+                .api(Method::PATCH, &path, &token)
+                .json(&json!({"starteddt": shown, "starteddt_stored": stored}))
+                .send()
+                .await
+        } else {
+            client
+                .web_form(
+                    Method::PATCH,
+                    &format!("/projects/{PROJECT}/workitems/{wi}"),
+                    &env.member.session,
+                    &[("starteddt", shown), ("starteddt_stored", stored)],
+                )
+                .send()
+                .await
+        }
+        .expect("send");
+        assert_eq!(response.status().as_u16(), 200, "{path_of}");
+        let start = env.get(wi).await.item.starteddt.expect("a start");
+        assert_eq!(start.format(), stored, "{path_of}");
+        assert_eq!(log(&env).await.len(), since, "{path_of}: nothing changed");
+    }
+
     // A Task and its User Story closed one after the other, within one second: increasing
     // `closeddt` and audit `createddt`, in the W15 form.
     let story = env.wi("userstory", None).await;

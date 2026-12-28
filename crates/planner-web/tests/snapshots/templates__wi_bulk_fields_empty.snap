@@ -1,0 +1,5 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div data-parents=""><p data-bulk-why="sprint">Epics and Features cannot be assigned to a Sprint.</p><p data-bulk-why="parent">Epics, Defects, Refactorings, Spikes and Issues have no parent.</p></div>

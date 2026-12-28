@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    ActivityInput, ActivityItem, ActivityShow, BulkEditInput, BulkEditResult, FilterMode,
-    FilterView, NewWorkItemInput, ParentTitle, ReleaseOption, ResultPage, SprintOption,
-    TagApplication, WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView,
-    WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView,
-    WorkItemState, WorkItemView,
+    ActivityInput, ActivityItem, ActivityShow, BulkEditFields, BulkEditInput, BulkEditParents,
+    BulkEditResult, FilterMode, FilterView, LinkRole, NewWorkItemInput, ParentTitle, ReleaseOption,
+    ResultPage, SprintOption, TagApplication, WorkItemActivityView, WorkItemCandidates,
+    WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView,
+    WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code};
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -22,7 +22,9 @@ use planner_data::repositories::{
     ActivityFilter, ActivityKey, BlockingFilter, CommentFilter, WorkItemEnds, WorkItemFilter,
 };
 use planner_data::source::IDataSource;
-use planner_domain::entities::{Blocking, BlockingKey, NewWorkItem, ParentRef, WorkItem};
+use planner_domain::entities::{
+    Blocking, BlockingKey, EntityError, NewWorkItem, ParentRef, WorkItem,
+};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
@@ -39,8 +41,8 @@ use crate::internal::clock::IClock;
 use crate::internal::closing;
 use crate::internal::designators::{self, NamedUser};
 use crate::internal::filter;
-use crate::internal::input::{Fields, page_request, project_path, work_item_path};
-use crate::internal::outputs::comment_view;
+use crate::internal::input::{Fields, page_request, project_path, trimmed, work_item_path};
+use crate::internal::outputs::{comment_view, progress};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
     blockings, comments, project_settings, releases, sprints, tags, work_items,
@@ -650,8 +652,17 @@ where
                 .await
                 .map_err(from_op)?
                 .get(&id)
-                .copied();
+                .and_then(|&(closed, total)| progress(closed, total));
+        let assignee_assignable = match detail.item.assignee() {
+            Some(user) => {
+                assignee::is_assignable::<B, R>(&*self.deps.central, grant.project.id, user)
+                    .await
+                    .map_err(from_op)?
+            }
+            None => false,
+        };
         Ok(WorkItemPanelView {
+            assignee_assignable,
             detail,
             parent,
             sprint,
@@ -760,9 +771,15 @@ where
                 .map(|entry| activity::entry_view(&users, entry))
                 .transpose()
         };
+        let kind = detail.item.kind();
+        let admits_children = !kind.allowed_child_kinds().is_empty();
         Ok(WorkItemPageView {
             assignee_has_photo: own.assignee_has_photo,
             overdue: own.overdue,
+            admits_children,
+            // `can_close`: the caller may write and the Work Item is open.
+            can_add_child: detail.can_close && admits_children,
+            may_block: work_item_detail::may_block(kind),
             blocked_by: linked(&detail.blocked_by),
             blocks: linked(&detail.blocks),
             created: entry(ends.created)?,
@@ -799,6 +816,39 @@ where
                 (tx, result)
             })
             .await
+    }
+
+    /// The Work Items among those that `conditions` keep which `text` finds, by title or by
+    /// `#<id>` (FR-VIEW-041), in ascending id: the first [`CANDIDATES`]. One page is read, with a
+    /// plain read, which decides nothing.
+    async fn candidates(
+        &self,
+        name: &ProjectName,
+        conditions: Vec<Condition>,
+        text: &str,
+    ) -> Result<WorkItemCandidates, BusinessError> {
+        let mut query = WorkItemQuery {
+            conditions,
+            search: None,
+        };
+        query.search = Some(filter::search(text, &mut query));
+        let page = calls::list_view::<B, P::WorkItems>(
+            self.deps.project.work_items(),
+            None,
+            name,
+            &query,
+            &PageRequest {
+                offset: 0,
+                limit: CANDIDATES,
+                order: Order::Asc,
+            },
+        )
+        .await
+        .map_err(from_op)?;
+        Ok(WorkItemCandidates {
+            more: page.total > u32::from(CANDIDATES),
+            items: page.items,
+        })
     }
 
     /// Creates a Work Item (data-integrity-and-concurrency.md, Rule enforcement): S on the
@@ -1206,6 +1256,9 @@ where
         self.detail(name, item, &permission).await
     }
 }
+
+/// The Work Items a search of candidates gives (FR-VIEW-078, FR-VIEW-095).
+const CANDIDATES: u16 = 20;
 
 /// Which state change [`WorkItemService::change_state`] makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1801,6 +1854,74 @@ where
         input: &BulkEditInput,
     ) -> Result<BulkEditResult, BusinessError> {
         bulk_edit::bulk_edit(&self.deps, caller, project, input).await
+    }
+
+    async fn bulk_edit_fields(
+        &self,
+        caller: &Caller,
+        project: &str,
+        kinds: &[String],
+    ) -> Result<BulkEditFields, BusinessError> {
+        let kinds = bulk_edit::kinds(kinds)?;
+        self.deps.check_read(caller, project, Need::Write).await?;
+        Ok(bulk_edit::admitted(&kinds))
+    }
+
+    async fn parent_candidates(
+        &self,
+        caller: &Caller,
+        project: &str,
+        kinds: &[String],
+        q: &str,
+    ) -> Result<Option<WorkItemCandidates>, BusinessError> {
+        let kinds = bulk_edit::kinds(kinds)?;
+        let grant = self.deps.check_read(caller, project, Need::Write).await?;
+        let Some(text) = trimmed(Some(q)) else {
+            return Ok(None);
+        };
+        let BulkEditParents::Kinds(parents) = bulk_edit::admitted(&kinds).parent else {
+            return Ok(Some(WorkItemCandidates::default()));
+        };
+        self.candidates(
+            grant.project.name(),
+            vec![Condition::KindIn(parents), Condition::Open],
+            text,
+        )
+        .await
+        .map(Some)
+    }
+
+    async fn link_candidates(
+        &self,
+        caller: &Caller,
+        project: &str,
+        id: u32,
+        role: LinkRole,
+        q: &str,
+    ) -> Result<Option<WorkItemCandidates>, BusinessError> {
+        let grant = self.deps.check_read(caller, project, Need::Write).await?;
+        let id = work_item_path(id)?;
+        let name = grant.project.name();
+        let item =
+            work_items::get::<B, P::WorkItems>(self.deps.project.work_items(), None, name, &id)
+                .await
+                .map_err(from_op)?
+                .ok_or_else(work_item_not_found)?;
+        let mut conditions = vec![Condition::IdNot(id)];
+        match role {
+            LinkRole::BlockedBy => {
+                conditions.push(Condition::KindIn(vec![WorkItemKind::Issue]));
+                conditions.push(Condition::NotBlocking(id));
+            }
+            LinkRole::Blocks if !work_item_detail::may_block(item.kind()) => {
+                return Err(entity_refusal(EntityError::BlockerNotIssue(item.kind())));
+            }
+            LinkRole::Blocks => conditions.push(Condition::NotBlockedBy(id)),
+        }
+        match trimmed(Some(q)) {
+            None => Ok(None),
+            Some(text) => self.candidates(name, conditions, text).await.map(Some),
+        }
     }
 
     async fn delete_work_item(

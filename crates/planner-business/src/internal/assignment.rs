@@ -136,6 +136,15 @@ impl From<Refused> for OpError {
     }
 }
 
+/// Whether every one of `kinds` may join a Sprint, or a Release (FR-SPR-011, FR-REL-007).
+#[must_use]
+pub fn admits(plan: Plan, kinds: &[WorkItemKind]) -> bool {
+    kinds.iter().all(|kind| match plan {
+        Plan::Sprint => kind.may_join_sprint(),
+        Plan::Release => kind.may_join_release(),
+    })
+}
+
 /// Whether a Work Item of `kind` may go from `current` to `target`, both of `plan` and locked by
 /// the caller; `None` is no Sprint, or no Release. The caller has found that they differ.
 ///
@@ -148,11 +157,7 @@ pub fn check(
     current: Option<End>,
     target: Option<End>,
 ) -> Result<(), Refused> {
-    let admitted = match plan {
-        Plan::Sprint => kind.may_join_sprint(),
-        Plan::Release => kind.may_join_release(),
-    };
-    if target.is_some() && !admitted {
+    if target.is_some() && !admits(plan, &[kind]) {
         return Err(Refused::Kind(plan));
     }
     match (current, target) {

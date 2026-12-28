@@ -17,6 +17,7 @@ use planner_business_contracts::services::views::IViewService as _;
 use planner_business_contracts::services::work_items::IWorkItemService as _;
 use planner_domain::enums::Role;
 use planner_domain::ids::SprintId;
+use planner_domain::time::UtcDateTimeMs;
 use support::*;
 
 /// Every refused field, with its code and its requirement.
@@ -426,6 +427,56 @@ async fn fr_wi_012_starteddt_takes_a_whole_minute() {
         let fields = refused(unit.create_work_item(&p.member_c(), p.name, &new).await);
         assert_eq!(fields[0].0, "starteddt", "{bad}");
     }
+}
+
+/// TOQ-050, FR-WI-026: a start date-time left as a control shows it, in whole seconds or, when they
+/// are zero, in whole minutes, keeps its milliseconds; another one replaces it. The value it was
+/// edited from has only the form of the outputs.
+#[tokio::test]
+async fn toq_050_a_start_left_as_shown_keeps_its_milliseconds() {
+    let p = Proj::new().await;
+    let unit = p.w.work_items_unit();
+    let item = p.wi("task", "Task").await;
+    let edit = async |given: &str, stored: Option<&str>| {
+        let patch = WorkItemPatch {
+            starteddt: Some(Some(given.to_owned())),
+            starteddt_stored: stored.map(str::to_owned),
+            ..WorkItemPatch::default()
+        };
+        unit.update_work_item(&p.member_c(), p.name, item, &patch)
+            .await
+    };
+    let stored = "2026-06-01T09:00:00.750Z";
+    edit(stored, None).await.expect("stored");
+    let entries = p.log().await.len();
+    for shown in [
+        "2026-06-01T09:00",
+        "2026-06-01T09:00:00",
+        "2026-06-01T09:00:00Z",
+    ] {
+        let kept = edit(shown, Some(stored)).await.expect("kept");
+        assert_eq!(
+            kept.item.starteddt.map(UtcDateTimeMs::format).as_deref(),
+            Some(stored),
+            "{shown}"
+        );
+    }
+    assert_eq!(p.log().await.len(), entries, "nothing changed");
+    for other in ["2026-06-01T09:00", "2026-06-01T09:00:00.75Z", "abc"] {
+        assert_eq!(
+            refused(edit("2026-06-01T09:00", Some(other)).await),
+            [(
+                "starteddt_stored".to_owned(),
+                FieldCode::Malformed,
+                "FR-WI-026"
+            )],
+            "{other}"
+        );
+    }
+    let changed = edit("2026-06-01T09:01", Some(stored))
+        .await
+        .expect("changed");
+    assert_eq!(changed.item.starteddt, Some(at_ms("2026-06-01T09:01:00")));
 }
 
 /// FR-CLI-018, FR-VIEW-040: an e-mail address in the assignee filter is a user for a token and no

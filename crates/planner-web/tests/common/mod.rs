@@ -20,15 +20,16 @@ use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, AdminUserView, AppliedFilter, AppliedToken, AssigneeOptions,
     AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef,
     BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions, BoardView, BulkEditFailure,
-    BulkEditItem, BulkEditOptions, BulkEditRefusal, BulkEditResult, CallerContext, CardColumnView,
-    CardPlace, CardPlacesView, ColumnName, CommentView, ConsentView, FilterField, FilterOp,
-    FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel,
-    GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem,
-    PlanningItems, PlanningTarget, ProfileView, ProjectContext, ProjectMember, ProjectSwitcher,
-    ReadableProject, ReleaseOption, ReleaseView, ResultPage, SpecialValue, SprintOption,
-    SprintView, TagOptions, TaskProgress, TokenView, UserCard, UserRef, UserSearchResult,
-    WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView, WorkItemRowView,
-    WorkItemRowsView, WorkItemTree, WorkItemTreeNode, WorkItemView,
+    BulkEditFields, BulkEditItem, BulkEditOptions, BulkEditParents, BulkEditRefusal,
+    BulkEditResult, CallerContext, CardColumnView, CardPlace, CardPlacesView, ColumnName,
+    CommentView, ConsentView, CreationOptions, FilterField, FilterOp, FilterOptions,
+    FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow,
+    GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem, PlanningItems, PlanningTarget,
+    ProfileView, Progress, ProjectContext, ProjectMember, ProjectSwitcher, ReadableProject,
+    ReleaseOption, ReleaseView, ResultPage, SpecialValue, SprintOption, SprintView, TagOptions,
+    TokenView, UserCard, UserRef, UserSearchResult, WorkItemActivityView, WorkItemCandidates,
+    WorkItemDetail, WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView,
+    WorkItemTree, WorkItemTreeNode, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_domain::entities::{
@@ -554,6 +555,16 @@ pub fn span(from: u32, to: u32, inverted: bool) -> GanttSpan {
     GanttSpan { from, to, inverted }
 }
 
+/// The progress of `total` Work Items, at least one, of which `closed` are closed.
+#[must_use]
+pub fn progress(closed: u32, total: u32) -> Progress {
+    Progress {
+        closed,
+        total,
+        percent: u8::try_from(u64::from(closed) * 100 / u64::from(total)).expect("percent"),
+    }
+}
+
 /// A Work Item tree node; `progress` is `(closed, total)`.
 #[must_use]
 pub fn tree_node(
@@ -568,7 +579,7 @@ pub fn tree_node(
         kind,
         title: title(text),
         depth,
-        progress: progress.map(|(closed, total)| TaskProgress { closed, total }),
+        progress: progress.map(|(closed, total)| self::progress(closed, total)),
     }
 }
 
@@ -729,6 +740,15 @@ pub struct World {
     /// The Sprints and Releases of the bulk edit, those of `options`, and an outcome of it, set by
     /// [`World::new`].
     pub bulk_options: BulkEditOptions,
+    /// What the bulk edit admits: nothing but a Release (an Epic), everything (a Task), or no
+    /// parent in common (a Feature and a User Story).
+    pub bulk_fields: BulkEditFields,
+    /// What the create form offers for `form_parent`, set by [`World::new`].
+    pub creation: CreationOptions,
+    /// What the searches of Work Items find, for the parent of a bulk edit and for a blocking
+    /// link, set by [`World::new`]: the rows of the list and of `page`.
+    pub parents: WorkItemCandidates,
+    pub links: WorkItemCandidates,
     pub bulk_result: BulkEditResult,
     pub options: FilterOptions,
     /// The filter of the Work Item list, as applied.
@@ -823,7 +843,53 @@ impl World {
             releases: w.options.releases.clone(),
         };
         w.bulk_result = bulk_result(variant);
+        w.bulk_fields = bulk_fields(variant);
+        w.creation = creation(&w);
+        w.parents = found(&w.wi_rows.page.items, variant);
+        w.links = found(&w.page.blocked_by, variant);
         w
+    }
+}
+
+/// The outcome of a search that found `rows`; more match in the maximal variant.
+#[must_use]
+pub fn found(rows: &[WorkItemRowView], variant: Variant) -> WorkItemCandidates {
+    WorkItemCandidates {
+        items: rows.iter().map(|row| row.item.clone()).collect(),
+        more: variant == Variant::Maximal,
+    }
+}
+
+fn bulk_fields(variant: Variant) -> BulkEditFields {
+    let parent = match variant {
+        Variant::Empty => BulkEditParents::Never,
+        Variant::Typical => BulkEditParents::Kinds(vec![
+            WorkItemKind::UserStory,
+            WorkItemKind::Defect,
+            WorkItemKind::Refactoring,
+            WorkItemKind::Spike,
+        ]),
+        Variant::Maximal => BulkEditParents::NoneInCommon,
+    };
+    BulkEditFields {
+        sprint: variant == Variant::Typical,
+        release: variant != Variant::Maximal,
+        parent,
+    }
+}
+
+/// The options of the create form opened with the parent of `w`.
+fn creation(w: &World) -> CreationOptions {
+    CreationOptions {
+        project: w.project.name.clone(),
+        parent: w.form_parent.map(|(id, _)| id),
+        kinds: w.form_parent.map_or_else(
+            || WorkItemKind::ALL.to_vec(),
+            |(_, kind)| kind.allowed_child_kinds(),
+        ),
+        sprints: w.options.sprints.clone(),
+        releases: w.options.releases.clone(),
+        assignees: w.assignee_options.members.clone(),
     }
 }
 
@@ -943,8 +1009,13 @@ pub fn issue_row(id: u32, title: &str, open: bool) -> WorkItemRowView {
 
 /// The item page of `panel` without entries in the audit log and without links.
 #[must_use]
-pub const fn bare_page(panel: WorkItemPanelView) -> WorkItemPageView {
+pub fn bare_page(panel: WorkItemPanelView) -> WorkItemPageView {
+    let kind = panel.detail.item.kind();
+    let admits_children = !kind.allowed_child_kinds().is_empty();
     WorkItemPageView {
+        admits_children,
+        can_add_child: panel.detail.can_close && admits_children,
+        may_block: kind == WorkItemKind::Issue,
         panel,
         assignee_has_photo: false,
         overdue: false,
@@ -1379,6 +1450,7 @@ fn planning_items(variant: Variant) -> PlanningItems {
                 item(6, WorkItemKind::Task, "Register the client", None),
                 item(7, WorkItemKind::Spike, "Compare the libraries", ana()),
             ],
+            progress: Some(progress(2, 4)),
         },
         Variant::Maximal => {
             let (spaced, solid) = (payload(200), "W".repeat(200));
@@ -1394,6 +1466,7 @@ fn planning_items(variant: Variant) -> PlanningItems {
                 unstarted: pair(16_777_210, None, None),
                 ongoing: pair(16_777_212, long(), nameless()),
                 completed: pair(16_777_214, None, long()),
+                progress: Some(progress(2, 6)),
             }
         }
     }
@@ -1491,6 +1564,7 @@ fn empty() -> World {
         release: None,
         open_blockers: 0,
         children: None,
+        assignee_assignable: false,
     };
     World {
         variant: Variant::Empty,
@@ -1534,6 +1608,17 @@ fn empty() -> World {
         },
         form_parent: None,
         bulk_options: BulkEditOptions::default(),
+        bulk_fields: bulk_fields(Variant::Empty),
+        creation: CreationOptions {
+            project: project_name("demo"),
+            parent: None,
+            kinds: Vec::new(),
+            sprints: Vec::new(),
+            releases: Vec::new(),
+            assignees: Vec::new(),
+        },
+        parents: WorkItemCandidates::default(),
+        links: WorkItemCandidates::default(),
         bulk_result: BulkEditResult::default(),
         options: FilterOptions {
             sprints: Vec::new(),
@@ -1601,6 +1686,7 @@ fn empty() -> World {
             issueddt: datetime(2026, 11, 1, 0, 0, 0),
             expiresdt: datetime(2026, 12, 1, 0, 0, 0),
             last_use: None,
+            revoked: true,
             can_revoke: false,
         },
         consent: consent(user(2, None), TokenKind::SetupToken),
@@ -1811,7 +1897,8 @@ fn typical() -> World {
             name: releases[0].name().clone(),
         }),
         open_blockers: 2,
-        children: Some((1, 3)),
+        children: Some(progress(1, 3)),
+        assignee_assignable: true,
     };
     World {
         variant: Variant::Typical,
@@ -1881,6 +1968,17 @@ fn typical() -> World {
         },
         form_parent: Some((work_items[0].id, work_items[0].kind())),
         bulk_options: BulkEditOptions::default(),
+        bulk_fields: bulk_fields(Variant::Empty),
+        creation: CreationOptions {
+            project: project_name("demo"),
+            parent: None,
+            kinds: Vec::new(),
+            sprints: Vec::new(),
+            releases: Vec::new(),
+            assignees: Vec::new(),
+        },
+        parents: WorkItemCandidates::default(),
+        links: WorkItemCandidates::default(),
         bulk_result: BulkEditResult::default(),
         options: FilterOptions {
             sprints: sprints
@@ -2068,6 +2166,7 @@ fn typical() -> World {
                 issueddt: datetime(2026, 11, 30, 14, 5, 9),
                 expiresdt: datetime(2026, 12, 30, 14, 5, 9),
                 last_use: Some(datetime(2026, 11, 30, 14, 5, 9)),
+                revoked: false,
                 can_revoke: true,
             }],
             120,
@@ -2080,6 +2179,7 @@ fn typical() -> World {
             issueddt: datetime(2026, 11, 30, 14, 5, 9),
             expiresdt: datetime(2026, 12, 30, 14, 5, 9),
             last_use: Some(datetime(2026, 12, 1, 9, 15, 0)),
+            revoked: false,
             can_revoke: true,
         },
         consent: consent(user(1, Some("Admin")), TokenKind::Login),
@@ -2362,7 +2462,9 @@ fn maximal() -> World {
             name: releases[0].name().clone(),
         }),
         open_blockers: 1,
-        children: Some((0, 1_000)),
+        children: Some(progress(0, 1_000)),
+        // User 9 is not in `assignee_options` (FR-WI-034).
+        assignee_assignable: false,
     };
     World {
         variant: Variant::Maximal,
@@ -2442,6 +2544,17 @@ fn maximal() -> World {
         },
         form_parent: Some((wid(99), WorkItemKind::UserStory)),
         bulk_options: BulkEditOptions::default(),
+        bulk_fields: bulk_fields(Variant::Empty),
+        creation: CreationOptions {
+            project: project_name("demo"),
+            parent: None,
+            kinds: Vec::new(),
+            sprints: Vec::new(),
+            releases: Vec::new(),
+            assignees: Vec::new(),
+        },
+        parents: WorkItemCandidates::default(),
+        links: WorkItemCandidates::default(),
         bulk_result: BulkEditResult::default(),
         options: FilterOptions {
             sprints: sprints
@@ -2687,6 +2800,7 @@ fn maximal() -> World {
                     issueddt: datetime(2024, 2, 29, 0, 0, 0),
                     expiresdt: datetime(2025, 2, 28, 23, 59, 59),
                     last_use: Some(datetime(2025, 1, 29, 23, 59, 59)),
+                    revoked: false,
                     can_revoke: true,
                 },
                 TokenView {
@@ -2696,6 +2810,7 @@ fn maximal() -> World {
                     issueddt: datetime(2026, 11, 30, 14, 5, 9),
                     expiresdt: datetime(2027, 11, 30, 14, 5, 9),
                     last_use: None,
+                    revoked: true,
                     can_revoke: false,
                 },
             ],
@@ -2709,6 +2824,7 @@ fn maximal() -> World {
             issueddt: datetime(2024, 2, 29, 0, 0, 0),
             expiresdt: datetime(2025, 2, 28, 23, 59, 59),
             last_use: None,
+            revoked: false,
             can_revoke: true,
         },
         consent: consent(user(9, Some(XSS)), TokenKind::SetupToken),

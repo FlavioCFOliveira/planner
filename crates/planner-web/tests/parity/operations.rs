@@ -331,6 +331,7 @@ pub fn operations() -> Vec<Operation> {
             optional("planstart", "2026-12-07", DATES),
             optional("planend", "2026-12-08", DATES),
             optional("starteddt", "2026-12-07T10:11:12Z", DATE_TIMES),
+            text_or("starteddt_stored", "2026-12-07T10:11:12.250Z", DATE_TIMES),
             id16("sprint", "2"),
             id16("release", "1"),
             field("assignee", "2", Kind::User),
@@ -340,13 +341,13 @@ pub fn operations() -> Vec<Operation> {
                 "starteddt",
                 "the stored value without its milliseconds",
                 "starteddt=2026-12-01T09:00:00&starteddt_stored=2026-12-01T09:00:00.750Z",
-                r#"{"starteddt":"2026-12-01T09:00:00"}"#,
+                r#"{"starteddt":"2026-12-01T09:00:00","starteddt_stored":"2026-12-01T09:00:00.750Z"}"#,
             ),
             Extra::body(
                 "starteddt",
                 "another value than the one stored",
                 "starteddt=2026-12-01T09:00:01&starteddt_stored=2026-12-01T09:00:00.750Z",
-                r#"{"starteddt":"2026-12-01T09:00:01"}"#,
+                r#"{"starteddt":"2026-12-01T09:00:01","starteddt_stored":"2026-12-01T09:00:00.750Z"}"#,
             ),
         ]),
         operation(
@@ -891,6 +892,7 @@ pub const ONE_PATH_ONLY: &[OnePathOnly] = &[
         routes: &[
             ("GET", "/projects/{p}/workitems/bulk"),
             ("POST", "/projects/{p}/workitems/bulk"),
+            ("GET", "/projects/{p}/workitems/bulk/fields"),
             ("GET", "/projects/{p}/workitems/bulk/parents"),
         ],
     },

@@ -23,7 +23,7 @@ use crate::internal::audit_writer::AuditWriter;
 use crate::internal::changes::WorkItemChanges;
 use crate::internal::clock::IClock;
 use crate::internal::designators::NamedUser;
-use crate::internal::input::Fields;
+use crate::internal::input::{Fields, trimmed};
 use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::{
     conflict, entity_refusal, internal, not_found, reference_not_found, work_item_not_found,
@@ -218,6 +218,18 @@ impl Edit {
         let planend = fields.patch_date("planend", patch.planend.as_ref(), "FR-WI-011");
         let starteddt =
             fields.patch_date_time_ms("starteddt", patch.starteddt.as_ref(), "FR-WI-012");
+        // The value read, as every output writes it (FR-PLT-009): a value entered in another form
+        // that the same reading takes is refused.
+        let stored = fields.date_time_ms(
+            "starteddt_stored",
+            patch.starteddt_stored.as_deref(),
+            "FR-WI-026",
+        );
+        if let Some(at) = stored
+            && trimmed(patch.starteddt_stored.as_deref()) != Some(at.format().as_str())
+        {
+            fields.refuse("starteddt_stored", FieldCode::Malformed, "FR-WI-026");
+        }
         let parent = fields.patch_number("parent", patch.parent.as_ref(), "FR-WI-015");
         let sprint = fields.patch_number("sprint", patch.sprint.as_ref(), "FR-SPR-010");
         let release = fields.patch_number("release", patch.release.as_ref(), "FR-REL-006");
@@ -235,7 +247,7 @@ impl Edit {
             parent,
             planstart,
             planend,
-            starteddt,
+            starteddt: starteddt.map(|given| given.map(|at| with_milliseconds(at, stored))),
             sprint: sprint.map(|s| s.map(SprintId::new)),
             release: release.map(|r| r.map(ReleaseId::new)),
             assignee: None,
@@ -263,6 +275,17 @@ impl Edit {
             item.starteddt = starteddt;
         }
     }
+}
+
+/// The start date-time `given`, edited from `stored` by a control that shows whole seconds: `stored`
+/// when `given` is it without its milliseconds, so that a value left as it was shown keeps them
+/// (TOQ-050, FR-WI-026) and nothing changes (FR-AUD-017).
+fn with_milliseconds(given: UtcDateTimeMs, stored: Option<UtcDateTimeMs>) -> UtcDateTimeMs {
+    stored
+        .filter(|stored| {
+            given.millisecond() == 0 && given.to_whole_seconds() == stored.to_whole_seconds()
+        })
+        .unwrap_or(given)
 }
 
 /// The new `ParentRef` of `item`, locked X, for the parent `parent` asked for (FR-WI-022): the

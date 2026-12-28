@@ -30,6 +30,8 @@
 //! string (FR-PRJ-020); every target is a level-R `GET` page without role, which every project
 //! of the project list grants, so FR-PRJ-021's fallback is reached by no target today.
 
+use std::sync::{Arc, OnceLock};
+
 use axum::extract::{MatchedPath, Request};
 use axum::http::{HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::Next;
@@ -129,25 +131,32 @@ pub fn page_project(uri: &Uri) -> Option<&str> {
         .filter(|segment| !segment.is_empty())
 }
 
+/// The project that a project page shows, `ProjectContext::name` as the business layer gave it to
+/// the handler ([`super::extract::Web::project`]).
+#[derive(Debug, Clone, Default)]
+pub struct ShownProject(Arc<OnceLock<ProjectName>>);
+
+impl ShownProject {
+    /// Records `name`; a page shows one project, so the first one stays.
+    pub fn set(&self, name: &ProjectName) {
+        self.0.get_or_init(|| name.clone());
+    }
+}
+
 /// P8: writes the remembered-project cookie on every 200 full-page response of a project page,
 /// with the page's project (security.md, Remembered-project cookie, Written). A 200 render
 /// proves the user may open the page (FR-PRJ-015). Fragments, error responses and pages
 /// outside any project write none; the write renews `Max-Age` each time (FR-PRJ-014).
-pub async fn remember_project(request: Request, next: Next) -> Response {
-    let project = full_page(
-        request.method(),
-        request
-            .extensions()
-            .get::<MatchedPath>()
-            .map(MatchedPath::as_str),
-    )
-    .filter(|row| row.project_page)
-    .and_then(|_| page_project(request.uri()))
-    // The value is written only when it is exactly a valid project name, the page's
-    // `ProjectContext.name` of a 200 response.
-    .and_then(|p| ProjectName::new(p).ok().filter(|name| name.as_str() == p));
+pub async fn remember_project(mut request: Request, next: Next) -> Response {
+    let route = request.extensions().get::<MatchedPath>();
+    let shown = full_page(request.method(), route.map(MatchedPath::as_str))
+        .filter(|row| row.project_page)
+        .map(|_| ShownProject::default());
+    if let Some(shown) = &shown {
+        request.extensions_mut().insert(shown.clone());
+    }
     let mut response = next.run(request).await;
-    if let Some(name) = project
+    if let Some(name) = shown.as_ref().and_then(|shown| shown.0.get())
         && response.status() == StatusCode::OK
         && let Ok(value) =
             HeaderValue::from_str(&p8_cookies::remember_project(name.as_str()).to_string())

@@ -10,11 +10,11 @@ expression: "html::normalise(&out)"
 <div class="row g-3 mb-3">
 <div class="col-md-6">
 <label class="form-label" for="tag-name">Name</label>
-<input type="text" class="form-control" id="tag-name" name="name" required pattern="[a-z0-9_\-]{1,50}" value="">
+<input type="text" class="form-control" id="tag-name" name="name" required value="">
 </div>
 <div class="col-md-6">
 <label class="form-label" for="tag-value">Value</label>
-<input type="text" class="form-control" id="tag-value" name="value" pattern="[a-z0-9_\-]{1,50}" value="">
+<input type="text" class="form-control" id="tag-value" name="value" value="">
 <small class="form-hint">Optional: empty for a simple tag, a value for a scoped tag <code>name::value</code>.</small>
 </div>
 </div>

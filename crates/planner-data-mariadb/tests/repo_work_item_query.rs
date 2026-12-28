@@ -17,10 +17,10 @@ use planner_data::page::{Order, PageRequest};
 use planner_data::query::{Condition, ReleaseState, Search, WorkItemQuery};
 use planner_data::repositories::{IBoardCardRepository, IWorkItemRepository};
 use planner_data_mariadb::repositories::project::{
-    BoardCardRepository, BoardColumnRepository, BoardRepository, WorkItemRepository,
-    WorkItemTagRepository,
+    BlockingRepository, BoardCardRepository, BoardColumnRepository, BoardRepository,
+    WorkItemRepository, WorkItemTagRepository,
 };
-use planner_domain::entities::{BoardColumn, NewBoard, ParentRef, WorkItemTag};
+use planner_domain::entities::{Blocking, BoardColumn, NewBoard, ParentRef, WorkItemTag};
 use planner_domain::enums::{BoardColumnKind, WorkItemKind};
 use planner_domain::ids::{BoardColumnId, UserId, WorkItemId};
 use planner_domain::values::{Name200, ProjectName, WipLimit};
@@ -257,6 +257,11 @@ async fn fr_view_037_041_every_condition_of_the_query() {
         ),
         ("parent None", vec![Condition::ParentNone], vec![p_, three]),
         ("parent Any", vec![Condition::ParentAny], vec![one, two]),
+        (
+            "another Work Item",
+            vec![Condition::IdNot(parent)],
+            vec![one, two, three],
+        ),
         ("Never", vec![Condition::Never], vec![]),
         (
             "assignee = 7, sprint = 1, open",
@@ -552,4 +557,34 @@ async fn fr_kbn_043_a_column_renumbered_for_a_card_moved_to_an_end() {
         order().await,
         [(f.ids[3], 1), (f.ids[0], 2), (f.ids[2], 3), (f.ids[1], 4)]
     );
+}
+
+/// FR-VIEW-078: the links of each direction leave a Work Item out of the candidates of that
+/// direction only, whatever their number.
+#[tokio::test]
+async fn fr_view_078_a_query_leaves_out_the_work_items_already_linked() {
+    let (env, p) = Env::project().await;
+    let mut issues = Vec::new();
+    for title in ["A", "B", "C"] {
+        let issue = new_work_item(WorkItemKind::Issue, title, None, None, None);
+        issues.push(create_work_item_with(&env, &p, &issue).await);
+    }
+    let [a, b, c] = issues[..] else {
+        panic!("three Issues");
+    };
+    let links = BlockingRepository::new(env.pool.clone());
+    for (blocker, blocked) in [(a, b), (b, c)] {
+        let link = Blocking::new((blocker, WorkItemKind::Issue), blocked).expect("link");
+        links.create(None, &p, &link).await.expect("create");
+    }
+    let repo = WorkItemRepository::new(env.pool.clone());
+    for (what, condition, want) in [
+        ("not blocking B", Condition::NotBlocking(b), vec![b, c]),
+        ("not blocked by B", Condition::NotBlockedBy(b), vec![a, b]),
+        ("not blocking A", Condition::NotBlocking(a), vec![a, b, c]),
+        ("not blocked by A", Condition::NotBlockedBy(a), vec![a, c]),
+    ] {
+        let want: Vec<u32> = want.iter().map(|id| id.get()).collect();
+        assert_eq!(kept(&repo, &p, only(vec![condition])).await, want, "{what}");
+    }
 }

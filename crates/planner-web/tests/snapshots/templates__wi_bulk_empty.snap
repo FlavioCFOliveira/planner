@@ -3,7 +3,9 @@ source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
 <fieldset data-bulk-fields disabled>
-<legend class="visually-hidden">Changes to the selected Work Items</legend><span hidden data-bulk-kind="epic" data-release data-parents=""></span><span hidden data-bulk-kind="feature" data-release data-parents="epic "></span><span hidden data-bulk-kind="userstory" data-sprint data-release data-parents="feature "></span><span hidden data-bulk-kind="task" data-sprint data-release data-parents="userstory defect refactoring spike "></span><span hidden data-bulk-kind="defect" data-sprint data-release data-parents=""></span><span hidden data-bulk-kind="refactoring" data-sprint data-release data-parents=""></span><span hidden data-bulk-kind="spike" data-sprint data-release data-parents=""></span><span hidden data-bulk-kind="issue" data-sprint data-parents=""></span><p class="text-secondary" data-bulk-hint>Select Work Items in the list to change them.</p>
+<legend class="visually-hidden">Changes to the selected Work Items</legend>
+<div hidden data-bulk-admitted data-url="/projects/demo/workitems/bulk/fields" hx-sync="replace"></div>
+<p class="text-secondary" data-bulk-hint>Select Work Items in the list to change them.</p>
 <div class="mb-3">
 <label class="form-label" for="wi-bulk-state">State</label>
 <select class="form-select" id="wi-bulk-state" name="state" autocomplete="off">
@@ -34,24 +36,23 @@ expression: "html::normalise(&out)"
 <select class="form-select" id="wi-bulk-sprint" name="sprint" autocomplete="off" aria-describedby="wi-bulk-sprint-why">
 <option value="" selected>No change</option>
 <option value="none">No Sprint</option></select>
-<div class="form-hint" id="wi-bulk-sprint-why" hidden>Epics and Features cannot be assigned to a Sprint.</div>
+<div class="form-hint" id="wi-bulk-sprint-why" hidden></div>
 </div>
 <div class="mb-3">
 <label class="form-label" for="wi-bulk-release">Release</label>
 <select class="form-select" id="wi-bulk-release" name="release" autocomplete="off" aria-describedby="wi-bulk-release-why">
 <option value="" selected>No change</option>
 <option value="none">No Release</option></select>
-<div class="form-hint" id="wi-bulk-release-why" hidden>Issues cannot be assigned to a Release.</div>
+<div class="form-hint" id="wi-bulk-release-why" hidden></div>
 </div>
 <div>
 <label class="form-label" for="wi-bulk-parent">Parent</label>
-<select class="form-select" id="wi-bulk-parent" name="parent" autocomplete="off" aria-describedby="wi-bulk-parent-why wi-bulk-parent-mixed">
+<select class="form-select" id="wi-bulk-parent" name="parent" autocomplete="off" aria-describedby="wi-bulk-parent-why">
 <option value="" selected>No change</option>
 <option value="none">No parent</option>
 <option value="find">Find a Work Item…</option>
 </select>
-<div class="form-hint" id="wi-bulk-parent-why" hidden>Epics, Defects, Refactorings, Spikes and Issues have no parent.</div>
-<div class="form-hint" id="wi-bulk-parent-mixed" hidden>No kind of Work Item can be the parent of all the selected ones.</div>
+<div class="form-hint" id="wi-bulk-parent-why" hidden></div>
 <div class="mt-2" data-bulk-find hidden>
 <input type="search" class="form-control" name="q" placeholder="Title or #id" aria-label="Find the parent" autocomplete="off" data-bulk-search hx-get="/projects/demo/workitems/bulk/parents" hx-trigger="input delay:300ms" hx-target="#wi-bulk-parents">
 <div class="mt-2" id="wi-bulk-parents" aria-live="polite"></div>

@@ -2,8 +2,8 @@
 //! progress (FR-SPR-030…036, FR-REL-027…029).
 //!
 //! One view model, [`PlanningSection`], and one fragment, `fragments/planning_items.html`, serve
-//! both pages. The groups are shown whole, with no pagination block (FR-SPR-033): the counts and
-//! the progress are the lengths of the groups the business layer returns from one read.
+//! both pages. The groups are shown whole, with no pagination block (FR-SPR-033): the counts are
+//! the lengths of the groups the business layer returns from one read, with their progress.
 //! Addresses are written through [`fmt::Display`], so a render allocates nothing for them
 //! (LA28, testing.md T9).
 
@@ -84,14 +84,6 @@ impl<'a> PlanningSection<'a> {
     #[must_use]
     pub const fn total(&self) -> usize {
         self.open() + self.closed()
-    }
-
-    /// The progress, ⌊100 × closed / total⌋, so 100 only when every Work Item is closed; `None`
-    /// without a Work Item (FR-SPR-034).
-    #[must_use]
-    pub const fn percent(&self) -> Option<usize> {
-        // No overflow: a project holds at most 2^24 - 1 Work Items (D2).
-        (self.closed() * 100).checked_div(self.total())
     }
 
     /// The Work Item list filtered to the open Work Items (FR-SPR-035).

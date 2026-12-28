@@ -3,9 +3,10 @@
 use super::fake_service;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    ActivityInput, BulkEditInput, BulkEditResult, NewWorkItemInput, TagApplication,
-    WorkItemActivityView, WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView,
-    WorkItemPanelView, WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
+    ActivityInput, BulkEditFields, BulkEditInput, BulkEditResult, LinkRole, NewWorkItemInput,
+    TagApplication, WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemListInput,
+    WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch, WorkItemRowView,
+    WorkItemRowsView, WorkItemView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::work_items::IWorkItemService;
@@ -65,6 +66,24 @@ fake_service! {
             project: &str => String,
             input: &BulkEditInput => BulkEditInput,
         ) -> BulkEditResult;
+        fn bulk_edit_fields(
+            caller: &Caller => Caller,
+            project: &str => String,
+            kinds: &[String] => Vec<String>,
+        ) -> BulkEditFields;
+        fn parent_candidates(
+            caller: &Caller => Caller,
+            project: &str => String,
+            kinds: &[String] => Vec<String>,
+            q: &str => String,
+        ) -> Option<WorkItemCandidates>;
+        fn link_candidates(
+            caller: &Caller => Caller,
+            project: &str => String,
+            id: u32 => u32,
+            role: LinkRole => LinkRole,
+            q: &str => String,
+        ) -> Option<WorkItemCandidates>;
         fn delete_work_item(
             caller: &Caller => Caller,
             project: &str => String,

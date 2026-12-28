@@ -569,6 +569,10 @@ pub fn script_all(s: &FakeServices, w: &World) {
     wi.update_work_item.set_default(Ok(w.detail.clone()));
     wi.bulk_update_work_items
         .set_default(Ok(w.bulk_result.clone()));
+    wi.bulk_edit_fields.set_default(Ok(w.bulk_fields.clone()));
+    wi.parent_candidates
+        .set_default(Ok(Some(w.parents.clone())));
+    wi.link_candidates.set_default(Ok(Some(w.links.clone())));
     wi.delete_work_item.set_default(Ok(()));
     wi.close_work_item.set_default(Ok(w.detail.clone()));
     wi.reopen_work_item.set_default(Ok(w.detail.clone()));
@@ -658,6 +662,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
     v.bulk_edit_options.set_default(Ok(w.bulk_options.clone()));
     v.assignee_options
         .set_default(Ok(w.assignee_options.clone()));
+    v.creation_options.set_default(Ok(w.creation.clone()));
     v.work_item_tree.set_default(Ok(w.tree.clone()));
     v.planning_items.set_default(Ok(w.planning_items.clone()));
     v.resolve_filter

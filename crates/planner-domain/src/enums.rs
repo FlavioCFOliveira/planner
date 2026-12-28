@@ -61,9 +61,26 @@ impl WorkItemKind {
     /// names them (web-api.md Errors, `allowed_parent_kinds`).
     #[must_use]
     pub fn allowed_parent_kinds(self) -> Vec<Self> {
+        Self::common_parent_kinds(&[self])
+    }
+
+    /// The kinds that every one of `kinds` may have as parent under BR-WI-014, in FR-WI-001
+    /// order: the parents that Work Items of these kinds can share (FR-VIEW-095).
+    #[must_use]
+    pub fn common_parent_kinds(kinds: &[Self]) -> Vec<Self> {
         Self::ALL
             .into_iter()
-            .filter(|parent| self.may_have_parent_of(*parent))
+            .filter(|parent| kinds.iter().all(|kind| kind.may_have_parent_of(*parent)))
+            .collect()
+    }
+
+    /// The kinds a Work Item of this kind may have as children under BR-WI-014, in FR-WI-001
+    /// order; empty for a kind that never has children.
+    #[must_use]
+    pub fn allowed_child_kinds(self) -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|child| child.may_have_parent_of(self))
             .collect()
     }
 

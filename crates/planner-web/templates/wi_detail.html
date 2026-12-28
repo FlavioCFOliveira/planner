@@ -82,14 +82,14 @@
 <div class="wi-panel-field"><div class="wi-panel-label">Last change</div><div class="wi-panel-value">{% if let Some(e) = page.updated %}{{ e.entry.createddt()|utc_datetime +}} by {%+ call m::user(e.user) %}{% endcall %}{% else %}<span class="text-secondary">None</span>{% endif %}</div></div>
 </div>
 </aside>
-{%- if self.shows_children() %}
+{%- if page.admits_children || children.total > 0 %}
 <section class="card wi-page-children" id="children" data-item-part>
 <div class="card-header">
 <h2 class="card-title">Children</h2>
-{%- if let Some((closed, total)) = view.children %}
-<div class="wi-children-progress"><span>{{ closed }}/{{ total +}} closed</span>{% call m::progress_bar(self.children_percent()) %}{% endcall %}</div>
+{%- if let Some(progress) = view.children %}
+<div class="wi-children-progress"><span>{{ progress.closed }}/{{ progress.total +}} closed</span>{% call m::progress_bar(progress.percent) %}{% endcall %}</div>
 {%- endif %}
-{%- if self.can_add_child() %}
+{%- if page.can_add_child %}
 <div class="card-actions"><button type="button" class="btn btn-sm" hx-get="/projects/{{ p }}/workitems/new?parent={{ w }}" hx-target="#wi-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New child</button></div>
 {%- endif %}
 </div>

@@ -107,7 +107,13 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
         false,
     ),
     (
-        "/projects/demo/workitems/bulk/parents?child=task&q=sign",
+        "/projects/demo/workitems/bulk/fields?kind=task",
+        Shape::Fragment,
+        "data-parents=\"userstory defect refactoring spike\"",
+        false,
+    ),
+    (
+        "/projects/demo/workitems/bulk/parents?kind=task&q=sign",
         Shape::Fragment,
         "data-bulk-parent=\"10\"",
         false,
@@ -3785,6 +3791,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/projects/{p}/user-search",
     "/projects/{p}/workitems/new",
     "/projects/{p}/workitems/bulk",
+    "/projects/{p}/workitems/bulk/fields",
     "/projects/{p}/workitems/bulk/parents",
     "/projects/{p}/workitems/{id}/links/new",
     "/projects/{p}/workitems/{id}/links/search",
@@ -4204,6 +4211,18 @@ async fn fr_prj_015_a_full_project_page_writes_the_remembered_project() {
     }
 }
 
+/// FR-PRJ-014: the cookie holds the name that the business layer gave, whatever the address says.
+#[tokio::test]
+async fn fr_prj_014_the_remembered_project_is_the_one_the_business_layer_named() {
+    let app = App::scripted();
+    let response = app.send(Req::get("/projects/%64emo/tags").session()).await;
+    assert_eq!(response.status, StatusCode::OK);
+    let cookie = response
+        .set_cookie("__Host-planner_project")
+        .expect("cookie");
+    assert_eq!(cookie_value(cookie), "demo");
+}
+
 #[tokio::test]
 async fn fr_prj_015_no_other_response_writes_the_remembered_project() {
     let app = App::scripted();
@@ -4452,72 +4471,36 @@ async fn fr_auth_057_the_result_page_names_the_device() {
 // TOQ-050: the stored start date-time of the Work Item edit form (FR-WI-026, FR-AUD-017)
 // ---------------------------------------------------------------------------------------------
 
-/// The `starteddt` member the business layer receives for a Work Item edit form `body`.
-async fn starteddt_sent(body: &str) -> (StatusCode, Option<Option<String>>) {
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::new(Method::PATCH, "/projects/demo/workitems/10")
-                .web_write()
-                .form(body),
-        )
-        .await;
-    let calls = app.services.work_items().update_work_item.calls();
-    (
-        response.status,
-        calls.first().and_then(|c| c.3.starteddt.clone()),
-    )
-}
-
+/// TOQ-050: the value of the control and the value it was opened with go to the business layer as
+/// given, which compares them.
 #[tokio::test]
-async fn toq_050_an_unchanged_start_keeps_its_milliseconds() {
-    // The control edits seconds: submitted equal to the stored value truncated to the second,
-    // the stored value is sent, so nothing changes.
-    let (status, sent) = starteddt_sent(
-        "title=T&starteddt=2026-12-07T09%3A00%3A00&starteddt_stored=2026-12-07T09%3A00%3A00.250Z",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(sent, Some(Some("2026-12-07T09:00:00.250Z".to_owned())));
-}
-
-#[tokio::test]
-async fn toq_050_a_changed_second_sends_the_submitted_value() {
-    let (status, sent) = starteddt_sent(
-        "title=T&starteddt=2026-12-07T09%3A00%3A01&starteddt_stored=2026-12-07T09%3A00%3A00.250Z",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(sent, Some(Some("2026-12-07T09:00:01".to_owned())));
-    // A cleared control clears the start date-time.
-    let (_, sent) =
-        starteddt_sent("title=T&starteddt=&starteddt_stored=2026-12-07T09%3A00%3A00.250Z").await;
-    assert_eq!(sent, Some(Some(String::new())));
-    // An empty stored value (no start date-time stored) leaves the submitted value as is.
-    let (_, sent) =
-        starteddt_sent("title=T&starteddt=2026-12-07T09%3A00%3A00&starteddt_stored=").await;
-    assert_eq!(sent, Some(Some("2026-12-07T09:00:00".to_owned())));
-}
-
-#[tokio::test]
-async fn toq_050_a_stored_value_outside_the_w15_form_is_refused_before_the_business_layer() {
-    for stored in [
-        "2026-12-07T09%3A00%3A00Z",
-        "2026-12-07T09%3A00%3A00.25Z",
-        "junk",
+async fn toq_050_the_start_and_the_value_it_was_edited_from_are_passed_as_given() {
+    for (form, starteddt, stored) in [
+        (
+            "starteddt=2026-12-07T09%3A00%3A00&starteddt_stored=2026-12-07T09%3A00%3A00.250Z",
+            Some("2026-12-07T09:00:00"),
+            Some("2026-12-07T09:00:00.250Z"),
+        ),
+        ("starteddt=&starteddt_stored=junk", Some(""), Some("junk")),
+        ("starteddt_stored=", None, Some("")),
+        ("starteddt=x", Some("x"), None),
     ] {
         let app = App::scripted();
         let response = app
             .send(
                 Req::new(Method::PATCH, "/projects/demo/workitems/10")
                     .web_write()
-                    .form(format!(
-                        "title=T&starteddt=2026-12-07T09%3A00%3A00&starteddt_stored={stored}"
-                    )),
+                    .form(form),
             )
             .await;
-        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{stored}");
-        assert_no_operation(&app.services, stored);
+        assert_eq!(response.status, StatusCode::OK, "{form}");
+        let patch = &app.services.work_items().update_work_item.calls()[0].3;
+        assert_eq!(
+            patch.starteddt,
+            starteddt.map(|text| Some(text.to_owned())),
+            "{form}"
+        );
+        assert_eq!(patch.starteddt_stored.as_deref(), stored, "{form}");
     }
 }
 
@@ -5543,6 +5526,7 @@ async fn fr_kbn_076_077_a_save_changes_its_field_only() {
             Some("starteddt"),
             WorkItemPatch {
                 starteddt: Some(Some(String::new())),
+                starteddt_stored: Some(String::new()),
                 ..WorkItemPatch::default()
             },
         ),
@@ -6483,191 +6467,138 @@ async fn fr_view_073_each_section_of_the_page() {
     assert!(!text.contains("name=\"drawer\""), "{text}");
 }
 
-/// FR-VIEW-076, FR-VIEW-063: the create dialog opened from an item page has the parent filled in
-/// and only the kinds it admits; a parent that admits none, is unknown or is no number is refused.
+/// FR-VIEW-076, FR-VIEW-063: the create dialog shows what one read of the business layer offers for
+/// the parent, whose refusals it renders.
 #[tokio::test]
 async fn fr_view_076_the_dialog_of_a_new_child() {
     let new = "/projects/demo/workitems/new";
+    for (query, parent) in [("", None), ("?parent=10", Some(10))] {
+        let app = App::scripted();
+        let mut options = common::World::new(common::Variant::Typical).creation;
+        options.parent = parent.map(common::wid);
+        options.kinds = vec![planner_domain::enums::WorkItemKind::UserStory];
+        app.services.views().creation_options.push_ok(options);
+        let response = app
+            .send(Req::get(&format!("{new}{query}")).session().htmx())
+            .await;
+        assert_html(&response, StatusCode::OK, query);
+        let text = response.text();
+        let value = parent.map_or(String::new(), |id: u32| id.to_string());
+        assert!(
+            text.contains(&format!(
+                "name=\"parent\" inputmode=\"numeric\" value=\"{value}\""
+            )),
+            "{text}"
+        );
+        assert!(text.contains("<option value=\"userstory\">"));
+        assert!(!text.contains("<option value=\"task\">"), "{text}");
+        let calls = app.services.views().creation_options.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            (calls[0].1.as_str(), calls[0].2.clone()),
+            ("demo", parent.map(|id| id.to_string()))
+        );
+        assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
+        assert_eq!(app.services.projects().write_context.call_count(), 0);
+    }
+    for (refusal, status) in [
+        (
+            error(ErrorKind::Conflict, Code::WiParentNotAllowed).with_requirement("FR-WI-016"),
+            StatusCode::CONFLICT,
+        ),
+        (
+            error(ErrorKind::NotFound, Code::NotFound),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"),
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let app = App::scripted();
+        app.services.views().creation_options.push_err(refusal);
+        let response = app
+            .send(Req::get(&format!("{new}?parent=10")).session().htmx())
+            .await;
+        assert_eq!(response.status, status);
+    }
+    // What it says is the business layer's to judge; twice is no parameter (P6).
     let app = App::scripted();
-    let response = app
-        .send(Req::get(&format!("{new}?parent=10")).session().htmx())
+    app.send(Req::get(&format!("{new}?parent=x")).session().htmx())
         .await;
-    assert_html(&response, StatusCode::OK, "a feature");
-    let text = response.text();
-    assert!(text.contains("name=\"parent\" inputmode=\"numeric\" value=\"10\""));
-    assert!(text.contains("<option value=\"userstory\">"));
-    assert!(!text.contains("<option value=\"task\">"), "{text}");
-    assert_eq!(app.services.work_items().get_work_item.calls()[0].2, 10);
-
+    assert_eq!(
+        app.services.views().creation_options.calls()[0]
+            .2
+            .as_deref(),
+        Some("x")
+    );
     let app = App::scripted();
-    let mut detail = common::World::new(common::Variant::Typical).detail;
-    detail.item = common::Wi::minimal(10, "A task").build();
-    app.services.work_items().get_work_item.push_ok(detail);
     let response = app
-        .send(Req::get(&format!("{new}?parent=10")).session().htmx())
+        .send(
+            Req::get(&format!("{new}?parent=1&parent=2"))
+                .session()
+                .htmx(),
+        )
         .await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    assert!(response.text().contains("INVALID_REQUEST"));
-    let app = App::scripted();
-    app.services
-        .work_items()
-        .get_work_item
-        .push_err(error(ErrorKind::NotFound, Code::NotFound));
-    let response = app
-        .send(Req::get(&format!("{new}?parent=999")).session().htmx())
-        .await;
-    assert_eq!(response.status, StatusCode::NOT_FOUND);
-    for bad in ["parent=x", "parent=1&parent=2"] {
-        let app = App::scripted();
-        let response = app
-            .send(Req::get(&format!("{new}?{bad}")).session().htmx())
-            .await;
-        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{bad}");
-        assert_no_operation(&app.services, bad);
-    }
+    assert_no_operation(&app.services, "two parents");
 }
 
-/// The rows of Issues `ids`, as one page of a list of `total`.
-fn issues(
-    ids: std::ops::RangeInclusive<u32>,
-    total: u32,
-) -> planner_business_contracts::dto::WorkItemRowsView {
-    let rows = ids
-        .map(|id| common::issue_row(id, &format!("Issue {id}"), true))
-        .collect();
-    planner_business_contracts::dto::WorkItemRowsView {
-        page: common::paged(rows, total, 1),
-        filter: planner_business_contracts::dto::AppliedFilter::default(),
-        open: total,
-        closed: 0,
-    }
-}
-
-/// The ids offered by the search of a blocking link.
-fn offered(html: &str) -> Vec<u32> {
-    html.split("name=\"wiid\" value=\"")
-        .skip(1)
-        .map(|rest| {
-            rest.split('"')
-                .next()
-                .expect("a closing quote")
-                .parse()
-                .expect("an id")
-        })
-        .collect()
-}
-
-/// FR-VIEW-078, FR-VIEW-041: the search passes the text, by title or `#<id>`, as the list reads it,
-/// with `kind=issue` for what blocks the Work Item; it leaves out the Work Item itself and those
-/// already linked, and shows the first 20.
+/// FR-VIEW-078, FR-VIEW-041: the search passes the role and the text as given and shows what the
+/// business layer found; without a text there is nothing to show.
 #[tokio::test]
 async fn fr_view_078_the_search_of_a_blocking_link() {
+    use planner_business_contracts::dto::{LinkRole, WorkItemCandidates};
     let search = "/projects/demo/workitems/10/links/search";
-    let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-    // Work Item 10 is blocked by 12.
-    let app = App::scripted();
-    app.services
-        .work_items()
-        .list_work_item_rows
-        .push_ok(issues(10..=14, 5));
-    let response = app
-        .send(
-            Req::get(&format!("{search}?role=blocked_by&q=%20issue%20"))
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_html(&response, StatusCode::OK, "title");
-    assert_eq!(offered(response.text()), [11, 13, 14]);
-    assert!(!response.text().contains("More match"));
-    let calls = app.services.work_items().list_work_item_rows.calls();
-    assert_eq!(
-        calls[0].2.filter.pairs,
-        [pair("search", "issue"), pair("kind", "issue")]
-    );
-    assert_eq!(app.services.projects().write_context.call_count(), 1);
-    // By id; an Issue, blocking, may name any kind.
-    let app = App::scripted();
-    let mut detail = common::World::new(common::Variant::Typical).detail;
-    detail.can_block = true;
-    detail.blocks = vec![common::wid(54)];
-    app.services.work_items().get_work_item.push_ok(detail);
-    app.services
-        .work_items()
-        .list_work_item_rows
-        .push_ok(issues(54..=54, 1));
-    let response = app
-        .send(
-            Req::get(&format!("{search}?role=blocks&q=%2354"))
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_html(&response, StatusCode::OK, "id");
-    assert!(
-        response.text().contains("No Work Item found"),
-        "already linked: {}",
-        response.text()
-    );
-    let calls = app.services.work_items().list_work_item_rows.calls();
-    assert_eq!(calls[0].2.filter.pairs, [pair("search", "#54")]);
-    // The first 20 of 21 others; exactly 20 is whole.
-    for (last, more) in [(121, true), (120, false)] {
+    for (query, role, text, more) in [
+        (
+            "role=blocked_by&q=%20issue%20",
+            LinkRole::BlockedBy,
+            " issue ",
+            true,
+        ),
+        ("role=blocks&q=%2354", LinkRole::Blocks, "#54", false),
+    ] {
         let app = App::scripted();
         app.services
             .work_items()
-            .list_work_item_rows
-            .push_ok(issues(101..=last, last - 100));
+            .link_candidates
+            .push_ok(Some(WorkItemCandidates {
+                items: vec![common::issue_row(54, "Issue 54", true).item],
+                more,
+            }));
         let response = app
-            .send(
-                Req::get(&format!("{search}?role=blocked_by&q=i"))
-                    .session()
-                    .htmx(),
-            )
+            .send(Req::get(&format!("{search}?{query}")).session().htmx())
             .await;
-        assert_eq!(offered(response.text()), (101..=120).collect::<Vec<_>>());
-        assert_eq!(response.text().contains("More match"), more, "{last}");
+        assert_html(&response, StatusCode::OK, query);
+        let shown = response.text();
+        assert!(shown.contains("name=\"wiid\" value=\"54\""), "{shown}");
+        assert_eq!(shown.contains("More match"), more, "{shown}");
+        let calls = app.services.work_items().link_candidates.calls();
+        assert_eq!(
+            (calls[0].2, calls[0].3, calls[0].4.as_str()),
+            (10, role, text)
+        );
+        // One read of the business layer, whatever is left out.
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            app.services.work_items().list_work_item_rows.call_count(),
+            0
+        );
     }
-    // A page of the list holding too few that are not linked is followed by the next.
-    let app = App::scripted();
-    let mut detail = common::World::new(common::Variant::Typical).detail;
-    detail.blocked_by = (101..=150).map(common::wid).collect();
-    app.services.work_items().get_work_item.push_ok(detail);
-    app.services
-        .work_items()
-        .list_work_item_rows
-        .push_ok(issues(101..=150, 51));
-    app.services
-        .work_items()
-        .list_work_item_rows
-        .push_ok(issues(151..=151, 51));
-    let response = app
-        .send(
-            Req::get(&format!("{search}?role=blocked_by&q=i"))
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_eq!(offered(response.text()), [151]);
-    // Without a text there is nothing to show.
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::get(&format!("{search}?role=blocked_by&q=%20"))
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::OK);
-    assert_eq!(response.text(), "");
-    assert_eq!(
-        app.services.work_items().list_work_item_rows.call_count(),
-        0
-    );
+    for query in ["role=blocked_by&q=%20", "role=blocked_by"] {
+        let app = App::scripted();
+        app.services.work_items().link_candidates.push_ok(None);
+        let response = app
+            .send(Req::get(&format!("{search}?{query}")).session().htmx())
+            .await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.text(), "");
+    }
 }
 
-/// FR-VIEW-078, FR-WI-009: the search refuses a role that is missing, unknown, or `blocks` on a
-/// Work Item that is no Issue; the form and the search have the level of the write.
+/// FR-VIEW-078, FR-WI-009: a role that is missing, unknown or repeated cannot be read; every other
+/// refusal is the one of the business layer; the form has the level of the write.
 #[tokio::test]
 async fn fr_view_078_the_refusals_of_the_search() {
     let links = "/projects/demo/workitems/10/links";
@@ -6684,33 +6615,37 @@ async fn fr_view_078_the_refusals_of_the_search() {
         assert!(response.text().contains("INVALID_REQUEST"), "{query}");
         assert_no_operation(&app.services, query);
     }
-    // Work Item 10 is a feature.
-    let app = App::scripted();
-    let response = app
-        .send(
-            Req::get(&format!("{links}/search?q=a&role=blocks"))
-                .session()
-                .htmx(),
-        )
-        .await;
-    assert_eq!(response.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        app.services.work_items().list_work_item_rows.call_count(),
-        0
-    );
-    for uri in [
-        format!("{links}/new"),
-        format!("{links}/search?q=a&role=blocked_by"),
+    for (refusal, status) in [
+        (
+            error(ErrorKind::Conflict, Code::WiBlockerNotIssue).with_requirement("FR-WI-009"),
+            StatusCode::CONFLICT,
+        ),
+        (
+            error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"),
+            StatusCode::FORBIDDEN,
+        ),
     ] {
         let app = App::scripted();
-        app.services
-            .projects()
-            .write_context
-            .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
-        let response = app.send(Req::get(&uri).session().htmx()).await;
-        assert_eq!(response.status, StatusCode::FORBIDDEN, "{uri}");
-        assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
+        app.services.work_items().link_candidates.push_err(refusal);
+        let response = app
+            .send(
+                Req::get(&format!("{links}/search?q=a&role=blocks"))
+                    .session()
+                    .htmx(),
+            )
+            .await;
+        assert_eq!(response.status, status);
     }
+    let app = App::scripted();
+    app.services
+        .projects()
+        .write_context
+        .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
+    let response = app
+        .send(Req::get(&format!("{links}/new")).session().htmx())
+        .await;
+    assert_eq!(response.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -6805,6 +6740,63 @@ async fn fr_view_095_the_changes_of_a_bulk_edit() {
             Some(Some("find".to_owned()))
         )
     );
+}
+
+/// FR-VIEW-095, FR-VIEW-096: what the kinds selected admit, and the parents found for them, are
+/// asked of the business layer with the kinds and the text as given.
+#[tokio::test]
+async fn fr_view_095_096_the_kinds_are_judged_by_the_business_layer() {
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get(&format!("{BULK}/fields?kind=task&kind=x&kind="))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "fields");
+    let kinds = |list: &[&str]| -> Vec<String> { list.iter().map(|k| (*k).to_owned()).collect() };
+    assert_eq!(
+        app.services.work_items().bulk_edit_fields.calls()[0].2,
+        kinds(&["task", "x", ""])
+    );
+    let response = app
+        .send(
+            Req::get(&format!("{BULK}/parents?q=%20a&kind=task&kind=feature"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_html(&response, StatusCode::OK, "parents");
+    let calls = app.services.work_items().parent_candidates.calls();
+    assert_eq!(calls[0].2, kinds(&["task", "feature"]));
+    assert_eq!(calls[0].3, " a");
+    app.services.work_items().parent_candidates.push_ok(None);
+    let response = app
+        .send(
+            Req::get(&format!("{BULK}/parents?kind=task"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!((response.status, response.text()), (StatusCode::OK, ""));
+    for path in ["fields", "parents"] {
+        let app = App::scripted();
+        let refusal = || {
+            BusinessError::validation(
+                "Kinds.",
+                vec![FieldError::new("kind", FieldCode::Required, "FR-VIEW-096")],
+            )
+        };
+        let items = app.services.work_items();
+        items.bulk_edit_fields.push_err(refusal());
+        items.parent_candidates.push_err(refusal());
+        let response = app
+            .send(Req::get(&format!("{BULK}/{path}")).session().htmx())
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{path}");
+        assert!(response.text().contains("VALIDATION_FAILED"), "{path}");
+    }
 }
 
 /// FR-VIEW-099, FR-VIEW-103: the outcome is 200 whether or not some Work Items were refused: the
@@ -7022,99 +7014,64 @@ async fn fr_kbn_076_the_answer_to_a_tag_applied_has_no_replaced_tag() {
     );
 }
 
-/// FR-VIEW-095, BR-WI-014: the search of the parent asks for the open Work Items of the kinds that
-/// every kind selected admits as parent, and shows the first 20; no kind in common, or no text,
-/// finds nothing without a read.
+/// FR-VIEW-095: the parents found are shown with their kind, and that more match; a repeated text
+/// cannot be read.
 #[tokio::test]
 async fn fr_view_095_the_search_of_the_parent() {
-    let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-    for (query, kinds) in [
-        (
-            "child=task&q=%20pay%20",
-            &["userstory", "defect", "refactoring", "spike"][..],
-        ),
-        ("child=feature&child=feature&q=pay", &["epic"]),
+    use planner_business_contracts::dto::WorkItemCandidates;
+    let story = common::Wi {
+        kind: planner_domain::enums::WorkItemKind::UserStory,
+        ..common::Wi::minimal(54, "Pay by card")
+    };
+    for (items, more, shown) in [
+        (vec![story.build()], true, "More match"),
+        (Vec::new(), false, "No Work Item found"),
     ] {
         let app = App::scripted();
-        let response = app
-            .send(
-                Req::get(&format!("{BULK}/parents?{query}"))
-                    .session()
-                    .htmx(),
-            )
-            .await;
-        assert_html(&response, StatusCode::OK, query);
-        let mut want = vec![pair("search", "pay"), pair("state", "open")];
-        want.extend(kinds.iter().map(|kind| pair("or[kind]", kind)));
-        assert_eq!(
-            app.services.work_items().list_work_item_rows.calls()[0]
-                .2
-                .filter
-                .pairs,
-            want
-        );
-    }
-    for (last, more) in [(121, true), (120, false)] {
-        let app = App::scripted();
+        let count = items.len();
         app.services
             .work_items()
-            .list_work_item_rows
-            .push_ok(issues(101..=last, last - 100));
+            .parent_candidates
+            .push_ok(Some(WorkItemCandidates { items, more }));
         let response = app
             .send(
-                Req::get(&format!("{BULK}/parents?child=task&q=i"))
+                Req::get(&format!("{BULK}/parents?kind=task&q=pay"))
                     .session()
                     .htmx(),
             )
             .await;
         let text = response.text();
-        assert_eq!(text.matches("data-bulk-parent=").count(), 20);
-        assert_eq!(text.contains("More match"), more, "{last}");
+        let found = "data-bulk-parent=\"54\" data-kind=\"userstory\" data-title=\"Pay by card\"";
+        assert_eq!(text.matches(found).count(), count, "{text}");
+        assert!(text.contains(shown), "{text}");
     }
-    for (query, found) in [
-        ("child=task&child=userstory&q=a", "No Work Item found"),
-        ("child=epic&q=a", "No Work Item found"),
-        ("child=task&q=%20", ""),
-    ] {
-        let app = App::scripted();
-        let response = app
-            .send(
-                Req::get(&format!("{BULK}/parents?{query}"))
-                    .session()
-                    .htmx(),
-            )
-            .await;
-        assert_eq!(response.status, StatusCode::OK, "{query}");
-        assert!(response.text().contains(found), "{query}");
-        assert_eq!(
-            app.services.work_items().list_work_item_rows.call_count(),
-            0,
-            "{query}"
-        );
-    }
-    for query in ["q=a", "child=story&q=a", "child=task&q=a&q=b"] {
-        let app = App::scripted();
-        let response = app
-            .send(
-                Req::get(&format!("{BULK}/parents?{query}"))
-                    .session()
-                    .htmx(),
-            )
-            .await;
-        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{query}");
-        assert_no_operation(&app.services, query);
-    }
+    let app = App::scripted();
+    let response = app
+        .send(
+            Req::get(&format!("{BULK}/parents?kind=task&q=a&q=b"))
+                .session()
+                .htmx(),
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_no_operation(&app.services, "a repeated text");
 }
 
 /// FR-VIEW-098: the fields and the search have the level of the write.
 #[tokio::test]
 async fn fr_view_098_a_viewer_gets_no_bulk_edit() {
-    for uri in [BULK.to_owned(), format!("{BULK}/parents?child=task&q=a")] {
+    for uri in [
+        BULK.to_owned(),
+        format!("{BULK}/fields?kind=task"),
+        format!("{BULK}/parents?kind=task&q=a"),
+    ] {
         let app = App::scripted();
-        app.services
-            .projects()
-            .write_context
-            .push_err(error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024"));
+        let refusal =
+            || error(ErrorKind::Forbidden, Code::Forbidden).with_requirement("FR-ACC-024");
+        app.services.projects().write_context.push_err(refusal());
+        let items = app.services.work_items();
+        items.bulk_edit_fields.push_err(refusal());
+        items.parent_candidates.push_err(refusal());
         let response = app.send(Req::get(&uri).session().htmx()).await;
         assert_eq!(response.status, StatusCode::FORBIDDEN, "{uri}");
     }

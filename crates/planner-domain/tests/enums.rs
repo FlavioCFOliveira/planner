@@ -272,6 +272,30 @@ fn fr_wi_016_allowed_parent_kinds_follow_br_wi_014_in_fr_wi_001_order() {
     }
 }
 
+/// FR-VIEW-095, FR-VIEW-076: the parents that several kinds can share, and the children of a kind,
+/// follow the table of BR-WI-014.
+#[test]
+fn br_wi_014_common_parents_and_children_follow_the_table() {
+    use WorkItemKind::{Defect, Epic, Feature, Issue, Refactoring, Spike, Task, UserStory};
+    let common = WorkItemKind::common_parent_kinds;
+    assert_eq!(
+        common(&[Task, Task]),
+        [UserStory, Defect, Refactoring, Spike]
+    );
+    assert_eq!(common(&[Feature]), [Epic]);
+    for kinds in [vec![Feature, UserStory], vec![Task, Epic], vec![Issue]] {
+        assert!(common(&kinds).is_empty(), "{kinds:?}");
+    }
+    for (parent, _) in KINDS {
+        let expected: Vec<WorkItemKind> = KINDS
+            .iter()
+            .map(|(child, _)| *child)
+            .filter(|child| BR_WI_014.contains(&(parent, *child)))
+            .collect();
+        assert_eq!(parent.allowed_child_kinds(), expected, "{parent:?}");
+    }
+}
+
 #[test]
 fn br_wi_016_epic_issue_defect_refactoring_spike_never_have_a_parent() {
     for child in [

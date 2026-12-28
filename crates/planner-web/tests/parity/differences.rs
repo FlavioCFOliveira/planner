@@ -386,13 +386,4 @@ pub const ALLOWED: &[Difference] = &[
 
 /// The deviations still to correct, by their number in the layer audit; `N` for those that this
 /// test found and the audit does not have.
-pub const KNOWN: &[Difference] = &[Difference {
-    id: "D33",
-    why: "the WEBSITE sends the stored milliseconds instead of the value given",
-    aspect: Aspect::Operation,
-    operations: &["Edit a Work Item"],
-    fields: &["starteddt"],
-    variants: &["the stored value without its milliseconds"],
-    website: "2026-12-01T09:00:00.750Z",
-    web_api: r#""2026-12-01T09:00:00""#,
-}];
+pub const KNOWN: &[Difference] = &[];

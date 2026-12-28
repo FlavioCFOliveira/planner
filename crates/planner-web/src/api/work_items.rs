@@ -144,6 +144,7 @@ async fn update_work_item<S: IServices>(
         planstart: body.planstart,
         planend: body.planend,
         starteddt: body.starteddt,
+        starteddt_stored: body.starteddt_stored,
         sprint: body.sprint.map(|id| id.map(convert::number)),
         release: body.release.map(|id| id.map(convert::number)),
         assignee: body.assignee.map(|user| user.map(convert::user_input)),

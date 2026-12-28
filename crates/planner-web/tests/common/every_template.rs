@@ -61,10 +61,8 @@ macro_rules! every_template {
                 options: &w.bulk_options,
                 tags: &w.tag_options,
             };
-            wi_bulk_parents, true => |w| t::work_items::WorkItemBulkParents {
-                items: &w.wi_rows.page.items,
-                more: w.variant == $crate::common::Variant::Maximal,
-            };
+            wi_bulk_fields, false => |w| t::work_items::WorkItemBulkFields { fields: &w.bulk_fields };
+            wi_bulk_parents, true => |w| t::work_items::WorkItemBulkParents { found: &w.parents };
             wi_bulk_result, true => |w| t::work_items::WorkItemBulkResult { project: &w.project, result: &w.bulk_result, request_id: $crate::common::REQUEST_ID };
             wi_row_body, true => |w| t::work_items::WorkItemRowBody { project: &w.project, row: &w.wi_row, filter: &w.wi_filter, order: w.order, oob: true, place: t::work_items::RowPlace::LIST };
             wi_detail, true => |w| t::work_items::WorkItemDetailPage {
@@ -77,10 +75,7 @@ macro_rules! every_template {
                 choices: $crate::common::panel_choices(w),
             };
             wi_form, false => |w| t::work_items::WorkItemForm {
-                project: &w.project,
-                parent: w.form_parent,
-                options: &w.options,
-                assignees: &w.assignee_options,
+                options: &w.creation,
                 csrf_token: $crate::common::CSRF,
             };
             wi_links, true => |w| t::work_items::WorkItemLinks { project: &w.project, page: &w.page };
@@ -92,10 +87,9 @@ macro_rules! every_template {
             };
             wi_links_results, true => |w| t::work_items::WorkItemLinksResults {
                 project: &w.project,
-                wiid: w.detail.item.id,
-                role: t::work_items::LinkRole::BlockedBy,
-                items: &w.page.blocked_by,
-                more: w.variant == $crate::common::Variant::Maximal,
+                wiid: w.detail.item.id.get(),
+                role: planner_business_contracts::dto::LinkRole::BlockedBy,
+                found: &w.links,
             };
             wi_activity, true => |w| t::activity::ActivitySection {
                 project: &w.project,

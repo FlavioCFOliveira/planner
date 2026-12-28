@@ -784,7 +784,7 @@ where
 /// The search of the free text `text`, already trimmed (FR-VIEW-041): `#` followed only by
 /// digits is the Work Item of that id, or nothing when the digits name no possible id (a
 /// `Never` condition is then added to `query`); any other text is the title search.
-fn search(text: &str, query: &mut WorkItemQuery) -> Search {
+pub fn search(text: &str, query: &mut WorkItemQuery) -> Search {
     match text.strip_prefix('#') {
         Some(digits) if is_digits(digits) => {
             if let Some(id) = digits

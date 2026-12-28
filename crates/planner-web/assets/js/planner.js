@@ -194,7 +194,7 @@
  window.addEventListener("pagehide", function () { Array.from(busy.keys()).forEach(unlock); });
  function edited(e) {
   var c = e.target, k = marks.get(c);
-  if (k && val(c) !== k.v && c.validity.valid) unmark(c);
+  if (k && val(c) !== k.v) unmark(c);
  }
  d.addEventListener("input", edited);
  d.addEventListener("change", edited);
@@ -1452,8 +1452,10 @@
  // on, with its fields [data-bulk-fields] in [data-bulk-body]; in the list, [data-bulk-all],
  // [data-bulk-count] and in each row the checkbox [data-bulk-item="<kind>"], a control of that form.
  // The checkboxes are the selection. bulkNext: it begins once the drawer is closed; bulkRun: it is
- // being applied; bulkEnd: its outcome, shown once the list is read again
- var BULK = "planner.list.bulk", bulkNext = false, bulkRun = false, bulkEnd = null;
+ // being applied; bulkEnd: its outcome, shown once the list is read again. bulkKinds: the kinds for
+ // which the server was last asked what the bulk edit admits; its answer is in [data-bulk-admitted];
+ // bulkAsks: that answer is awaited
+ var BULK = "planner.list.bulk", bulkNext = false, bulkRun = false, bulkEnd = null, bulkKinds = "", bulkAsks = false;
  function bulkForm() { return d.querySelector("[data-wi-bulk]"); }
  function bulk() { var f = bulkForm(); return f && !f.hidden ? f : null; }
  function picks() { return [].slice.call(d.querySelectorAll("[data-bulk-item]")); }
@@ -1477,6 +1479,7 @@
   s.className = "text-secondary";
   s.textContent = "Loading…";
   f.querySelector("[data-bulk-body]").replaceChildren(s);
+  bulkKinds = "";
   htmx.ajax("GET", f.dataset.fieldsUrl, { source: s, target: s, swap: "outerHTML", fields: true });
   pick([]);
   if (focus) host().querySelector("[data-bulk-all]").focus();
@@ -1489,10 +1492,13 @@
   f.querySelectorAll("[data-bulk-body], #wi-bulk-result").forEach(function (n) { n.replaceChildren(); });
   pick([]);
  }
+ // The kinds of the selected Work Items
+ function kindsPicked() { return Array.from(new Set(picked().map(function (i) { return i.dataset.bulkItem; }))).sort(); }
  // The controls follow the selection and the choices. Without a selection every field is disabled; a
- // field that a selected kind does not admit is too, and says why (FR-VIEW-096)
+ // field that the server does not admit for the kinds selected is too, and says why (FR-VIEW-096).
+ // Until its answer comes the fields stay as they are and nothing can be sent
  function bulkSync() {
-  var f = bulkForm(), l = picks(), p = picked(), n = p.length, a, w, k, up, tags, any;
+  var f = bulkForm(), l = picks(), p = picked(), n = p.length, a, w, k, x, tags, any;
   if (!f) return;
   d.querySelector("[data-bulk-open]").hidden = !f.hidden || !l.length;
   a = d.querySelector("[data-bulk-all]");
@@ -1502,25 +1508,26 @@
   d.querySelector("[data-bulk-count]").textContent = n;
   w = f.querySelector("[data-bulk-fields]");
   function id(x) { return d.getElementById("wi-bulk-" + x); }
-  function off(x, why) {
-   id(x).disabled = why;
-   id(x + "-why").hidden = !why;
-  }
   if (w) {
    w.disabled = !n;
    w.querySelector("[data-bulk-hint]").hidden = !!n;
-   k = [].filter.call(w.querySelectorAll("[data-bulk-kind]"), function (x) {
-    return p.some(function (i) { return i.dataset.bulkItem === x.dataset.bulkKind; });
+   x = w.querySelector("[data-bulk-admitted]");
+   k = kindsPicked().join(" ");
+   if (k !== bulkKinds) {
+    bulkKinds = k;
+    bulkAsks = !!n;
+    if (n) htmx.ajax("GET", x.dataset.url, { source: x, target: x, swap: "innerHTML", kinds: k });
+   }
+   ["sprint", "release", "parent"].forEach(function (y) {
+    var why = n ? x.querySelector('[data-bulk-why="' + y + '"]') : null;
+    id(y).disabled = !x.firstElementChild || !!why;
+    id(y + "-why").textContent = why ? why.textContent : "";
+    id(y + "-why").hidden = !why;
    });
-   off("sprint", k.some(function (x) { return !x.hasAttribute("data-sprint"); }));
-   off("release", k.some(function (x) { return !x.hasAttribute("data-release"); }));
-   off("parent", k.some(function (x) { return !x.dataset.parents; }));
-   up = parents(k);
    a = id("parent");
-   id("parent-mixed").hidden = a.disabled || !n || !!up.length;
-   a.disabled = a.disabled || !up.length;
    // A parent found for other kinds is no choice for these
-   if (n && !a.disabled && a.selectedOptions[0].dataset.kind && up.indexOf(a.selectedOptions[0].dataset.kind) < 0) a.value = "";
+   k = a.selectedOptions[0].dataset.kind;
+   if (n && !a.disabled && k && x.firstElementChild.dataset.parents.split(" ").indexOf(k) < 0) a.value = "";
    w.querySelector("[data-bulk-find]").hidden = a.disabled || a.value !== "find";
    tags = new Set();
    p.forEach(function (i) {
@@ -1541,14 +1548,8 @@
     return !c.disabled && (c.options ? c.value && c.value !== "find" : c.checked);
    });
   }
-  f.querySelector("[type=submit]").disabled = bulkRun || !n || !any;
+  f.querySelector("[type=submit]").disabled = bulkRun || bulkAsks || !n || !any;
   f.querySelector("[data-bulk-cancel]").disabled = bulkRun;
- }
- // The kinds that can be the parent of every kind of k (BR-WI-014)
- function parents(k) {
-  return k.map(function (x) { return x.dataset.parents.trim().split(" "); }).reduce(function (a, b) {
-   return a ? a.filter(function (y) { return b.indexOf(y) >= 0; }) : b;
-  }, null) || [];
  }
  d.addEventListener("click", function (e) {
   var b = e.target.closest ? e.target.closest("[data-bulk-open], [data-bulk-cancel], [data-bulk-parent]") : null, s, o;
@@ -1592,16 +1593,15 @@
   if (e.key === "Enter" && bulk() && e.target.matches("input") && e.target.form === bulk()) e.preventDefault();
  });
  d.addEventListener("htmx:config:request", function (e) {
-  var c = e.detail && e.detail.ctx, f = bulk(), s = c && c.sourceElement, b = c && c.request.body, q, k;
+  var c = e.detail && e.detail.ctx, f = bulk(), s = c && c.sourceElement, b = c && c.request.body, q;
   if (!f || !s) return;
   if (s === f && b.get("parent") === "find") b.delete("parent"); // nothing was found yet
-  if (!s.matches("[data-bulk-search]")) return;
-  // The search asks for its text and the kinds selected, not for the rest of the form
+  if (!s.matches("[data-bulk-search], [data-bulk-admitted]")) return;
+  // They ask for the kinds selected, and the search for its text, not for the rest of the form
   q = s.value;
   Array.from(b.keys()).forEach(function (n) { b.delete(n); });
-  b.set("q", q);
-  k = new Set(picked().map(function (i) { return i.dataset.bulkItem; }));
-  k.forEach(function (n) { b.append("child", n); });
+  if (q !== undefined) b.set("q", q);
+  kindsPicked().forEach(function (n) { b.append("kind", n); });
  });
  function bulkBusy(on) {
   bulkRun = on;
@@ -1619,6 +1619,12 @@
   if (!c || !bulkForm()) return;
   // The fields could not be loaded: the error says so, not "Loading…"
   if (c.fields && !bulkForm().querySelector("[data-bulk-fields]")) bulkForm().querySelector("[data-bulk-body]").replaceChildren();
+  if (c.kinds !== undefined && c.kinds === bulkKinds) {
+   // Without an answer the server decides on each Work Item: only the fields in doubt stay disabled
+   if (!c.response || c.response.status >= 400) c.sourceElement.replaceChildren();
+   bulkAsks = false;
+   bulkSync();
+  }
   if (c.sourceElement !== bulkForm()) return;
   // Without an answer, or with a failure, the server may have made changes: the list is no longer sure
   if (!c.response || c.response.status >= 500) dirty.add("");
