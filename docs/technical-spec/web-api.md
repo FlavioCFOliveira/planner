@@ -904,10 +904,10 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` | R | FR-VIEW-003…018 |
 | `/projects/{p}/audit` | GET (`page`, `limit`, `order`) | page: `ResultPage<AuditEntryView<ProjectAuditEntity>>` with the order switch (`order=asc` / `order=desc`); each entry with its changes ([architecture.md](architecture.md#date-times-and-audit-changes)) | R | FR-AUD-010, FR-AUD-012, FR-AUD-017 |
 | `/users/{id}` | GET | fragment: `UserCard` | S | FR-IDN-021, FR-IDN-030 (the read of FR-AUTH-027) |
-| `/users/{id}/photo` | GET | `image/webp`, or, on `IDN_NO_PHOTO`, 404 with an empty body, never the error page (an `<img>` source) | S | FR-IDN-006 ([architecture.md](architecture.md#user-photo-storage)). `/api/v1/users/{id}/photo` ignores cookies ([Authentication](#authentication)). |
+| `/users/{id}/photo` | GET (optional `v`) | `image/webp`, always the current photo; or, on `IDN_NO_PHOTO`, 404 with an empty body, never the error page (an `<img>` source). `v`, the version of the photo, makes the address distinct: its value is not read, and only its presence chooses the `Cache-Control` ([architecture.md](architecture.md#user-photo-storage), Caching). `/api/v1` has no `v`. (coordinator, 2026-12-29, rmp #309) | S | FR-IDN-006, FR-IDN-034 ([architecture.md](architecture.md#user-photo-storage)). `/api/v1/users/{id}/photo` ignores cookies ([Authentication](#authentication)). |
 | `/profile` | GET / PATCH (`name`, `email`, `displayname`) | page: own `ProfileView` / fragment | S | FR-IDN-006…008, FR-IDN-022 |
 | `/profile/edit` | GET | fragment: profile form | S | FR-IDN-007 |
-| `/profile/photo` | PUT (`multipart/form-data`), DELETE | fragment: photo | S | FR-IDN-006, FR-IDN-007 |
+| `/profile/photo` | PUT (`multipart/form-data`), DELETE | fragment: photo, and the header avatar (Photo writes, below) | S | FR-IDN-006, FR-IDN-007, FR-IDN-034 |
 | `/tokens` | GET (`page`, `limit`, `order`) | page: `ResultPage<TokenView>` of the user's active tokens; no issue form (FR-AUTH-045) | S | FR-AUTH-005, FR-AUTH-044 |
 | `/tokens/{id}/revoke` | POST | fragment: the revoked token's row, with a "revoked" badge (`revoked`) and no Revoke button (`can_revoke` false); the row stays until the list is loaded again, which omits it (U, 2026-12-04) | S (own token) | FR-AUTH-004, FR-AUTH-005, FR-AUTH-028 |
 | `/admin/projects` | GET (`page`, `limit`, `order`) / POST (`name`, repeated `owner`: user ids) | page / `HX-Refresh` | A | FR-PRJ-008, FR-ACC-015 |
@@ -917,7 +917,7 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/admin/users` | GET (`page`, `limit`, `order`) | page: `ResultPage<AdminUserView>` | A | FR-ACC-007, FR-ACC-013 |
 | `/admin/users/{id}` | GET / PATCH (`name`, `email`, `displayname`) | page: the user's `ProfileView` / fragment | A | FR-IDN-007 |
 | `/admin/users/{id}/edit` | GET | fragment: profile form | A | FR-IDN-007 |
-| `/admin/users/{id}/photo` | PUT (`multipart/form-data`), DELETE | fragment: photo | A | FR-IDN-006, FR-IDN-007 |
+| `/admin/users/{id}/photo` | PUT (`multipart/form-data`), DELETE | fragment: photo; when `{id}` is the caller, also the header avatar (Photo writes, below) | A | FR-IDN-006, FR-IDN-007, FR-IDN-034 |
 | `/admin/users/{id}/deactivate`, `/reactivate` | POST | fragment: user row | A | FR-IDN-010, FR-IDN-015 |
 | `/admin/users/{id}/admin` | PUT, DELETE | fragment: user row | A | FR-ACC-013, FR-ACC-016 |
 | `/admin/audit` | GET (`page`, `limit`, `order`) | page: central audit log, `ResultPage<AuditEntryView<PlatformAuditEntity>>` with the order switch (`order=asc` / `order=desc`); each entry with its changes | A | FR-AUD-011, FR-AUD-012, FR-AUD-017 |
@@ -927,6 +927,8 @@ Level and role: **R**, **W** and the roles as in the [resource map](#resource-ma
 | `/health`, `/ready` | GET | P9 | — | O3 |
 
 The Work Item list page of FR-VIEW-049…063 and the Work Item page of FR-VIEW-065…088 change no route, parameter or response of `/api/v1` (FR-VIEW-064, FR-VIEW-089); the bulk edit is offered on both ([Bulk edit](#bulk-edit)).
+
+Photo writes (FR-IDN-034): the four answer with `fragments/photo_changed.html`: the photo block, `fragments/photo.html`, and, only when the profile is the caller's own, with the header avatar out of band (`hx-swap-oob`), the photo or the `user` icon as the `ProfileView` of the write gives it, not the `CallerContext` of the request, read before it ([architecture.md](architecture.md#user-menu)). (coordinator, 2026-12-29, rmp #309)
 
 Applying a tag, in the drawer and on the Work Item page: the tag list ([architecture.md](architecture.md#board-drawer)). On the page it replaces one `hx-put` button per tag (U, 2026-12-01), under OQ-206, a coordinator default.
 

@@ -43,7 +43,9 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 ## Caller and projects
 
 ```rust
-pub struct CallerContext   { pub user: UserRef, pub is_admin: bool, pub csrf_token: String }
+pub struct PhotoVersion(String);              // read with as_str()
+pub struct CallerContext   { pub user: UserRef, pub photo: Option<PhotoVersion>, pub is_admin: bool,
+                             pub csrf_token: String }
 pub struct ProjectContext  { pub name: ProjectName, pub role: Option<Role>,
                              pub can_write: bool, pub can_manage_settings: bool }
 pub struct ReadableProject { pub name: ProjectName, pub role: Option<Role> }
@@ -54,6 +56,7 @@ pub struct ProjectMember   { pub user: UserRef, pub email: Option<String>, pub r
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
 | `CallerContext` | `user` | The session user, for the layout header. | FR-IDN-021 |
+| | `photo` | The version of the session user's photo, for the header avatar ([architecture.md](architecture.md#user-menu)): a short opaque text, which changes with each upload ([architecture.md](architecture.md#user-photo-storage), Version); `None` without a photo. The key, which names the file, is never exposed. Read from the user row that the session authentication already reads: no further query. (coordinator, 2026-12-29, rmp #309) | FR-IDN-034 |
 | | `is_admin` | Shows the administrator navigation and pages. | FR-ACC-007 |
 | | (layout header) | Links to `/profile` and `/tokens` for the signed-in user, and to the administration pages when `is_admin` is set ([web-api.md](web-api.md#website-routes)). | FR-IDN-007, FR-AUTH-044, FR-ACC-007; U (2026-12-01) |
 | | `csrf_token` | The session's synchronizer token, base64url, for the forms and the `hx-headers:inherited` attribute. Returned by the Authentication unit with the session `Caller`. | [security.md](security.md#csrf) step 2 |
@@ -496,7 +499,7 @@ User list: `ResultPage<AdminUserView>` (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-I
 ```rust
 pub struct UserCard    { pub user: UserRef, pub has_photo: bool }
 pub struct ProfileView { pub user: UserRef, pub name: Option<String>, pub email: Option<String>,
-                         pub displayname: Option<Name200>, pub has_photo: bool }
+                         pub displayname: Option<Name200>, pub photo: Option<PhotoVersion> }
 ```
 
 | Type | Field | Content | Source |
@@ -504,7 +507,7 @@ pub struct ProfileView { pub user: UserRef, pub name: Option<String>, pub email:
 | `UserCard` | `user`, `has_photo` | The user card of `/users/{id}`: the name to display, and whether the user has a photo to show from `/users/{id}/photo`. | FR-IDN-006, FR-IDN-021, FR-IDN-030, FR-AUTH-027 |
 | `ProfileView` | `user` | The user `id` and name to display; the page title uses the name to display, or `User #<id>` (LA32). | FR-IDN-021, FR-IDN-030 |
 | | `name`, `email`, `displayname` | The profile fields the page shows and edits, at `/profile` (own) or `/admin/users/{id}` (administrator). It does not carry the domain `User`, whose IdP subject must not be exposed. (U, 2026-12-01) | FR-IDN-006, FR-IDN-007, FR-IDN-022, FR-IDN-027 |
-| | `has_photo` | True when the profile has a photo; the photo and its "Remove photo" control are shown only then. | FR-IDN-006, FR-IDN-007 |
+| | `photo` | The version of the profile's photo, as [`CallerContext`](#caller-and-projects) `photo`; `None` without a photo. The photo and its "Remove photo" control are shown only when it is set. (coordinator, 2026-12-29, rmp #309) | FR-IDN-006, FR-IDN-007, FR-IDN-034 |
 
 (U, 2026-12-01)
 
