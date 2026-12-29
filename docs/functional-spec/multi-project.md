@@ -1,7 +1,7 @@
 ---
 title: Multiple projects
 status: draft
-last-reviewed: 2026-12-10
+last-reviewed: 2026-12-29
 related: [overview.md, actors-and-roles.md, users-and-identity.md, audit-log.md, project-views.md, cli.md, kanban-boards.md]
 ---
 
@@ -40,7 +40,7 @@ On the WEBSITE, each user works in one project at a time, their current project.
   1. on a project page that is not an item page, the target page SHALL be the same page of the chosen project;
   2. on an item page, the target page SHALL be the list page of the item page's section in the chosen project (FR-PRJ-013); the identifier of the entity SHALL NOT be carried to the chosen project;
   3. on a page outside any project, the target page SHALL be the Overview page of the chosen project.
-- FR-PRJ-020: The target page of FR-PRJ-019 SHALL be shown in its initial state: the filter of the Work Item list and of Kanban boards (FR-VIEW-035), the Sprint and Release filters of the Gantt chart (FR-VIEW-006), paging and other choices made on the page the user leaves SHALL NOT be carried to the chosen project, because they may designate entities of the project the user leaves. WHERE the target page is the board list page, FR-KBN-061 SHALL apply in the chosen project: the WEBSITE shows the board remembered for the chosen project, with the filter remembered for it, which designates entities of the chosen project only. Amended on 2026-12-10 under the user's directive of that date (OQ-122).
+- FR-PRJ-020: The target page of FR-PRJ-019 SHALL be shown in its initial state: the filter of the Work Item list and of Kanban boards (FR-VIEW-035), the filters of the Sprint list and of the Release list (BR-SPR-004, BR-REL-003), the Sprint and Release filters of the Gantt chart (FR-VIEW-006), paging and other choices made on the page the user leaves SHALL NOT be carried to the chosen project, because they may designate entities of the project the user leaves. WHERE the target page is the board list page, FR-KBN-061 SHALL apply in the chosen project: the WEBSITE shows the board remembered for the chosen project, with the filter remembered for it, which designates entities of the chosen project only. Amended on 2026-12-10 under the user's directive of that date (OQ-122).
 - FR-PRJ-021: IF the user may not open the target page of FR-PRJ-019 in the chosen project, because their role in that project does not allow it or the page does not exist there, THEN the WEBSITE SHALL show the Overview page of the chosen project instead, which every user who can consult the project may open (FR-VIEW-020).
 - FR-PRJ-022: WHEN the user chooses, in the project switcher, the project of the page they are on, the WEBSITE SHALL leave the user on that page.
 - FR-PRJ-023: The remembered project, the current project, the project switcher and the WEBSITE home (FR-PRJ-014 to FR-PRJ-022) SHALL be offered by the WEBSITE only: the CLI SHALL NOT offer them (FR-CLI-006). The project list itself (FR-PRJ-011) is not WEBSITE-only.

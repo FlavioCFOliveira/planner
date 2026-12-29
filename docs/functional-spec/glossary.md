@@ -139,7 +139,7 @@ A Work Item type: a software component that delivers clear value to the end user
 
 ### Filter token
 
-One condition of the filter shared by the Work Item list and Kanban boards: a field (such as `assignee` or `tag`), an operator (`=` is, `!=` is not one of, `||` is one of) and one or more values, which may be special values such as `None`, `Any`, `Me` or `Current`. A filter combines its tokens and an optional free text with AND. See [project-views.md](project-views.md#work-item-filter).
+One condition of the filter shared by the Work Item list and Kanban boards: a field (such as `assignee` or `tag`), an operator (`=` is, `!=` is not one of, `||` is one of) and one or more values, which may be special values such as `None`, `Any`, `Me` or `Current`. A filter combines its tokens and an optional free text with AND. On the WEBSITE, the filter bars of the Sprint list and of the Release list also show their `state` as a token; it is part of the filter of those lists, with its own values. See [project-views.md](project-views.md#work-item-filter), [sprints.md](sprints.md#sprint-list) and [releases.md](releases.md#release-list).
 
 ### Focus mode
 
