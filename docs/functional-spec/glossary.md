@@ -1,7 +1,7 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-29
 related: [README.md]
 ---
 
@@ -177,13 +177,17 @@ The state of a Work Item whose `closeddt` is empty.
 
 The home page of a project on the WEBSITE, which shows the Work Item tree. It is distinct from the WEBSITE home. See [project-views.md](project-views.md#overview-page).
 
+### Page size
+
+The number of records that the WEBSITE shows per page of a paged list, which the user chooses in the pagination block; it is the limit of the paged list. See [overview.md](overview.md#paged-lists).
+
 ### Paged list
 
 A list returned or shown in successive parts, each requested by a limit (the greatest number of elements to return) and an offset, with the total number of elements of the list. See [overview.md](overview.md#paged-lists).
 
 ### Pagination block
 
-The block that the WEBSITE shows after the last element of a paged list: on the left, a summary with the total number of records and of pages; on the right, the page control, with the previous page, the page numbers and the next page. See [overview.md](overview.md#paged-lists).
+The block that the WEBSITE shows after the last element of a paged list: on the left, a summary with the total number of records and of pages; on the right, the page control, with the previous page, the page numbers and the next page, and, to its right, the dropdown that sets the page size. See [overview.md](overview.md#paged-lists).
 
 ### Parent
 
