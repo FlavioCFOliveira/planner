@@ -1,7 +1,7 @@
 ---
 title: Comments
 status: draft
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-29
 related: [work-items.md, audit-log.md, actors-and-roles.md, kanban-boards.md, project-views.md, overview.md]
 ---
 
@@ -19,7 +19,7 @@ Each project has a comments component linked to its Work Items. Comments form th
 - FR-CMT-004: WHEN a comment is created, the system SHALL assign it an automatic, increasing, numeric `id`, which SHALL never be reused and MAY have gaps, and set its `createddt` to the UTC date and time of creation, persisted in UTC ([NFR-DATA-001](overview.md#non-functional-requirements)).
 - FR-CMT-005: IF a comment is submitted without `wiid`, `kind` or `text`, THEN the system SHALL reject it.
 - FR-CMT-015: Every form of the WEBSITE that creates a comment SHALL open with the comment type `NOTE` chosen, and the user SHALL be able to choose any other type before confirming. The type SHALL still be sent and stored with every comment (FR-CMT-003), and FR-CMT-005 SHALL NOT change: a request to the WEB API or a CLI command that creates a comment without `kind` SHALL still be rejected. Decided by the user on 2026-12-27 for the whole WEBSITE (OQ-176).
-- FR-CMT-016: On the WEBSITE, the item page of a Work Item SHALL show its comments in the activity, together with the history of its changes, as FR-VIEW-079 to FR-VIEW-088 state ([project-views.md](project-views.md#activity)): newest first unless the user chooses otherwise, with the form that adds a comment always visible. The drawer (FR-KBN-073) SHALL show the comments only, without the history of changes, oldest first. This requirement SHALL NOT change the WEB API or the CLI. Coordinator default of 2026-12-27 (OQ-211 to OQ-213).
+- FR-CMT-016: On the WEBSITE, the item page of a Work Item SHALL show its comments in the activity, together with the history of its changes, as FR-VIEW-079 to FR-VIEW-088 state ([project-views.md](project-views.md#activity)): oldest first unless the user chooses otherwise, with the form that adds a comment always visible. The drawer (FR-KBN-073) SHALL show the comments only, without the history of changes, also oldest first. This requirement SHALL NOT change the WEB API or the CLI. That the activity shows the oldest first was decided by the user on 2026-12-29 (OQ-260); the rest is a coordinator default (OQ-211, OQ-213, OQ-261).
 - FR-CMT-012: `text` SHALL have no functional length limit; its technical maximum is left to the technical specification.
 - FR-CMT-013: Wherever a comment's author is shown, the system SHALL show it as FR-IDN-021 states.
 - FR-CMT-011: WHEN a comment is created, the system SHALL set its `author` to the acting user. The `author` SHALL NOT be supplied by the request and SHALL NOT be changed afterwards.
@@ -64,7 +64,7 @@ Each project has a comments component linked to its Work Items. Comments form th
 - Given a comment by another user, when an `owner` deletes it, then it is deleted.
 - Given a comment without `kind`, when it is submitted, then it is rejected.
 - Given the form that adds a comment, on the item page of a Work Item or in the drawer of a Kanban board, when a `member` enters a `text` in it and confirms without choosing a type, then the comment is created with `kind` `NOTE`; when the `member` chooses `DECISION` before confirming, then it is created with `kind` `DECISION` (FR-CMT-015).
-- Given a Work Item with 2 comments and changes in its history, when a user opens its drawer, then it shows the 2 comments, the oldest first, and no change; when the user opens its item page, then the activity shows the comments and the changes, the newest first (FR-CMT-016).
+- Given a Work Item with 2 comments and changes in its history, when a user opens its drawer, then it shows the 2 comments, the oldest first, and no change; when the user opens its item page, then the activity shows the comments and the changes, the oldest first (FR-CMT-016).
 - Given an AI agent that creates a comment through the CLI without `kind`, then the request is rejected and no type is assumed (FR-CMT-005, FR-CMT-015).
 - Given a `PROGRESS` comment, when a user entitled to edit it (FR-CMT-006) edits it, then only its `text` (and `editeddt`) can change, and its `kind` remains `PROGRESS`.
 - Given a `member` creating a comment, then its `author` is that member; when an `owner` later edits the comment, then its `author` is unchanged.
