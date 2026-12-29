@@ -1,7 +1,7 @@
 ---
 title: Security
 status: draft
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-29
 related: [architecture.md, database-schema.md, data-integrity-and-concurrency.md, web-api.md, cli.md, operations.md, ../functional-spec/users-and-identity.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md, ../functional-spec/kanban-boards.md]
 ---
 
@@ -29,6 +29,7 @@ Trust boundaries: the browser and the CLI reach the server only through the TLS-
 | SE8 | The remembered project (FR-PRJ-014) is a host-only browser cookie, `__Host-planner_project`, holding the project name, written by the application layer on every full project page and independent of the session. | [Below](#remembered-project-cookie). FR-PRJ-014 keeps it per browser and across logins, so it is browser state, not a session or a database row. | B (coordinator, 2026-12-03) |
 | SE13 | The remembered board (FR-KBN-059) is one host-only browser cookie per project, `__Secure-planner_board` with `Path=/projects/<p>/boards`, holding the board id, the canonical filter and the recent boards; written on every 200 full board page, read for the redirect only by the full-page board list `GET` with an empty query, independent of the session and never used for authorisation. | [Below](#remembered-board-cookie). FR-KBN-059 keeps it per browser and per project; `__Secure-` admits a `Path`, which `__Host-` forbids [S43 §4.1.3.1], and the path keeps each project's cookie off every other route. | Cookie layout: U (decision F1, 2026-12-10, OQ-122); details: P, rmp #223 |
 | SE14 | The text entered in the drawer of the boards and of the Work Item list, or on the Work Item page, and not saved (FR-KBN-078, FR-VIEW-074) is kept as a draft in the browser's `localStorage`, one key per user, project, Work Item and form, written by `planner.js`, never sent to the server before `Save`, and removed at sign-out. | [Below](#work-item-drafts). FR-KBN-078 keeps it in the browser and beyond the page; a cookie would send it with every request. | Drafts and their removal at sign-out: U (2026-12-27, OQ-174) and OQ-181; storage: P, rmp #278 |
+| SE18 | AWS-LC, the cryptography of `rustls` in the CLI and in the server, is built with `AWS_LC_SYS_NO_JITTER_ENTROPY=1`, set in `[env]` of `.cargo/config.toml`: its random generator is seeded by the operating system, not by CPU jitter. | [Below](#random-source-of-tls). Seeding from jitter measures the processor at the start of each process, most of the CPU time of a CLI command ([cli.md](cli.md#decisions) C30). | P, rmp #305 |
 
 ## OIDC login
 
@@ -207,6 +208,22 @@ SE9. Requirements: FR-AUTH-030…036, FR-AUTH-045, FR-AUTH-048, FR-AUTH-052, FR-
 5. Create the token; set the code's `token_id` to it ([Credentials](#credentials)) with `issueddt` = `refresheddt` = now (FR-AUTH-025, FR-AUTH-049); for `login`, its first `refresh_credentials` row. Audit `create` `token`.
 
 Any refusal of steps 2–4 rolls back steps 3–5, so a failed exchange revokes nothing; only a second use (step 1) revokes, and only the token of the first use. A code deleted by the hourly purge, at least 10 minutes after its display, is unknown and revokes nothing. The token is created at the exchange, an instant after the consent that FR-AUTH-033 names; a code never exchanged creates nothing.
+
+## Random source of TLS
+
+The TLS keys and nonces of `rustls` come from AWS-LC's generator, a CTR-DRBG per thread. This section is about its seed (SE18); the secrets planner generates itself do not use it ([architecture.md](architecture.md#decisions) A20).
+
+| Aspect | Before | With SE18 |
+|--------|--------|-----------|
+| Seed | A generator seeded by CPU jitter, measured once per process | The operating system: `getrandom` on Linux (`/dev/urandom` where the kernel lacks it), `getentropy` on macOS [S178] |
+| Second input, mixed into the seed | The operating system | The processor's `RDRAND` or `RNDR`; where it has neither, the operating system again [S178] |
+
+- **What is lost.** On a processor with neither instruction (for example the Cortex-A76 of a Raspberry Pi 5), the two inputs no longer come from independent sources: AWS-LC states that "randomness generation might not use two independent entropy sources" [S178]. A failure of the operating system's generator would then reach the TLS keys. planner already depends on that generator for the `DEVICE-ID`, the `state`, the PKCE verifier and every secret of the server (A20), and `getrandom` blocks until the kernel's generator is initialised.
+- **What does not change.** Certificate and host name checks, TLS versions, cipher suites and key exchange groups, the post-quantum hybrid `X25519MLKEM768` included.
+- **FIPS.** The option cannot be used with a FIPS build of AWS-LC [S178]; planner has none.
+- **Reach.** Every `cargo` run from inside the repository reads the file: the Makefile, the `Dockerfile` (it copies the whole repository) and so the published image. A build started from outside the repository, such as `cargo install --git`, does not: it works and is as secure, with the slow start. A value already in the environment wins over the file [S178].
+- **Not officially supported.** The `aws-lc-rs` documentation describes the option and this cost, and says that none of these variables is officially supported [S178]. If a release ignores it, only the slow start returns; the test `se18_the_cli_is_built_without_the_cpu_jitter_entropy_source` of `planner-cli` then fails.
+- **Rejected: the `ring` provider.** Measured, it uses the same CPU (3.3 ms against 3.3 ms on aarch64 Linux) and makes the CLI binary about 1.4 MB smaller, but in `rustls` 0.23.49 it offers no post-quantum key exchange [S178], so traffic recorded today would lose its protection against a future quantum computer.
 
 ## Credentials
 

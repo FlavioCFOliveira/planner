@@ -9,6 +9,14 @@ reported by `planner --version` and `planner-server --version`.
 
 ## [Unreleased]
 
+### Changed
+
+- CLI: a command that connects over `https` uses much less CPU: about 3 ms instead of 28 ms on the
+  aarch64 Linux machine measured. The TLS library no longer measures the timing of the processor at
+  each start to seed its random generator; it takes the seed from the operating system. The server's
+  TLS library is built the same way. The checks of the server certificate, the TLS versions and the
+  key exchange are unchanged.
+
 ## [0.2.0] - 2026-12-28
 
 Work Item assignees, GitLab-style Kanban boards, Work Item list and Work Item page, a filter shared by
