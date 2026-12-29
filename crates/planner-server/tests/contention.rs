@@ -789,10 +789,12 @@ async fn the_totals_stay_exact_while_a_project_is_written() {
         });
     }
     // The point up to which the log is counted, as the database has it, again and again.
-    let mut ended = done.subscribe();
+    // The loop ends when `true` is sent, or when a panic drops the sender: the runtime waits for a blocking
+    // task before it stops.
+    let ended = done.subscribe();
     let points = tokio::task::spawn_blocking(move || {
         let mut points = BTreeSet::new();
-        while !*ended.borrow_and_update() {
+        while matches!(ended.has_changed(), Ok(false)) {
             let point = race_support::root_query(
                 "SELECT upto_id FROM planner_crowd.audit_checkpoint WHERE id = 1",
             );

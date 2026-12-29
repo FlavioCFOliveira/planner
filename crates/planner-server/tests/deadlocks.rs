@@ -46,8 +46,8 @@ use std::time::Duration;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
-    BoardBase, BoardPatch, CardMoveInput, ColumnOrderInput, NewBoardInput, NewCommentInput,
-    NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, TagPatch,
+    BoardBase, BoardPatch, CardMoveInput, ColumnOrderInput, CommentPatch, NewBoardInput,
+    NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, TagPatch,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
@@ -609,20 +609,20 @@ async fn a_child_and_its_parent_closed_at_once() {
     world.stop().await;
 }
 
-/// L3 (rmp #306): the deletion of a comment takes its Work Item before the comment, as the deletion of the
-/// Work Item does. That one locks the entries of its comments and then their rows, and a comment that
-/// is deleted its row and then its entry, so the two would each hold what the other needs. Here the
-/// test holds the Work Item as its deletion does: the deletion of the comment waits, and holds nothing
-/// of the comment meanwhile.
+/// L3 (rmp #306): the editing and the deletion of a comment take its Work Item before the comment, as the
+/// deletion of the Work Item does. That one locks the entries of its comments and then their rows, and a
+/// comment that is deleted its row and then its entry, so the two would each hold what the other needs.
+/// Here the test holds the Work Item as its deletion does: the change of the comment waits, and holds
+/// nothing of the comment meanwhile.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_comment_is_deleted_after_its_work_item_is_free() {
+async fn a_comment_is_edited_and_deleted_after_its_work_item_is_free() {
     let world = World::start().await;
     let services = world.server.services();
     let project = ProjectName::new(P).expect("project name");
     let wiid = world.task("commented").await;
     let input = NewCommentInput {
         kind: Some("NOTE".to_owned()),
-        text: Some("t".to_owned()),
+        text: Some("before".to_owned()),
     };
     let made = services
         .comments()
@@ -632,31 +632,47 @@ async fn a_comment_is_deleted_after_its_work_item_is_free() {
     let comment = made.comment.id.get();
     let id = WorkItemId::new(wiid).expect("id");
     let counts = Counts::start();
-    let mut held = world.direct.begin().await;
-    WorkItemRepository::new(world.direct.pool())
-        .get_locked(&mut held, &project, &id, LockMode::Exclusive)
-        .await
-        .expect("lock the Work Item");
-    let (deleted, ()) = tokio::join!(
-        services.comments().delete_comment(&world.owner, P, comment),
-        async {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-            let of_item = CommentFilter {
-                work_item: Some(id),
-            };
-            let comments = CommentRepository::new(world.direct.pool());
-            let found = tokio::time::timeout(
-                Duration::from_secs(2),
-                comments.list_locked(&mut held, &project, &of_item, LockMode::Exclusive),
-            )
+    // The text while each change waits: the deletion comes after the editing.
+    for (change, text) in [("edit", "before"), ("delete", "after")] {
+        let mut held = world.direct.begin().await;
+        WorkItemRepository::new(world.direct.pool())
+            .get_locked(&mut held, &project, &id, LockMode::Exclusive)
             .await
-            .expect("nobody holds the comment")
-            .expect("no deadlock");
-            assert_eq!(found.len(), 1, "it is still there");
-            world.direct.rollback(held).await;
-        }
-    );
-    assert!(deleted.is_ok(), "{}", outcome(&deleted));
+            .expect("lock the Work Item");
+        let (changed, ()) = tokio::join!(
+            async {
+                let comments = services.comments();
+                if change == "edit" {
+                    let patch = CommentPatch {
+                        text: Some(Some("after".to_owned())),
+                    };
+                    let edited = comments.update_comment(&world.owner, P, comment, &patch);
+                    edited.await.map(|_| ())
+                } else {
+                    let deleted = comments.delete_comment(&world.owner, P, comment);
+                    deleted.await.map(|_| ())
+                }
+            },
+            async {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                let of_item = CommentFilter {
+                    work_item: Some(id),
+                };
+                let comments = CommentRepository::new(world.direct.pool());
+                let found = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    comments.list_locked(&mut held, &project, &of_item, LockMode::Exclusive),
+                )
+                .await
+                .unwrap_or_else(|_| panic!("{change}: nobody holds the comment"))
+                .unwrap_or_else(|e| panic!("{change}: the comment is as it was: {e:?}"));
+                let texts: Vec<&str> = found.iter().map(|c| c.text().as_str()).collect();
+                assert_eq!(texts, [text], "{change}: nothing is changed yet");
+                world.direct.rollback(held).await;
+            }
+        );
+        assert!(changed.is_ok(), "{change}: {}", outcome(&changed));
+    }
     assert_eq!(counts.finish().deadlocks.unwrap_or(0), 0);
     world.stop().await;
 }
