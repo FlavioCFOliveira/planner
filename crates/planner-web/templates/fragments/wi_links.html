@@ -15,6 +15,7 @@
 {%- endif %}
 {%- let filter = crate::templates::work_items::no_filter() %}
 {%- let order = crate::templates::work_items::NO_ORDER %}
+{%- let limit = crate::templates::work_items::NO_LIMIT %}
 {%- let oob = false %}
 {%- if page.blocked_by.is_empty() && page.blocks.is_empty() %}
 <p class="card-body text-secondary mb-0">No blocking links</p>

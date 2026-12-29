@@ -53,8 +53,9 @@ use planner_web::templates::activity::{Activity, ActivityAt};
 use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::identity::ProfilePath;
 use planner_web::templates::layout::{FieldError, PageCaller, SwitcherView};
-use planner_web::templates::pagination::{self, ListAt, ListOrder};
+use planner_web::templates::pagination::{ListAt, ListOrder};
 use planner_web::templates::planning_items::PlanningSection;
+use planner_web::templates::work_items::ChildrenAt;
 use planner_web::templates::work_items::PanelChoices;
 use time::{Date, Month, PrimitiveDateTime, Time};
 
@@ -1003,7 +1004,7 @@ pub fn activity(w: &World) -> Activity<'_> {
         &w.project.name,
         w.panel.detail.item.id,
         &w.activity,
-        number(&w.children),
+        children_at(&w.children),
         w.activity_at,
     )
 }
@@ -1529,14 +1530,18 @@ pub fn whole<T>(items: Vec<T>) -> ResultPage<T> {
     paged(items, total, 1)
 }
 
+/// The records of a page of the fixtures: not the default page size, so that the WEBSITE is seen to
+/// show the size that the business layer applied and to assume none.
+pub const SIZE: u16 = 50;
+
 /// The page `page` of a list of `total` records, of which the fixture holds `items`.
 #[must_use]
 pub fn paged<T>(items: Vec<T>, total: u32, page: u32) -> ResultPage<T> {
     ResultPage {
         items,
         total,
-        limit: pagination::PAGE_SIZE,
-        offset: pagination::page_offset(page),
+        limit: SIZE,
+        offset: u64::from(page - 1) * u64::from(SIZE),
         order: None,
     }
 }
@@ -1556,7 +1561,16 @@ pub fn comment_list(page: ResultPage<CommentView>) -> CommentListView {
 /// The page number of `page`, for the fixtures: the handlers take it from the address.
 #[must_use]
 pub fn number<T>(page: &ResultPage<T>) -> u32 {
-    u32::try_from(page.offset / u64::from(pagination::PAGE_SIZE)).expect("page") + 1
+    u32::try_from(page.offset / u64::from(SIZE)).expect("page") + 1
+}
+
+/// The place of `page` in the children of an item page.
+#[must_use]
+pub fn children_at<T>(page: &ResultPage<T>) -> ChildrenAt {
+    ChildrenAt {
+        page: number(page),
+        limit: None,
+    }
 }
 
 /// The place of `page` in a list shown in the order `order`.
@@ -1565,6 +1579,7 @@ pub fn at<T>(page: &ResultPage<T>, order: Option<ListOrder>) -> ListAt {
     ListAt {
         page: number(page),
         order,
+        limit: None,
     }
 }
 

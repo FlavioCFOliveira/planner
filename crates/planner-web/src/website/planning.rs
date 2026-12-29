@@ -3,17 +3,17 @@
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/projects/{p}/tags` | GET (`page`, `order`), POST | page: tags (paged) / `HX-Refresh` |
+//! | `/projects/{p}/tags` | GET (`page`, `limit`, `order`), POST | page: tags (paged) / `HX-Refresh` |
 //! | `/projects/{p}/tags/new` | GET | fragment: create form |
 //! | `/projects/{p}/tags/{id}` | GET, PATCH, DELETE | fragment: tag row / `HX-Refresh` |
 //! | `/projects/{p}/tags/{id}/edit` | GET | fragment: edit form |
-//! | `/projects/{p}/sprints` | GET (`page`, `order`), POST | page: Sprints (paged) / `HX-Refresh` |
+//! | `/projects/{p}/sprints` | GET (`page`, `limit`, `order`), POST | page: Sprints (paged) / `HX-Refresh` |
 //! | `/projects/{p}/sprints/new` | GET | fragment: create form |
 //! | `/projects/{p}/sprints/{id}` | GET, PATCH, DELETE | page: Sprint, its progress and its Work Items (whole) / fragment: Sprint / `HX-Refresh` from the list page |
 //! | `/projects/{p}/sprints/{id}/edit` | GET | fragment: edit form |
 //! | `/projects/{p}/sprints/{id}/activate` | POST | fragment: Sprint |
 //! | `/projects/{p}/sprints/{id}/close` | POST | fragment: Sprint |
-//! | `/projects/{p}/releases` | GET (`page`, `order`), POST | page: Releases (paged) / `HX-Refresh` |
+//! | `/projects/{p}/releases` | GET (`page`, `limit`, `order`), POST | page: Releases (paged) / `HX-Refresh` |
 //! | `/projects/{p}/releases/new` | GET | fragment: create form |
 //! | `/projects/{p}/releases/{id}` | GET, PATCH, DELETE | page: Release, its progress and its Work Items (whole) / fragment: Release / `HX-Refresh` from the list page |
 //! | `/projects/{p}/releases/{id}/edit` | GET | fragment: edit form |
@@ -93,7 +93,7 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
 // Tags
 // ---------------------------------------------------------------------------------------------
 
-/// `GET /projects/{p}/tags`: the tags page (`page`, `order`; web-api.md List pages).
+/// `GET /projects/{p}/tags`: the tags page (`page`, `limit`, `order`; web-api.md List pages).
 async fn tags<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
@@ -262,7 +262,7 @@ async fn edit_tag<S: IServices>(
 // Sprints
 // ---------------------------------------------------------------------------------------------
 
-/// `GET /projects/{p}/sprints`: the Sprints page (`page`, `order`; web-api.md List pages).
+/// `GET /projects/{p}/sprints`: the Sprints page (`page`, `limit`, `order`; web-api.md List pages).
 async fn sprints<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
@@ -456,7 +456,7 @@ async fn close_sprint<S: IServices>(
 // Releases
 // ---------------------------------------------------------------------------------------------
 
-/// `GET /projects/{p}/releases`: the Releases page (`page`, `order`; web-api.md List pages).
+/// `GET /projects/{p}/releases`: the Releases page (`page`, `limit`, `order`; web-api.md List pages).
 async fn releases<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,

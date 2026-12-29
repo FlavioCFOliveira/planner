@@ -18,7 +18,7 @@
 <span class="wi-row-item{% if row.overdue +%} text-danger{% endif %}">{% call m::icon("calendar", "") %}{% endcall %}<span class="visually-hidden">Planned end </span>{{ row.item.planend|utc_date }}{% if row.overdue +%} overdue{% endif %}</span>
 {%- endif %}
 {%- if !row.tags.is_empty() %}
-<span class="wi-row-tags">{% for t in row.tags %}{% call m::card_tag(t, crate::templates::work_items::row_tag_link(project.name, filter, order, t), false) %}{% endcall %}{% endfor %}</span>
+<span class="wi-row-tags">{% for t in row.tags %}{% call m::card_tag(t, crate::templates::work_items::row_tag_link(project.name, filter, order, limit, t), false) %}{% endcall %}{% endfor %}</span>
 {%- endif %}
 </div>
 </div>

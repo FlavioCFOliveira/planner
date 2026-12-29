@@ -4,7 +4,7 @@
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
 //! | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` |
-//! | `/projects/{p}/audit` | GET (`page`, `order`) | page (paged) |
+//! | `/projects/{p}/audit` | GET (`page`, `limit`, `order`) | page (paged) |
 //! | `/projects/{p}/filter-values` | GET (`view`, `field`, `op`, `q`) | fragment: the filter bar's suggestions |
 //! | `/projects/{p}/tag-search` | GET (`q`) | fragment: the tags that a list of tags shows |
 //!
@@ -72,7 +72,7 @@ async fn gantt<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/audit` (`page`, `order`): a page of the project audit log.
+/// `GET /projects/{p}/audit` (`page`, `limit`, `order`): a page of the project audit log.
 async fn audit<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,

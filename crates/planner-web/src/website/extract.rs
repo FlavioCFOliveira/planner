@@ -43,6 +43,7 @@ use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, Err
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
+use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_domain::values::ProjectName;
 
 use super::render;
@@ -580,18 +581,32 @@ impl<S: IServices> Web<S> {
         self.page_number(name, self.once(query, name)?)
     }
 
-    /// The page and the order that the address of a list asks for (web-api.md List pages).
+    /// The page size that the parameter whose value is `limit` states, as the business layer reads
+    /// it: for an address that shows several lists, and for a write that answers with a page of one,
+    /// which asks it before it changes anything (web-api.md List pages).
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a page size that a list refuses (FR-PLT-024).
+    pub fn page_limit(&self, limit: Option<&str>) -> Result<Option<u16>, WebError> {
+        self.services
+            .work_items()
+            .page_limit(limit)
+            .map_err(self.refused())
+    }
+
+    /// The page, its size and the order that the address of a list asks for (web-api.md List pages).
     ///
     /// # Errors
     ///
     /// 400 `INVALID_REQUEST` naming a parameter that does not exist or is given more than once, or a
     /// malformed `page`.
     pub fn list(&self, query: &Fields) -> Result<ListRequest, WebError> {
-        self.accept(query, &["page", "order"], &[])?;
+        self.accept(query, &["page", "limit", "order"], &[])?;
         self.list_at(query)
     }
 
-    /// The page and the order of [`Web::list`], on a page that takes other parameters too.
+    /// The page, its size and the order of [`Web::list`], on a page that takes other parameters too.
     ///
     /// # Errors
     ///
@@ -599,6 +614,7 @@ impl<S: IServices> Web<S> {
     pub fn list_at(&self, query: &Fields) -> Result<ListRequest, WebError> {
         Ok(ListRequest::new(
             self.page_of(query, "page")?,
+            self.once(query, "limit")?.map(str::to_owned),
             self.once(query, "order")?.map(str::to_owned),
         ))
     }
@@ -649,6 +665,7 @@ pub const QUERY_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/projects/{p}/workitems/{id}/blocks/{blocked_id}"),
     ("GET", "/projects/{p}/workitems/{id}/links/search"),
     ("GET", "/projects/{p}/workitems/{id}/comments"),
+    ("POST", "/projects/{p}/workitems/{id}/comments"),
     ("GET", "/projects/{p}/workitems/{id}/comments/new"),
     ("GET", "/projects/{p}/comments/{id}"),
     ("PATCH", "/projects/{p}/comments/{id}"),
@@ -687,13 +704,15 @@ pub fn parse_page(text: &str) -> Option<u32> {
     Some(text.parse().unwrap_or(u32::MAX)).filter(|page| *page > 0)
 }
 
-/// The page parameters of the page `page` of a list, in the order `order`, for the business
-/// layer (web-api.md List pages, Page size).
+/// The page parameters of the page `page` of a list, of the size `limit` and in the order `order`,
+/// both as given, for the business layer, which finds where the page starts (web-api.md List pages,
+/// Page size). Page 1 is the start of the list, as when no page is given.
 #[must_use]
-pub fn page_input(page: u32, order: Option<String>) -> PageInput {
+pub fn page_input(page: u32, limit: Option<String>, order: Option<String>) -> PageInput {
     PageInput {
-        limit: None,
-        offset: Some(pagination::page_offset(page).to_string()),
+        limit,
+        offset: None,
+        page: (page > 1).then_some(page),
         order,
     }
 }
@@ -703,42 +722,50 @@ pub fn page_input(page: u32, order: Option<String>) -> PageInput {
 pub struct ListRequest {
     /// The number of the page (P6).
     pub page: u32,
-    /// The page as the business layer reads it, `order` as given (LA10).
+    /// The page as the business layer reads it, `limit` and `order` as given (LA10).
     pub input: PageInput,
 }
 
 impl ListRequest {
-    /// The page `page` in the order `order`, as given.
+    /// The page `page` of the size `limit` in the order `order`, both as given.
     #[must_use]
-    pub fn new(page: u32, order: Option<String>) -> Self {
+    pub fn new(page: u32, limit: Option<String>, order: Option<String>) -> Self {
         Self {
             page,
-            input: page_input(page, order),
+            input: page_input(page, limit, order),
         }
     }
 
-    /// The page and the order for the page links: the order is the one that the business layer read
-    /// for `list` (`ResultPage::order`).
+    /// The page, its size and the order for the links: the order and the size, when the address
+    /// gives one, are those that the business layer read for `list` (`ResultPage::order`,
+    /// `ResultPage::limit`).
     #[must_use]
     pub const fn at<T>(&self, list: &ResultPage<T>) -> ListAt {
         ListAt {
             page: self.page,
             order: list.order,
+            limit: if self.input.limit.is_some() {
+                Some(list.limit)
+            } else {
+                None
+            },
         }
     }
 
     /// The answer to a page beyond the last one of `shown`: 303 to the same address, `path` with
-    /// `query` and the order, at the last page (FR-PLT-032). `None` when the page exists.
+    /// `query`, the order and the page size, at the last page (FR-PLT-032). `None` when the page exists.
     #[must_use]
     pub fn beyond<T>(&self, path: &str, query: &str, shown: &ResultPage<T>) -> Option<Response> {
-        let last = pagination::beyond(self.page, shown.total)?;
+        let last = pagination::beyond(self.page, shown.total, shown.limit)?;
+        let at = self.at(shown);
         let address = ListAddress {
             path,
             query,
-            order: shown.order,
+            order: at.order,
+            limit: at.limit,
         };
         Some(render::see_other_to(
-            &pagination::href(&address, last).to_string(),
+            &pagination::href(address, last).to_string(),
         ))
     }
 }
@@ -1175,13 +1202,15 @@ mod tests {
             assert_eq!(parse_page(text), want, "{text:?}");
         }
         assert_eq!(
-            page_input(3, Some("desc".to_owned())),
+            page_input(3, Some("x".to_owned()), Some("desc".to_owned())),
             PageInput {
-                limit: None,
-                offset: Some("100".to_owned()),
+                limit: Some("x".to_owned()),
+                offset: None,
+                page: Some(3),
                 order: Some("desc".to_owned()),
             }
         );
+        assert_eq!(page_input(1, None, None), PageInput::default());
     }
 
     /// web-api.md List pages, Writes: tables.

@@ -119,7 +119,7 @@ mod e2e {
             page,
             json!({
                 "items": [{ "name": PROJECT, "role": "owner" }],
-                "total": 1, "limit": 50, "offset": 0
+                "total": 1, "limit": 100, "offset": 0
             })
         );
         let project = agent.ok_p(&["project", "show"]);
@@ -782,7 +782,7 @@ mod e2e {
     /// FR-CLI-022, FR-PLT-024, FR-PLT-025, FR-PLT-033 (testing.md, Pagination tests, CLI): with
     /// 120 Work Items, `wi list --limit 50 --offset 100` prints the last 20 and the total 120, an
     /// offset beyond the total succeeds with no item, and `board cards --offset` continues
-    /// `board show`; a tag of the second page of 200 is resolved by its written form (C17).
+    /// `board show`; a tag of the second page of 1,000 is resolved by its written form (C17).
     #[test]
     fn fr_cli_022_lists_are_read_by_limit_and_offset() {
         let mut server = TestServer::start();
@@ -812,14 +812,14 @@ mod e2e {
             })
             .collect();
         let page = agent.ok_p(&["wi", "list"]);
-        assert_eq!(page_ids(&page), ids[..50]);
-        assert_eq!(interval(&page), (Some(120), Some(50), Some(0)));
+        assert_eq!(page_ids(&page), ids[..100]);
+        assert_eq!(interval(&page), (Some(120), Some(100), Some(0)));
         let page = agent.ok_p(&["wi", "list", "--limit", "50", "--offset", "100"]);
         assert_eq!(page_ids(&page), ids[100..]);
         assert_eq!(interval(&page), (Some(120), Some(50), Some(100)));
         let page = agent.ok_p(&["wi", "list", "--offset", "200"]);
         assert_eq!(page_ids(&page), [0_u64; 0]);
-        assert_eq!(interval(&page), (Some(120), Some(50), Some(200)));
+        assert_eq!(interval(&page), (Some(120), Some(100), Some(200)));
 
         // The pages of the open column hold every card once, in the order of `board show`.
         let board = agent.ok_p(&["board", "create", "--name", "Flow"]);
@@ -840,11 +840,11 @@ mod e2e {
         cards.sort_unstable();
         assert_eq!(cards, ids);
 
-        // 201 tags: the last one is alone on the second page of the listing.
-        for n in 1..=201 {
+        // 1,001 tags: the last one is alone on the second page of the listing.
+        for n in 1..=1_001 {
             agent.ok_p(&["tag", "create", "--name", &format!("t{n}")]);
         }
-        let item = agent.ok_p(&["wi", "tag", &ids[0].to_string(), "--tag", "t201"]);
-        assert_eq!(item["tags"][0]["name"], "t201", "{item}");
+        let item = agent.ok_p(&["wi", "tag", &ids[0].to_string(), "--tag", "t1001"]);
+        assert_eq!(item["tags"][0]["name"], "t1001", "{item}");
     }
 }

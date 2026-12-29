@@ -1266,6 +1266,7 @@ async fn fr_view_039_045_046_fr_kbn_034_assignee_filters() {
                 page: PageInput {
                     limit: Some("2".to_owned()),
                     offset: Some("2".to_owned()),
+                    page: None,
                     order: None,
                 },
             },

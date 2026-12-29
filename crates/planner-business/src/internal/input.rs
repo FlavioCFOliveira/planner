@@ -8,7 +8,9 @@
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
 
-use planner_business_contracts::dto::{DEFAULT_PAGE_LIMIT, ListOrder, MAX_PAGE_LIMIT, PageInput};
+use planner_business_contracts::dto::{
+    CardPageInput, DEFAULT_CARD_LIMIT, DEFAULT_PAGE_LIMIT, ListOrder, MAX_PAGE_LIMIT, PageInput,
+};
 use planner_business_contracts::error::{BusinessError, DateRange, FieldCode, FieldError};
 use planner_data::page::{Order, PageRequest};
 use planner_domain::ids::{UserId, WorkItemId};
@@ -16,12 +18,6 @@ use planner_domain::time::{MsParseError, UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{ProjectName, ValueError, ValueRule, WipLimit, optional_text};
 
 use crate::internal::refusal::{project_not_found, user_not_found, work_item_not_found};
-
-/// The default page size (web-api.md Pagination).
-pub const DEFAULT_LIMIT: u16 = DEFAULT_PAGE_LIMIT;
-
-/// The largest page size (web-api.md Pagination).
-pub const MAX_LIMIT: u16 = MAX_PAGE_LIMIT;
 
 /// The field-error code of a refused value (web-api.md Field-error codes).
 #[must_use]
@@ -503,35 +499,92 @@ pub fn list_order(text: &str) -> Option<ListOrder> {
         .find(|order| order.as_param() == text)
 }
 
-/// The page request of `page`, for every list (web-api.md Pagination): `limit` a whole number
-/// from 1 to 200, 50 when absent; `offset` a whole number of at least 0, 0 when absent, read as
-/// 2⁶⁴ − 1 beyond it, so that it gives the empty page of FR-PLT-025; `order` `asc` (default) or
-/// `desc`.
+/// The number that `text` writes for the page parameter `field`, `default` when it is not given; one
+/// that is not within `range` is refused with its value (FR-PLT-024).
+fn page_parameter(
+    fields: &mut Fields,
+    (field, text): (&'static str, Option<&str>),
+    default: u64,
+    range: RangeInclusive<u64>,
+) -> u64 {
+    let Some(text) = text else { return default };
+    let read = Whole::read(text).ok_or(FieldCode::Malformed);
+    match read.and_then(|number| number.within(range)) {
+        Ok(number) => number,
+        Err(code) => {
+            fields.refuse_value(field, code, "FR-PLT-024", text);
+            default
+        }
+    }
+}
+
+/// The `limit` that `text` writes, a whole number from 1 to [`MAX_PAGE_LIMIT`]; `default` when it is
+/// not given.
+fn limit_parameter(fields: &mut Fields, text: Option<&str>, default: u16) -> u16 {
+    let limit = page_parameter(
+        fields,
+        ("limit", text),
+        u64::from(default),
+        1..=u64::from(MAX_PAGE_LIMIT),
+    );
+    // Within the range above.
+    u16::try_from(limit).unwrap_or(MAX_PAGE_LIMIT)
+}
+
+/// The `limit` given for a list, checked as [`page_request`] checks it; `None` when none is given.
+///
+/// # Errors
+///
+/// `VALIDATION_FAILED` as [`page_request`].
+pub fn page_limit(text: Option<&str>) -> Result<Option<u16>, BusinessError> {
+    let mut fields = Fields::new();
+    let limit = limit_parameter(&mut fields, text, DEFAULT_PAGE_LIMIT);
+    fields.finish()?;
+    Ok(text.map(|_| limit))
+}
+
+/// The page request of `page`, for every list but the cards of a column (web-api.md Pagination):
+/// `limit` a whole number from 1 to [`MAX_PAGE_LIMIT`], [`DEFAULT_PAGE_LIMIT`] when absent; `offset`
+/// a whole number of at least 0, 0 when absent, read as 2⁶⁴ − 1 beyond it, so that it gives the
+/// empty page of FR-PLT-025; `page`, the pages of `limit` items to skip before it; `order` `asc`
+/// (default) or `desc`.
 ///
 /// # Errors
 ///
 /// One `VALIDATION_FAILED` with every refused parameter: `limit` and `offset` as `MALFORMED` or
 /// `OUT_OF_RANGE` with their `value` (FR-PLT-024), `order` as `MALFORMED` (W3).
 pub fn page_request(page: &PageInput) -> Result<PageAsked, BusinessError> {
-    let mut fields = Fields::new();
-    let mut number = |field, text: Option<&str>, default, range: RangeInclusive<u64>| {
-        let Some(text) = text else { return default };
-        let read = Whole::read(text).ok_or(FieldCode::Malformed);
-        match read.and_then(|number| number.within(range)) {
-            Ok(number) => number,
-            Err(code) => {
-                fields.refuse_value(field, code, "FR-PLT-024", text);
-                default
-            }
-        }
+    request_with_default(page, DEFAULT_PAGE_LIMIT)
+}
+
+/// The page request of the cards of a column (web-api.md Board column pages): as [`page_request`],
+/// with [`DEFAULT_CARD_LIMIT`] when no `limit` is given and no order (FR-PLT-033).
+///
+/// # Errors
+///
+/// As [`page_request`].
+pub fn card_page_request(input: &CardPageInput) -> Result<PageAsked, BusinessError> {
+    let page = PageInput {
+        limit: input.limit.clone(),
+        offset: input.offset.clone(),
+        ..PageInput::default()
     };
-    let limit = number(
-        "limit",
-        page.limit.as_deref(),
-        u64::from(DEFAULT_LIMIT),
-        1..=u64::from(MAX_LIMIT),
+    request_with_default(&page, DEFAULT_CARD_LIMIT)
+}
+
+/// The page request of `page`, with `default` items when it gives no `limit`.
+fn request_with_default(page: &PageInput, default: u16) -> Result<PageAsked, BusinessError> {
+    let mut fields = Fields::new();
+    let limit = limit_parameter(&mut fields, page.limit.as_deref(), default);
+    let offset = page_parameter(
+        &mut fields,
+        ("offset", page.offset.as_deref()),
+        0,
+        0..=u64::MAX,
     );
-    let offset = number("offset", page.offset.as_deref(), 0, 0..=u64::MAX);
+    let before = page.page.map_or(0, |page| {
+        u64::from(page.saturating_sub(1)) * u64::from(limit)
+    });
     let given = page.order.as_deref().and_then(list_order);
     if page.order.is_some() && given.is_none() {
         fields.refuse("order", FieldCode::Malformed, "W3");
@@ -539,9 +592,8 @@ pub fn page_request(page: &PageInput) -> Result<PageAsked, BusinessError> {
     fields.finish()?;
     Ok(PageAsked {
         request: PageRequest {
-            offset,
-            // Within 1..=MAX_LIMIT by the range above.
-            limit: u16::try_from(limit).unwrap_or(MAX_LIMIT),
+            offset: before.saturating_add(offset),
+            limit,
             order: match given {
                 None | Some(ListOrder::Asc) => Order::Asc,
                 Some(ListOrder::Desc) => Order::Desc,

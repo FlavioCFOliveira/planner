@@ -164,6 +164,10 @@ static NAMES: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
             limits::PAGE_LIMIT_DEFAULT.to_string(),
         ),
         ("{page-limit-max}", limits::PAGE_LIMIT_MAX.to_string()),
+        (
+            "{card-limit-default}",
+            limits::CARD_LIMIT_DEFAULT.to_string(),
+        ),
         ("{date-first}", limits::DATE_FIRST.to_owned()),
         ("{date-last}", limits::DATE_LAST.to_owned()),
         ("{wip-limit-max}", limits::WIP_LIMIT_MAX.to_string()),
@@ -277,6 +281,6 @@ mod tests {
 
     #[test]
     fn a_text_gets_the_limits_it_names() {
-        assert_eq!(fill("1 to {page-limit-max}; {other}"), "1 to 200; {other}");
+        assert_eq!(fill("1 to {page-limit-max}; {other}"), "1 to 1000; {other}");
     }
 }

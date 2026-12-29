@@ -4,18 +4,18 @@
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/admin/projects` | GET (`page`, `order`), POST (`name`, repeated `owner`) | page: projects (paged) / `HX-Refresh` |
+//! | `/admin/projects` | GET (`page`, `limit`, `order`), POST (`name`, repeated `owner`) | page: projects (paged) / `HX-Refresh` |
 //! | `/admin/projects/new` | GET | fragment: create form with the owner search |
 //! | `/admin/projects/{p}` | DELETE | `HX-Refresh` |
 //! | `/admin/user-search` | GET (`q`) | fragment: `UserSearchResult` |
-//! | `/admin/users` | GET (`page`, `order`) | page: users (paged) |
+//! | `/admin/users` | GET (`page`, `limit`, `order`) | page: users (paged) |
 //! | `/admin/users/{id}` | GET, PATCH (`name`, `email`, `displayname`) | page: the user's `ProfileView` / fragment |
 //! | `/admin/users/{id}/edit` | GET | fragment: profile form |
 //! | `/admin/users/{id}/photo` | PUT (`multipart/form-data`, field `photo`; body limit 2,162,688 bytes, P5), DELETE | fragment: photo |
 //! | `/admin/users/{id}/deactivate` | POST | fragment: user row |
 //! | `/admin/users/{id}/reactivate` | POST | fragment: user row |
 //! | `/admin/users/{id}/admin` | PUT, DELETE | fragment: user row |
-//! | `/admin/audit` | GET (`page`, `order`) | page: central audit log (paged) |
+//! | `/admin/audit` | GET (`page`, `limit`, `order`) | page: central audit log (paged) |
 //!
 //! Administrator status is checked by each operation; a non-administrator receives the unit's
 //! `FORBIDDEN`, rendered as any refusal (LA1).
@@ -79,7 +79,7 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route("/admin/audit", get(audit::<S>))
 }
 
-/// `GET /admin/projects`: the projects page (`page`, `order`), by name (web-api.md Project
+/// `GET /admin/projects`: the projects page (`page`, `limit`, `order`), by name (web-api.md Project
 /// listing, List pages).
 async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
     let request = web.list(&query)?;
@@ -165,7 +165,7 @@ async fn user_search<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> We
     ))
 }
 
-/// `GET /admin/users`: the users page (`page`, `order`; web-api.md List pages).
+/// `GET /admin/users`: the users page (`page`, `limit`, `order`; web-api.md List pages).
 async fn users<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
     let request = web.list(&query)?;
     let list = web
@@ -325,7 +325,7 @@ async fn remove_admin<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>)
     Ok(user_row(&web, &view))
 }
 
-/// `GET /admin/audit` (`page`, `order`): a page of the central audit log.
+/// `GET /admin/audit` (`page`, `limit`, `order`): a page of the central audit log.
 async fn audit<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
     let request = web.list(&query)?;
     let entries = web

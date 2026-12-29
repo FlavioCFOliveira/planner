@@ -538,6 +538,7 @@ fn page_input(offset: Option<&str>, limit: Option<&str>, order: Option<&str>) ->
     PageInput {
         limit: limit.map(str::to_owned),
         offset: offset.map(str::to_owned),
+        page: None,
         order: order.map(str::to_owned),
     }
 }
@@ -669,7 +670,7 @@ async fn fr_prj_011_list_projects_pages_by_name() {
         project_names(&all),
         ["alpha", "api", "web", "web2", "web_app"]
     );
-    assert_eq!((all.total, all.limit, all.offset), (5, 50, 0));
+    assert_eq!((all.total, all.limit, all.offset), (5, 100, 0));
     // Each interval of the list by name, the total whatever the interval (FR-PLT-025).
     for (offset, order, expected) in [
         ("0", None, vec!["alpha", "api"]),

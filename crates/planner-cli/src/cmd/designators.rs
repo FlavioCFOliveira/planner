@@ -37,6 +37,8 @@ given! {
     Id32;
     /// The page size of `--limit` (web-api.md W3, Pagination).
     PageLimit;
+    /// The page size of the `--limit` of `board cards`, which has a default of its own (FR-PLT-033).
+    CardLimit;
     /// The offset of `--offset` (web-api.md W3, Pagination; FR-PLT-024).
     PageOffset;
     /// A WIP limit (FR-KBN-036).

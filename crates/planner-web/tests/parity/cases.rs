@@ -45,6 +45,10 @@ pub const NOTHING_SENT: &str = "nothing sent";
 pub const BEYOND_THE_LAST: &str = "beyond the last page";
 pub const LEFT_OUT: &str = "left out";
 pub const CHOSEN: &str = "chosen by the client";
+/// The second page of a list, at the default page size.
+pub const SECOND_PAGE: &str = "the second";
+/// The second page of a list, of ten elements each.
+pub const SECOND_OF_TEN: &str = "the second, of ten each";
 
 /// The field of the case that sends every field, all valid.
 pub const EVERY_FIELD: &str = "(every field)";
@@ -431,36 +435,60 @@ fn query_pairs(fields: &[Field]) -> Vec<Pair> {
     pairs
 }
 
-/// The page the WEBSITE asks for when its address names none, as the WEB API says it.
-const FIRST_PAGE: &str = "offset=0";
+/// The page the WEBSITE asks for when its address names none, as the WEB API says it: by saying
+/// nothing, so that the defaults are those of the business layer.
+const FIRST_PAGE: &str = "";
 
-/// The pages and the orders of a list: `page` on the WEBSITE, `limit` and `offset` on the WEB API.
+/// The pages, the page sizes and the orders of a list: `page` on the WEBSITE is an `offset` on the WEB
+/// API; `limit` and `order` are the same on both.
 fn page_pairs() -> Vec<Pair> {
     let mut pairs = vec![
         Pair {
             answered: true,
             ..pair("page", ABSENT, "", FIRST_PAGE)
         },
-        pair("page", "the second", "page=2", "offset=50"),
+        pair("page", SECOND_PAGE, "page=2", "offset=100"),
+        pair(
+            "page",
+            SECOND_OF_TEN,
+            "limit=10&page=2",
+            "limit=10&offset=10",
+        ),
         Pair {
             answered: true,
-            ..pair("page", BEYOND_THE_LAST, "page=99", "offset=4900")
+            ..pair("page", BEYOND_THE_LAST, "page=99", "offset=9800")
         },
         pair("page", EMPTY, "page=", "offset="),
         pair("page", SPACES, "page=%20", "offset=%20"),
-        pair("page", ZERO, "page=0", "offset=-50"),
+        pair("page", ZERO, "page=0", "offset=-100"),
         pair("page", NOT_A_NUMBER, "page=abc", "offset=abc"),
         pair("page", FRACTION, "page=1.5", "offset=1.5"),
         pair(
             "page",
             REPEATED_PARAMETER,
             "page=1&page=2",
-            "offset=0&offset=50",
+            "offset=0&offset=100",
         ),
-        pair("limit", LEFT_OUT, "", "offset=0"),
-        pair("limit", CHOSEN, "limit=10", "limit=10&offset=0"),
+        pair("limit", LEFT_OUT, "", ""),
         pair(OTHER, UNKNOWN, "bogus=1", &joined(&[FIRST_PAGE, "bogus=1"])),
     ];
+    // FR-PLT-039, OQ-250: the WEBSITE offers the limit, any that the WEB API takes, and passes it on as
+    // given for the business layer to accept or refuse.
+    for (variant, limit) in [
+        (CHOSEN, "limit=10"),
+        ("the least", "limit=1"),
+        ("the most", "limit=1000"),
+        (ZERO, "limit=0"),
+        (TOO_BIG, "limit=1001"),
+        (NEGATIVE, "limit=-1"),
+        (NOT_A_NUMBER, "limit=abc"),
+        (FRACTION, "limit=1.5"),
+        (PADDED, "limit=%2050%20"),
+        (EMPTY, "limit="),
+        (REPEATED_PARAMETER, "limit=50&limit=100"),
+    ] {
+        pairs.push(pair("limit", variant, limit, limit));
+    }
     for (variant, order) in [
         ("asc", "order=asc"),
         ("desc", "order=desc"),

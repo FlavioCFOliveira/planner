@@ -293,6 +293,7 @@ async fn last_changes(env: &Env) -> Option<Vec<AuditChange>> {
     let page = PageInput {
         limit: Some("1".to_owned()),
         offset: None,
+        page: None,
         order: Some("desc".to_owned()),
     };
     let result = env
@@ -1276,6 +1277,7 @@ async fn fr_view_049_list_rows_and_state_counts() {
                     page: PageInput {
                         limit: Some(limit.to_owned()),
                         offset: Some(offset.to_owned()),
+                        page: None,
                         order: None,
                     },
                 },

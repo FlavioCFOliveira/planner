@@ -3,13 +3,13 @@
 
 use planner_api_types::limits;
 use planner_business::internal::filter;
-use planner_business::internal::input::page_request;
+use planner_business::internal::input::{card_page_request, page_request};
 use planner_business::internal::outputs::NAMELESS_PREFIX;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    DEFAULT_PAGE_LIMIT, FilterField, FilterInput, FilterMode, FilterOp, FilterView, MAX_BULK_ITEMS,
-    MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS, PageInput, SpecialValue,
-    USER_SEARCH_RESULTS,
+    CardPageInput, DEFAULT_CARD_LIMIT, DEFAULT_PAGE_LIMIT, FilterField, FilterInput, FilterMode,
+    FilterOp, FilterView, MAX_BULK_ITEMS, MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS,
+    PAGE_SIZES, PageInput, SpecialValue, USER_SEARCH_RESULTS,
 };
 use planner_domain::entities::{LOGIN_CODE_LIFETIME, MAX_TAG_COLUMNS, REFRESH_LIFETIME};
 use planner_domain::enums::{CommentKind, Role, WorkItemKind};
@@ -24,6 +24,7 @@ use planner_web::templates::filters::user_name;
 fn the_limits_shown_by_the_clients_are_those_applied() {
     assert_eq!(limits::PAGE_LIMIT_DEFAULT, DEFAULT_PAGE_LIMIT);
     assert_eq!(limits::PAGE_LIMIT_MAX, MAX_PAGE_LIMIT);
+    assert_eq!(limits::CARD_LIMIT_DEFAULT, DEFAULT_CARD_LIMIT);
     assert_eq!(limits::DATE_FIRST, UtcDate::MIN.format());
     assert_eq!(limits::DATE_LAST, UtcDate::MAX.format());
     assert_eq!(limits::WIP_LIMIT_MAX, WipLimit::MAX);
@@ -47,6 +48,29 @@ fn the_limits_shown_by_the_clients_are_those_applied() {
         REFRESH_LIFETIME.whole_days()
     );
     assert_eq!(limits::PHOTO_MIB << 20, MAX_PHOTO_BYTES);
+}
+
+/// FR-PLT-024, FR-PLT-033, FR-PLT-039: the defaults, and the page sizes that the WEBSITE offers, are
+/// limits that every list accepts.
+#[test]
+fn the_default_limits_and_the_page_sizes_offered_are_accepted() {
+    assert_eq!((DEFAULT_PAGE_LIMIT, DEFAULT_CARD_LIMIT), (100, 50));
+    assert_eq!(MAX_PAGE_LIMIT, 1_000);
+    assert_eq!(PAGE_SIZES, [50, 100, 500, 1_000]);
+    assert!(PAGE_SIZES.contains(&DEFAULT_PAGE_LIMIT));
+    let limit = |limit: Option<u16>| {
+        page_request(&PageInput {
+            limit: limit.map(|limit| limit.to_string()),
+            ..PageInput::default()
+        })
+        .map(|asked| asked.limit)
+    };
+    assert_eq!(limit(None), Ok(DEFAULT_PAGE_LIMIT));
+    for size in PAGE_SIZES {
+        assert_eq!(limit(Some(size)), Ok(size));
+    }
+    let cards = card_page_request(&CardPageInput::default()).expect("the default");
+    assert_eq!(cards.limit, DEFAULT_CARD_LIMIT);
 }
 
 /// The special values that a client shows for a field and an operator are those that the business

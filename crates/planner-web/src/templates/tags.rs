@@ -139,7 +139,7 @@ pub struct TagsPage<'a> {
     pub project: &'a ProjectContext,
     /// The page shown of the project's tags.
     pub page: &'a ResultPage<Tag>,
-    /// The page shown and its order.
+    /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
@@ -151,7 +151,7 @@ impl TagsPage<'_> {
             project_url(&self.project.name, "/tags"),
             "",
             self.at,
-            self.page.total,
+            self.page,
         )
     }
 }

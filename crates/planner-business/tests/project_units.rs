@@ -1373,6 +1373,7 @@ fn rows_input(filter: &[(&str, &str)], limit: &str, offset: &str) -> WorkItemLis
         page: PageInput {
             limit: Some(limit.to_owned()),
             offset: Some(offset.to_owned()),
+            page: None,
             order: None,
         },
     }
@@ -1729,6 +1730,7 @@ fn activity_input(show: ActivityShow, limit: &str, offset: &str, order: &str) ->
         page: PageInput {
             limit: Some(limit.to_owned()),
             offset: Some(offset.to_owned()),
+            page: None,
             order: Some(order.to_owned()),
         },
     }
@@ -1793,7 +1795,7 @@ async fn fr_cmt_002_fr_aud_010_work_item_activity_order_show_and_pages() {
     let all = ["create", &c1, "title", &c2];
     let view = p.activity(task, &ActivityInput::default()).await;
     assert_eq!(labels(&view), all, "everything, oldest first by default");
-    assert_eq!((view.page.limit, view.page.offset), (50, 0));
+    assert_eq!((view.page.limit, view.page.offset), (100, 0));
     assert_eq!((view.page.total, view.comments, view.changes), (4, 2, 2));
     for (show, expected) in [
         (ActivityShow::All, all.to_vec()),
@@ -3741,6 +3743,17 @@ async fn fr_plt_033_card_pages_by_offset_and_their_total() {
             assert_eq!(got, expected, "offset {offset}");
             assert_eq!((page.total, page.limit), (total, 2), "offset {offset}");
         }
+        // Without a limit, the default of a column, as the board read below.
+        let input = CardPageInput {
+            filter: filter.clone(),
+            ..CardPageInput::default()
+        };
+        let page = unit
+            .column_cards(&p.viewer_c(), p.name, board.id.get(), open.get(), &input)
+            .await
+            .expect("cards")
+            .page;
+        assert_eq!((page.limit, page.offset), (50, 0));
         let read = unit
             .get_board(
                 &p.viewer_c(),

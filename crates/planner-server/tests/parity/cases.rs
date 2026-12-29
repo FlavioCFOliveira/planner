@@ -559,6 +559,7 @@ fn cases_by_hand() -> Vec<Case> {
         bulk_assignments(),
         requests_not_read(),
         reads(),
+        limits_of_reads(),
         fields_of_reads(),
         filters(),
         dates(),
@@ -1463,7 +1464,7 @@ fn requests_not_read() -> Vec<Case> {
 
 /// The first page and the second one, as each application asks for it.
 const FIRST: (&str, &str) = ("", "");
-const SECOND: (&str, &str) = ("page=2", "limit=50&offset=50");
+const SECOND: (&str, &str) = ("limit=50&page=2", "limit=50&offset=50");
 
 #[rustfmt::skip]
 fn reads() -> Vec<Case> {
@@ -1493,8 +1494,10 @@ fn reads() -> Vec<Case> {
             same("order=newest"), "[order MALFORMED"),
         read("list Work Items: second page", Viewer, Shown::WorkItems, "/workitems", SECOND,
             r#"["51", "52""#),
-        read("list Work Items: beyond the last page", Viewer, Shown::WorkItems, "/workitems", ("page=9",
+        read("list Work Items: beyond the last page", Viewer, Shown::WorkItems, "/workitems", ("limit=50&page=9",
             "limit=50&offset=400"), "of 70"),
+        read("list Work Items: the second page of another size", Viewer, Shown::WorkItems, "/workitems",
+            ("limit=30&page=2", "limit=30&offset=30"), r#"["31", "32""#),
         read("list Work Items without a role", Outsider, Shown::WorkItems, "/workitems", FIRST,
             "FORBIDDEN"),
         read("list tags", Member, Shown::Tags, "/tags", FIRST, "of 6"),
@@ -1547,6 +1550,46 @@ fn reads() -> Vec<Case> {
             r#"2: ["11"] of 1"#),
         read("board: a state", Viewer, Shown::Board, format!("/boards/{BOARD}"), same("state=open"),
             "UNKNOWN_FIELD"),
+    ]
+}
+
+/// FR-PLT-024, FR-PLT-039: the limits accepted and refused, on every list that both offer.
+#[rustfmt::skip]
+fn limits_of_reads() -> Vec<Case> {
+    let same = |query: &'static str| (query, query);
+    let comments = format!("/workitems/{TASK}/comments");
+    vec![
+        read("list Work Items: a limit of 1", Viewer, Shown::WorkItems, "/workitems", same("limit=1"),
+            r#"shows ["1"] of 70"#),
+        read("list Work Items: a limit that no menu offers", Viewer, Shown::WorkItems, "/workitems",
+            same("limit=69"), r#""69"] of 70"#),
+        read("list Work Items: the greatest limit", Viewer, Shown::WorkItems, "/workitems",
+            same("limit=1000"), r#""70"] of 70"#),
+        read("list Work Items: a limit above the greatest", Viewer, Shown::WorkItems, "/workitems",
+            same("limit=1001"), "[limit OUT_OF_RANGE FR-PLT-024]"),
+        read("list Work Items: a limit and an order refused", Viewer, Shown::WorkItems, "/workitems",
+            same("order=newest&limit=0"), "[limit OUT_OF_RANGE FR-PLT-024, order MALFORMED W3]"),
+        read("list Work Items: a limit without a value", Viewer, Shown::WorkItems, "/workitems",
+            same("limit="), "[limit MALFORMED FR-PLT-024]"),
+        read("list tags: a limit of 0", Member, Shown::Tags, "/tags", same("limit=0"),
+            "[limit OUT_OF_RANGE FR-PLT-024]"),
+        read("list Sprints: a negative limit", Viewer, Shown::Sprints, "/sprints", same("limit=-1"),
+            "[limit OUT_OF_RANGE FR-PLT-024]"),
+        read("list Releases: a limit that is a text", Viewer, Shown::Releases, "/releases",
+            same("limit=abc"), "[limit MALFORMED FR-PLT-024]"),
+        read("list boards: a limit that is a fraction", Viewer, Shown::Boards, "/boards",
+            same("limit=1.5"), "[limit MALFORMED FR-PLT-024]"),
+        read("list members: a limit of 1", Owner, Shown::Members, "/members", same("limit=1"), "of 3"),
+        read("list members: a limit above the greatest", Owner, Shown::Members, "/members",
+            same("limit=1001"), "[limit OUT_OF_RANGE FR-PLT-024]"),
+        read("list comments: a limit of 1", Viewer, Shown::Comments, &comments, same("limit=1"),
+            r#"["1"] of 2"#),
+        read("list comments: a limit of 0", Viewer, Shown::Comments, &comments, same("limit=0"),
+            "[limit OUT_OF_RANGE FR-PLT-024]"),
+        read("audit log: a limit of 2", Owner, Shown::Audit, "/audit", same("order=desc&limit=2"),
+            r#"shows ["2"#),
+        read("audit log: a limit that is a text", Owner, Shown::Audit, "/audit", same("limit=abc"),
+            "[limit MALFORMED FR-PLT-024]"),
     ]
 }
 

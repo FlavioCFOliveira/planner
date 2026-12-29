@@ -10,7 +10,7 @@
 
 use crate::cases::{
     BEYOND_64_BITS, BEYOND_THE_LAST, CHOSEN, CLEARED, Case, EMAIL, EMPTY, EMPTY_TEXT, EXPONENT,
-    FRACTION, NOT_A_NUMBER, PADDED, SPACES, ZERO,
+    FRACTION, NOT_A_NUMBER, PADDED, SECOND_OF_TEN, SECOND_PAGE, SPACES, ZERO,
 };
 
 /// What of an outcome is compared.
@@ -142,33 +142,26 @@ pub const ALLOWED: &[Difference] = &[
         operations: LISTS,
         fields: &["page"],
         variants: &[EMPTY],
-        website: r#"offset: Some("0")"#,
+        website: "offset: None",
         web_api: r#"offset: Some("")"#,
     },
     Difference {
-        id: "FR-PLT-024",
-        why: "the client of the WEB API chooses the size of the page; the WEBSITE does not offer it \
-              and refuses the name, as any other that the route does not have",
+        id: "FR-PLT-030, FR-PLT-035",
+        why: "an address of the WEBSITE states a page, and the client of the WEB API an offset: the \
+              business layer finds where the page starts, by the limit applied",
         aspect: Aspect::Operation,
-        operations: &[
-            "List members",
-            "List comments",
-            "List tags",
-            "List Sprints",
-            "List Releases",
-            "List boards",
-            "Read the audit log",
-        ],
-        fields: &["limit"],
-        variants: &[CHOSEN],
-        website: UNREADABLE,
-        web_api: r#"limit: Some("10")"#,
+        operations: LISTS,
+        fields: &["page"],
+        variants: &[SECOND_PAGE, SECOND_OF_TEN, BEYOND_THE_LAST],
+        website: "offset: None, page: Some(",
+        web_api: "page: None",
     },
     Difference {
-        id: "FR-PLT-024",
-        why: "as above, where every name is a key of the filter: business refuses the unknown key",
+        id: "FR-PLT-033, FR-PLT-035",
+        why: "the client of the WEB API chooses how many cards of a column it gets; the WEBSITE does \
+              not offer it, and business refuses the name as an unknown key of the filter",
         aspect: Aspect::Operation,
-        operations: &["List Work Items", "List the cards of a column"],
+        operations: &["List the cards of a column"],
         fields: &["limit"],
         variants: &[CHOSEN],
         website: r#"pairs: [("limit", "10")]"#,

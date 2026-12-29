@@ -1,5 +1,5 @@
 //! Pagination by `limit` and `offset` through the real server (testing.md › Pagination tests;
-//! overview.md FR-PLT-023…033, kanban-boards.md FR-KBN-034, FR-KBN-035, FR-KBN-050, FR-KBN-061;
+//! overview.md FR-PLT-023…033, FR-PLT-039, FR-PLT-040, kanban-boards.md FR-KBN-034, FR-KBN-035, FR-KBN-050, FR-KBN-061;
 //! web-api.md › Pagination, Board column pages, List pages).
 //!
 //! The lower layers prove their own rules with fakes. These tests prove what only the whole stack
@@ -38,7 +38,8 @@ use rules_support::{Env, PROJECT, json, named};
 use serde_json::{Value, json};
 use support::{Method, PUBLIC_URL, SessionFixture, TokenFixture, session_cookie, set_cookie};
 
-/// The records of one page of the WEBSITE (web-api.md List pages, Page size).
+/// The page size that the addresses of these tests choose, and the cards of a load of a column
+/// (FR-PLT-033, FR-PLT-040).
 const PAGE: usize = 50;
 
 // ---- fixtures --------------------------------------------------------------------------------
@@ -208,16 +209,17 @@ async fn fr_plt_024_025_026_work_items_by_offset_over_http() {
     let list = format!("/projects/{PROJECT}/workitems");
 
     for (query, want, limit, offset) in [
-        ("", &all[..50], 50, 0),
+        ("", &all[..100], 100, 0),
         ("?limit=50&offset=100", &all[100..], 50, 100),
         ("?limit=50&offset=120", &[][..], 50, 120),
-        ("?offset=500", &[][..], 50, 500),
-        ("?limit=200", &all[..], 200, 0),
+        ("?offset=500", &[][..], 100, 500),
+        ("?limit=1", &all[..1], 1, 0),
+        ("?limit=1000", &all[..], 1_000, 0),
         // Above 2^64 - 1: read as 2^64 - 1, not refused.
         (
             "?offset=999999999999999999999999999999",
             &[][..],
-            50,
+            100,
             u64::MAX,
         ),
     ] {
@@ -249,12 +251,12 @@ async fn fr_plt_024_025_026_work_items_by_offset_over_http() {
             {"field": "offset", "code": "OUT_OF_RANGE", "requirement": "FR-PLT-024", "value": "-1"},
         ])
     );
-    let (status, body) = api(&env, &token, &format!("{list}?limit=201&offset=x")).await;
+    let (status, body) = api(&env, &token, &format!("{list}?limit=1001&offset=x")).await;
     assert_eq!(status, 400);
     assert_eq!(
         body["errors"],
         json!([
-            {"field": "limit", "code": "OUT_OF_RANGE", "requirement": "FR-PLT-024", "value": "201"},
+            {"field": "limit", "code": "OUT_OF_RANGE", "requirement": "FR-PLT-024", "value": "1001"},
             {"field": "offset", "code": "MALFORMED", "requirement": "FR-PLT-024", "value": "x"},
         ])
     );
@@ -314,8 +316,8 @@ async fn fr_plt_023_025_026_every_list_by_offset_over_http() {
         (format!("{p}/boards/{board}/columns/{open}/cards"), false),
     ] {
         let (whole, total, limit, offset) =
-            api_page(&env, &owner, &format!("{path}?limit=200")).await;
-        assert_eq!((limit, offset), (200, 0), "{path}");
+            api_page(&env, &owner, &format!("{path}?limit=1000")).await;
+        assert_eq!((limit, offset), (1_000, 0), "{path}");
         assert_eq!(whole.len() as u64, total, "{path}");
         let least = if path == "/projects" { 2 } else { 3 };
         assert!(total >= least, "{path}: {total} elements");
@@ -443,6 +445,10 @@ async fn fr_plt_033_fr_kbn_034_035_050_column_cards_by_offset() {
         assert_eq!(shown["cards"]["offset"], 0, "{filter}");
         let first = shown["cards"]["items"].as_array().expect("cards");
         assert_eq!(ids(first), want[..50], "{filter}");
+        // Without a limit, the 50 cards that the board shows first.
+        let query = format!("{page}?{filter}");
+        let (items, _, limit, _) = api_page(&env, &token, query.trim_end_matches('?')).await;
+        assert_eq!((items.as_slice(), limit), (first.as_slice(), 50), "{query}");
         for offset in [0, 50, 100, want.len(), 500] {
             let query = format!("{page}?{filter}&limit=50&offset={offset}");
             let query = query.replace("?&", "?");
@@ -624,7 +630,9 @@ fn assert_link(html: &str, label: &str, address: Option<&str>) {
 #[track_caller]
 fn assert_summary(html: &str, summary: &str) {
     assert!(
-        html.contains(&format!("<p class=\"m-0 text-secondary\">{summary}</p>")),
+        html.contains(&format!(
+            "<p class=\"m-0 me-auto text-secondary\">{summary}</p>"
+        )),
         "{summary} is not in {html}"
     );
 }
@@ -662,8 +670,8 @@ fn row_ids(html: &str) -> Vec<u32> {
         .collect()
 }
 
-/// overview.md, acceptance criteria of FR-PLT-027…032: the Work Item list filtered to 60 of 120
-/// Work Items: the summary, the page control, page 2 with the filter and the order kept, 303 to
+/// overview.md, acceptance criteria of FR-PLT-027…032 and FR-PLT-040: the Work Item list filtered to
+/// 60 of 120 Work Items, 50 shown per page: the summary, the page control, page 2 with the filter and the order kept, 303 to
 /// the last page beyond it, and the page as it is after a deletion.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_plt_027_032_the_work_item_list_in_pages() {
@@ -676,7 +684,7 @@ async fn fr_plt_027_032_the_work_item_list_in_pages() {
     let site = Site::new(&env, &env.member.session);
     let list = format!("/projects/{PROJECT}/workitems");
 
-    let filtered = format!("{list}?state=open");
+    let filtered = format!("{list}?state=open&limit=50");
     let second = format!("{filtered}&page=2");
     let html = site.ok(&filtered).await;
     assert_eq!(list_ids(&html), open[..50]);
@@ -696,14 +704,40 @@ async fn fr_plt_027_032_the_work_item_list_in_pages() {
     // The order is kept with the filter.
     let mut descending = open.clone();
     descending.reverse();
-    let html = site.ok(&format!("{filtered}&order=desc&page=2")).await;
+    let html = site
+        .ok(&format!("{list}?state=open&order=desc&limit=50&page=2"))
+        .await;
     assert_eq!(list_ids(&html), descending[50..]);
-    assert_link(&html, "Page 1", Some(&format!("{filtered}&order=desc")));
+    assert_link(
+        &html,
+        "Page 1",
+        Some(&format!("{list}?state=open&order=desc&limit=50")),
+    );
 
-    // Unfiltered: three pages.
-    let html = site.ok(&format!("{list}?page=3")).await;
+    // Unfiltered: three pages of 50, or two of 100, the size when none is chosen.
+    let html = site.ok(&format!("{list}?limit=50&page=3")).await;
     assert_eq!(list_ids(&html), all[100..]);
     assert_summary(&html, "120 records, 3 pages");
+    let html = site.ok(&list).await;
+    assert_eq!(list_ids(&html), all[..100]);
+    assert_summary(&html, "120 records, 2 pages");
+    assert!(html.contains(">100 per page</button>"));
+    assert_link(&html, "Next page", Some(&format!("{list}?page=2")));
+    let html = site.ok(&format!("{list}?page=2")).await;
+    assert_eq!(list_ids(&html), all[100..]);
+    // Another size that the rule accepts, and those that it refuses (FR-PLT-039).
+    let html = site.ok(&format!("{list}?limit=75")).await;
+    assert_eq!(list_ids(&html), all[..75]);
+    assert!(html.contains(">75 per page</button>"));
+    for limit in ["0", "1001", "abc", ""] {
+        let refused = site.get(&format!("{list}?limit={limit}")).await;
+        assert_eq!(refused.status, 400, "{limit:?}");
+        assert!(
+            refused
+                .body
+                .contains("Enter a whole number from 1 to 1000.")
+        );
+    }
 
     // Beyond the last page, and the canonical address of page 1.
     site.redirects(&format!("{filtered}&page=3"), &second).await;
@@ -792,14 +826,15 @@ async fn fr_plt_027_032_every_list_page_and_its_writes() {
             "User 051",
         ),
     ] {
-        let list = format!("{p}/{list}");
-        let second = format!("{list}?page=2");
+        let path = format!("{p}/{list}");
+        let list = format!("{path}?limit=50");
+        let second = format!("{list}&page=2");
         let html = site.ok(&list).await;
         assert_eq!(rows(&html), 50, "{list}");
         assert_summary(&html, "50 records, 1 page");
         site.redirects(&second, &list).await;
 
-        let created = site.write(Method::POST, &list, &list, &form).await;
+        let created = site.write(Method::POST, &path, &list, &form).await;
         assert_eq!(created.status, 200, "{list}: {}", created.body);
         assert_eq!(created.refresh.as_deref(), Some("true"), "{list}");
         assert_eq!(created.body, "", "{list}");
@@ -814,14 +849,14 @@ async fn fr_plt_027_032_every_list_page_and_its_writes() {
         assert!(html.contains(shown), "{list}: page 2");
         assert_summary(&html, "51 records, 2 pages");
         assert_link(&html, "Page 1", Some(&list));
-        site.redirects(&format!("{list}?order=desc&page=7"), &{
-            format!("{list}?order=desc&page=2")
+        site.redirects(&format!("{path}?order=desc&limit=50&page=7"), &{
+            format!("{path}?order=desc&limit=50&page=2")
         })
         .await;
 
         // The only record of page 2 deleted by the control the page offers.
         let delete = between(&html, "hx-delete=\"", "\"").to_owned();
-        assert!(delete.starts_with(&list), "{delete}");
+        assert!(delete.starts_with(&path), "{delete}");
         let deleted = site.write(Method::DELETE, &delete, &second, &[]).await;
         assert_eq!(deleted.status, 200, "{delete}: {}", deleted.body);
         assert_eq!(deleted.refresh.as_deref(), Some("true"), "{delete}");
@@ -838,12 +873,13 @@ async fn fr_plt_027_032_every_list_page_and_its_writes() {
             .await;
     }
     fixtures.close().await;
-    let html = site.ok("/tokens?page=2").await;
+    let html = site.ok("/tokens?limit=50&page=2").await;
     assert_eq!(rows(&html), 1);
     assert_summary(&html, "51 records, 2 pages");
-    site.redirects("/tokens?page=3", "/tokens?page=2").await;
+    site.redirects("/tokens?limit=50&page=3", "/tokens?limit=50&page=2")
+        .await;
     // Four actors of the fixture and the 48 users above.
-    let html = admin.ok("/admin/users?page=2").await;
+    let html = admin.ok("/admin/users?limit=50&page=2").await;
     assert_eq!(rows(&html), 2);
     assert_summary(&html, "52 records, 2 pages");
     let html = admin.ok("/admin/projects").await;
@@ -858,10 +894,16 @@ async fn fr_plt_027_032_every_list_page_and_its_writes() {
     ] {
         let pages = total.div_ceil(PAGE);
         assert!(pages >= 2, "{list}: {total} entries");
-        let html = admin.ok(&format!("{list}?order=desc&page={pages}")).await;
+        let html = admin
+            .ok(&format!("{list}?order=desc&limit=50&page={pages}"))
+            .await;
         assert_eq!(rows(&html), total - (pages - 1) * PAGE, "{list}");
         assert_summary(&html, &format!("{total} records, {pages} pages"));
-        assert_link(&html, "Page 1", Some(&format!("{list}?order=desc")));
+        assert_link(
+            &html,
+            "Page 1",
+            Some(&format!("{list}?order=desc&limit=50")),
+        );
     }
     env.stop().await;
 }
@@ -916,10 +958,12 @@ async fn fr_plt_030_032_the_item_page_and_its_activity() {
     let site = Site::new(&env, &env.member.session);
     let item = format!("/projects/{PROJECT}/workitems/{story}");
     // The comments, oldest first: 100 of them, so that each page is known.
-    let asked = "activity=comments&activity_order=asc";
+    let asked = "activity=comments&activity_order=asc&activity_limit=50";
 
     let html = site
-        .ok(&format!("{item}?children_page=2&{asked}&activity_page=2"))
+        .ok(&format!(
+            "{item}?children_limit=50&children_page=2&{asked}&activity_page=2"
+        ))
         .await;
     let (rows, section) = item_parts(&html);
     assert_eq!(row_ids(rows), children[50..]);
@@ -930,27 +974,31 @@ async fn fr_plt_030_032_the_item_page_and_its_activity() {
     assert_link(
         rows,
         "Page 1",
-        Some(&format!("{item}?{asked}&activity_page=2#children")),
+        Some(&format!(
+            "{item}?children_limit=50&{asked}&activity_page=2#children"
+        )),
     );
     assert!(
         section.contains(&attribute(
             "href",
-            &format!("{item}?children_page=2&{asked}#activity")
+            &format!("{item}?children_limit=50&children_page=2&{asked}#activity")
         )),
         "{section}"
     );
     site.redirects(
-        &format!("{item}?children_page=9&{asked}&activity_page=9"),
-        &format!("{item}?children_page=2&{asked}&activity_page=2"),
+        &format!("{item}?children_limit=50&children_page=9&{asked}&activity_page=9"),
+        &format!("{item}?children_limit=50&children_page=2&{asked}&activity_page=2"),
     )
     .await;
     // By default, all the activity, newest first: the 100 comments and the creation, which is the
     // last of them; the history holds it alone (FR-VIEW-080).
-    let first = site.ok(&item).await;
+    let first = site.ok(&format!("{item}?activity_limit=50")).await;
     let newest: Vec<u32> = written[50..].iter().rev().copied().collect();
     assert_eq!(comment_ids(item_parts(&first).1), newest);
     assert_summary(item_parts(&first).1, "101 records, 3 pages");
-    let last = site.ok(&format!("{item}?activity_page=3")).await;
+    let last = site
+        .ok(&format!("{item}?activity_limit=50&activity_page=3"))
+        .await;
     assert_eq!(comment_ids(item_parts(&last).1).len(), 0);
     let created = change_ids(item_parts(&last).1);
     assert_eq!(created.len(), 1);
@@ -965,12 +1013,12 @@ async fn fr_plt_030_032_the_item_page_and_its_activity() {
         .write(
             Method::POST,
             &post,
-            &format!("{item}?children_page=2&{asked}"),
+            &format!("{item}?children_limit=50&children_page=2&{asked}"),
             &form,
         )
         .await;
     assert_eq!(created.status, 200, "{}", created.body);
-    let address = format!("{item}?children_page=2&{asked}&activity_page=3");
+    let address = format!("{item}?children_limit=50&children_page=2&{asked}&activity_page=3");
     assert_eq!(created.replace_url.as_deref(), Some(address.as_str()));
     assert_eq!(created.refresh, None);
     assert_summary(&created.body, "101 records, 3 pages");
@@ -991,7 +1039,7 @@ async fn fr_plt_030_032_the_item_page_and_its_activity() {
     );
     let deleted = site.write(Method::DELETE, &delete, &address, &[]).await;
     assert_eq!(deleted.status, 200, "{}", deleted.body);
-    let before = format!("{item}?children_page=2&{asked}&activity_page=2");
+    let before = format!("{item}?children_limit=50&children_page=2&{asked}&activity_page=2");
     assert_eq!(deleted.replace_url.as_deref(), Some(before.as_str()));
     assert_eq!(comment_ids(&deleted.body), written[50..]);
     assert_summary(&deleted.body, "100 records, 2 pages");
@@ -1002,43 +1050,49 @@ async fn fr_plt_030_032_the_item_page_and_its_activity() {
         .write(
             Method::POST,
             &post,
-            &format!("{item}?activity_page=2"),
+            &format!("{item}?activity_limit=50&activity_page=2"),
             &form,
         )
         .await;
-    assert_eq!(created.replace_url.as_deref(), Some(item.as_str()));
+    let sized = format!("{item}?activity_limit=50");
+    assert_eq!(created.replace_url.as_deref(), Some(sized.as_str()));
     let shown = comment_ids(&created.body);
     assert_eq!(shown.len(), 50);
     assert!(shown[0] > written[99], "{shown:?}");
     let delete = format!("/projects/{PROJECT}/comments/{}?place=page", shown[0]);
-    let deleted = site.write(Method::DELETE, &delete, &item, &[]).await;
-    assert_eq!(deleted.replace_url.as_deref(), Some(item.as_str()));
+    let deleted = site.write(Method::DELETE, &delete, &sized, &[]).await;
+    assert_eq!(deleted.replace_url.as_deref(), Some(sized.as_str()));
     assert_eq!(comment_ids(&deleted.body), newest);
 
     // From the drawer of a board: the comments alone, at the last page, links that swap the
     // section, no address (FR-CMT-016).
     let form = [("kind", "NOTE"), ("text", "in the drawer"), ("drawer", "1")];
     let board = format!("/projects/{PROJECT}/boards/1");
-    let created = site.write(Method::POST, &post, &board, &form).await;
+    let drawer = format!("{post}?limit=50");
+    let created = site.write(Method::POST, &drawer, &board, &form).await;
     assert_eq!(created.status, 200, "{}", created.body);
     assert_eq!(created.replace_url, None, "the board keeps its address");
     assert_summary(&created.body, "101 records, 3 pages");
     assert!(created.body.contains("in the drawer"));
     assert_eq!(change_ids(&created.body).len(), 0);
     assert!(
-        created.body.contains(&attribute("hx-get", &post)),
+        created.body.contains(&attribute("hx-get", &drawer)),
         "{}",
         created.body
     );
     // A page beyond the last is the last, without a redirect.
-    let html = site.ok(&format!("{post}?page=9")).await;
-    assert_eq!(html, site.ok(&format!("{post}?page=3")).await);
+    let html = site.ok(&format!("{drawer}&page=9")).await;
+    assert_eq!(html, site.ok(&format!("{drawer}&page=3")).await);
     assert_eq!(comment_ids(&html).len(), 1);
+    // Without a size, the default one (FR-PLT-040).
+    let html = site.ok(&post).await;
+    assert_eq!(comment_ids(&html), written);
+    assert_summary(&html, "101 records, 2 pages");
     env.stop().await;
 }
 
 /// FR-KBN-061, FR-PLT-030 (web-api.md List pages): with a remembered board the board list opens
-/// with `?page=2` and `?all=1`, and its page 1 link is `?all=1`, not the address that opens the
+/// with `?page=2`, `?limit=50` and `?all=1`, and its page 1 link is `?all=1`, not the address that opens the
 /// remembered board.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_kbn_061_fr_plt_030_the_board_list_beside_the_remembered_board() {
@@ -1082,8 +1136,11 @@ async fn fr_kbn_061_fr_plt_030_the_board_list_beside_the_remembered_board() {
             .matches("<li")
             .count()
     };
-    let (first, second) = (format!("{list}?all=1"), format!("{list}?all=1&page=2"));
-    let answer = get(&format!("{list}?page=2")).await;
+    let (first, second) = (
+        format!("{list}?all=1&limit=50"),
+        format!("{list}?all=1&limit=50&page=2"),
+    );
+    let answer = get(&format!("{list}?limit=50&page=2")).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
     assert_eq!(shown(&answer.body), 1);
     assert!(answer.body.contains("board-051"));
@@ -1091,6 +1148,13 @@ async fn fr_kbn_061_fr_plt_030_the_board_list_beside_the_remembered_board() {
     assert_link(&answer.body, "Page 1", Some(&first));
     assert_link(&answer.body, "Previous page", Some(&first));
 
+    // Without a size: page 2 does not exist, and page 1 is no empty query.
+    let answer = get(&format!("{list}?page=2")).await;
+    assert_eq!(answer.status, 303);
+    let all = format!("{list}?all=1");
+    assert_eq!(answer.location.as_deref(), Some(all.as_str()));
+    let answer = get(&format!("{list}?limit=50")).await;
+    assert_eq!((answer.status, shown(&answer.body)), (200, 50));
     let answer = get(&first).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
     assert_eq!(shown(&answer.body), 50);
@@ -1098,7 +1162,7 @@ async fn fr_kbn_061_fr_plt_030_the_board_list_beside_the_remembered_board() {
     assert_link(&answer.body, "Previous page", None);
     let answer = get(&second).await;
     assert_eq!((answer.status, shown(&answer.body)), (200, 1));
-    let answer = get(&format!("{list}?page=3")).await;
+    let answer = get(&format!("{list}?limit=50&page=3")).await;
     assert_eq!(answer.status, 303);
     assert_eq!(answer.location.as_deref(), Some(second.as_str()));
     env.stop().await;

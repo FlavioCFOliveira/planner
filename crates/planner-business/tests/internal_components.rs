@@ -16,7 +16,8 @@ use planner_business::internal::audit_writer::AuditWriter;
 use planner_business::internal::cards::{MAX_POSITION, first_position, target_columns};
 use planner_business::internal::constraints::{self, Table};
 use planner_business::internal::input::{
-    Fields, list_order, page_request, parse_date_time, project_path, user_path,
+    Fields, card_page_request, list_order, page_limit, page_request, parse_date_time, project_path,
+    user_path,
 };
 use planner_business::internal::outputs::{admin_user_view, profile_view, user_card, user_ref};
 use planner_business::internal::permission::{
@@ -25,7 +26,9 @@ use planner_business::internal::permission::{
 use planner_business::internal::photo;
 use planner_business::internal::refusal::{entity_refusal, require_session};
 use planner_business::internal::tx_runner::{MAX_RETRIES, OpError, TxRunner, map_data_error};
-use planner_business_contracts::dto::{ListOrder, NewWorkItemInput, PageInput, WorkItemPatch};
+use planner_business_contracts::dto::{
+    CardPageInput, ListOrder, NewWorkItemInput, PageInput, WorkItemPatch,
+};
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::releases::IReleaseService as _;
 use planner_business_contracts::services::sprints::ISprintService as _;
@@ -1216,6 +1219,7 @@ fn page(
     page_request(&PageInput {
         limit: limit.map(str::to_owned),
         offset: offset.map(str::to_owned),
+        page: None,
         order: order.map(str::to_owned),
     })
     .map(|asked| asked.request)
@@ -1248,14 +1252,14 @@ fn fr_plt_024_page_request_defaults_and_bounds() {
         let request = page(limit, offset, order).expect("accepted");
         (request.limit, request.offset, request.order)
     };
-    assert_eq!(accepted(None, None, None), (50, 0, Order::Asc));
+    assert_eq!(accepted(None, None, None), (100, 0, Order::Asc));
     assert_eq!(
         accepted(Some("1"), Some("0"), Some("asc")),
         (1, 0, Order::Asc)
     );
     assert_eq!(
-        accepted(Some("200"), Some("7"), Some("desc")),
-        (200, 7, Order::Desc)
+        accepted(Some("1000"), Some("7"), Some("desc")),
+        (1_000, 7, Order::Desc)
     );
     // No upper limit: beyond 2^64 - 1 reads as 2^64 - 1.
     let max = u64::MAX.to_string();
@@ -1264,12 +1268,81 @@ fn fr_plt_024_page_request_defaults_and_bounds() {
     }
 }
 
+/// FR-PLT-030, FR-PLT-040: a page starts after the pages of the limit applied that come before it.
+#[test]
+fn fr_plt_030_a_page_starts_by_the_limit_applied() {
+    let start = |page, limit: Option<&str>, offset: Option<&str>| {
+        let asked = page_request(&PageInput {
+            limit: limit.map(str::to_owned),
+            offset: offset.map(str::to_owned),
+            page,
+            order: None,
+        })
+        .expect("accepted");
+        (asked.offset, asked.limit)
+    };
+    for (page, limit, want) in [
+        (None, None, (0, 100)),
+        (Some(1), None, (0, 100)),
+        (Some(3), None, (200, 100)),
+        (Some(3), Some("50"), (100, 50)),
+        (Some(3), Some("1000"), (2_000, 1_000)),
+        (Some(u32::MAX), Some("1"), (4_294_967_294, 1)),
+        // Beyond 32 bits, without overflow.
+        (Some(u32::MAX), Some("1000"), (4_294_967_294_000, 1_000)),
+    ] {
+        assert_eq!(start(page, limit, None), want, "{page:?} of {limit:?}");
+    }
+    let max = u64::MAX.to_string();
+    assert_eq!(start(Some(2), None, Some(&max)), (u64::MAX, 100));
+}
+
+/// FR-PLT-033: the cards of a column have a default of their own, and the maximum of every list.
+#[test]
+fn fr_plt_033_the_limit_of_the_cards_of_a_column() {
+    let cards = |limit: Option<&str>, offset: Option<&str>| {
+        card_page_request(&CardPageInput {
+            limit: limit.map(str::to_owned),
+            offset: offset.map(str::to_owned),
+            ..CardPageInput::default()
+        })
+        .map(|asked| (asked.limit, asked.offset))
+    };
+    assert_eq!(cards(None, None), Ok((50, 0)));
+    assert_eq!(cards(None, Some("50")), Ok((50, 50)));
+    assert_eq!(cards(Some("1000"), None), Ok((1_000, 0)));
+    let error = assert_field(cards(Some("1001"), None), "limit", FieldCode::OutOfRange);
+    assert_eq!(
+        error.errors(),
+        page(Some("1001"), None, None)
+            .expect_err("refused")
+            .errors(),
+        "as for any other list"
+    );
+}
+
+/// FR-PLT-024, FR-PLT-040: the page size of a parameter alone is read and refused as in a request.
+#[test]
+fn fr_plt_024_the_page_size_of_an_address() {
+    assert_eq!(page_limit(None), Ok(None));
+    for (text, limit) in [("1", 1), ("050", 50), ("100", 100), ("1000", 1_000)] {
+        assert_eq!(page_limit(Some(text)), Ok(Some(limit)));
+    }
+    for text in ["0", "1001", "-1", "abc", "1.5", "", " 50"] {
+        assert_eq!(
+            page_limit(Some(text)).expect_err("refused").errors(),
+            page(Some(text), None, None).expect_err("refused").errors(),
+            "{text:?}"
+        );
+    }
+}
+
 #[test]
 fn fr_plt_024_page_request_refusals_name_the_value() {
     use FieldCode::{Malformed, OutOfRange};
     for (field, text, code) in [
         ("limit", "0", OutOfRange),
-        ("limit", "201", OutOfRange),
+        ("limit", "1001", OutOfRange),
         ("limit", "-1", OutOfRange),
         ("limit", "x", Malformed),
         ("limit", "1.5", Malformed),
@@ -1293,11 +1366,11 @@ fn fr_plt_024_page_request_refusals_name_the_value() {
         );
     }
     // Every refused parameter in one VALIDATION_FAILED.
-    let error = page(Some("1000"), Some("-3"), Some("up")).expect_err("refused");
+    let error = page(Some("1001"), Some("-3"), Some("up")).expect_err("refused");
     assert_eq!(
         error.errors(),
         [
-            FieldError::new("limit", OutOfRange, "FR-PLT-024").with_value("1000"),
+            FieldError::new("limit", OutOfRange, "FR-PLT-024").with_value("1001"),
             FieldError::new("offset", OutOfRange, "FR-PLT-024").with_value("-3"),
             FieldError::new("order", Malformed, "W3"),
         ]

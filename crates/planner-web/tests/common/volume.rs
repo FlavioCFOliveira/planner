@@ -401,12 +401,12 @@ macro_rules! for_each_page {
                 project: &v.project,
                 page: &v.page,
                 children: &v.children,
-                children_page: 1,
+                children_at: planner_web::templates::work_items::ChildrenAt::FIRST,
                 activity: planner_web::templates::activity::Activity::new(
                     &v.project.name,
                     v.page.panel.detail.item.id,
                     &v.activity,
-                    1,
+                    planner_web::templates::work_items::ChildrenAt::FIRST,
                     planner_web::templates::activity::ActivityAt::FIRST,
                 ),
                 choices: Some(planner_web::templates::work_items::PanelChoices {

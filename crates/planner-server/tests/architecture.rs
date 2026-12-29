@@ -1787,7 +1787,7 @@ fn client_rules(text: &str) -> BTreeSet<&'static str> {
     if text
         .split(|c: char| !is_part(c) && c != ',')
         .map(|word| word.trim_matches([',', '.', ':']).replace([',', '_'], ""))
-        .any(|word| ["50", "200", "65535"].contains(&word.as_str()))
+        .any(|word| ["50", "100", "200", "500", "1000", "65535"].contains(&word.as_str()))
     {
         found.insert("a limit typed by hand");
     }
@@ -1813,6 +1813,8 @@ fn the_commands_of_the_cli_hold_no_rule_of_a_value() {
         &[
             // The comment of a type, which no help shows.
             "a limit typed by hand in cmd/args.rs",
+            // 100, a title of `100%` and how many options the test tries: no limit, and no help.
+            "a limit typed by hand in cmd/parity_tests.rs",
         ],
     );
 }
@@ -2037,6 +2039,9 @@ fn the_searches_of_the_applications_and_the_clients_find_every_form() {
         "/// Title, 1 to 200 characters.\ntitle: String",
         "const MAX: u32 = 65_535;",
         "\"a whole number up to 65,535\"",
+        "/// The first 100 of them.\nfirst: u8",
+        "let limit = 500;",
+        "\"--limit is 1 to 1,000\"",
     ] {
         assert_eq!(client_rules(text).len(), 1, "{text}");
     }

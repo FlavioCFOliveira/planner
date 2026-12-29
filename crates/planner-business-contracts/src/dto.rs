@@ -1715,12 +1715,22 @@ impl From<u32> for UserInput {
     }
 }
 
-/// The elements of a page of a list when the request gives no `limit`, and of every page of the
-/// WEBSITE (web-api.md Pagination, List pages; FR-PLT-024).
-pub const DEFAULT_PAGE_LIMIT: u16 = 50;
+/// The elements of a page of a list when the request gives no `limit`, on every interface
+/// (web-api.md Pagination, List pages; FR-PLT-024, FR-PLT-039). The cards of a board column have
+/// their own, [`DEFAULT_CARD_LIMIT`].
+pub const DEFAULT_PAGE_LIMIT: u16 = 100;
 
-/// The most elements a page of a list may have (web-api.md Pagination; FR-PLT-024).
-pub const MAX_PAGE_LIMIT: u16 = 200;
+/// The cards of a board column that a request without `limit` gets, and the first ones that a board
+/// shows, on every interface (FR-PLT-033, FR-KBN-050).
+pub const DEFAULT_CARD_LIMIT: u16 = 50;
+
+/// The most elements a page of a list may have, the cards of a board column included (web-api.md
+/// Pagination; FR-PLT-024).
+pub const MAX_PAGE_LIMIT: u16 = 1_000;
+
+/// The page sizes that the WEBSITE offers, ascending; a request may give any other `limit` that
+/// the rule accepts (FR-PLT-039).
+pub const PAGE_SIZES: [u16; 4] = [50, 100, 500, 1_000];
 
 /// The most Work Items of one bulk edit (FR-VIEW-098).
 pub const MAX_BULK_ITEMS: u32 = 100;
@@ -1735,19 +1745,26 @@ pub const USER_SEARCH_RESULTS: u16 = 20;
 pub const MAX_PHOTO_BYTES: usize = 2_097_152;
 
 /// The page parameters of a list as the request carries them, as text: `limit`, `offset`,
-/// `order` (web-api.md W3, Pagination; LA10). `None` when absent; an empty value is `Some("")`.
+/// `order` (web-api.md W3, Pagination; LA10), and the number of the page that an address of the
+/// WEBSITE states. `None` when absent; an empty value is `Some("")`.
 ///
 /// The business layer parses them and refuses with `VALIDATION_FAILED`, one entry per parameter
-/// refused, all together. `limit` is a whole number from 1 to 200, default 50, and `offset` one
-/// of at least 0, default 0, without an upper limit: anything else is `MALFORMED` (not a whole
-/// number) or `OUT_OF_RANGE`, with `value` and requirement FR-PLT-024. `order` is `asc`
-/// (default) or `desc`, else `MALFORMED`, requirement W3.
+/// refused, all together. `limit` is a whole number from 1 to [`MAX_PAGE_LIMIT`], default
+/// [`DEFAULT_PAGE_LIMIT`], and `offset` one of at least 0, default 0, without an upper limit:
+/// anything else is `MALFORMED` (not a whole number) or `OUT_OF_RANGE`, with `value` and requirement
+/// FR-PLT-024. `order` is `asc` (default) or `desc`, else `MALFORMED`, requirement W3.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PageInput {
     /// The greatest number of items to return (FR-PLT-024).
     pub limit: Option<String>,
-    /// The number of items to skip from the start of the list (FR-PLT-024).
+    /// The number of items to skip from the start of the list, or of `page` when it is given
+    /// (FR-PLT-024).
     pub offset: Option<String>,
+    /// The page to start at, 1-based, each of `limit` items: how an address of the WEBSITE states
+    /// its place in a list (FR-PLT-030). Which items it holds depends on the limit applied, so the
+    /// business layer finds them. `None` is the start of the list, and always so on the WEB API,
+    /// which gives `offset`.
+    pub page: Option<u32>,
     /// `asc` or `desc` (web-api.md Pagination).
     pub order: Option<String>,
 }
@@ -1816,7 +1833,7 @@ pub struct BoardReadInput {
 }
 
 /// A card page of a board column: the filter, `limit` and `offset`, as text and with the rules
-/// of [`PageInput`]; the cards have one order (FR-KBN-015, FR-KBN-034, FR-PLT-033; web-api.md
+/// of [`PageInput`], but for the default `limit`, [`DEFAULT_CARD_LIMIT`]; the cards have one order (FR-KBN-015, FR-KBN-034, FR-PLT-033; web-api.md
 /// Board column pages).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CardPageInput {

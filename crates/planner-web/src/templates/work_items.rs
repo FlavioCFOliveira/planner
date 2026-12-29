@@ -26,13 +26,17 @@ use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{TagId, WorkItemId};
 use planner_domain::values::ProjectName;
 
-use super::activity::{ACTIVITY, ACTIVITY_ORDER, ACTIVITY_PAGE, Activity, ActivityAt, show_param};
+use super::activity::{
+    ACTIVITY, ACTIVITY_LIMIT, ACTIVITY_ORDER, ACTIVITY_PAGE, Activity, ActivityAt, show_param,
+};
 use super::filter_bar::FilterBar;
 use super::filters;
 use super::layout::PageCaller;
 use super::messages::error_message;
 use super::names::{self, Names};
-use super::pagination::{ListAddress, ListAt, ListOrder, PageAddress, PageBlock, Separator};
+use super::pagination::{
+    ListAddress, ListAt, ListOrder, PageAddress, PageBlock, Separator, write_place,
+};
 use super::urls::{ProjectUrl, project_url};
 use crate::error::status_of;
 use crate::filter::{Canonical, canonical, canonical_with_state, canonical_with_tag};
@@ -103,19 +107,21 @@ fn filter_state(filter: &AppliedFilter) -> Option<WorkItemState> {
         })
 }
 
-/// The address of the Work Item list under `filter` with the tag `tag` added, its order kept:
-/// the link of a tag pill of a row (FR-VIEW-057).
+/// The address of the Work Item list under `filter` with the tag `tag` added, its order and its
+/// page size kept: the link of a tag pill of a row (FR-VIEW-057).
 #[must_use]
 pub const fn row_tag_link<'a>(
     project: &'a ProjectName,
     filter: &'a AppliedFilter,
     order: &Option<ListOrder>,
+    limit: &Option<u16>,
     tag: &'a Tag,
 ) -> WorkItemListUrl<'a> {
     ListAddress {
         path: project_url(project, "/workitems"),
         query: canonical_with_tag(filter, tag),
         order: *order,
+        limit: *limit,
     }
 }
 
@@ -133,7 +139,7 @@ pub struct WorkItemList<'a> {
     pub project: &'a ProjectContext,
     /// The page of rows, the filter as applied and the counts of the state selector.
     pub rows: &'a WorkItemRowsView,
-    /// The page shown and its order.
+    /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
@@ -146,11 +152,11 @@ impl WorkItemList<'_> {
             project_url(&self.project.name, "/workitems"),
             canonical(&self.rows.filter),
             self.at,
-            self.rows.page.total,
+            &self.rows.page,
         )
     }
 
-    /// The filter bar of the list, which keeps its order (FR-VIEW-054).
+    /// The filter bar of the list, which keeps its order and its page size (FR-VIEW-054).
     #[must_use]
     pub const fn bar(&self) -> FilterBar<'_> {
         FilterBar::new(
@@ -159,10 +165,10 @@ impl WorkItemList<'_> {
             FilterView::List,
             &self.rows.filter,
         )
-        .with_order(self.at.order)
+        .of_list(self.at)
     }
 
-    /// The first page of the list under `query` in the order `order`.
+    /// The first page of the list under `query` in the order `order`, its page size kept.
     const fn url<'a>(
         &'a self,
         query: Canonical<'a>,
@@ -172,6 +178,7 @@ impl WorkItemList<'_> {
             path: project_url(&self.project.name, "/workitems"),
             query,
             order,
+            limit: self.at.limit,
         }
     }
 
@@ -274,6 +281,9 @@ pub fn no_filter() -> &'static AppliedFilter {
 /// No order: the list opens in its own.
 pub const NO_ORDER: Option<ListOrder> = None;
 
+/// No page size: the list opens with the default one (FR-PLT-040).
+pub const NO_LIMIT: Option<u16> = None;
+
 /// `fragments/wi_row_body.html`: the body of a row of the Work Item list
 /// (`.wi-row-body[data-wiid]`), with the main fields of the Work Item: kind, title, `#id`,
 /// Sprint, `planend`, tags, state, open blockers and assignee (FR-VIEW-056). With `oob`, the
@@ -289,6 +299,8 @@ pub struct WorkItemRowBody<'a> {
     pub filter: &'a AppliedFilter,
     /// The order the address of the list carries, which the tag links keep.
     pub order: Option<ListOrder>,
+    /// The page size the address of the list carries, kept as the order.
+    pub limit: Option<u16>,
     /// Rendered with `hx-swap-oob`.
     pub oob: bool,
     /// Where the row is.
@@ -309,8 +321,8 @@ pub struct WorkItemDetailPage<'a> {
     pub page: &'a WorkItemPageView,
     /// The page shown of its children: the list filtered by `parent` (FR-WI-015).
     pub children: &'a ResultPage<WorkItemRowView>,
-    /// The page number of `children`.
-    pub children_page: u32,
+    /// The place that the address states in the list of the children.
+    pub children_at: ChildrenAt,
     /// The page shown of its activity.
     pub activity: Activity<'a>,
     /// The choices of the fields saved at once; `None` for a caller who may not write, who gets
@@ -325,10 +337,12 @@ impl WorkItemDetailPage<'_> {
         PageBlock {
             label: "Children pagination",
             total: self.children.total,
-            page: self.children_page,
+            page: self.children_at.page,
+            limit: self.children.limit,
             address: ChildrenAddress {
                 project: &self.project.name,
                 wiid: self.page.panel.detail.item.id,
+                limit: self.children_at.limit,
                 activity: self.activity.at,
             },
             swap: None,
@@ -348,6 +362,7 @@ impl WorkItemDetailPage<'_> {
 pub struct ChildrenAddress<'a> {
     project: &'a ProjectName,
     wiid: WorkItemId,
+    limit: Option<u16>,
     activity: ActivityAt,
 }
 
@@ -356,24 +371,52 @@ impl PageAddress for ChildrenAddress<'_> {
         let item = ItemUrl {
             project: self.project.as_str(),
             wiid: self.wiid.get(),
-            children_page: page,
+            children: ChildrenAt {
+                page,
+                limit: self.limit,
+            },
             activity: self.activity,
         };
         write!(f, "{item}#children")
     }
+
+    fn with_limit(self, limit: u16) -> Self {
+        Self {
+            limit: Some(limit),
+            ..self
+        }
+    }
 }
 
-/// The address of an item page, `/projects/{p}/workitems/{id}`, with the page of the children
-/// and the activity shown, each parameter only when it is not the default (FR-PLT-030,
-/// FR-VIEW-083; web-api.md List pages).
+/// The part of the children of a Work Item that the address of its item page asks for (FR-PLT-030,
+/// FR-PLT-040).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChildrenAt {
+    /// The page, 1-based.
+    pub page: u32,
+    /// The page size, when the address carries one.
+    pub limit: Option<u16>,
+}
+
+impl ChildrenAt {
+    /// The first page, with the default size: what an address without parameters shows.
+    pub const FIRST: Self = Self {
+        page: 1,
+        limit: None,
+    };
+}
+
+/// The address of an item page, `/projects/{p}/workitems/{id}`, with the part of the children and
+/// of the activity shown: each page size when it was chosen, each other parameter only when it is not
+/// the default (FR-PLT-030, FR-PLT-040, FR-VIEW-083; web-api.md List pages).
 #[derive(Debug, Clone, Copy)]
 pub struct ItemUrl<'a> {
     /// The project's name.
     pub project: &'a str,
     /// The Work Item.
     pub wiid: u32,
-    /// The page of the children.
-    pub children_page: u32,
+    /// The part of the children shown.
+    pub children: ChildrenAt,
     /// The part of the activity shown.
     pub activity: ActivityAt,
 }
@@ -385,7 +428,7 @@ impl<'a> ItemUrl<'a> {
         Self {
             project,
             wiid,
-            children_page: 1,
+            children: ChildrenAt::FIRST,
             activity: ActivityAt::FIRST,
         }
     }
@@ -394,12 +437,19 @@ impl<'a> ItemUrl<'a> {
 impl fmt::Display for ItemUrl<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "/projects/{}/workitems/{}", self.project, self.wiid)?;
-        let ActivityAt { show, order, page } = self.activity;
+        let ActivityAt {
+            show,
+            order,
+            limit,
+            page,
+        } = self.activity;
         let mut separator = Separator::new();
-        if self.children_page > 1 {
-            separator.write(f)?;
-            write!(f, "{CHILDREN_PAGE}={}", self.children_page)?;
-        }
+        write_place(
+            f,
+            &mut separator,
+            (CHILDREN_LIMIT, self.children.limit),
+            (CHILDREN_PAGE, self.children.page),
+        )?;
         if let Some(show) = show_param(show) {
             separator.write(f)?;
             write!(f, "{ACTIVITY}={show}")?;
@@ -408,16 +458,20 @@ impl fmt::Display for ItemUrl<'_> {
             separator.write(f)?;
             write!(f, "{ACTIVITY_ORDER}={}", order.as_param())?;
         }
-        if page > 1 {
-            separator.write(f)?;
-            write!(f, "{ACTIVITY_PAGE}={page}")?;
-        }
-        Ok(())
+        write_place(
+            f,
+            &mut separator,
+            (ACTIVITY_LIMIT, limit),
+            (ACTIVITY_PAGE, page),
+        )
     }
 }
 
 /// The parameter of the page of the children on an item page (web-api.md List pages).
 pub const CHILDREN_PAGE: &str = "children_page";
+
+/// The parameter of the page size of the children on an item page (FR-PLT-040).
+pub const CHILDREN_LIMIT: &str = "children_limit";
 
 /// `fragments/wi_form.html`: the create dialog of `…/workitems/new` (kind, title, desc, parent,
 /// `planstart`, `planend`, `starteddt`, Sprint, Release, assignee), loaded into the dialog slot

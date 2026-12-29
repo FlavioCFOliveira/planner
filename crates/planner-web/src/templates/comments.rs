@@ -16,8 +16,10 @@ use planner_domain::values::ProjectName;
 
 use super::activity::ActivityAt;
 use super::filters;
-use super::pagination::{ListAddress, ListOrder, PageAddress, PageBlock, Swap, write_pages};
-use super::work_items::ItemUrl;
+use super::pagination::{
+    ListAddress, ListOrder, PageAddress, PageBlock, Separator, Swap, write_place,
+};
+use super::work_items::{ChildrenAt, ItemUrl};
 
 /// The fifteen comment types with their definitions, in the order of comments.md Comment types
 /// (BR-CMT-001): the options and the static help of the comment form.
@@ -92,11 +94,13 @@ pub enum CommentsAt {
     Drawer {
         /// The page of the comments shown, 1-based.
         page: u32,
+        /// The page size, when one was chosen (FR-PLT-040).
+        limit: Option<u16>,
     },
     /// The activity of the item page: the writes carry `place=page`.
     Page {
-        /// The page of the children on the same page.
-        children_page: u32,
+        /// The part of the children on the same page.
+        children: ChildrenAt,
         /// The part of the activity shown.
         activity: ActivityAt,
     },
@@ -117,6 +121,7 @@ pub struct CommentsAddress<'a> {
     project: &'a ProjectName,
     wiid: WorkItemId,
     order: Option<ListOrder>,
+    limit: Option<u16>,
     section: bool,
 }
 
@@ -128,6 +133,7 @@ impl PageAddress for CommentsAddress<'_> {
                 path: format_args!("{item}/comments"),
                 query: "",
                 order: self.order,
+                limit: self.limit,
             }
             .write(page, f)
         } else {
@@ -135,6 +141,7 @@ impl PageAddress for CommentsAddress<'_> {
                 activity: ActivityAt {
                     show: ActivityShow::Comments,
                     order: self.order.unwrap_or(ListOrder::Asc),
+                    limit: self.limit,
                     page,
                 },
                 ..item
@@ -142,43 +149,17 @@ impl PageAddress for CommentsAddress<'_> {
             write!(f, "{item}#activity")
         }
     }
-}
 
-/// The pagination block of the comments of the Work Item `wiid` in the drawer, `total` in all, at
-/// the page `page` of the order `order`, when the address has one.
-#[must_use]
-pub const fn block<'a>(
-    project: &'a ProjectName,
-    wiid: &WorkItemId,
-    total: &u32,
-    page: &u32,
-    order: &Option<ListOrder>,
-) -> PageBlock<CommentsAddress<'a>> {
-    PageBlock {
-        label: "Comments pagination",
-        total: *total,
-        page: *page,
-        address: CommentsAddress {
-            project,
-            wiid: *wiid,
-            order: *order,
-            section: false,
-        },
-        swap: Some(Swap {
-            address: CommentsAddress {
-                project,
-                wiid: *wiid,
-                order: *order,
-                section: true,
-            },
-            target: "comments",
-            from_page: false,
-        }),
+    fn with_limit(self, limit: u16) -> Self {
+        Self {
+            limit: Some(limit),
+            ..self
+        }
     }
 }
 
-/// `/projects/{p}/comments/{id}{suffix}` with the place of the comment: in the drawer, `page`
-/// above 1 and `drawer=1`, since a deletion answers the section at that page, and a comment
+/// `/projects/{p}/comments/{id}{suffix}` with the place of the comment: in the drawer, the `limit`
+/// chosen, `page` above 1 and `drawer=1`, since a deletion answers the section at that page, and a comment
 /// replaced by its edit form and back keeps it; on the item page, `place=page`, the rest being
 /// in the address of the page (web-api.md List pages, Writes: comments).
 #[derive(Debug, Clone, Copy)]
@@ -214,9 +195,11 @@ impl fmt::Display for CommentUrl<'_> {
             self.suffix
         );
         match self.at {
-            CommentsAt::Drawer { page } => {
-                write_pages(f, path, &[("page", page)])?;
-                f.write_str(if page > 1 { "&" } else { "?" })?;
+            CommentsAt::Drawer { page, limit } => {
+                write!(f, "{path}")?;
+                let mut separator = Separator::new();
+                write_place(f, &mut separator, ("limit", limit), ("page", page))?;
+                separator.write(f)?;
                 f.write_str("drawer=1")
             }
             CommentsAt::Page { .. } => write!(f, "{path}?place=page"),
@@ -235,11 +218,8 @@ pub fn comment_link<'a>(
     let item = ItemUrl::new(project.as_str(), comment.wiid().get());
     let page = match *at {
         CommentsAt::Drawer { .. } => item,
-        CommentsAt::Page {
-            children_page,
-            activity,
-        } => ItemUrl {
-            children_page,
+        CommentsAt::Page { children, activity } => ItemUrl {
+            children,
             activity,
             ..item
         },
@@ -278,6 +258,68 @@ pub struct Comments<'a> {
     pub page: &'a ResultPage<CommentView>,
     /// The number of that page, 1-based.
     pub number: u32,
+    /// The page size, when the request gives one (FR-PLT-040).
+    pub limit: Option<u16>,
+}
+
+impl Comments<'_> {
+    /// The address of the form of a new comment, with the page size of the section, which its answer
+    /// keeps.
+    #[must_use]
+    pub const fn form_url(&self) -> FormUrl<'_> {
+        FormUrl {
+            project: &self.project.name,
+            wiid: self.wiid,
+            limit: self.limit,
+        }
+    }
+
+    /// The pagination block, whose links replace the section; each `href`, for a new tab, is the
+    /// item page showing the same comments (web-api.md List pages, Drawer).
+    #[must_use]
+    pub const fn block(&self) -> PageBlock<CommentsAddress<'_>> {
+        let address = CommentsAddress {
+            project: &self.project.name,
+            wiid: self.wiid,
+            order: self.page.order,
+            limit: self.limit,
+            section: false,
+        };
+        PageBlock {
+            label: "Comments pagination",
+            total: self.page.total,
+            page: self.number,
+            limit: self.page.limit,
+            address,
+            swap: Some(Swap {
+                address: CommentsAddress {
+                    section: true,
+                    ..address
+                },
+                target: "comments",
+                from_page: false,
+            }),
+        }
+    }
+}
+
+/// `/projects/{p}/workitems/{id}/comments/new` for the drawer (see [`Comments::form_url`]).
+#[derive(Debug, Clone, Copy)]
+pub struct FormUrl<'a> {
+    project: &'a ProjectName,
+    wiid: WorkItemId,
+    limit: Option<u16>,
+}
+
+impl fmt::Display for FormUrl<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let item = ItemUrl::new(self.project.as_str(), self.wiid.get());
+        write!(f, "{item}/comments/new")?;
+        let mut separator = Separator::new();
+        write_place(f, &mut separator, ("limit", self.limit), ("page", 1))?;
+        separator.write(f)?;
+        f.write_str("drawer=1")
+    }
 }
 
 /// `fragments/comment.html`: one comment, the response to
@@ -311,6 +353,9 @@ pub struct CommentForm<'a> {
     /// Rendered in the drawer, into a slot and with `drawer=1`; otherwise the form of the item
     /// page, always there (FR-VIEW-084).
     pub drawer: bool,
+    /// In the drawer, the page size of the comments shown, when one was chosen: the answer to the
+    /// new comment is the page that holds it (FR-PLT-040).
+    pub limit: Option<u16>,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
 }

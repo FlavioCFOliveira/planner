@@ -1,6 +1,6 @@
 {#- The form that adds a comment: in the drawer it opens into a slot; on the item page it is always
     there, short, with the text first, and Cancel clears it (FR-VIEW-084, FR-PLT-016). -#}
-<form novalidate class="comment-form{% if drawer +%} py-3{% endif %}" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments" hx-target="#{% if drawer %}comments{% else %}activity{% endif %}" hx-swap="outerHTML" data-draft="{{ project.name.as_str() }}.{{ wiid.get() }}.comment">
+<form novalidate class="comment-form{% if drawer +%} py-3{% endif %}" hx-post="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments{% if drawer %}{% if let Some(limit) = limit %}?limit={{ limit }}{% endif %}{% endif %}" hx-target="#{% if drawer %}comments{% else %}activity{% endif %}" hx-swap="outerHTML" data-draft="{{ project.name.as_str() }}.{{ wiid.get() }}.comment">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {#- Where the form is, which decides what its answer is. -#}
 <input type="hidden" name="{% if drawer %}drawer{% else %}place{% endif %}" value="{% if drawer %}1{% else %}page{% endif %}">

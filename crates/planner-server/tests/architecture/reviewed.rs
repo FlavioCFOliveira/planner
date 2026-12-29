@@ -191,17 +191,18 @@ pub const SCRIPT: &[Reviewed] = &[
     },
     Reviewed {
         why: "The keys of the drafts in the browser and their parts (architecture.md, Drafts): whose, of which \
-     project, Work Item and form, and on which page of the comments.",
+     project, Work Item and form, and on which page of the comments, of which size: 50 for a draft kept \
+     before the size could be chosen.",
         places: &[
             "commentDrafts: k.slice(p.length)",
             "dkey: mine() + f.dataset.draft",
             "dkeys: i < localStorage.length",
             "dkeys: l.filter(function(k) { return k.indexOf(p) === 0; })",
-            "draftPage: commentDrafts().reduce(function(n, c) { var p = Number((dread(c.k) || { }).page) || 1; return n ? Math.min(n, p): p; }, 0)",
+            r#"draftPlace: commentDrafts().reduce(function(n, c) { var o = dread(c.k) || { }, p = Number(o.page) || 1; return n.page && n.page <= p ? n: { page: p, limit: o.limit || (p > 1 ? "50": null) }; }, { })"#,
             r"keep: /\.comment-\d+$/.test(k)",
             "keep: Number(l.textContent)",
             "keep: Number(o.page)",
-            "on htmx:config:request: n > 1",
+            "on htmx:config:request: n.page > 1",
             r#"on storage: e.newValue.split(".")[0] === d.body.dataset.user"#,
             r#"on submit: d.body.dataset.user + "." + Date.now()"#,
             r#"prefix: page().dataset.panelUrl.split("/")[2]"#,
@@ -209,7 +210,7 @@ pub const SCRIPT: &[Reviewed] = &[
             r"settle: /\.comment$/.test(k.f)",
             r"settle: /\.main$/.test(k.f)",
             r"settle: /comment-\d+$/.exec(k.f)[0]",
-            r#"settle: Object.keys(o).some(function(n) { return n !== "page"; })"#,
+            r#"settle: Object.keys(o).some(function(n) { return n !== "page" && n !== "limit"; })"#,
             r#"settle: [].find.call(p.querySelectorAll("form[data-draft]"), function(g) { return dkey(g) === k.f; })"#,
             "settle: k.f.indexOf(prefix(u.w)) !== 0",
         ],
@@ -355,6 +356,7 @@ pub const TEMPLATES: &[Reviewed] = &[
             "fragments/member_row.html: role == member.role INSIDE project.can_manage_settings",
             "gantt.html: filters.release == Some(r.id.get())",
             "gantt.html: filters.sprint == Some(s.id.get())",
+            "macros.html: size == block.limit [2 times]",
         ],
     },
     Reviewed {
@@ -499,16 +501,16 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
         ],
     },
     Reviewed {
-        why: "The numbers of the pages of a list and the offset of one, from the total that the business layer \
-     gives (FR-PLT-025, FR-PLT-030 to FR-PLT-032; architecture.md, Pagination block): the placement \
-     table gives them to the application.",
+        why: "The numbers of the pages of a list and the offset of a load, from the total and the limit that the \
+     business layer gives, and the menu of the page sizes, those that it offers and the one that it \
+     applied, in ascending order (FR-PLT-025, FR-PLT-030 to FR-PLT-032, FR-PLT-039; architecture.md, \
+     Pagination block): the placement table gives them to the application.",
         places: &[
             "templates/boards.rs next_offset: page.items.len()",
             "templates/boards.rs next_offset: page.offset.checked_add(shown)?",
             "templates/boards.rs next_offset: shown > 0 && next < u64::from(page.total)",
-            "templates/comments.rs fmt: page > 1",
             "templates/pagination.rs beyond: last == 0",
-            "templates/pagination.rs beyond: page <= 1 || page_offset(page) < total as u64",
+            "templates/pagination.rs beyond: page <= 1 || page <= last",
             "templates/pagination.rs entries: n - 1",
             "templates/pagination.rs entries: n - 2",
             "templates/pagination.rs entries: n - 3",
@@ -523,14 +525,13 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
             "templates/pagination.rs fmt: n == 1",
             "templates/pagination.rs next: self.page + 1",
             "templates/pagination.rs next: self.page < self.pages()",
-            "templates/pagination.rs page_count: total.div_ceil(PAGE_SIZE as u32)",
-            "templates/pagination.rs page_offset: page.saturating_sub(1) as u64 * PAGE_SIZE as u64",
+            "templates/pagination.rs page_count: total.div_ceil(if limit == 0 { 1 } else { limit })",
             "templates/pagination.rs previous: self.page - 1",
             "templates/pagination.rs previous: self.page > 1 && self.total > 0",
-            "templates/pagination.rs write: page > 1",
-            "templates/pagination.rs write_pages: *page > 1",
-            "templates/work_items.rs fmt: page > 1",
-            "templates/work_items.rs fmt: self.children_page > 1",
+            "templates/pagination.rs sizes: i == 0 || sizes[i] != sizes[i - 1]",
+            "templates/pagination.rs sizes: sizes.sort_unstable()",
+            "templates/pagination.rs write_place: page > 1",
+            "templates/pagination.rs: PAGE_SIZES.len() + 1",
         ],
     },
     Reviewed {

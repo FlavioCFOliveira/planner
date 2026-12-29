@@ -1514,11 +1514,15 @@ Second line of a long description.</td><td>
 </div></div>
 </td></tr></tbody>
 </table>
-</div><div class="card-footer d-flex flex-wrap align-items-center gap-2">
-<p class="m-0 text-secondary">1000 records, 20 pages</p>
-<nav class="ms-auto" aria-label="Pagination">
+</div><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
+<p class="m-0 me-auto text-secondary">1000 records, 20 pages</p>
+<nav aria-label="Pagination">
 <ul class="pagination flex-wrap justify-content-end"><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc&#38;page=9" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc" aria-label="Page 1">1</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc&#38;page=9" aria-label="Page 9">9</a></li><li class="page-item active"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc&#38;page=10" aria-label="Page 10" aria-current="page">10</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc&#38;page=11" aria-label="Page 11">11</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc&#38;page=20" aria-label="Page 20">20</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc&#38;page=11" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
 </nav>
+<div class="dropup">
+<button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="50 per page, Pagination">50 per page</button>
+<div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc&#38;limit=50" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc&#38;limit=100">100</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc&#38;limit=500">500</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/tags?order=desc&#38;limit=1000">1000</a></div>
+</div>
 </div></div></div>
 </div>
 </main>

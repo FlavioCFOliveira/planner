@@ -62,6 +62,15 @@ pub trait IWorkItemService: Send + Sync {
     /// reads no data. `None` without a text, or for one that a list refuses.
     fn list_order(&self, order: Option<&str>) -> Option<ListOrder>;
 
+    /// The page size that a list reads in `limit`, the text of a parameter that states it
+    /// (web-api.md Pagination): what an address that shows several lists, or a write that answers
+    /// with a page of one, carries for each. It reads no data. `None` without a text.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a `limit` that a list refuses, as the list refuses it (FR-PLT-024).
+    fn page_limit(&self, limit: Option<&str>) -> Result<Option<u16>, BusinessError>;
+
     /// One row of the WEBSITE's Work Item list, whatever filter the list has (FR-VIEW-049).
     /// Refusals as [`IWorkItemService::get_work_item`].
     fn work_item_row(

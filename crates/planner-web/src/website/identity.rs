@@ -190,7 +190,7 @@ async fn remove_photo<S: IServices>(Act(web): Act<S>) -> WebResult {
     ))
 }
 
-/// `GET /tokens`: the caller's tokens (`page`, `order`; web-api.md List pages).
+/// `GET /tokens`: the caller's tokens (`page`, `limit`, `order`; web-api.md List pages).
 async fn tokens<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
     let request = web.list(&query)?;
     let list = web

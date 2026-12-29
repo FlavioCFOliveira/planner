@@ -21,7 +21,7 @@ pub enum Order {
 /// A page request (R1): at most `limit` items after skipping `offset`, in `order`.
 ///
 /// `limit` = 0 is refused by the data layer (LA19); every `offset` is valid. The functional
-/// bounds (default 50, maximum 200) are business validation.
+/// bounds, the default and the maximum, are business validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageRequest {
     /// Number of items skipped from the start of the list, after its filter and in its order.

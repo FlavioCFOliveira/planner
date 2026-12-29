@@ -18,7 +18,7 @@ use planner_domain::values::ProjectName;
 use std::fmt;
 
 use super::filters::user_name;
-use super::pagination::{ListAddress, ListOrder};
+use super::pagination::{ListAddress, ListAt, ListOrder};
 use crate::filter::{self, Canonical, ValueText};
 
 /// The label of a field in the bar and its suggestions.
@@ -143,6 +143,8 @@ pub struct FilterBar<'a> {
     /// The order the address of the list carries, sent with the form and kept by every link;
     /// `None` when it carries none, and for a board (FR-VIEW-054).
     pub order: Option<ListOrder>,
+    /// The page size the address of the list carries, sent and kept as `order` (FR-VIEW-054).
+    pub limit: Option<u16>,
 }
 
 impl<'a> FilterBar<'a> {
@@ -161,13 +163,18 @@ impl<'a> FilterBar<'a> {
             view,
             filter,
             order: None,
+            limit: None,
         }
     }
 
-    /// The bar of a list shown in the order `order` of its address.
+    /// The bar of a list whose address states `at`: it keeps its order and its page size.
     #[must_use]
-    pub const fn with_order(self, order: Option<ListOrder>) -> Self {
-        Self { order, ..self }
+    pub const fn of_list(self, at: ListAt) -> Self {
+        Self {
+            order: at.order,
+            limit: at.limit,
+            ..self
+        }
     }
 
     /// The address of the page alone: the form's `action`.
@@ -188,18 +195,19 @@ impl<'a> FilterBar<'a> {
         }
     }
 
-    /// The address of the page without filter, its order kept: the Clear link.
+    /// The address of the page without filter, its order and its page size kept: the Clear link.
     #[must_use]
     pub const fn clear(&self) -> ListAddress<BarPath<'a>, &'static str> {
         ListAddress {
             path: self.path(),
             query: "",
             order: self.order,
+            limit: self.limit,
         }
     }
 
     /// The canonical address without the value `value` of the token `token` (FR-VIEW-047), its
-    /// order kept.
+    /// order and its page size kept.
     #[must_use]
     pub const fn remove(
         &self,
@@ -210,6 +218,7 @@ impl<'a> FilterBar<'a> {
             path: self.path(),
             query: filter::canonical_without(self.filter, *token, *value),
             order: self.order,
+            limit: self.limit,
         }
     }
 

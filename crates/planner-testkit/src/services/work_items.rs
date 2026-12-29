@@ -4,11 +4,11 @@ use super::fake_service;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     ActivityInput, BulkEditFields, BulkEditInput, BulkEditResult, LinkRole, ListOrder,
-    NewWorkItemInput, TagApplication, WorkItemActivityView, WorkItemCandidates, WorkItemDetail,
-    WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView, WorkItemPatch,
-    WorkItemRowView, WorkItemRowsView, WorkItemView,
+    MAX_PAGE_LIMIT, NewWorkItemInput, TagApplication, WorkItemActivityView, WorkItemCandidates,
+    WorkItemDetail, WorkItemListInput, WorkItemListView, WorkItemPageView, WorkItemPanelView,
+    WorkItemPatch, WorkItemRowView, WorkItemRowsView, WorkItemView,
 };
-use planner_business_contracts::error::BusinessError;
+use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
 use planner_business_contracts::services::work_items::IWorkItemService;
 
 fake_service! {
@@ -130,6 +130,20 @@ fake_service! {
                     "desc" => Some(ListOrder::Desc),
                     _ => None,
                 }
+            }
+            fn page_limit(&self, limit: Option<&str>) -> Result<Option<u16>, BusinessError> {
+                let Some(text) = limit else { return Ok(None) };
+                let code = match text.parse::<i64>() {
+                    Ok(number) => match u16::try_from(number) {
+                        Ok(limit) if (1..=MAX_PAGE_LIMIT).contains(&limit) => return Ok(Some(limit)),
+                        _ => FieldCode::OutOfRange,
+                    },
+                    Err(_) => FieldCode::Malformed,
+                };
+                Err(BusinessError::validation(
+                    "One or more fields are invalid.",
+                    vec![FieldError::new("limit", code, "FR-PLT-024").with_value(text)],
+                ))
             }
         }
     }

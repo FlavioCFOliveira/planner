@@ -47,10 +47,10 @@ use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, ProjectP
 use planner_web::templates::tags::{TagForm, TagsPage};
 use planner_web::templates::tokens::TokenRow;
 use planner_web::templates::work_items::{
-    PanelPlace, PanelSection, RowPlace, WorkItemBulk, WorkItemBulkFields, WorkItemBulkResult,
-    WorkItemDetailPage, WorkItemForm, WorkItemLinks, WorkItemLinksForm, WorkItemLinksResults,
-    WorkItemList, WorkItemPanel, WorkItemPanelField, WorkItemPanelMain, WorkItemPanelTags,
-    WorkItemRowBody,
+    ChildrenAt, PanelPlace, PanelSection, RowPlace, WorkItemBulk, WorkItemBulkFields,
+    WorkItemBulkResult, WorkItemDetailPage, WorkItemForm, WorkItemLinks, WorkItemLinksForm,
+    WorkItemLinksResults, WorkItemList, WorkItemPanel, WorkItemPanelField, WorkItemPanelMain,
+    WorkItemPanelTags, WorkItemRowBody,
 };
 use planner_web::website::render::{RenderSize, render_buffer};
 
@@ -285,7 +285,7 @@ fn item_dom(w: &World, project: &ProjectContext, page: &WorkItemPageView) -> Dom
             project,
             page,
             children: &w.children,
-            children_page: 1,
+            children_at: ChildrenAt::FIRST,
             activity: common::activity(w),
             choices: if project.can_write {
                 common::panel_choices(w)
@@ -296,10 +296,15 @@ fn item_dom(w: &World, project: &ProjectContext, page: &WorkItemPageView) -> Dom
     )
 }
 
+/// The page `page` of the children, with no page size chosen.
+const fn children_page(page: u32) -> ChildrenAt {
+    ChildrenAt { page, limit: None }
+}
+
 /// The place of a comment on the item page as it opens.
 const fn page_at() -> CommentsAt {
     CommentsAt::Page {
-        children_page: 1,
+        children: ChildrenAt::FIRST,
         activity: ActivityAt::FIRST,
     }
 }
@@ -542,6 +547,7 @@ fn can_write_drives_the_project_controls() {
                     wiid: w.detail.item.id,
                     page: &w.comments,
                     number: 1,
+                    limit: None,
                 },
             ))
         },
@@ -1666,14 +1672,19 @@ fn blocks_in(node: &markup5ever_rcdom::Handle) -> Vec<BlockView> {
     let mut out = Vec::new();
     html::walk(node, &mut |n| {
         let class = attr(n, "class").unwrap_or_default();
-        if class != "card-footer d-flex flex-wrap align-items-center gap-2" {
+        if class != "card-footer d-flex flex-wrap align-items-center justify-content-end gap-2" {
             return;
         }
         let children = element_children(n);
-        let [summary, nav] = &children[..] else {
-            panic!("a block is a summary and a nav");
+        let [summary, nav, sizes] = &children[..] else {
+            panic!("a block is a summary, a nav and the dropdown of the page size");
         };
-        assert_eq!(attr(nav, "class").as_deref(), Some("ms-auto"));
+        assert_eq!(
+            attr(summary, "class").as_deref(),
+            Some("m-0 me-auto text-secondary")
+        );
+        let label = attr(nav, "aria-label").expect("a named nav");
+        size_menu(sizes, &label);
         let list = &element_children(nav)[0];
         assert_eq!(
             attr(list, "class").as_deref(),
@@ -1695,13 +1706,185 @@ fn blocks_in(node: &markup5ever_rcdom::Handle) -> Vec<BlockView> {
                 )
             })
             .collect();
-        out.push((
-            attr(nav, "aria-label").expect("a named nav"),
-            text(summary),
-            entries,
-        ));
+        out.push((label, text(summary), entries));
     });
     out
+}
+
+/// One link of the menu of the page sizes: its text, whether it is the current one, its address and
+/// what it asks for in place.
+type SizeView = (String, bool, String, Option<String>);
+
+/// The links of the dropdown `node` of the page size of the list named `label` (FR-PLT-039;
+/// architecture.md Pagination block, Page size), whose parts go together: the button shows the size
+/// of the one current link, and its name holds that text and the name of the list.
+fn size_menu(node: &Node, label: &str) -> Vec<SizeView> {
+    assert_eq!(attr(node, "class").as_deref(), Some("dropup"));
+    let children = element_children(node);
+    let [button, menu] = &children[..] else {
+        panic!("a dropdown is a button and a menu");
+    };
+    assert_eq!(html::tag(button).as_deref(), Some("button"));
+    assert_eq!(attr(button, "data-bs-toggle").as_deref(), Some("dropdown"));
+    assert_eq!(attr(button, "aria-expanded").as_deref(), Some("false"));
+    assert_eq!(attr(button, "disabled"), None, "FR-PLT-031");
+    assert_eq!(
+        attr(menu, "class").as_deref(),
+        Some("dropdown-menu dropdown-menu-end")
+    );
+    let links: Vec<SizeView> = element_children(menu)
+        .iter()
+        .map(|link| {
+            let current = attr(link, "aria-current");
+            assert_eq!(
+                attr(link, "class").as_deref(),
+                Some(if current.is_some() {
+                    "dropdown-item active"
+                } else {
+                    "dropdown-item"
+                })
+            );
+            assert!(current.is_none_or(|current| current == "true"));
+            assert!(attr(link, "data-page-size").is_some());
+            (
+                text(link),
+                attr(link, "aria-current").is_some(),
+                attr(link, "href").expect("an address"),
+                attr(link, "hx-get"),
+            )
+        })
+        .collect();
+    let current: Vec<&str> = links.iter().filter(|l| l.1).map(|l| l.0.as_str()).collect();
+    let [size] = current[..] else {
+        panic!("{label}: one current size, not {current:?}");
+    };
+    let shown = format!("{size} per page");
+    assert_eq!(text(button), shown);
+    assert_eq!(
+        attr(button, "aria-label"),
+        Some(format!("{shown}, {label}"))
+    );
+    links
+}
+
+/// The links of the page sizes of each block of `dom`.
+fn size_menus(dom: &Dom) -> Vec<Vec<SizeView>> {
+    let blocks = blocks(dom);
+    let menus = with_class(dom, "dropup");
+    assert_eq!(menus.len(), blocks.len(), "one dropdown per block");
+    menus
+        .iter()
+        .zip(&blocks)
+        .map(|(menu, block)| size_menu(menu, &block.0))
+        .collect()
+}
+
+/// The links of a menu that load the page: text, current, address.
+fn plain(menu: &[SizeView]) -> Vec<(&str, bool, &str)> {
+    menu.iter()
+        .map(|(text, current, href, hx_get)| {
+            assert_eq!(*hx_get, None, "{href}");
+            (text.as_str(), *current, href.as_str())
+        })
+        .collect()
+}
+
+/// FR-PLT-031, FR-PLT-039, FR-PLT-040: the menu offers the four sizes, the one applied current, each
+/// linking to the first page with it, 100 written too; another size applied is a fifth, in ascending
+/// order; it is there and enabled with no record and with one page.
+#[test]
+fn fr_plt_039_the_page_size_control() {
+    let w = world(Variant::Typical);
+    let menu_of = |total, page, limit: u16, given: Option<u16>| {
+        let mut list = common::paged(w.tags.items.clone(), total, 1);
+        list.limit = limit;
+        let dom = render(
+            "tags",
+            &TagsPage {
+                caller: &w.caller,
+                project: &w.project,
+                page: &list,
+                at: t::pagination::ListAt {
+                    page,
+                    order: Some(ListOrder::Desc),
+                    limit: given,
+                },
+            },
+        );
+        (size_menus(&dom).remove(0), blocks(&dom).remove(0))
+    };
+    let list = "/projects/demo/tags?order=desc";
+    for total in [0, 1, 1_200] {
+        let (menu, block) = menu_of(total, 1, 100, None);
+        assert_eq!(
+            plain(&menu),
+            [
+                ("50", false, format!("{list}&limit=50").as_str()),
+                ("100", true, &format!("{list}&limit=100")),
+                ("500", false, &format!("{list}&limit=500")),
+                ("1000", false, &format!("{list}&limit=1000")),
+            ],
+            "{total}"
+        );
+        // An address without a size gives page links without one.
+        assert!(
+            block
+                .2
+                .iter()
+                .flat_map(|e| &e.2)
+                .all(|href| !href.contains("limit")),
+            "{block:?}"
+        );
+    }
+    let (menu, block) = menu_of(1_200, 3, 75, Some(75));
+    let shown: Vec<_> = menu.iter().map(|l| (l.0.as_str(), l.1)).collect();
+    assert_eq!(
+        shown,
+        [
+            ("50", false),
+            ("75", true),
+            ("100", false),
+            ("500", false),
+            ("1000", false)
+        ]
+    );
+    assert_eq!(menu[0].2, format!("{list}&limit=50"), "the first page");
+    assert_eq!(block.1, "1200 records, 16 pages");
+    assert_eq!(
+        block.2[0].2,
+        Some(format!("{list}&limit=75&page=2")),
+        "the page links keep the size"
+    );
+    assert_eq!(block.2[1].2, Some(format!("{list}&limit=75")));
+}
+
+/// FR-PLT-040: the order switch of both audit logs keeps the page size of the address.
+#[test]
+fn fr_plt_040_the_order_of_the_audit_log_keeps_the_page_size() {
+    let w = world(Variant::Typical);
+    for (limit, kept) in [(None, ""), (Some(500), "&limit=500")] {
+        let dom = render(
+            "project_audit",
+            &t::audit::ProjectAuditPage {
+                caller: &w.caller,
+                project: Some(&w.project),
+                page: &w.project_audit,
+                at: t::pagination::ListAt {
+                    limit,
+                    ..t::pagination::ListAt::FIRST
+                },
+            },
+        );
+        let group = &with_class(&dom, "btn-group")[0];
+        let links: Vec<Option<String>> = element_children(group)
+            .iter()
+            .map(|a| attr(a, "href"))
+            .collect();
+        assert_eq!(
+            links,
+            ["asc", "desc"].map(|o| Some(format!("/projects/demo/audit?order={o}{kept}")))
+        );
+    }
 }
 
 /// The tags page of a list of `total` tags at `page`.
@@ -1879,37 +2062,50 @@ fn fr_plt_027_every_paged_list_has_one_block() {
     assert_eq!(seen.len(), paged.len() + 1, "{seen:?}");
 }
 
-/// FR-PLT-030, FR-VIEW-083: the two blocks of the item page are named, keep what the other list
-/// shows and end at their own section; the links of the activity replace it in place, those of the
-/// children load the page.
-#[test]
-fn fr_plt_030_the_two_blocks_of_the_item_page() {
+/// An item page at page 2 of 3 of its children and page 3 of 3 of its comments, oldest first, with the
+/// page size 50 chosen for both.
+fn two_lists_dom() -> Dom {
     let w = world(Variant::Typical);
     let children = common::paged(w.children.items.clone(), 120, 2);
     let mut view = w.activity.clone();
     view.page = common::paged(view.page.items, 120, 3);
-    let dom = render(
+    render(
         "wi_detail",
         &WorkItemDetailPage {
             caller: &w.caller,
             project: &w.project,
             page: &w.page,
             children: &children,
-            children_page: 2,
+            children_at: ChildrenAt {
+                page: 2,
+                limit: Some(50),
+            },
             activity: Activity::new(
                 &w.project.name,
                 w.detail.item.id,
                 &view,
-                2,
+                ChildrenAt {
+                    page: 2,
+                    limit: Some(50),
+                },
                 ActivityAt {
                     show: ActivityShow::Comments,
                     order: ListOrder::Asc,
+                    limit: Some(50),
                     page: 3,
                 },
             ),
             choices: None,
         },
-    );
+    )
+}
+
+/// FR-PLT-030, FR-VIEW-083: the two blocks of the item page are named, keep what the other list
+/// shows and end at their own section; the links of the activity replace it in place, those of the
+/// children load the page.
+#[test]
+fn fr_plt_030_the_two_blocks_of_the_item_page() {
+    let dom = two_lists_dom();
     let item = "/projects/demo/workitems/10";
     let addresses = |block: &BlockView| -> Vec<Option<String>> {
         block.2.iter().map(|e| e.2.clone()).collect()
@@ -1917,19 +2113,20 @@ fn fr_plt_030_the_two_blocks_of_the_item_page() {
     let some = |tail: &str| Some(format!("{item}{tail}"));
     let found = blocks(&dom);
     assert_eq!(found[0].0, "Children pagination");
-    let kept = "activity=comments&activity_order=asc&activity_page=3#children";
+    let kept = "activity=comments&activity_order=asc&activity_limit=50&activity_page=3#children";
     assert_eq!(
         addresses(&found[0]),
         [
-            some(&format!("?{kept}")),
-            some(&format!("?{kept}")),
-            some(&format!("?children_page=2&{kept}")),
-            some(&format!("?children_page=3&{kept}")),
-            some(&format!("?children_page=3&{kept}")),
+            some(&format!("?children_limit=50&{kept}")),
+            some(&format!("?children_limit=50&{kept}")),
+            some(&format!("?children_limit=50&children_page=2&{kept}")),
+            some(&format!("?children_limit=50&children_page=3&{kept}")),
+            some(&format!("?children_limit=50&children_page=3&{kept}")),
         ]
     );
     assert_eq!(found[1].0, "Activity pagination");
-    let first = "?children_page=2&activity=comments&activity_order=asc";
+    let shown = "?children_limit=50&children_page=2&activity=comments&activity_order=asc";
+    let first = format!("{shown}&activity_limit=50");
     assert_eq!(
         addresses(&found[1]),
         [
@@ -1960,6 +2157,49 @@ fn fr_plt_030_the_two_blocks_of_the_item_page() {
     }
     for id in ["children", "activity"] {
         assert_eq!(with_attr(&dom, "id", id).len(), 1, "#{id}");
+    }
+}
+
+/// FR-PLT-040, FR-VIEW-083, FR-VIEW-087: on the item page a size opens the first page of its own list and
+/// leaves the other as it is, in place for the activity; the links of the activity keep both sizes.
+#[test]
+fn fr_plt_040_the_two_page_sizes_of_the_item_page() {
+    let dom = two_lists_dom();
+    let item = "/projects/demo/workitems/10";
+    let kept = "activity=comments&activity_order=asc&activity_limit=50&activity_page=3#children";
+    let shown = "?children_limit=50&children_page=2&activity=comments&activity_order=asc";
+    let sizes = size_menus(&dom);
+    let children = plain(&sizes[0]);
+    assert_eq!(
+        children[1],
+        (
+            "100",
+            false,
+            format!("{item}?children_limit=100&{kept}").as_str()
+        )
+    );
+    assert_eq!(sizes[1].len(), 4);
+    for (size, current, href, hx_get) in &sizes[1] {
+        let want = format!("{item}{shown}&activity_limit={size}");
+        assert_eq!(*current, size == "50");
+        assert_eq!(*href, format!("{want}#activity"));
+        assert_eq!(hx_get.as_deref(), Some(want.as_str()), "in place");
+    }
+    let menu = &with_class(&dom, "dropup")[1];
+    for link in element_children(&element_children(menu)[1]) {
+        assert_activity_swap(&link);
+    }
+    // The choice, the order and the date-times of the activity keep both sizes.
+    let activity = by_id(&dom, "activity");
+    for link in elements(&dom, "a") {
+        let href = attr(&link, "href").unwrap_or_default();
+        if inside(&link, &activity) && href.contains('?') && href.starts_with(item) {
+            assert!(
+                href.contains("?children_limit=50&children_page=2"),
+                "{href}"
+            );
+            assert!(href.contains("activity_limit="), "{href}");
+        }
     }
 }
 
@@ -2193,6 +2433,7 @@ fn the_drawer_block_swaps_the_comments_section() {
             wiid: w.detail.item.id,
             page: &comments,
             number: 2,
+            limit: None,
         },
     );
     assert_eq!(
@@ -2241,6 +2482,60 @@ fn the_drawer_block_swaps_the_comments_section() {
     ] {
         assert!(urls.contains(url), "{url}: {urls:?}");
     }
+    for (size, _, href, hx_get) in &size_menus(&dom)[0] {
+        assert_eq!(*hx_get, Some(format!("{item}/comments?limit={size}")));
+        assert_eq!(
+            *href,
+            format!("{item}?activity=comments&activity_order=asc&activity_limit={size}#activity")
+        );
+    }
+}
+
+/// FR-PLT-040: a size chosen in the drawer is kept by every link and write of its section.
+#[test]
+fn fr_plt_040_the_drawer_keeps_the_page_size_of_the_comments() {
+    let w = world(Variant::Typical);
+    let comments = common::paged(w.comments.items.clone(), 120, 2);
+    let item = "/projects/demo/workitems/10";
+    let dom = render(
+        "comments_drawer",
+        &Comments {
+            project: &w.project,
+            wiid: w.detail.item.id,
+            page: &comments,
+            number: 2,
+            limit: Some(50),
+        },
+    );
+    let urls = controls(&dom);
+    for url in [
+        "hx-get /projects/demo/workitems/10/comments?limit=50&page=3",
+        "hx-get /projects/demo/workitems/10/comments?limit=1000",
+        "hx-get /projects/demo/workitems/10/comments/new?limit=50&drawer=1",
+        "hx-get /projects/demo/comments/1/edit?limit=50&page=2&drawer=1",
+        "hx-delete /projects/demo/comments/1?limit=50&page=2&drawer=1",
+    ] {
+        assert!(urls.contains(url), "{url}: {urls:?}");
+    }
+    assert_eq!(
+        attr(&by_id(&dom, "comments"), "data-limit").as_deref(),
+        Some("50"),
+        "for the drafts"
+    );
+    let form = render(
+        "comment_form",
+        &t::comments::CommentForm {
+            project: &w.project,
+            wiid: w.detail.item.id,
+            drawer: true,
+            limit: Some(50),
+            csrf_token: CSRF,
+        },
+    );
+    assert_eq!(
+        attr(&elements(&form, "form")[0], "hx-post"),
+        Some(format!("{item}/comments?limit=50"))
+    );
 }
 
 /// FR-PLT-030, FR-KBN-061 (web-api.md List pages): the links of the Work Item list keep the
@@ -3139,6 +3434,7 @@ fn comments_and_tags_resolve_their_fields() {
     let dom = render(
         "comment_form",
         &t::comments::CommentForm {
+            limit: None,
             drawer: false,
             project: &w.project,
             wiid: w.detail.item.id,
@@ -3440,13 +3736,23 @@ fn wi_rows_dom(
     rows: &WorkItemRowsView,
     order: Option<ListOrder>,
 ) -> Dom {
+    wi_rows_at(w, project, rows, at(&rows.page, order))
+}
+
+/// The Work Item list at the place `at` of its address.
+fn wi_rows_at(
+    w: &World,
+    project: &ProjectContext,
+    rows: &WorkItemRowsView,
+    at: t::pagination::ListAt,
+) -> Dom {
     render(
         "wi_list",
         &WorkItemList {
             caller: &w.caller,
             project,
             rows,
-            at: at(&rows.page, order),
+            at,
         },
     )
 }
@@ -3638,7 +3944,7 @@ fn fr_wi_037_fr_kbn_040_the_assignee_shows_on_rows_cards_and_the_item_page() {
             project: &reader(w),
             page: &w.page,
             children: &children,
-            children_page: 1,
+            children_at: ChildrenAt::FIRST,
             activity: common::activity(w),
             choices: None,
         },
@@ -3866,6 +4172,7 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
             render(
                 "comment_form",
                 &t::comments::CommentForm {
+                    limit: None,
                     drawer: true,
                     project: &w.project,
                     wiid: w.detail.item.id,
@@ -3985,6 +4292,7 @@ fn fr_plt_015_every_form_slot_is_marked() {
                     wiid: w.detail.item.id,
                     page: &w.comments,
                     number: 1,
+                    limit: None,
                 },
             ),
         ),
@@ -4665,6 +4973,7 @@ fn fr_plt_016_020_add_and_role_forms_reset() {
     let dom = render(
         "comment_form",
         &t::comments::CommentForm {
+            limit: None,
             project: &w.project,
             wiid: w.detail.item.id,
             drawer: false,
@@ -6032,6 +6341,7 @@ fn fr_cmt_015_note_is_chosen_and_the_drafts_are_shared() {
         let form = render(
             "comment_form",
             &t::comments::CommentForm {
+                limit: None,
                 project: &w.project,
                 wiid: w.detail.item.id,
                 drawer,
@@ -6052,7 +6362,10 @@ fn fr_cmt_015_note_is_chosen_and_the_drafts_are_shared() {
                 project: &w.project,
                 view: &w.comment_view,
                 at: if drawer {
-                    CommentsAt::Drawer { page: 1 }
+                    CommentsAt::Drawer {
+                        page: 1,
+                        limit: None,
+                    }
                 } else {
                     page_at()
                 },
@@ -6103,6 +6416,7 @@ fn fr_plt_031_the_comments_of_the_drawer() {
                 wiid: w.detail.item.id,
                 page,
                 number: 1,
+                limit: None,
             },
         );
         assert_eq!(blocks(&dom).len(), usize::from(!none));
@@ -6163,6 +6477,7 @@ fn row_dom(row: &WorkItemRowView, oob: bool) -> Dom {
             row,
             filter: &AppliedFilter::default(),
             order: None,
+            limit: None,
             oob,
             place: RowPlace::LIST,
         },
@@ -6311,21 +6626,55 @@ fn fr_view_053_the_order_control() {
     }
 }
 
-/// FR-VIEW-054, FR-VIEW-057: the filter form, the remove links, Clear, the tag links of the rows
-/// and the page links keep the order the address carries, and add none when it carries none; the
-/// filter bar of a board has no order.
+/// FR-VIEW-054, FR-VIEW-057, FR-PLT-040: the filter form, the remove links, Clear, the tag links of
+/// the rows and the page links keep the order and the page size the address carries, and add none
+/// when it carries none; the filter bar of a board has neither.
 #[test]
 fn fr_view_054_every_address_of_the_list_keeps_the_order() {
     let w = world(Variant::Typical);
     let mut rows = rows_under(filter_of(&[state_token(WorkItemState::Open)]));
     rows.page = common::paged(rows.page.items, 120, 1);
     let list = "/projects/demo/workitems";
-    for (order, suffix) in [
-        (None, ""),
-        (Some(ListOrder::Asc), "order=asc"),
-        (Some(ListOrder::Desc), "order=desc"),
+    for (order, limit, suffix) in [
+        (None, None, ""),
+        (Some(ListOrder::Asc), None, "order=asc"),
+        (Some(ListOrder::Desc), None, "order=desc"),
+        (None, Some(50), "limit=50"),
+        (Some(ListOrder::Desc), Some(50), "order=desc&limit=50"),
     ] {
-        let dom = wi_rows_dom(w, &w.project, &rows, order);
+        let place = t::pagination::ListAt {
+            limit,
+            ..at(&rows.page, order)
+        };
+        let dom = wi_rows_at(w, &w.project, &rows, place);
+        let sized: Vec<Option<String>> = with_attr(&dom, "name", "limit")
+            .iter()
+            .map(|n| {
+                assert!(inside(n, &with_any_attr(&dom, "data-filter-bar")[0]));
+                attr(n, "value")
+            })
+            .collect();
+        assert_eq!(sized, Vec::from_iter(limit.map(|l| Some(l.to_string()))));
+        // The state selector and the order control.
+        let kept = if limit.is_some() { "&limit=50" } else { "" };
+        for link in element_children(&with_any_attr(&dom, "data-wi-states")[0]) {
+            let href = attr(&link, "href").expect("an address");
+            assert!(href.ends_with(suffix), "{href}");
+        }
+        let other = attr(&with_any_attr(&dom, "data-wi-order")[0], "href").expect("an address");
+        let to = if order == Some(ListOrder::Desc) {
+            "asc"
+        } else {
+            "desc"
+        };
+        assert_eq!(other, format!("{list}?state=open&order={to}{kept}"));
+        // `Show all` of the list without a row.
+        let mut none = rows.clone();
+        none.empty = Some(planner_business_contracts::dto::EmptyList::Open);
+        let empty = wi_rows_at(w, &w.project, &none, place);
+        let all = &with_class(&empty, "empty-action")[0];
+        let all = attr(&element_children(all)[0], "href").expect("an address");
+        assert_eq!(all, with_suffix(list, suffix));
         let (first, more) = if suffix.is_empty() {
             (String::new(), String::new())
         } else {
@@ -6360,7 +6709,18 @@ fn fr_view_054_every_address_of_the_list_keeps_the_order() {
             Some(format!("{list}?state=open{more}&page=2"))
         );
     }
-    assert!(with_attr(&board_dom(w), "name", "order").is_empty());
+    for name in ["order", "limit"] {
+        assert!(with_attr(&board_dom(w), "name", name).is_empty(), "{name}");
+    }
+}
+
+/// `path` with the query string `query`, when it is not empty.
+fn with_suffix(path: &str, query: &str) -> String {
+    if query.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{query}")
+    }
 }
 
 /// FR-VIEW-056, FR-VIEW-058: a row shows the kind, the title linking to the item page, `#id`, the
@@ -7146,7 +7506,10 @@ fn fr_view_072_a_viewer_sees_values_and_no_control() {
         let part = by_id(&dom, id);
         let inner = live_elements(&dom)
             .iter()
-            .filter(|n| inside(n, &part))
+            // The page size of a list is for whoever reads it (FR-PLT-039).
+            .filter(|n| {
+                inside(n, &part) && attr(n, "data-bs-toggle").as_deref() != Some("dropdown")
+            })
             .filter(|n| {
                 matches!(
                     html::tag(n).as_deref(),
@@ -7259,7 +7622,7 @@ fn fr_view_076_the_children() {
                 project: &w.project,
                 page,
                 children,
-                children_page: 1,
+                children_at: ChildrenAt::FIRST,
                 activity: common::activity(w),
                 choices: None,
             },
@@ -7495,7 +7858,7 @@ fn activity_dom(
         &ActivitySection {
             project: &project,
             wiid: w.detail.item.id,
-            activity: Activity::new(&project.name, w.detail.item.id, &view, 2, at),
+            activity: Activity::new(&project.name, w.detail.item.id, &view, children_page(2), at),
             csrf_token: CSRF,
         },
     )
@@ -7730,7 +8093,7 @@ fn fr_view_085_087_an_entry_of_the_history() {
     let at = ActivityAt {
         show: ActivityShow::History,
         order: ListOrder::Asc,
-        page: 1,
+        ..ActivityAt::FIRST
     };
     let dom = activity_dom(
         vec![
@@ -7842,7 +8205,7 @@ fn fr_view_081_084_the_filter_the_order_and_the_form() {
             let at = ActivityAt {
                 show,
                 order,
-                page: 1,
+                ..ActivityAt::FIRST
             };
             let dom = activity_dom(Vec::new(), ActivityNames::default(), at, true);
             let nav = &with_class(&dom, "wi-activity-filter")[0];

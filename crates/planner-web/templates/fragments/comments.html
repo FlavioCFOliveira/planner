@@ -1,13 +1,13 @@
 {%- import "macros.html" as m -%}
 {#- The comments of the drawer, oldest first, without the history of changes (FR-CMT-016). -#}
-{%- let at = crate::templates::comments::CommentsAt::Drawer { page: *number } %}
+{%- let at = crate::templates::comments::CommentsAt::Drawer { page: *number, limit: *limit } %}
 {%- let photo = false %}
-<section class="card mb-3 comments" id="comments">
+<section class="card mb-3 comments" id="comments" data-limit="{{ page.limit }}">
 <div class="card-header">
 <h2 class="card-title">Comments</h2>
 {%- if project.can_write %}
 <div class="card-actions">
-<button type="button" class="btn btn-sm btn-primary" data-comment-new hx-get="/projects/{{ project.name.as_str() }}/workitems/{{ wiid.get() }}/comments/new?drawer=1" hx-target="#comment-form-slot" hx-swap="innerHTML">{% call m::icon("message-plus", "") %}{% endcall %}New comment</button>
+<button type="button" class="btn btn-sm btn-primary" data-comment-new hx-get="{{ self.form_url() }}" hx-target="#comment-form-slot" hx-swap="innerHTML">{% call m::icon("message-plus", "") %}{% endcall %}New comment</button>
 </div>
 {%- endif %}
 </div>
@@ -24,7 +24,7 @@
 {% include "fragments/comment.html" %}
 {%- endfor %}
 </ol>
-{%- let block = crate::templates::comments::block(project.name, wiid, page.total, number, page.order) %}
+{%- let block = self.block() %}
 {% call m::pagination(block) %}{% endcall %}
 {%- endif %}
 </section>

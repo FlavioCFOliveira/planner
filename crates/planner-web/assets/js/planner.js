@@ -926,8 +926,9 @@
   if (c.request.method === "GET") {
    if (s.id !== "comments") return;
    c.quiet = true;
-   n = draftPage();
-   if (n > 1) b.set("page", String(n));
+   n = draftPlace();
+   if (n.limit) b.set("limit", n.limit);
+   if (n.page > 1) b.set("page", String(n.page));
    return;
   }
   k = itemOf(c.request.action);
@@ -1124,7 +1125,7 @@
 
  // Drafts (FR-KBN-078; architecture.md, Drafts): planner.draft.<user>.<project>.<wiid>.<form> in
  // localStorage = {"<field>": [value, stored text when the edit began]}, with page for a comment
- // being edited. lost: the drafts the browser refused to store, {j: JSON, c: the control}, kept
+ // being edited, and limit, the page size that it counts by. lost: the drafts the browser refused to store, {j: JSON, c: the control}, kept
  // for the page. mute: the user signed out, here or in another tab. filled: the forms and comments
  // sections already seen; asked: the comments looked for since the drawer loaded
  var lost = new Map(), mute = false, filled = new WeakSet(), asked = new Set(), SIGNOUT = "planner.signout";
@@ -1186,6 +1187,8 @@
    l = d.querySelector('#comments .page-link[aria-current="page"]');
    // The page of the comments in the drawer: the item page has another order, and keeps the one known
    n.page = (l && Number(l.textContent)) || (page() && Number(o.page)) || 1;
+   y = l ? l.closest("#comments").dataset.limit : page() && o.limit;
+   if (y) n.limit = String(y);
   }
   dwrite(k, n, c);
  }
@@ -1206,7 +1209,7 @@
     if (!o[n]) return;
     if (o[n][0] === k.t[n]) delete o[n]; else o[n][1] = now(n);
    });
-   rest = Object.keys(o).some(function (n) { return n !== "page"; });
+   rest = Object.keys(o).some(function (n) { return n !== "page" && n !== "limit"; });
   }
   if (rest) dwrite(k.f, o, (lost.get(k.f) || {}).c); else ddrop(k.f);
   // The drawer opened again shows the text from before the save: the answer goes to what stands
@@ -1274,11 +1277,14 @@
   var p = prefix(cur().w) + "comment-";
   return dkeys(p).map(function (k) { return { k: k, id: k.slice(p.length) }; });
  }
- function draftPage() {
+ // The place in the comments of the draft on the lowest page: its page and the page size it counts by,
+ // both of the same draft. A draft without a size is from before the size could be chosen, when
+ // every page held 50 comments
+ function draftPlace() {
   return commentDrafts().reduce(function (n, c) {
-   var p = Number((dread(c.k) || {}).page) || 1;
-   return n ? Math.min(n, p) : p;
-  }, 0);
+   var o = dread(c.k) || {}, p = Number(o.page) || 1;
+   return n.page && n.page <= p ? n : { page: p, limit: o.limit || (p > 1 ? "50" : null) };
+  }, {});
  }
  function openComments(x) {
   reopen(x.querySelector("[data-comment-new]"), "comment");
@@ -2414,7 +2420,7 @@
  });
  // FR-PLT-014: an inline edit form (data-restore on its root) keeps the markup of the
  // read-only view it replaced, taken before the swap of the GET that opened it
- // cs: the swap replaces the comments section of the drawer, asked for from inside it (a page link, a
+ // cs: the swap replaces the comments section of the drawer, asked for from inside it (a page or size link, a
  // creation, a deletion)
  // ret: what takes the focus once a write has replaced the section it came from (FR-KBN-082,
  // FR-VIEW-073): the control that opened the form saved, or, in the drawer, the section of a
@@ -2430,7 +2436,7 @@
   k = main(e);
   t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
   cs = !!t && t.id === "comments" && src !== t;
-  if (t && page() && page().contains(t)) went = { id: t.id, k: trace(d.activeElement, t), p: src.matches(".page-link") };
+  if (t && page() && page().contains(t)) went = { id: t.id, k: trace(d.activeElement, t), p: src.matches(".page-link, [data-page-size]") };
   if (t && sent.has(c) && t !== area() && area().contains(t)) {
    s = stash.get(src.closest("[data-restore]"));
    if (s && s.g) ret = '[hx-get="' + CSS.escape(s.g) + '"]';
@@ -2462,19 +2468,19 @@
   if (t.id) t.tabIndex = -1;
   sit(t);
  });
- // The item page after a swap: the page links of the children follow the choice, the order and the page
- // of the activity that the address now states (FR-PLT-030), and a focus lost with the old markup
+ // The item page after a swap: the page and size links of the children follow the choice, the order,
+ // the page and the size of the activity that the address now states (FR-PLT-030), and a focus lost with the old markup
  // goes to the same control, else to where the work goes on: the text of a new comment, "Add" of the
- // links, or the section. Another page of the activity is read from its start
+ // links, or the section. Another page or size of the activity is read from its start
  d.addEventListener("htmx:after:swap", function (e) {
   var o = went, c = e.detail && e.detail.ctx, a = d.activeElement, q, x, t;
   went = null;
   if (!o || !page()) return;
   at0 = here();
   q = new URLSearchParams(location.search);
-  if (o.id === "activity") page().querySelectorAll("#children .page-link[href]").forEach(function (l) {
+  if (o.id === "activity") page().querySelectorAll("#children .page-link[href], #children [data-page-size]").forEach(function (l) {
    var u = new URL(l.href);
-   ["activity", "activity_order", "activity_page"].forEach(function (n) {
+   ["activity", "activity_order", "activity_limit", "activity_page"].forEach(function (n) {
     if (q.has(n)) u.searchParams.set(n, q.get(n)); else u.searchParams.delete(n);
    });
    l.setAttribute("href", u.pathname + u.search + u.hash);

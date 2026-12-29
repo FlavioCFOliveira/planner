@@ -22,17 +22,17 @@
     the page `to`, disabled and without an address when it is `None` (FR-PLT-031). -#}
 {%- macro page_step(block, to, rel, name) -%}
 {%- if let Some(n) = to -%}
-<li class="page-item"><a class="page-link" href="{{ block.href(n) }}"{% call page_swap(block, n) %}{% endcall +%} aria-label="{{ rel +}} page">{% call icon(name, "") %}{% endcall %}</a></li>
+<li class="page-item"><a class="page-link" href="{{ block.href(n) }}"{% call page_swap(block.swap_href(n)) %}{% endcall +%} aria-label="{{ rel +}} page">{% call icon(name, "") %}{% endcall %}</a></li>
 {%- else -%}
 <li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="{{ rel +}} page">{% call icon(name, "") %}{% endcall %}</a></li>
 {%- endif -%}
 {%- endmacro -%}
 
-{#- The htmx attributes of a page link that replaces its section in place: the comments of the
+{#- The htmx attributes of a page or size link that replaces its section in place, `swap`: the comments of the
     board drawer (web-api.md List pages, Drawer), or the activity of an item page, taken from the
     page it links to (FR-VIEW-083); none for a plain link. -#}
-{%- macro page_swap(block, n) -%}
-{%- if let Some(swap) = block.swap_href(n) +%} hx-get="{{ swap.address }}"{% if swap.from_page +%} hx-select="#{{ swap.target }}"{% endif +%} hx-target="#{{ swap.target }}" hx-swap="outerHTML"{% if swap.from_page +%} hx-push-url="true"{% endif %}{% endif -%}
+{%- macro page_swap(swap) -%}
+{%- if let Some(swap) = swap +%} hx-get="{{ swap.address }}"{% if swap.from_page +%} hx-select="#{{ swap.target }}"{% endif +%} hx-target="#{{ swap.target }}" hx-swap="outerHTML"{% if swap.from_page +%} hx-push-url="true"{% endif %}{% endif -%}
 {%- endmacro -%}
 
 {#- The htmx attributes of a link of the activity of an item page to `url`, another view of it: the
@@ -69,21 +69,22 @@
 {%- endmatch -%}
 {%- endmacro -%}
 
-{#- The pagination block, the last part of every paged list (FR-PLT-027 to FR-PLT-031;
+{#- The pagination block, the last part of every paged list (FR-PLT-027 to FR-PLT-031, FR-PLT-039;
     architecture.md, Pagination block; Tabler's "Numbered" pagination): on the left the
-    records and pages of the whole list, on the right the page control. `block` is a
+    records and pages of the whole list, on the right the page control, then the dropdown of the
+    page size, whose links need no script but the one of Bootstrap that opens the menu. `block` is a
     `pagination::PageBlock`. A new list calls this macro and has no pager of its own; the only
     exception is a board column (`board_pager`, FR-PLT-033). -#}
 {%- macro pagination(block) -%}
-<div class="card-footer d-flex flex-wrap align-items-center gap-2">
-<p class="m-0 text-secondary">{{ block.summary() }}</p>
-<nav class="ms-auto" aria-label="{{ block.label }}">
+<div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
+<p class="m-0 me-auto text-secondary">{{ block.summary() }}</p>
+<nav aria-label="{{ block.label }}">
 <ul class="pagination flex-wrap justify-content-end">
 {% call page_step(block, block.previous(), "Previous", "chevron-left") %}{% endcall %}
 {%- for entry in block.entries().into_iter().flatten() %}
 {%- match entry %}
 {%- when crate::templates::pagination::PageEntry::Number(n) %}
-<li class="page-item{% if *n == block.page +%} active{% endif %}"><a class="page-link" href="{{ block.href(n) }}"{% call page_swap(block, n) %}{% endcall +%} aria-label="Page {{+ n }}"{% if *n == block.page +%} aria-current="page"{% endif %}>{{ n }}</a></li>
+<li class="page-item{% if *n == block.page +%} active{% endif %}"><a class="page-link" href="{{ block.href(n) }}"{% call page_swap(block.swap_href(n)) %}{% endcall +%} aria-label="Page {{+ n }}"{% if *n == block.page +%} aria-current="page"{% endif %}>{{ n }}</a></li>
 {%- when crate::templates::pagination::PageEntry::Ellipsis %}
 <li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li>
 {%- endmatch %}
@@ -91,6 +92,14 @@
 {% call page_step(block, block.next(), "Next", "chevron-right") %}{% endcall %}
 </ul>
 </nav>
+<div class="dropup">
+<button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="{{ block.limit +}} per page, {{+ block.label }}">{{ block.limit +}} per page</button>
+<div class="dropdown-menu dropdown-menu-end">
+{%- for size in block.sizes().into_iter().flatten() %}
+<a class="dropdown-item{% if size == block.limit +%} active{% endif %}" data-page-size href="{{ block.size_href(size) }}"{% call page_swap(block.swap_size_href(size)) %}{% endcall %}{% if size == block.limit +%} aria-current="true"{% endif %}>{{ size }}</a>
+{%- endfor %}
+</div>
+</div>
 </div>
 {%- endmacro -%}
 

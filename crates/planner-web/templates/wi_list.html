@@ -44,6 +44,7 @@
 <ul class="wi-rows" id="wi-rows">
 {%- let filter = rows.filter %}
 {%- let order = at.order %}
+{%- let limit = at.limit %}
 {%- let oob = false %}
 {%- let place = crate::templates::work_items::RowPlace::LIST %}
 {%- for row in rows.page.items %}

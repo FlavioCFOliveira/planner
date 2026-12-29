@@ -802,6 +802,14 @@ body.is-drag-cancelled .sortable-fallback {
   overflow: clip;
 }
 
+/* The open menu of the page size goes above a list of few rows, which would cut it: Popper does not
+   take `clip` into account. The list is then above the filter bar, for the browsers that make a
+   stacking context of a container. */
+.wi-list:has(> .card-footer .dropdown-menu.show) {
+  overflow: visible;
+  z-index: 3;
+}
+
 /* The list takes the focus when no row is left. Its ring and that of a row have the link colour:
    Tabler's focus colour is half transparent, below 3:1 on the surface of the list. */
 .wi-list:focus-visible {
