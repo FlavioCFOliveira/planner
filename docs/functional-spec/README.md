@@ -91,4 +91,4 @@ Field names of data structures (for example `planstart`, `closeddt`) are written
 
 ## Status
 
-All files are `draft`. One open question is pending, OQ-245: which role the form that adds a member shows already chosen ([open-questions.md](open-questions.md#open-items)).
+All files are `draft`. Two open questions are pending: OQ-245, which role the form that adds a member shows already chosen, and OQ-256, a draft of a comment written on the item page that the drawer does not show ([open-questions.md](open-questions.md#open-items)).
