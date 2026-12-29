@@ -17,8 +17,8 @@ use planner_data::repositories::{
     DatedWorkItem, IBlockingRepository, IBoardCardRepository, IBoardColumnRepository,
     IBoardRepository, ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository,
     IReleaseRepository, ISprintRepository, ITagRepository, IWorkItemRepository,
-    IWorkItemTagRepository, OutlineScope, ProjectAuditLogFilter, ProjectSettingsFilter,
-    ReleaseFilter, SprintFilter, TagFilter, WorkItemEnds, WorkItemFilter, WorkItemOutline,
+    IWorkItemTagRepository, OpenWorkItem, ProjectAuditLogFilter, ProjectSettingsFilter,
+    ReleaseFilter, SprintFilter, TagFilter, WorkItemCount, WorkItemEnds, WorkItemFilter,
     WorkItemTagFilter,
 };
 use planner_domain::entities::{
@@ -694,31 +694,31 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
         Ok(assigned.iter().map(|w| w.id).collect())
     }
 
-    async fn list_outline(
+    async fn list_counts(
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
-        scope: OutlineScope<'_>,
-    ) -> Result<Vec<WorkItemOutline>, DataError> {
+    ) -> Result<Vec<WorkItemCount>, DataError> {
         self.faults.check()?;
         self.data.read(tx, |state| {
-            Ok(state
-                .project(project)?
-                .work_items
-                .rows
-                .values()
-                .filter(|w| !scope.without.contains(&w.kind()))
-                .map(|w| {
-                    let closed = w.closeddt().is_some();
-                    WorkItemOutline {
-                        id: w.id,
-                        kind: w.kind(),
-                        parent: w.parent().map(|p| p.id),
-                        closed,
-                        title: (!closed || scope.closed_titles).then(|| w.title.clone()),
-                    }
-                })
-                .collect())
+            let mut counts: Vec<WorkItemCount> = Vec::new();
+            for w in state.project(project)?.work_items.rows.values() {
+                let one = WorkItemCount {
+                    kind: w.kind(),
+                    closed: w.closeddt().is_some(),
+                    sprint: w.sprint(),
+                    assigned: w.assignee().is_some(),
+                    count: 1,
+                };
+                match counts
+                    .iter_mut()
+                    .find(|c| WorkItemCount { count: 1, ..**c } == one)
+                {
+                    Some(group) => group.count += 1,
+                    None => counts.push(one),
+                }
+            }
+            Ok(counts)
         })
     }
 
@@ -745,6 +745,29 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                     title: w.title.clone(),
                     closed: w.closeddt().is_some(),
                     assignee: w.assignee(),
+                })
+                .collect())
+        })
+    }
+
+    async fn list_open_of_assignee(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        assignee: UserId,
+    ) -> Result<Vec<OpenWorkItem>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .work_items
+                .rows
+                .values()
+                .filter(|w| w.closeddt().is_none() && w.assignee() == Some(assignee))
+                .map(|w| OpenWorkItem {
+                    id: w.id,
+                    planend: w.planend,
+                    sprint: w.sprint(),
                 })
                 .collect())
         })
@@ -1019,6 +1042,29 @@ impl IBlockingRepository<FakeBackend> for FakeBlockingRepository {
                 }
             }
             Ok(out)
+        })
+    }
+
+    async fn count_open_blocked(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<u32, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            let open = |id: &WorkItemId| {
+                let item = db.work_items.rows.get(id);
+                item.is_some_and(|w| w.closeddt().is_none())
+            };
+            let blocked: BTreeSet<WorkItemId> = db
+                .blockings
+                .rows
+                .keys()
+                .filter(|(blocker, blocked)| open(blocker) && open(blocked))
+                .map(|(_, blocked)| *blocked)
+                .collect();
+            Ok(fake_count(blocked.len()))
         })
     }
 

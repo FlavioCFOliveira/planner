@@ -25,9 +25,10 @@ use harness::{
     photo_len_for_total, session_caller,
 };
 use planner_business_contracts::dto::{
-    ActivityShow, ColumnCardsView, ListOrder, LoginCallbackInput, LoginRedirect, LoginSession,
-    NewTagInput, PageInput, PhotoVersion, PlanningItems, PlanningTarget, ProjectSwitcher,
-    ResultPage, TagPatch, UserInput,
+    ActivityShow, AppliedFilter, AppliedToken, ColumnCardsView, FilterField, FilterOp, FilterValue,
+    ListOrder, LoginCallbackInput, LoginRedirect, LoginSession, NewTagInput, PageInput,
+    PhotoVersion, PlanningItems, PlanningTarget, ProjectSwitcher, ResultPage, SpecialValue,
+    TagPatch, UserInput, WorkItemState,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
@@ -8309,6 +8310,281 @@ async fn an_answer_gives_addresses_with_the_name_of_the_project() {
             address.starts_with(starts),
             "{starts}: {address:?}, {}",
             response.text()
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Overview page (FR-VIEW-019, FR-VIEW-106 to FR-VIEW-121)
+// ---------------------------------------------------------------------------------------------
+
+/// The page asks for the project with the operation that the WEB API shares (LA35), then for its
+/// blocks, both under the name of the address, and for nothing of the audit log. A refusal of either
+/// is the error page.
+#[tokio::test]
+async fn the_overview_asks_for_the_project_then_for_its_blocks() {
+    let app = App::scripted();
+    let response = app.send(Req::get("/projects/demo").session()).await;
+    assert_html(&response, StatusCode::OK, "overview");
+    let settings = app.services.projects().get_settings.calls();
+    assert_eq!(settings.len(), 1);
+    assert_eq!(settings[0].1, "demo");
+    let blocks = app.services.views().project_overview.calls();
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].1, "demo");
+    assert_eq!(app.services.audit().project_audit.call_count(), 0);
+
+    // Refused by the first, the second is never asked.
+    let app = App::scripted();
+    app.services
+        .projects()
+        .get_settings
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app.send(Req::get("/projects/demo").session()).await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.services.views().project_overview.call_count(), 0);
+
+    let app = App::scripted();
+    app.services
+        .views()
+        .project_overview
+        .push_err(error(ErrorKind::NotFound, Code::NotFound));
+    let response = app.send(Req::get("/projects/demo").session()).await;
+    assert_html(&response, StatusCode::NOT_FOUND, "refused");
+    assert!(!response.text().contains("planner-overview"));
+}
+
+/// FR-VIEW-115: opening the form of the description gives the focus to its text, and saving gives it
+/// back to "Edit description"; the page itself, when it loads, gives it to neither.
+#[tokio::test]
+async fn the_description_keeps_the_focus_through_an_edit() {
+    let mut project = common::World::new(common::Variant::Typical).project;
+    project.can_manage_settings = true;
+    let app = App::scripted();
+    app.services
+        .projects()
+        .project_context
+        .push_ok(project.clone());
+    let page = app.send(Req::get("/projects/demo").session()).await;
+    assert!(page.text().contains("Edit description"));
+    assert!(!page.text().contains("autofocus"));
+
+    let form = app.send(Req::get("/projects/demo/edit").session()).await;
+    assert_html(&form, StatusCode::OK, "form");
+    assert!(form.text().contains(r#"name="desc" rows="6" autofocus>"#));
+
+    app.services.projects().project_context.push_ok(project);
+    let saved = app
+        .send(
+            Req::new(Method::PATCH, "/projects/demo")
+                .web_write()
+                .form("desc=x&csrf_token=FIELD"),
+        )
+        .await;
+    assert_html(&saved, StatusCode::OK, "saved");
+    assert!(saved.text().contains("autofocus>Edit description<"));
+}
+
+/// FR-PRJ-010, FR-VIEW-107 (U, 2026-12-29): the page of an administrator without a role has "Edit
+/// description" and no My work; that of one who is `owner` has both. The output decides, and not
+/// the role.
+#[tokio::test]
+async fn an_administrator_has_the_overview_that_the_business_layer_gives() {
+    let world = common::World::new(common::Variant::Typical);
+    for (role, my_work) in [
+        (None, None),
+        (
+            Some(planner_domain::enums::Role::Owner),
+            world.overview.my_work.clone(),
+        ),
+    ] {
+        let has_work = my_work.is_some();
+        let app = App::scripted();
+        let mut admin = world.caller.ctx.clone();
+        admin.is_admin = true;
+        app.services
+            .authentication()
+            .authenticate_session
+            .push_ok(Some((session_caller(), admin)));
+        let mut project = world.project.clone();
+        project.role = role;
+        project.can_write = true;
+        project.can_manage_settings = true;
+        app.services.projects().project_context.push_ok(project);
+        let mut overview = world.overview.clone();
+        overview.my_work = my_work;
+        app.services.views().project_overview.push_ok(overview);
+        let response = app.send(Req::get("/projects/demo").session()).await;
+        assert_html(&response, StatusCode::OK, "administrator");
+        let text = response.text();
+        assert!(text.contains("hx-get=\"/projects/demo/edit\""), "{role:?}");
+        assert_eq!(text.contains("id=\"my-work\""), has_work, "{role:?}");
+        assert_eq!(text.contains("My work"), has_work, "{role:?}");
+        for block in ["totals", "current-sprint", "open-issues"] {
+            assert!(
+                text.contains(&format!("id=\"{block}\"")),
+                "{role:?}: {block}"
+            );
+        }
+    }
+}
+
+/// The filter that the business layer applies to the query of `href`, an address of the Work Item
+/// list on the Overview page, and its order. The words are read here on purpose: the page writes
+/// them, and a filter that applies to other ones has another canonical address.
+fn applied(href: &str, world: &common::World) -> (AppliedFilter, Option<ListOrder>) {
+    let mut order = None;
+    let mut tokens = Vec::new();
+    let query = href
+        .split_once('?')
+        .expect("a query")
+        .1
+        .replace("&amp;", "&");
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').expect("a pair");
+        let special = |field, value| (field, FilterValue::Special(value));
+        let (field, value) = match (key, value) {
+            ("order", "asc") => {
+                order = Some(ListOrder::Asc);
+                continue;
+            }
+            ("assignee", "Me") => special(FilterField::Assignee, SpecialValue::Me),
+            ("assignee", "None") => special(FilterField::Assignee, SpecialValue::None),
+            ("sprint", "Current") => special(FilterField::Sprint, SpecialValue::Current),
+            ("state", "closed") => (
+                FilterField::State,
+                FilterValue::State(WorkItemState::Closed),
+            ),
+            ("sprint", "None") => special(FilterField::Sprint, SpecialValue::None),
+            ("or%5Bkind%5D", _) => {
+                let kinds = &world.overview.totals.backlog_kinds;
+                let kind = kinds.iter().find(|kind| kind.as_str() == value);
+                let value = FilterValue::Kind(*kind.expect("a kind of the backlog"));
+                match tokens.last_mut() {
+                    Some(AppliedToken {
+                        op: FilterOp::IsOneOf,
+                        values,
+                        ..
+                    }) => values.push(value),
+                    _ => tokens.push(common::token(
+                        FilterField::Kind,
+                        FilterOp::IsOneOf,
+                        vec![value],
+                    )),
+                }
+                continue;
+            }
+            ("state", "open") => (FilterField::State, FilterValue::State(WorkItemState::Open)),
+            ("kind", "issue") => (
+                FilterField::Kind,
+                FilterValue::Kind(planner_domain::enums::WorkItemKind::Issue),
+            ),
+            ("tag", _) => {
+                let tag = world.tag_options.tags.iter().find(|tag| {
+                    planner_web::filter::canonical_query(&AppliedFilter {
+                        tokens: vec![common::token(
+                            FilterField::Tag,
+                            FilterOp::Is,
+                            vec![FilterValue::Tag((*tag).clone())],
+                        )],
+                        ..AppliedFilter::default()
+                    }) == pair
+                });
+                (
+                    FilterField::Tag,
+                    FilterValue::Tag(tag.expect("a tag of the project").clone()),
+                )
+            }
+            _ => panic!("{href}: {pair}"),
+        };
+        tokens.push(AppliedToken {
+            field,
+            op: FilterOp::Is,
+            values: vec![value],
+        });
+    }
+    // The business layer gives the tokens in the canonical order of the fields (FR-VIEW-048).
+    tokens.sort_by_key(|token| {
+        FilterField::ALL
+            .iter()
+            .position(|field| *field == token.field)
+    });
+    let filter = AppliedFilter {
+        tokens,
+        ..AppliedFilter::default()
+    };
+    (filter, order)
+}
+
+/// FR-VIEW-109 to FR-VIEW-121: every link of the page answers 200, those to the Work Item list
+/// included, which redirects an address that is not canonical (FR-VIEW-048).
+#[tokio::test]
+async fn every_link_of_the_overview_answers_without_a_redirect() {
+    use planner_business_contracts::dto::{MyWork, OverviewSprint, UnassignedWork};
+    let world = common::World::new(common::Variant::Typical);
+    let empty = |unassigned| {
+        let mut overview = world.overview.clone();
+        overview.my_work = Some(MyWork {
+            unassigned: Some(unassigned),
+            ..MyWork::default()
+        });
+        overview
+    };
+    let mut no_sprint = world.overview.clone();
+    no_sprint.sprint = OverviewSprint::None;
+    let mut links = std::collections::BTreeSet::new();
+    for overview in [
+        world.overview.clone(),
+        empty(UnassignedWork::CurrentSprint),
+        empty(UnassignedWork::Project),
+        no_sprint,
+    ] {
+        let app = App::scripted();
+        app.services.views().project_overview.push_ok(overview);
+        let response = app.send(Req::get("/projects/demo").session()).await;
+        assert_eq!(response.status, StatusCode::OK);
+        let (_, content) = response
+            .text()
+            .split_once("planner-overview")
+            .expect("the blocks");
+        links.extend(
+            content
+                .split("href=\"")
+                .skip(1)
+                .filter_map(|rest| rest.split('"').next())
+                .filter(|href| href.starts_with("/projects/demo"))
+                .map(ToOwned::to_owned),
+        );
+    }
+    for query in [
+        "state=open",
+        "state=closed",
+        "sprint=None&amp;or%5Bkind%5D=userstory&amp;or%5Bkind%5D=task&amp;or%5Bkind%5D=defect&amp;or%5Bkind%5D=refactoring&amp;or%5Bkind%5D=spike&amp;or%5Bkind%5D=issue&amp;state=open",
+        "assignee=Me&amp;state=open",
+        "assignee=None&amp;sprint=Current&amp;state=open",
+        "assignee=None&amp;state=open",
+        "kind=issue&amp;state=open&amp;order=asc",
+    ] {
+        let href = format!("/projects/demo/workitems?{query}");
+        assert!(links.contains(&href), "{href}: {links:?}");
+    }
+    assert!(links.contains("/projects/demo/sprints"), "{links:?}");
+    for href in &links {
+        let app = App::scripted();
+        if href.contains("/workitems?") {
+            let (filter, order) = applied(href, &world);
+            let mut view = list_with(filter);
+            view.page.order = order;
+            app.services.work_items().list_work_item_rows.push_ok(view);
+        }
+        let response = app
+            .send(Req::get(&href.replace("&amp;", "&")).session())
+            .await;
+        assert_eq!(
+            response.status,
+            StatusCode::OK,
+            "{href}: {:?}",
+            response.header("location")
         );
     }
 }

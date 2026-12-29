@@ -4,7 +4,7 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AppliedFilter, AssigneeOptions, BulkEditOptions, CreationOptions, FilterInput, FilterMode,
     FilterOptions, FilterSuggestions, FilterView, GanttFilterInput, GanttView, PlanningItems,
-    PlanningTarget, TagOptions, WorkItemTree,
+    PlanningTarget, ProjectOverview, TagOptions,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::views::IViewService;
@@ -54,7 +54,10 @@ fake_service! {
             op: Option<&str> => Option<String>,
             q: Option<&str> => Option<String>,
         ) -> FilterSuggestions;
-        fn work_item_tree(caller: &Caller => Caller, project: &str => String) -> WorkItemTree;
+        fn project_overview(
+            caller: &Caller => Caller,
+            project: &str => String,
+        ) -> ProjectOverview;
         fn planning_items(
             caller: &Caller => Caller,
             project: &str => String,

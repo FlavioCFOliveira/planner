@@ -1,0 +1,56 @@
+{%- import "macros.html" as m -%}
+{#- The totals of the Overview page (FR-VIEW-116 to FR-VIEW-121): four cards with a number each, of
+    Work Items of every kind, the same for every user. A label opens the Work Item list with the
+    Work Items counted. -#}
+{%- let totals = &overview.totals %}
+<section id="totals">
+<h2 class="visually-hidden">Totals</h2>
+<div class="row row-cards">
+<div class="col-6 col-lg-3">
+<div class="card card-sm">
+<div class="card-body">
+<h3 class="subheader mb-0"><a class="planner-all" href="/projects/{{ project.name.as_str() }}/workitems?state=open">Open tasks</a></h3>
+{% call m::total(totals.open, "Open tasks") %}{% endcall %}
+<div class="text-secondary">Work Items: {{+ totals.ongoing +}} ongoing, {{+ totals.blocked +}} blocked</div>
+</div>
+</div>
+</div>
+<div class="col-6 col-lg-3">
+<div class="card card-sm">
+<div class="card-body">
+<h3 class="subheader mb-0"><a class="planner-all" href="/projects/{{ project.name.as_str() }}/workitems?state=closed">Completed</a></h3>
+{% call m::total(totals.completed, "Completed") %}{% endcall %}
+{%- if let Some(progress) = totals.progress %}
+<div class="d-flex flex-wrap justify-content-between column-gap-2 text-secondary mb-1"><span>{{ progress.closed +}} of {{+ progress.total +}} Work Items</span><span>{{ progress.percent }}%</span></div>
+{% call m::progress_bar(progress.percent) %}{% endcall %}
+{%- else %}
+<div class="text-secondary">0 of 0 Work Items</div>
+{%- endif %}
+</div>
+</div>
+</div>
+<div class="col-6 col-lg-3">
+<div class="card card-sm">
+<div class="card-body">
+<h3 class="subheader mb-0"><a class="planner-all" href="/projects/{{ project.name.as_str() }}/workitems?sprint=None&amp;{% for kind in totals.backlog_kinds %}or%5Bkind%5D={{ kind.as_str() }}&amp;{% endfor %}state=open">Backlog</a></h3>
+{% call m::total(totals.backlog, "Backlog") %}{% endcall %}
+<div class="text-secondary">Work Items in no Sprint</div>
+</div>
+</div>
+</div>
+<div class="col-6 col-lg-3">
+<div class="card card-sm">
+<div class="card-body">
+<h3 class="subheader mb-0"><span class="planner-all">Average velocity</span></h3>
+{%- if let Some(velocity) = totals.velocity %}
+<div class="planner-total"><span class="h1 mb-0">{{ crate::templates::overview::tenths(velocity.tenths) }}</span></div>
+<div class="text-secondary">Work Items per day, last {{+ velocity.sprints +}} closed Sprint{% if velocity.sprints != 1 %}s{% endif %}</div>
+{%- else %}
+<div class="planner-total"><span class="h1 mb-0"><span aria-hidden="true">–</span><span class="visually-hidden">no value</span></span></div>
+<div class="text-secondary">No closed Sprint yet</div>
+{%- endif %}
+</div>
+</div>
+</div>
+</div>
+</section>

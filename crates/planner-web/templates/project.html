@@ -2,39 +2,45 @@
 {%- import "macros.html" as m -%}
 {%- block title %}{{+ project.name.as_str() +}} - planner{% endblock -%}
 {%- block nav %}{% let section = "overview" %}{% include "nav_project.html" %}{% endblock -%}
-{%- block header %}
-<div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">Project</div>
-<h1 class="page-title">{{ project.name.as_str() }}</h1>
-</div>
-</div>
-</div>
-</div>
-{%- endblock -%}
+{%- block container %}container-fluid planner-fill{% endblock -%}
 {%- block content %}
+{#- The blocks of the Overview page (FR-VIEW-106; architecture.md, Overview page), in the document
+    in the order of one column. No page header, as the Work Item list. The totals are across the
+    top; below them, from 992 px, a wide column and a narrow one: My work is in the wide one;
+    without it, Current Sprint and Open Issues are, and the narrow one starts at the description.
+    The page takes the whole of `main`: in height too, from 992 px (`.planner-fill`). -#}
+<h1 class="visually-hidden">{{ project.name.as_str() }}</h1>
+<div class="row row-cards planner-overview">
+<div class="col-12">
+{% include "fragments/overview_totals.html" %}
+</div>
+<div class="col-lg-8">
+<div class="row row-cards">
+{%- if let Some(work) = overview.my_work %}
+<div class="col-12">
+{% include "fragments/overview_my_work.html" %}
+</div>
+</div>
+</div>
+<div class="col-lg-4">
+<div class="row row-cards">
+{%- endif %}
+<div class="col-12">
+{% include "fragments/overview_sprint.html" %}
+</div>
+<div class="col-12">
+{% include "fragments/overview_issues.html" %}
+</div>
+{%- if overview.my_work.is_none() %}
+</div>
+</div>
+<div class="col-lg-4">
+<div class="row row-cards">
+{%- endif %}
+<div class="col-12">
 {% include "fragments/project_desc.html" %}
-<section class="card mt-3 planner-overview">
-<div class="card-header">
-<h2 class="card-title">Work Item tree</h2>
 </div>
-<div class="card-body">
-{%- if tree.roots.is_empty() && tree.no_parent.is_empty() %}
-<div class="empty">
-<p class="empty-title">No open Work Items</p>
 </div>
-{%- else %}
-<ul class="planner-tree">
-{%- call m::tree_nodes(project.name, tree.roots, true) %}{% endcall %}
-{%- if !tree.no_parent.is_empty() %}
-<li><details open><summary>No parent</summary><ul>
-{%- call m::tree_nodes(project.name, tree.no_parent, false) %}{% endcall -%}
-</ul></details></li>
-{%- endif %}
-</ul>
-{%- endif %}
 </div>
-</section>
+</div>
 {%- endblock %}

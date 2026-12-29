@@ -1,64 +1,59 @@
-//! Helpers of the Work Item tree on the project Overview page (FR-VIEW-019…027;
-//! architecture.md, Overview Work Item tree).
+//! What the totals of the project Overview page need to be drawn (FR-VIEW-116…121; architecture.md,
+//! Overview page).
 //!
-//! The tree's lists are in pre-order (business-outputs.md, Work Item tree): one askama `for`
-//! loop renders each list, and these functions read the slice at index `i` to open a node's
-//! `<details>` or to close the levels that end after it. Integer arithmetic only, so the render
-//! keeps its single allocation (testing.md T9).
+//! The numbers are those of the business layer: these types write one of them with its decimal and
+//! turn another one into a place on the donut. Each is a [`fmt::Display`], so the render keeps its
+//! single allocation (testing.md T9).
 
-use planner_business_contracts::dto::WorkItemTreeNode;
+use std::fmt;
 
-/// The `depth` of node `i`, 0 past the end of the list.
-fn depth(nodes: &[WorkItemTreeNode], i: usize) -> u8 {
-    nodes.get(i).map_or(0, |node| node.depth)
+/// A number of tenths, written with one decimal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tenths(u32);
+
+/// `n` tenths, for a template.
+#[must_use]
+pub const fn tenths(n: &u32) -> Tenths {
+    Tenths(*n)
 }
 
-/// True when node `i` has a child node: the next node of the list is one level deeper
-/// (FR-VIEW-023, FR-VIEW-026).
-#[must_use]
-pub fn has_children(nodes: &[WorkItemTreeNode], i: &usize) -> bool {
-    depth(nodes, i.saturating_add(1)) == depth(nodes, *i).saturating_add(1)
+impl fmt::Display for Tenths {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.0 / 10, self.0 % 10)
+    }
 }
 
-/// The number of levels that end after node `i`, a node without a child node:
-/// `depth(i) − depth(i + 1)`, `depth` past the end being 0. Each level is closed with one
-/// `</ul></details></li>`.
+/// A place on a circle, in degrees from its start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Turn(u32);
+
+/// The [`Turn`] of `start` thousandths of the circle, for a template.
 #[must_use]
-pub fn closes(nodes: &[WorkItemTreeNode], i: &usize) -> u8 {
-    depth(nodes, *i).saturating_sub(depth(nodes, i.saturating_add(1)))
+pub const fn turn(start: &u32) -> Turn {
+    Turn(*start)
+}
+
+impl fmt::Display for Turn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:.1}", f64::from(self.0) * 360.0 / 1000.0)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use planner_business_contracts::dto::WorkItemTreeNode;
-    use planner_domain::enums::WorkItemKind;
-    use planner_domain::ids::WorkItemId;
-    use planner_domain::values::Title;
+    use super::{tenths, turn};
 
-    use super::{closes, has_children};
-
-    fn nodes(depths: &[u8]) -> Vec<WorkItemTreeNode> {
-        depths
-            .iter()
-            .zip(1_u32..)
-            .map(|(&depth, id)| WorkItemTreeNode {
-                id: WorkItemId::new(id).expect("id"),
-                kind: WorkItemKind::Task,
-                title: Title::new("t").expect("title"),
-                depth,
-                progress: None,
-            })
-            .collect()
+    #[test]
+    fn tenths_have_one_decimal() {
+        for (n, text) in [(0, "0.0"), (7, "0.7"), (10, "1.0"), (123, "12.3")] {
+            assert_eq!(tenths(&n).to_string(), text);
+        }
     }
 
     #[test]
-    fn children_and_closed_levels_follow_the_depths() {
-        let list = nodes(&[0, 1, 2, 3, 3, 1, 0]);
-        let children: Vec<bool> = (0..list.len()).map(|i| has_children(&list, &i)).collect();
-        assert_eq!(children, [true, true, true, false, false, false, false]);
-        let ends: Vec<u8> = (0..list.len()).map(|i| closes(&list, &i)).collect();
-        assert_eq!(ends, [0, 0, 0, 0, 2, 1, 0]);
-        let deep = nodes(&[0, 1, 2, 3]);
-        assert_eq!(closes(&deep, &3), 3, "past the end, depth is 0");
+    fn a_turn_is_the_start_of_the_slice_in_degrees() {
+        for (start, text) in [(0, "0.0"), (42, "15.1"), (250, "90.0"), (958, "344.9")] {
+            assert_eq!(turn(&start).to_string(), text);
+        }
     }
 }

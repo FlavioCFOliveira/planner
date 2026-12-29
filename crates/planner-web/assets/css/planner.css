@@ -1568,23 +1568,24 @@ html:has(.wi-page) {
 }
 
 /* Children and links: the rows of the Work Item list in their narrow form, whatever the width of
-   the card. A row is not a control here, only its links are. The window scrolls them. */
-.wi-page .wi-rows {
+   the card. A row is not a control here, only its links are. The window scrolls them. The same in My
+   work of the Overview page, whose rows follow the width of the card (.planner-my-work). */
+:is(.wi-page, .planner-overview) .wi-rows {
   overflow: visible;
 }
 
-.wi-page .wi-rows > li {
+:is(.wi-page, .planner-overview) .wi-rows > li {
   display: flex;
   align-items: center;
   cursor: auto;
   background-image: none;
 }
 
-.wi-page .wi-rows > li + li {
+:is(.wi-page, .planner-overview) .wi-rows > li + li {
   border-top: var(--tblr-border-width) solid var(--tblr-border-color);
 }
 
-.wi-page .wi-row-body {
+:is(.wi-page, .planner-overview) .wi-row-body {
   flex: 1 1 0;
   min-width: 0;
   padding-inline: var(--tblr-card-spacer-x);
@@ -1965,59 +1966,276 @@ html:has(.wi-page) {
   background-color: #262626;
 }
 
-/* ---- Overview Work Item tree (architecture.md, Overview Work Item tree; FR-VIEW-019…027).
-   Nested lists, one level per 1.5rem; each nested item draws a vertical line (::before) and an
-   elbow to its node (::after) in Tabler's border colour; the last child's line ends at its
-   elbow. Nodes with children are native <details>/<summary>, so no script is needed. ---- */
+/* ---- Overview page (architecture.md, Overview page; FR-VIEW-106…121) ----------------------
+   Tabler's row-cards places the blocks; a name or a title without spaces wraps in its block. */
 
-.planner-tree,
-.planner-tree ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.planner-overview {
+  overflow-wrap: anywhere;
 }
 
-.planner-tree ul {
-  padding-left: 1.5rem;
+/* The page fills the window (U, 2026-12-29): the totals keep their height, the columns take the rest
+   and the last card of each grows. Nothing shrinks, so a longer page scrolls the window. The columns
+   are those of col-lg-8 and col-lg-4: a wrapped flex row would share the height with the totals. */
+@media screen and (min-width: 992px) {
+  .planner-fill {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+
+  .planner-overview {
+    display: grid;
+    flex: 1 0 auto;
+    grid-template: auto 1fr / minmax(0, 2fr) minmax(0, 1fr);
+  }
+
+  .planner-overview > * {
+    display: flex;
+    width: auto;
+  }
+
+  .planner-overview > .col-12 {
+    display: block;
+    grid-column: 1 / -1;
+  }
+
+  .planner-overview > * > .row-cards {
+    flex-flow: column nowrap;
+  }
+
+  .planner-overview > * > .row-cards > :last-child {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+
+  .planner-overview > * > .row-cards > :last-child > .card {
+    flex: 1 0 auto;
+  }
+
+  /* The line between the list and the footer stays with the footer when the card grows. */
+  #open-issues > .list-group {
+    border-bottom: 0;
+  }
+
+  #open-issues > .card-footer {
+    border-top: var(--tblr-card-border-width) solid var(--tblr-card-border-color);
+  }
+
+  /* Tabler gives it the height of the whole card, header included. */
+  .planner-my-work > .empty {
+    flex: 1 0 auto;
+    height: auto;
+  }
 }
 
-.planner-tree li {
-  position: relative;
-  padding-top: 0.25rem;
+/* The totals: cards of one height, each number with its donut beside it. */
+#totals .card {
+  height: 100%;
 }
 
-.planner-tree ul > li::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -0.75rem;
-  border-left: var(--tblr-border-width) solid var(--tblr-border-color);
+/* Tabler gives the link of a heading the colour of its text: here the label beside it is no link. */
+#totals .subheader a {
+  color: var(--tblr-link-color);
 }
 
-.planner-tree ul > li:last-child::before {
-  bottom: auto;
-  height: 0.9375rem;
+/* "Average velocity" and a number of five digits with its donut fit on one line at 320 px. */
+@media (max-width: 575.98px) {
+  #totals .subheader {
+    letter-spacing: 0;
+  }
 }
 
-.planner-tree ul > li::after {
-  content: "";
-  position: absolute;
-  top: 0.9375rem;
-  left: -0.75rem;
-  width: 0.5rem;
-  border-top: var(--tblr-border-width) solid var(--tblr-border-color);
-}
-
-.planner-tree-progress {
-  display: inline-flex;
+.planner-total {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  vertical-align: middle;
+  justify-content: space-between;
+  gap: 0 0.25rem;
+  min-height: 2.25rem;
 }
 
-.planner-tree-progress .progress {
-  width: 5rem;
+.planner-donut {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+@media (min-width: 992px) {
+  .planner-total {
+    min-height: 4rem;
+  }
+
+  .planner-donut {
+    width: 4rem;
+    height: 4rem;
+  }
+}
+
+/* Only the dash of a slice takes the pointer, which makes it thicker inside the box of the donut. */
+.planner-donut circle {
+  fill: none;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+
+.planner-donut circle:hover {
+  stroke-width: 14;
+}
+
+.planner-donut path {
+  pointer-events: none;
+  stroke: var(--tblr-card-bg, var(--tblr-bg-surface));
+  stroke-width: 1.5;
+}
+
+/* A donut of one slice has nothing to part. */
+.planner-donut path:only-of-type {
+  display: none;
+}
+
+/* The tooltip of a slice never takes the pointer from the donut below it. */
+.planner-donut-tip {
+  pointer-events: none;
+}
+
+/* One colour for a kind in every donut. Tabler's palette, a colour and the lighter one that it has for
+   a text in turn, so that two slices side by side differ in more than the hue; each has at least 3:1
+   on a card (WCAG 2.2, 1.4.11). */
+.planner-donut .is-epic {
+  stroke: var(--tblr-purple);
+}
+
+.planner-donut .is-feature {
+  stroke: var(--tblr-yellow);
+}
+
+.planner-donut .is-userstory {
+  stroke: var(--tblr-green);
+}
+
+.planner-donut .is-task {
+  stroke: var(--tblr-azure-text);
+}
+
+.planner-donut .is-defect {
+  stroke: var(--tblr-red);
+}
+
+.planner-donut .is-refactoring {
+  stroke: var(--tblr-teal-text);
+}
+
+.planner-donut .is-spike {
+  stroke: var(--tblr-indigo);
+}
+
+.planner-donut .is-issue {
+  stroke: var(--tblr-pink-text);
+}
+
+/* The rows take the form of the Work Item list that the width of the card allows. */
+.planner-my-work {
+  container: wi-list / inline-size;
+}
+
+/* Tabler's focus colour is half transparent, 2.1:1 on a card: the ring of a button has the link
+   colour, as in the Work Item list (WCAG 2.2, 1.4.11). */
+.planner-overview .btn:focus-visible {
+  outline-color: var(--tblr-link-color);
+}
+
+/* A link that stands alone is 24 px high (WCAG 2.2, 2.5.8). */
+.planner-all {
+  display: inline-block;
+  line-height: 1.5rem;
+}
+
+/* A long text (macro long_text): its first lines, and the whole of it while the control is open. */
+.planner-long > .desc {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  scroll-timeline: --planner-long block;
+}
+
+.planner-long-3 > .desc {
+  -webkit-line-clamp: 3;
+}
+
+.planner-long-6 > .desc {
+  -webkit-line-clamp: 6;
+}
+
+.planner-long:has(> details[open]) > .desc {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: none;
+}
+
+.planner-long > details > summary {
+  width: fit-content;
+  margin-top: 0.25rem;
+  line-height: 1.5rem;
+  color: var(--tblr-link-color);
+}
+
+/* No control for a text that fits, without a script: only a text cut by the clamp has something to
+   scroll, and so a timeline that runs, and this animation, which never moves anything, sets the
+   property while it does. A browser without scroll timelines always shows the control. */
+.planner-long {
+  timeline-scope: --planner-long;
+}
+
+@supports (animation-timeline: --planner-long) and (timeline-scope: --planner-long) {
+  .planner-long > details {
+    animation: planner-long-cut 1ms linear both;
+    animation-timeline: --planner-long;
+  }
+
+  .planner-long > details:not([open]) > summary {
+    display: var(--planner-long-control, none);
+  }
+}
+
+@keyframes planner-long-cut {
+  from,
+  to {
+    --planner-long-control: list-item;
+  }
+}
+
+/* On paper: the whole text, without the control, and one left edge, as on the Work Item page: Tabler
+   takes the padding of the body of a card only. */
+@media print {
+  .planner-overview .card {
+    --tblr-card-spacer-x: 0;
+    --tblr-card-cap-padding-x: 0;
+    break-inside: auto;
+    box-shadow: none;
+  }
+
+  .planner-overview .btn {
+    display: none;
+  }
+
+  .planner-overview .list-group-item {
+    padding-inline: 0;
+  }
+
+  .planner-overview .wi-rows > li,
+  .planner-overview .list-group-item {
+    break-inside: avoid;
+  }
+
+  .planner-long > .desc {
+    display: block;
+    overflow: visible;
+    -webkit-line-clamp: none;
+  }
+
+  .planner-long > details {
+    display: none;
+  }
 }
 
 /* ---- Template icons: CSS masks over Tabler Icons files ----------------------------------

@@ -714,8 +714,10 @@ impl Shown {
                 None,
             ),
             Self::Project => {
-                let desc = text_between(html, "<div class=\"desc\">", "</div>");
-                let name = text_between(html, "<h1 class=\"page-title\">", "</h1>");
+                // The goal of the current Sprint, before the description, is such a text too.
+                let (_, block) = html.split_once("project-desc\">").unwrap_or_default();
+                let desc = text_between(block, "<div class=\"desc\">", "</div>");
+                let name = text_between(html, "<h1 class=\"visually-hidden\">", "</h1>");
                 // The two projects have different names.
                 let name = name.map(|name| (name == "p").to_string());
                 with_details(

@@ -314,14 +314,9 @@ fn br_wi_016_epic_issue_defect_refactoring_spike_never_have_a_parent() {
     }
 }
 
-/// BR-WI-014, BR-WI-016: Task → User Story → Feature → Epic is the longest chain.
+/// BR-WI-014, BR-WI-016: a kind may have a parent exactly when some kind may be its parent.
 #[test]
-fn br_wi_014_the_longest_parent_chain_of_each_kind() {
-    let chains: Vec<u8> = WorkItemKind::ALL
-        .into_iter()
-        .map(WorkItemKind::longest_parent_chain)
-        .collect();
-    assert_eq!(chains, [0, 1, 2, 3, 0, 0, 0, 0]);
+fn br_wi_016_a_kind_may_have_a_parent_when_a_kind_may_be_it() {
     for kind in WorkItemKind::ALL {
         assert_eq!(
             kind.may_have_parent(),

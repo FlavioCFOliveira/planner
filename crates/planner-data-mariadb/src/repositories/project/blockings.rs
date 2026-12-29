@@ -303,4 +303,21 @@ impl IBlockingRepository<MariaDb> for BlockingRepository {
             .map(|(wiid, count)| Ok((work_item_id(wiid)?, super::work_items::count(count)?)))
             .collect()
     }
+
+    async fn count_open_blocked(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<u32, DataError> {
+        let db = project_database(project);
+        // The links, then both ends by primary key for their `closeddt`; every blocker is an
+        // Issue (FR-WI-009).
+        let statement = sqlx::query_scalar::<_, u64>(AssertSqlSafe(format!(
+            "SELECT CAST(COUNT(DISTINCT b.`blocked_id`) AS UNSIGNED) FROM {db}.`blockings` AS b \
+             JOIN {db}.`work_items` AS i ON i.`id` = b.`blocker_id` \
+             JOIN {db}.`work_items` AS w ON w.`id` = b.`blocked_id` \
+             WHERE i.`closeddt` IS NULL AND w.`closeddt` IS NULL"
+        )));
+        super::work_items::count(mapping::run!(statement, fetch_one, tx, self.pool)?)
+    }
 }

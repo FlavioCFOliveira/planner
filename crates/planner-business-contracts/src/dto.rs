@@ -26,7 +26,7 @@ use crate::error::BusinessError;
 ///
 /// Distinct from `planner_data::Page`, which the presentation layer cannot name
 /// (layered-architecture.md, Dependency rules). Every list output, present or future, is a
-/// `ResultPage`, except the board read, the Gantt view model, the Work Item tree, the user
+/// `ResultPage`, except the board read, the Gantt view model, the project overview, the user
 /// searches, the filter options, the tag options and the switchers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultPage<T> {
@@ -1363,7 +1363,8 @@ pub struct PlanningItems {
     pub progress: Option<Progress>,
 }
 
-/// A Work Item of [`PlanningItems`], with what a group shows of it (FR-SPR-032).
+/// A Work Item of [`PlanningItems`] or of [`OpenIssues`], with what its list shows of it
+/// (FR-SPR-032, FR-VIEW-114).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanningItem {
     /// The Work Item id; the title links to the Work Item from it.
@@ -1377,49 +1378,152 @@ pub struct PlanningItem {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Work Item tree
+// Project overview
 // ---------------------------------------------------------------------------------------------
 //
-// The Work Item tree of the project Overview page, built by the Views unit (FR-VIEW-019…027,
-// BR-VIEW-001, BR-VIEW-002; business-outputs.md, Work Item tree). Each list holds its nodes in
-// pre-order: a node is followed by its subtree, so a node has a child node exactly when the next
-// node of the same list has its `depth` + 1.
+// The blocks of the project Overview page, built by the Views unit from one read snapshot
+// (FR-VIEW-019, FR-VIEW-106…121; business-outputs.md, Project overview).
 
-/// The Work Item tree (FR-VIEW-021…027). Both lists empty: the page shows "No open Work Items"
-/// in place of the tree (FR-VIEW-027).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct WorkItemTree {
-    /// The root nodes, each followed by its subtree: every open Epic by ascending `id`, then
-    /// every open Defect, Refactoring and Spike together by ascending `id` (FR-VIEW-022 items
-    /// 1–2, FR-VIEW-023).
-    pub roots: Vec<WorkItemTreeNode>,
-    /// The nodes of the "No parent" group, each followed by its subtree: every open Feature,
-    /// User Story and Task without a parent, by ascending `id`. Empty: no group
-    /// (FR-VIEW-022 item 3).
-    pub no_parent: Vec<WorkItemTreeNode>,
+/// The blocks of the project Overview page (FR-VIEW-106).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectOverview {
+    /// The cards at the top, the same for every caller (FR-VIEW-116).
+    pub totals: WorkItemTotals,
+    /// "My work"; `None` when the block is not shown (FR-VIEW-110).
+    pub my_work: Option<MyWork>,
+    /// "Current Sprint".
+    pub sprint: OverviewSprint,
+    /// "Open Issues".
+    pub issues: OpenIssues,
 }
 
-/// A node of the Work Item tree: an open Work Item that is not an Issue (FR-VIEW-021,
-/// FR-VIEW-024).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkItemTreeNode {
-    /// The Work Item id; the node links to the Work Item from it.
-    pub id: WorkItemId,
+/// The totals of the Work Items of the project, of every kind (FR-VIEW-116…121).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkItemTotals {
+    /// The open Work Items (FR-VIEW-117).
+    pub open: KindCounts,
+    /// Those of `open` with an assignee (FR-SPR-030).
+    pub ongoing: u32,
+    /// Those of `open` that at least one open Issue blocks (FR-WI-009).
+    pub blocked: u32,
+    /// The closed Work Items (FR-VIEW-118).
+    pub completed: KindCounts,
+    /// `completed` among every Work Item; `None` without a Work Item.
+    pub progress: Option<Progress>,
+    /// The open Work Items in no Sprint, of `backlog_kinds` (FR-VIEW-119).
+    pub backlog: KindCounts,
+    /// The kinds that `backlog` counts, those that may join a Sprint (FR-SPR-011), for its link
+    /// (FR-VIEW-121).
+    pub backlog_kinds: Vec<WorkItemKind>,
+    /// The average velocity; `None` without a closed Sprint (FR-VIEW-120).
+    pub velocity: Option<Velocity>,
+}
+
+/// A number of Work Items and its division by kind (FR-VIEW-121).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KindCounts {
+    /// The number of Work Items: the sum of the counts of `kinds`.
+    pub total: u32,
+    /// The kinds with at least one Work Item, in the order of FR-WI-001.
+    pub kinds: Vec<KindCount>,
+}
+
+/// The Work Items of one kind in a [`KindCounts`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KindCount {
     /// The kind.
     pub kind: WorkItemKind,
-    /// The title.
-    pub title: Title,
-    /// 0 for a root node and for a top node of the "No parent" group; a child's is its
-    /// parent's + 1 (FR-VIEW-023).
-    pub depth: u8,
-    /// The descendant Tasks at any depth, open and closed; `None` without one, so always for a
-    /// Task (FR-VIEW-025, BR-VIEW-002).
-    pub progress: Option<Progress>,
+    /// The number of Work Items, at least 1.
+    pub count: u32,
+    /// Where its slice of the circle starts, in thousandths: the sum of the lengths before it.
+    pub start: u32,
+    /// The length of its slice, in thousandths of the circle: no less than what can be seen and
+    /// pointed at, and 1000 for a single kind.
+    pub length: u32,
 }
 
-/// How many Work Items of a set are closed: the descendant Tasks of one (FR-VIEW-025), its
-/// children (FR-VIEW-076), or those of a Sprint or a Release (FR-SPR-034). `0 ≤ closed ≤ total`,
-/// `total ≥ 1`.
+/// The average velocity over the last closed Sprints (FR-VIEW-120).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Velocity {
+    /// Tenths of a closed Work Item per day, rounded half up.
+    pub tenths: u32,
+    /// The number of closed Sprints averaged, 1 to 5.
+    pub sprints: u32,
+}
+
+/// The open Work Items, of every kind, assigned to the caller (FR-VIEW-107).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MyWork {
+    /// The first 10, in the order of FR-VIEW-108 (FR-VIEW-109).
+    pub rows: Vec<WorkItemRowView>,
+    /// The number of all of them, not only of `rows`.
+    pub total: u32,
+    /// The number of all of them that are overdue, not only of `rows`.
+    pub overdue: u32,
+    /// The open Work Items without an assignee to offer instead; `Some` only when `total` is 0
+    /// (FR-VIEW-110).
+    pub unassigned: Option<UnassignedWork>,
+}
+
+/// Which open Work Items without an assignee an empty [`MyWork`] offers (FR-VIEW-110).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnassignedWork {
+    /// Those of the `active` Sprint, which has at least one.
+    CurrentSprint,
+    /// Those of the project, which has at least one, none of them in the `active` Sprint.
+    Project,
+}
+
+/// The "Current Sprint" block (FR-VIEW-111, FR-VIEW-113).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OverviewSprint {
+    /// The `active` Sprint.
+    Active(ActiveSprint),
+    /// No Sprint is `active`: the next `planned` one, by `startdt`, then `id`.
+    Next(Sprint),
+    /// No Sprint is `active` or `planned`.
+    None,
+}
+
+/// The `active` Sprint, with counts of its Work Items and not the Work Items (FR-VIEW-111).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveSprint {
+    /// The Sprint.
+    pub sprint: Sprint,
+    /// The time left until its `enddt`.
+    pub time: SprintTime,
+    /// The progress over its Work Items; `None` without one (FR-SPR-034).
+    pub progress: Option<Progress>,
+    /// The number of its Work Items in "Unstarted" (FR-SPR-030).
+    pub unstarted: u32,
+    /// The number of its Work Items in "Ongoing" (FR-SPR-030).
+    pub ongoing: u32,
+    /// The number of its Work Items in "Completed" (FR-SPR-030).
+    pub completed: u32,
+}
+
+/// `enddt` of the `active` Sprint against the current UTC date, in days (FR-VIEW-112).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SprintTime {
+    /// It ends in this number of days, at least 1.
+    Left(u32),
+    /// It ends today.
+    EndsToday,
+    /// It ended this number of days ago, at least 1.
+    EndedAgo(u32),
+}
+
+/// The open Issues of the project (FR-VIEW-114).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenIssues {
+    /// The first 5, in ascending `id`.
+    pub items: Vec<PlanningItem>,
+    /// The number of all of them, not only of `items`.
+    pub total: u32,
+}
+
+/// How many Work Items of a set are closed: the children of one (FR-VIEW-076), those of a Sprint or
+/// a Release (FR-SPR-034), or those of the project (FR-VIEW-118). `0 ≤ closed ≤ total`, `total ≥ 1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
     /// The number of closed Work Items.

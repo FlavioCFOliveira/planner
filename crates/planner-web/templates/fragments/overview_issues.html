@@ -1,0 +1,24 @@
+{%- import "macros.html" as m -%}
+{#- Open Issues of the Overview page (FR-VIEW-114): the total is of all of them, and the Issues
+    listed are the first. -#}
+<section class="card" id="open-issues">
+<div class="card-header">
+<h2 class="card-title">Open Issues</h2>
+<span class="badge ms-auto">{{ overview.issues.total }}</span>
+</div>
+{%- if overview.issues.items.is_empty() %}
+<div class="card-body text-secondary">No open Issues</div>
+{%- else %}
+<ol class="list-group list-group-flush">
+{%- for issue in overview.issues.items %}
+<li class="list-group-item">
+<div class="text-break"><span class="text-secondary">#{{ issue.id.get() }}</span> <a href="/projects/{{ project.name.as_str() }}/workitems/{{ issue.id.get() }}">{{ issue.title.as_str() }}</a></div>
+{%- if let Some(a) = issue.assignee %}
+<div class="text-secondary small text-break mt-1"><span class="visually-hidden">Assignee </span>{% call m::user(a) %}{% endcall %}</div>
+{%- endif %}
+</li>
+{%- endfor %}
+</ol>
+<div class="card-footer"><a class="planner-all" href="/projects/{{ project.name.as_str() }}/workitems?kind=issue&amp;state=open&amp;order=asc">View all open Issues</a></div>
+{%- endif %}
+</section>

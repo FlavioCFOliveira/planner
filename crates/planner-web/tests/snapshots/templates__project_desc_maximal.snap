@@ -5,8 +5,11 @@ expression: "html::normalise(&out)"
 <div class="card project-desc">
 <div class="card-header">
 <h2 class="card-title">Description</h2><div class="card-actions">
-<button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/edit" hx-target="closest .project-desc" hx-swap="outerHTML">Edit description</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/edit" hx-target="closest .project-desc" hx-swap="outerHTML" autofocus>Edit description</button>
 </div></div>
-<div class="card-body"><div class="desc">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div></div>
+<div class="card-body"><div class="planner-long planner-long-6">
+<div class="desc">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+<details><summary>Full description</summary></details>
+</div></div>
 </div>

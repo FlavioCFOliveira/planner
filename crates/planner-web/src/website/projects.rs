@@ -5,7 +5,7 @@
 //! |-------|---------|----------|
 //! | `/` | GET | 303 to `/projects/{q}`, `q` the current project (FR-PRJ-016, FR-PRJ-017); with no current project, 200 with the page of `/projects` |
 //! | `/projects` | GET | page: the project list page, the caller's project list in name order, unpaged; "No projects" when it is empty (FR-PRJ-011, FR-PRJ-012) |
-//! | `/projects/{p}` | GET, PATCH (`desc`) | page: the Overview, project with `desc` and the Work Item tree / fragment: `desc` |
+//! | `/projects/{p}` | GET, PATCH (`desc`) | page: the Overview, project with `desc` and `ProjectOverview` / fragment: `desc` |
 //! | `/projects/{p}/edit` | GET | fragment: `desc` form |
 //! | `/projects/{p}/members` | GET (`page`, `limit`, `order`), POST (`user`, `role`) | page: members (paged) / `HX-Refresh` |
 //! | `/projects/{p}/members/{user_id}` | PATCH (`role`), DELETE | fragment: member row / `HX-Refresh` |
@@ -89,14 +89,14 @@ fn project_list<S>(web: &Web<S>, projects: &[ReadableProject]) -> Response {
     )
 }
 
-/// `GET /projects/{p}`: the Overview page, with the description and the Work Item tree
-/// (FR-PRJ-010, FR-VIEW-019…027).
+/// `GET /projects/{p}`: the Overview page (FR-PRJ-010, FR-VIEW-019, FR-VIEW-106). `get_settings`
+/// is the first call, as in the operation of the WEB API (LA35).
 async fn project<S: IServices>(mut web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
     let settings = web
         .run(web.services.projects().get_settings(&web.caller, &p))
         .await?;
-    let tree = web
-        .run(web.services.views().work_item_tree(&web.caller, &p))
+    let overview = web
+        .run(web.services.views().project_overview(&web.caller, &p))
         .await?;
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -106,7 +106,7 @@ async fn project<S: IServices>(mut web: Web<S>, WebPath(p): WebPath<String>) -> 
             caller: &web.ctx,
             project: &project,
             settings: &settings,
-            tree: &tree,
+            overview: &overview,
         },
     ))
 }

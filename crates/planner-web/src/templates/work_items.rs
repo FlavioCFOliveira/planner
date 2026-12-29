@@ -242,6 +242,9 @@ pub struct RowPlace {
     /// The start of the id of the title, so that a Work Item in two lists of a page keeps its
     /// ids unique.
     pub ids: &'static str,
+    /// The rows are the open Work Items of the signed-in user, so none shows its state or its
+    /// assignee, nor its tags (FR-VIEW-109).
+    pub mine: bool,
 }
 
 impl RowPlace {
@@ -249,21 +252,31 @@ impl RowPlace {
     pub const LIST: Self = Self {
         heading: 2,
         ids: "wi-row",
+        mine: false,
     };
     /// The children of an item page (FR-VIEW-076).
     pub const CHILD: Self = Self {
         heading: 3,
         ids: "wi-child",
+        mine: false,
     };
     /// The Issues that block the Work Item of an item page (FR-VIEW-077).
     pub const BLOCKER: Self = Self {
         heading: 3,
         ids: "wi-blocker",
+        mine: false,
     };
     /// The Work Items that the Issue of an item page blocks (FR-VIEW-077).
     pub const BLOCKED: Self = Self {
         heading: 3,
         ids: "wi-blocked",
+        mine: false,
+    };
+    /// My work of the Overview page (FR-VIEW-109).
+    pub const MINE: Self = Self {
+        heading: 3,
+        ids: "my-work",
+        mine: true,
     };
 }
 

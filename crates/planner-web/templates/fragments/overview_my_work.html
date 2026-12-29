@@ -1,0 +1,45 @@
+{%- import "macros.html" as m -%}
+{#- My work of the Overview page (FR-VIEW-107 to FR-VIEW-110): `work` is a `MyWork`. The counts are
+    of all its Work Items; the rows, the first of them, are those of the Work Item list
+    without tags, state and assignee; the body of a row needs `filter`, `order` and `limit`, which
+    only its tag links use. A row has no `data-wiid` and opens no drawer. -#}
+<section class="card planner-my-work" id="my-work">
+<div class="card-header">
+<h2 class="card-title">My work</h2>
+<div class="badges-list ms-auto">
+<span class="badge">{{ work.total +}} open</span>
+{%- if work.overdue > 0 %}
+<span class="badge bg-red-lt">{{ work.overdue +}} overdue</span>
+{%- endif %}
+</div>
+</div>
+{%- if work.rows.is_empty() %}
+<div class="empty">
+<p class="empty-title">No open Work Items assigned to you</p>
+{%- if let Some(unassigned) = work.unassigned %}
+<div class="empty-action">
+{%- match unassigned %}
+{%- when planner_business_contracts::dto::UnassignedWork::CurrentSprint %}
+<a class="btn text-wrap" href="/projects/{{ project.name.as_str() }}/workitems?assignee=None&amp;sprint=Current&amp;state=open">Unassigned Work Items of the current Sprint</a>
+{%- when planner_business_contracts::dto::UnassignedWork::Project %}
+<a class="btn text-wrap" href="/projects/{{ project.name.as_str() }}/workitems?assignee=None&amp;state=open">Unassigned Work Items of the project</a>
+{%- endmatch %}
+</div>
+{%- endif %}
+</div>
+{%- else %}
+<ol class="wi-rows">
+{%- let filter = crate::templates::work_items::no_filter() %}
+{%- let order = crate::templates::work_items::NO_ORDER %}
+{%- let limit = crate::templates::work_items::NO_LIMIT %}
+{%- let oob = false %}
+{%- let place = crate::templates::work_items::RowPlace::MINE %}
+{%- for row in work.rows %}
+<li class="wi-row">
+{% include "fragments/wi_row_body.html" %}
+</li>
+{%- endfor %}
+</ol>
+<div class="card-footer"><a class="planner-all" href="/projects/{{ project.name.as_str() }}/workitems?assignee=Me&amp;state=open">View all my open Work Items</a></div>
+{%- endif %}
+</section>

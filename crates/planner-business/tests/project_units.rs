@@ -13,15 +13,17 @@ mod support;
 
 use std::time::Duration;
 
+use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     ActivityInput, ActivityItem, ActivityShow, BoardBase, BoardPatch, BoardReadInput,
     BulkEditFields, BulkEditInput, BulkEditParents, CardColumnView, CardMoveInput, CardPageInput,
     CardPlace, CardPlacesView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch,
-    CreationOptions, FilterField, FilterInput, FilterOp, GanttFilterInput, LinkRole, NewBoardInput,
-    NewColumnInput, NewCommentInput, NewReleaseInput, NewSprintInput, NewTagInput,
-    NewWorkItemInput, PageInput, PlanningItem, PlanningItems, PlanningTarget, Progress,
-    ReleaseInput, ReleasePatch, SprintPatch, TagPatch, UserInput, WorkItemCandidates,
-    WorkItemListInput, WorkItemPatch,
+    CreationOptions, FilterField, FilterInput, FilterOp, GanttFilterInput, KindCounts, LinkRole,
+    NewBoardInput, NewColumnInput, NewCommentInput, NewMemberInput, NewReleaseInput,
+    NewSprintInput, NewTagInput, NewWorkItemInput, OpenIssues, OverviewSprint, PageInput,
+    PlanningItem, PlanningItems, PlanningTarget, Progress, ProjectOverview, ReleaseInput,
+    ReleasePatch, SprintPatch, SprintTime, TagPatch, UnassignedWork, UserInput, WorkItemCandidates,
+    WorkItemListInput, WorkItemPatch, WorkItemTotals,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -47,7 +49,7 @@ use planner_domain::entities::{NewProject, Session};
 use planner_domain::enums::{
     AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, Role, WorkItemKind,
 };
-use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId};
+use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId, UserId};
 use planner_domain::values::{PhotoKey, ProjectName, SessionIdHash};
 use support::*;
 
@@ -4350,221 +4352,739 @@ async fn fr_view_006_017_sprints_and_releases_drawn_whatever_the_filters() {
 }
 
 // =============================================================================================
-// Views: Work Item tree (business-outputs.md; FR-VIEW-019…027, BR-VIEW-001, BR-VIEW-002)
+// Views: the blocks of the Overview page (business-outputs.md, Project overview;
+// FR-VIEW-106…121)
 // =============================================================================================
 
-/// A node as `(id, depth, progress as (closed, total))`.
-type TreeRow = (u32, u8, Option<(u32, u32)>);
+/// "My work" as `(ids, total, overdue, unassigned)`.
+type Work = (Vec<u32>, u32, u32, Option<UnassignedWork>);
 
-fn tree_rows(nodes: &[planner_business_contracts::dto::WorkItemTreeNode]) -> Vec<TreeRow> {
-    nodes
-        .iter()
-        .map(|n| {
-            (
-                n.id.get(),
-                n.depth,
-                n.progress.map(|pr| (pr.closed, pr.total)),
-            )
-        })
-        .collect()
+/// "My work" shown with no Work Item.
+const fn no_work(unassigned: Option<UnassignedWork>) -> Work {
+    (Vec::new(), 0, 0, unassigned)
 }
 
 impl Proj {
-    async fn tree(&self) -> planner_business_contracts::dto::WorkItemTree {
+    async fn overview(&self, caller: &Caller) -> ProjectOverview {
         self.w
             .views()
-            .work_item_tree(&self.viewer_c(), self.name)
+            .project_overview(caller, self.name)
             .await
-            .expect("work item tree")
+            .expect("project overview")
     }
 
     async fn child(&self, kind: &str, title: &str, parent: u32) -> u32 {
         self.wi_with(kind, title, |i| i.parent = Some(parent.to_string()))
             .await
     }
-}
 
-#[tokio::test]
-async fn fr_view_021_023_025_epic_subtree_counts_hidden_closed_tasks() {
-    let p = Proj::new().await;
-    let epic = p.wi("epic", "Epic").await;
-    let feature = p.child("feature", "Feature", epic).await;
-    let story = p.child("userstory", "Story", feature).await;
-    let t4 = p.child("task", "T4", story).await;
-    let t5 = p.child("task", "T5", story).await;
-    let t6 = p.child("task", "T6", story).await;
-    p.close(t4).await;
-    let tree = p.tree().await;
-    assert_eq!(
-        tree_rows(&tree.roots),
-        vec![
-            (epic, 0, Some((1, 3))),
-            (feature, 1, Some((1, 3))),
-            (story, 2, Some((1, 3))),
-            (t5, 3, None),
-            (t6, 3, None),
-        ],
-        "FR-VIEW-021: closed #4 hidden but counted; BR-VIEW-002: no progress on a Task"
-    );
-    assert_eq!(tree.no_parent, Vec::new(), "FR-VIEW-022: no group");
-    let first = &tree.roots[0];
-    assert_eq!(
-        (first.kind, first.title.as_str()),
-        (planner_domain::enums::WorkItemKind::Epic, "Epic")
-    );
-}
+    /// The average velocity as `(tenths, sprints)`.
+    async fn velocity(&self) -> Option<(u32, u32)> {
+        let totals = self.overview(&self.viewer_c()).await.totals;
+        totals.velocity.map(|v| (v.tenths, v.sprints))
+    }
 
-#[tokio::test]
-async fn fr_view_025_defect_and_spike_progress() {
-    let p = Proj::new().await;
-    let defect = p.wi("defect", "Defect").await;
-    let t11 = p.child("task", "T11", defect).await;
-    let t12 = p.child("task", "T12", defect).await;
-    p.close(t12).await;
-    let spike = p.wi("spike", "Spike").await;
-    let tree = p.tree().await;
-    assert_eq!(
-        tree_rows(&tree.roots),
-        vec![(defect, 0, Some((1, 2))), (t11, 1, None), (spike, 0, None)]
-    );
-}
+    /// A closed Sprint of the dates `start` and `end` with `done` closed Tasks.
+    async fn closed_sprint(&self, name: &str, (start, end): (&str, &str), done: u32) {
+        let sprint = self.sprint(name, start, end).await;
+        for _ in 0..done {
+            let task = self
+                .wi_with("task", "Done", |i| i.sprint = Some(sprint.to_string()))
+                .await;
+            self.close(task).await;
+        }
+        self.activate(sprint).await;
+        self.w
+            .sprints_unit()
+            .close_sprint(&self.member_c(), self.name, sprint)
+            .await
+            .expect("close the Sprint");
+    }
 
-#[tokio::test]
-async fn fr_view_022_root_order_epics_then_defects_refactorings_spikes_by_id() {
-    let p = Proj::new().await;
-    let spike = p.wi("spike", "Spike").await;
-    let defect = p.wi("defect", "Defect").await;
-    let epic_a = p.wi("epic", "Epic A").await;
-    let refactoring = p.wi("refactoring", "Refactoring").await;
-    let epic_b = p.wi("epic", "Epic B").await;
-    let defect_b = p.wi("defect", "Defect B").await;
-    let ids: Vec<u32> = p.tree().await.roots.iter().map(|n| n.id.get()).collect();
-    assert_eq!(
-        ids,
-        vec![epic_a, epic_b, spike, defect, refactoring, defect_b]
-    );
-}
+    /// "My work" of `caller`; `None` when the block is not shown.
+    async fn my_work(&self, caller: &Caller) -> Option<Work> {
+        self.overview(caller).await.my_work.map(|work| {
+            (
+                work.rows.iter().map(|row| row.item.id.get()).collect(),
+                work.total,
+                work.overdue,
+                work.unassigned,
+            )
+        })
+    }
 
-#[tokio::test]
-async fn fr_view_022_no_parent_group_after_the_roots() {
-    let p = Proj::new().await;
-    let feature = p.wi("feature", "Feature").await;
-    let story = p.child("userstory", "Story", feature).await;
-    let lone_story = p.wi("userstory", "Lone story").await;
-    let lone_task = p.wi("task", "Lone task").await;
-    let epic = p.wi("epic", "Epic").await;
-    let tree = p.tree().await;
-    assert_eq!(tree_rows(&tree.roots), vec![(epic, 0, None)]);
-    assert_eq!(
-        tree_rows(&tree.no_parent),
-        vec![
-            (feature, 0, None),
-            (story, 1, None),
-            (lone_story, 0, None),
-            (lone_task, 0, None),
-        ]
-    );
-}
-
-#[tokio::test]
-async fn fr_view_025_026_story_with_only_closed_tasks_has_no_child_node() {
-    let p = Proj::new().await;
-    let story = p.wi("userstory", "Story").await;
-    let t41 = p.child("task", "T41", story).await;
-    let t42 = p.child("task", "T42", story).await;
-    p.close(t41).await;
-    p.close(t42).await;
-    let tree = p.tree().await;
-    assert_eq!(tree_rows(&tree.no_parent), vec![(story, 0, Some((2, 2)))]);
-}
-
-#[tokio::test]
-async fn fr_view_021_closed_and_issue_items_are_never_nodes() {
-    let p = Proj::new().await;
-    let epic = p.wi("epic", "Closed epic").await;
-    let feature = p.child("feature", "Closed feature", epic).await;
-    p.close(feature).await;
-    p.close(epic).await;
-    let story = p.wi("userstory", "Story").await;
-    let task = p.child("task", "Task", story).await;
-    let issue = p.wi("issue", "Issue").await;
-    p.block(issue, task).await;
-    let tree = p.tree().await;
-    assert_eq!(tree.roots, Vec::new());
-    assert_eq!(
-        tree_rows(&tree.no_parent),
-        vec![(story, 0, Some((0, 1))), (task, 1, None)]
-    );
-}
-
-#[tokio::test]
-async fn fr_view_023_025_child_below_parent_by_id_and_tasks_under_closed_stories() {
-    let p = Proj::new().await;
-    // A child whose id is lower than its parent's.
-    let story_low = p.wi("userstory", "Low story").await;
-    let epic = p.wi("epic", "Epic").await;
-    let feature = p.child("feature", "Feature", epic).await;
-    p.w.work_items_unit()
-        .update_work_item(
-            &p.member_c(),
-            p.name,
-            story_low,
-            &WorkItemPatch {
-                parent: Some(Some(feature.to_string())),
-                ..Default::default()
-            },
-        )
+    /// A Work Item of `kind` assigned to `user`.
+    async fn assigned(
+        &self,
+        kind: &str,
+        user: UserId,
+        planend: Option<&str>,
+        sprint: Option<u16>,
+    ) -> u32 {
+        self.wi_with(kind, "Assigned", |i| {
+            i.assignee = Some(UserInput::from(user.get()));
+            i.planend = planend.map(str::to_owned);
+            i.sprint = sprint.map(|s| s.to_string());
+        })
         .await
-        .expect("reparent");
-    // A closed User Story whose Tasks are closed still counts for its open ancestors.
-    let story_closed = p.child("userstory", "Closed story", feature).await;
-    let done = p.child("task", "Done", story_closed).await;
-    p.close(done).await;
-    p.close(story_closed).await;
-    let open_task = p.child("task", "Open", story_low).await;
-    let story_high = p.child("userstory", "High story", feature).await;
-    let tree = p.tree().await;
-    assert_eq!(
-        tree_rows(&tree.roots),
-        vec![
-            (epic, 0, Some((1, 2))),
-            (feature, 1, Some((1, 2))),
-            (story_low, 2, Some((0, 1))),
-            (open_task, 3, None),
-            (story_high, 2, None),
-        ]
-    );
-    assert_eq!(tree.no_parent, Vec::new());
+    }
+
+    async fn activate(&self, sprint: u16) {
+        self.w
+            .sprints_unit()
+            .activate_sprint(&self.member_c(), self.name, sprint)
+            .await
+            .expect("activate");
+    }
+
+    async fn join(&self, user: UserId, role: &str) {
+        self.w
+            .access()
+            .add_member(
+                &self.owner_c(),
+                self.name,
+                &NewMemberInput {
+                    user: Some(UserInput::from(user.get())),
+                    role: Some(role.to_owned()),
+                },
+            )
+            .await
+            .expect("add member");
+    }
+
+    async fn leave(&self, user: UserId) {
+        self.w
+            .access()
+            .remove_member(&self.owner_c(), self.name, &UserInput::from(user.get()))
+            .await
+            .expect("remove member");
+    }
 }
 
+/// The kinds, the counts and the lengths of the slices of `counts`, whose total the counts add up
+/// to; each slice starts where the one before it ends, and the last one ends the circle.
+fn slices(counts: &KindCounts) -> Vec<(&'static str, u32, u32)> {
+    let mut end = 0;
+    for k in &counts.kinds {
+        assert_eq!(k.start, end, "{counts:?}");
+        end += k.length;
+    }
+    assert_eq!(end, 1000, "{counts:?}");
+    let sum: u32 = counts.kinds.iter().map(|k| k.count).sum();
+    assert_eq!(counts.total, sum);
+    counts
+        .kinds
+        .iter()
+        .map(|k| (k.kind.as_str(), k.count, k.length))
+        .collect()
+}
+
+/// FR-VIEW-116…119, FR-VIEW-121: the totals count every kind, an Epic and a Feature too, but the
+/// backlog only the open Work Items in no Sprint of the kinds that may join one; "ongoing" is the
+/// presence of an assignee and "blocked" that of an open Issue, whatever the other says. They are
+/// the same for every role, and each is the total of the list it links to.
 #[tokio::test]
-async fn fr_view_027_empty_tree_and_fr_view_020_access() {
+async fn fr_view_116_the_totals_of_the_work_items() {
     let p = Proj::new().await;
-    let empty = p.tree().await;
-    assert_eq!((empty.roots.len(), empty.no_parent.len()), (0, 0));
-    let epic = p.wi("epic", "Closed epic").await;
-    p.close(epic).await;
-    p.wi("issue", "Issue").await;
-    let tree = p.tree().await;
+    let sprint = p.sprint("S1", "2026-06-08", "2026-06-21").await;
+    p.wi("epic", "Epic").await;
+    let feature = p.assigned("feature", p.member, None, None).await;
+    let story = p.wi("userstory", "Story").await;
+    p.close(story).await;
+    let ongoing = p.assigned("task", p.owner, None, None).await;
+    let unstarted = p.wi("task", "Unstarted").await;
+    p.wi_with("task", "In the Sprint", |i| {
+        i.sprint = Some(sprint.to_string());
+    })
+    .await;
+    let defect = p.wi("defect", "Defect").await;
+    let issues = [p.wi("issue", "One").await, p.wi("issue", "Two").await];
+    // Blocked by two open Issues, one Work Item; blocked by a closed Issue only, none.
+    for (issue, blocked) in [
+        (issues[0], feature),
+        (issues[0], ongoing),
+        (issues[1], ongoing),
+        (issues[1], unstarted),
+    ] {
+        p.block(issue, blocked).await;
+    }
+    let solved = p.wi("issue", "Solved").await;
+    p.block(solved, defect).await;
+    p.close(solved).await;
+
+    let totals = p.overview(&p.viewer_c()).await.totals;
     assert_eq!(
-        (tree.roots.len(), tree.no_parent.len()),
-        (0, 0),
-        "FR-VIEW-027: only an Issue and a closed Epic"
+        slices(&totals.open),
+        [
+            ("epic", 1, 141),
+            ("feature", 1, 141),
+            ("task", 3, 338),
+            ("defect", 1, 141),
+            ("issue", 2, 239),
+        ]
     );
-    let spike = p.wi("spike", "Spike").await;
+    assert_eq!((totals.ongoing, totals.blocked), (2, 3));
+    assert_eq!(
+        slices(&totals.completed),
+        [("userstory", 1, 500), ("issue", 1, 500)]
+    );
+    assert_eq!(
+        totals.progress,
+        Some(Progress {
+            closed: 2,
+            total: 10,
+            percent: 20
+        })
+    );
+    assert_eq!(
+        slices(&totals.backlog),
+        [("task", 2, 392), ("defect", 1, 217), ("issue", 2, 391)]
+    );
+    let kinds: Vec<&str> = totals.backlog_kinds.iter().map(|k| k.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "userstory",
+            "task",
+            "defect",
+            "refactoring",
+            "spike",
+            "issue"
+        ]
+    );
     for caller in [p.member_c(), p.owner_c(), p.admin_c()] {
-        let tree =
-            p.w.views()
-                .work_item_tree(&caller, p.name)
+        assert_eq!(p.overview(&caller).await.totals, totals);
+    }
+
+    let mut backlog = vec![("sprint", "None"), ("state", "open")];
+    backlog.extend(kinds.iter().map(|kind| ("or[kind]", *kind)));
+    for (filter, total) in [
+        (vec![("state", "open")], totals.open.total),
+        (vec![("state", "closed")], totals.completed.total),
+        (backlog, totals.backlog.total),
+    ] {
+        let list = rows_of(&p, &rows_input(&filter, "50", "0")).await;
+        assert_eq!(list.1, total, "{filter:?}");
+    }
+}
+
+/// FR-VIEW-117…120: a project without a Work Item; FR-VIEW-118: the percentage is rounded down.
+#[tokio::test]
+async fn fr_view_118_no_work_item_and_the_progress() {
+    let p = Proj::new().await;
+    let totals = p.overview(&p.viewer_c()).await.totals;
+    assert_eq!(totals.backlog_kinds.len(), 6);
+    assert_eq!(
+        totals,
+        WorkItemTotals {
+            backlog_kinds: totals.backlog_kinds.clone(),
+            ..WorkItemTotals::default()
+        }
+    );
+    p.wi("epic", "Open").await;
+    for expected in [(0, 1, 0), (1, 2, 50), (2, 3, 66)] {
+        let progress = p.overview(&p.viewer_c()).await.totals.progress;
+        let progress = progress.expect("there are Work Items");
+        assert_eq!(
+            (progress.closed, progress.total, progress.percent),
+            expected
+        );
+        let done = p.wi("task", "Done").await;
+        p.close(done).await;
+    }
+}
+
+/// FR-VIEW-120: the mean, over the last 5 closed Sprints, of the closed Work Items per day of
+/// each, not the ratio of the sums; one without a Work Item counts as 0, and both dates of a
+/// Sprint count.
+#[tokio::test]
+async fn fr_view_120_the_average_velocity() {
+    let p = Proj::new().await;
+    // Closed Work Items of no Sprint, of a `planned` one and of an `active` one do not count.
+    let planned = p.sprint("Planned", "2026-07-01", "2026-07-01").await;
+    let active = p.sprint("Active", "2026-07-02", "2026-07-02").await;
+    for sprint in [None, Some(planned), Some(active)] {
+        let id = p
+            .wi_with("task", "Done", |i| i.sprint = sprint.map(|s| s.to_string()))
+            .await;
+        p.close(id).await;
+    }
+    p.activate(active).await;
+    assert_eq!(p.velocity().await, None);
+    p.w.sprints_unit()
+        .close_sprint(&p.member_c(), p.name, active)
+        .await
+        .expect("close the Sprint");
+    assert_eq!(p.velocity().await, Some((10, 1)), "1 in a single day");
+
+    let p = Proj::new().await;
+    let day = |day: &'static str| (day, day);
+    for (n, (dates, done, expected)) in [
+        (("2026-06-01", "2026-06-14"), 7, (5, 1)), // 0.5
+        (day("2026-06-20"), 3, (18, 2)),           // (0.5 + 3) / 2 = 1.75
+        (day("2026-06-21"), 0, (12, 3)),           // 3.5 / 3 = 1.166…
+        (day("2026-06-22"), 1, (11, 4)),           // 4.5 / 4 = 1.125
+        (day("2026-06-23"), 2, (13, 5)),           // 6.5 / 5 = 1.3
+        (day("2026-06-24"), 0, (12, 5)),           // without the first: 6 / 5 = 1.2
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        p.closed_sprint(&format!("S{n}"), dates, done).await;
+        assert_eq!(p.velocity().await, Some(expected), "{} Sprints", n + 1);
+    }
+}
+
+/// FR-VIEW-120: one decimal, half up.
+#[tokio::test]
+async fn fr_view_120_the_velocity_is_rounded_half_up() {
+    for (end, expected) in [
+        ("2026-06-20", 1), // 1 in 20 days: 0.05
+        ("2026-06-21", 0), // 1 in 21 days: 0.047…
+        ("2026-06-03", 3), // 1 in 3 days: 0.333…
+    ] {
+        let p = Proj::new().await;
+        p.closed_sprint("S1", ("2026-06-01", end), 1).await;
+        assert_eq!(p.velocity().await, Some((expected, 1)), "until {end}");
+    }
+}
+
+/// FR-VIEW-120: the last closed Sprints are those of the greatest `enddt`, whatever their `id`,
+/// and with an equal `enddt` those of the greatest `id`.
+#[tokio::test]
+async fn fr_view_120_the_last_closed_sprints() {
+    let p = Proj::new().await;
+    let same = ("2026-06-10", "2026-06-10");
+    p.closed_sprint("Lowest id", same, 6).await;
+    for n in 0..4 {
+        p.closed_sprint(&format!("S{n}"), same, 1).await;
+    }
+    assert_eq!(p.velocity().await, Some((20, 5)));
+    p.closed_sprint("S4", same, 1).await;
+    assert_eq!(p.velocity().await, Some((10, 5)));
+    let earlier = ("2026-06-09", "2026-06-09");
+    p.closed_sprint("Highest id", earlier, 9).await;
+    assert_eq!(p.velocity().await, Some((10, 5)));
+}
+
+/// FR-VIEW-107: the open Work Items of every kind assigned to the caller; none closed, unassigned
+/// or of another user.
+#[tokio::test]
+async fn fr_view_107_my_work_holds_every_kind_assigned_to_the_caller() {
+    let p = Proj::new().await;
+    let mut mine = Vec::new();
+    for kind in WorkItemKind::ALL {
+        mine.push(p.assigned(kind.as_str(), p.member, None, None).await);
+    }
+    let closed = p.assigned("task", p.member, None, None).await;
+    p.close(closed).await;
+    let other = p.assigned("task", p.owner, None, None).await;
+    p.wi("task", "Unassigned").await;
+    assert_eq!(p.my_work(&p.member_c()).await, Some((mine, 8, 0, None)));
+    assert_eq!(
+        p.my_work(&p.owner_c()).await,
+        Some((vec![other], 1, 0, None))
+    );
+}
+
+/// FR-VIEW-108: overdue, then the `active` Sprint, then the rest; in each group by `planend`,
+/// those without one last, then `id`. An overdue Work Item of the `active` Sprint is in the first
+/// group only; a `planend` of today is not overdue; a `planned` Sprint gives no precedence; and a
+/// blocked Work Item keeps its place.
+#[tokio::test]
+async fn fr_view_108_my_work_order() {
+    let p = Proj::new().await;
+    // The clock is at 2026-06-15.
+    let current = p.sprint("Current", "2026-06-08", "2026-06-21").await;
+    let next = p.sprint("Next", "2026-06-22", "2026-07-05").await;
+    p.activate(current).await;
+    let mut ids = Vec::new();
+    for (planend, sprint) in [
+        (None, None),                        // 0: the rest, without a date
+        (Some("2026-06-16"), None),          // 1: the rest
+        (Some("2026-06-16"), Some(next)),    // 2: the rest, tie with 1
+        (None, Some(current)),               // 3: the Sprint, without a date
+        (Some("2026-06-20"), Some(current)), // 4: the Sprint
+        (Some("2026-06-20"), Some(current)), // 5: the Sprint, tie with 4
+        (Some("2026-06-15"), Some(current)), // 6: the Sprint, today
+        (Some("2026-06-14"), None),          // 7: overdue since yesterday
+        (Some("2026-06-01"), Some(current)), // 8: overdue, of the Sprint
+        (Some("2026-06-14"), Some(current)), // 9: overdue, tie with 7
+    ] {
+        ids.push(p.assigned("task", p.member, planend, sprint).await);
+    }
+    let expected: Vec<u32> = [8, 7, 9, 6, 4, 5, 3, 1, 2, 0].map(|i| ids[i]).to_vec();
+    assert_eq!(
+        p.my_work(&p.member_c()).await,
+        Some((expected.clone(), 10, 3, None))
+    );
+    // Blocked: the last of its group, then the first of the list.
+    let issue = p.wi("issue", "Issue").await;
+    p.block(issue, ids[0]).await;
+    p.block(issue, ids[8]).await;
+    let work = p.overview(&p.member_c()).await.my_work.expect("shown");
+    let shown: Vec<u32> = work.rows.iter().map(|row| row.item.id.get()).collect();
+    assert_eq!(shown, expected);
+    let blockers: Vec<u32> = work.rows.iter().map(|row| row.open_blockers).collect();
+    assert_eq!(blockers, [1, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let overdue: Vec<bool> = work.rows.iter().map(|row| row.overdue).collect();
+    assert_eq!(
+        overdue,
+        [
+            true, true, true, false, false, false, false, false, false, false
+        ]
+    );
+}
+
+/// FR-VIEW-108: without an `active` Sprint, a Work Item without a Sprint is not taken as one of
+/// the current Sprint, nor one of a `planned` Sprint.
+#[tokio::test]
+async fn fr_view_108_my_work_order_without_an_active_sprint() {
+    let p = Proj::new().await;
+    let planned = p.sprint("Planned", "2026-06-22", "2026-07-05").await;
+    let late = p
+        .assigned("task", p.member, Some("2026-07-02"), Some(planned))
+        .await;
+    let early = p.assigned("task", p.member, Some("2026-07-01"), None).await;
+    assert_eq!(
+        p.my_work(&p.member_c()).await,
+        Some((vec![early, late], 2, 0, None))
+    );
+}
+
+/// FR-VIEW-109: the first 10, with the total and the number overdue counted over all of them; a
+/// row has the fields of the Work Item list.
+#[tokio::test]
+async fn fr_view_109_my_work_shows_ten_and_counts_all() {
+    let p = Proj::new().await;
+    let sprint = p.sprint("S1", "2026-06-08", "2026-06-21").await;
+    let tag = p.tag("area", Some("ui")).await;
+    let mut overdue = Vec::new();
+    for _ in 0..12 {
+        overdue.push(
+            p.assigned("task", p.member, Some("2026-06-14"), Some(sprint))
+                .await,
+        );
+    }
+    p.assigned("task", p.member, None, None).await;
+    p.apply(overdue[0], tag).await;
+    let work = p.overview(&p.member_c()).await.my_work.expect("shown");
+    let shown: Vec<u32> = work.rows.iter().map(|row| row.item.id.get()).collect();
+    assert_eq!(shown, overdue[..10]);
+    assert_eq!((work.total, work.overdue, work.unassigned), (13, 12, None));
+    for row in &work.rows {
+        let listed =
+            p.w.work_items_unit()
+                .work_item_row(&p.member_c(), p.name, row.item.id.get())
                 .await
-                .expect("served");
-        assert_eq!(tree_rows(&tree.roots), vec![(spike, 0, None)]);
+                .expect("row");
+        assert_eq!(row, &listed);
+    }
+    let first = &work.rows[0];
+    assert!(first.overdue);
+    assert_eq!(first.sprint.as_ref().map(|s| s.id.get()), Some(sprint));
+    assert_eq!(
+        first.tags.iter().map(|t| t.id.get()).collect::<Vec<_>>(),
+        [tag]
+    );
+}
+
+/// FR-VIEW-110: an empty "My work" offers the open unassigned Work Items of the `active` Sprint,
+/// else those of the project, else nothing; one with Work Items offers none.
+#[tokio::test]
+async fn fr_view_110_an_empty_my_work_offers_unassigned_work() {
+    let p = Proj::new().await;
+    let owner = p.owner_c();
+    assert_eq!(p.my_work(&owner).await, Some(no_work(None)));
+    // Closed or assigned to somebody: nothing to offer.
+    let closed = p.wi("task", "Closed").await;
+    p.close(closed).await;
+    p.assigned("task", p.member, None, None).await;
+    assert_eq!(p.my_work(&owner).await, Some(no_work(None)));
+    let sprint = p.sprint("S1", "2026-06-08", "2026-06-21").await;
+    let in_sprint = p
+        .wi_with("task", "In the Sprint", |i| {
+            i.sprint = Some(sprint.to_string());
+        })
+        .await;
+    assert_eq!(
+        p.my_work(&owner).await,
+        Some(no_work(Some(UnassignedWork::Project))),
+        "the Sprint is not active yet"
+    );
+    p.activate(sprint).await;
+    assert_eq!(
+        p.my_work(&owner).await,
+        Some(no_work(Some(UnassignedWork::CurrentSprint)))
+    );
+    // The Sprint keeps an assigned and a closed one; the project has an Issue without assignee.
+    p.assigned("task", p.member, None, Some(sprint)).await;
+    p.close(in_sprint).await;
+    assert_eq!(p.my_work(&owner).await, Some(no_work(None)));
+    p.wi("issue", "Issue").await;
+    assert_eq!(
+        p.my_work(&owner).await,
+        Some(no_work(Some(UnassignedWork::Project)))
+    );
+    let mine = p.assigned("task", p.owner, None, None).await;
+    assert_eq!(p.my_work(&owner).await, Some((vec![mine], 1, 0, None)));
+}
+
+/// FR-VIEW-110, FR-WI-030, BR-ACC-003: with nothing assigned, "My work" is shown to an `owner` and
+/// a `member` and not to a `viewer`; an administrator has it by the role in the project and not by
+/// the permission. The other blocks are the same for everybody.
+#[tokio::test]
+async fn fr_view_110_my_work_without_items_follows_the_role() {
+    let p = Proj::new().await;
+    p.wi("issue", "Unassigned").await;
+    let shown = Some(no_work(Some(UnassignedWork::Project)));
+    assert_eq!(p.my_work(&p.owner_c()).await, shown);
+    assert_eq!(p.my_work(&p.member_c()).await, shown);
+    assert_eq!(p.my_work(&p.viewer_c()).await, None);
+
+    let admin = p.admin_c();
+    assert_eq!(p.my_work(&admin).await, None, "no role");
+    for (role, expected) in [
+        ("viewer", None),
+        ("member", shown.clone()),
+        ("owner", shown),
+    ] {
+        p.join(p.admin, role).await;
+        assert_eq!(p.my_work(&admin).await, expected, "{role}");
+        p.leave(p.admin).await;
+    }
+    let (of_admin, of_viewer) = (p.overview(&admin).await, p.overview(&p.viewer_c()).await);
+    assert_eq!(of_admin, of_viewer, "every other block");
+    assert_eq!(of_admin.issues.total, 1);
+}
+
+/// FR-VIEW-110, FR-WI-033: whoever still has open Work Items sees them, whatever the role held
+/// now: a former `member` who is a `viewer`, and an administrator as `owner`, as `member`, as
+/// `viewer` and without a role.
+#[tokio::test]
+async fn fr_view_110_my_work_with_items_is_shown_whatever_the_role() {
+    let p = Proj::new().await;
+    let old = p.assigned("task", p.member, Some("2026-06-01"), None).await;
+    p.leave(p.member).await;
+    p.join(p.member, "viewer").await;
+    assert_eq!(
+        p.my_work(&p.member_c()).await,
+        Some((vec![old], 1, 1, None))
+    );
+
+    p.join(p.admin, "member").await;
+    let new = NewWorkItemInput {
+        assignee: Some(UserInput::from(p.admin.get())),
+        title: Some("Of the administrator".to_owned()),
+        desc: Some("Text".to_owned()),
+        ..wi_input("task")
+    };
+    let id =
+        p.w.work_items_unit()
+            .create_work_item(&p.owner_c(), p.name, &new)
+            .await
+            .expect("create")
+            .item
+            .id
+            .get();
+    let expected = Some((vec![id], 1, 0, None));
+    assert_eq!(p.my_work(&p.admin_c()).await, expected, "member");
+    for role in ["owner", "viewer"] {
+        p.leave(p.admin).await;
+        assert_eq!(p.my_work(&p.admin_c()).await, expected, "no role");
+        p.join(p.admin, role).await;
+        assert_eq!(p.my_work(&p.admin_c()).await, expected, "{role}");
+    }
+}
+
+/// FR-VIEW-111, FR-SPR-030, FR-SPR-034: the `active` Sprint with the counts of its groups and its
+/// progress, as its page gives them; no progress without a Work Item.
+#[tokio::test]
+async fn fr_view_111_the_active_sprint_with_its_counts() {
+    let p = Proj::new().await;
+    let sprint = p.sprint("S1", "2026-06-08", "2026-06-21").await;
+    let other = p.sprint("S2", "2026-06-01", "2026-06-07").await;
+    p.activate(sprint).await;
+    let active = async || match p.overview(&p.viewer_c()).await.sprint {
+        OverviewSprint::Active(active) => active,
+        other => panic!("not active: {other:?}"),
+    };
+    let empty = active().await;
+    assert_eq!(
+        (
+            empty.sprint.id.get(),
+            empty.sprint.name().as_str(),
+            empty.sprint.startdt(),
+            empty.sprint.enddt()
+        ),
+        (sprint, "S1", d("2026-06-08"), d("2026-06-21"))
+    );
+    assert_eq!(
+        (
+            empty.progress,
+            empty.unstarted,
+            empty.ongoing,
+            empty.completed
+        ),
+        (None, 0, 0, 0)
+    );
+    for (assignee, close, count) in [
+        (None, false, 3),
+        (Some(p.member), false, 2),
+        (None, true, 1),
+        (Some(p.owner), true, 1),
+    ] {
+        for _ in 0..count {
+            let id = p
+                .wi_with("task", "T", |i| {
+                    i.sprint = Some(sprint.to_string());
+                    i.assignee = assignee.map(|u| UserInput::from(u.get()));
+                })
+                .await;
+            if close {
+                p.close(id).await;
+            }
+        }
+    }
+    p.wi_with("task", "Of another", |i| {
+        i.sprint = Some(other.to_string());
+    })
+    .await;
+    p.wi("task", "Of none").await;
+    let shown = active().await;
+    assert_eq!((shown.unstarted, shown.ongoing, shown.completed), (3, 2, 2));
+    let page =
+        p.w.views()
+            .planning_items(
+                &p.viewer_c(),
+                p.name,
+                PlanningTarget::Sprint(SprintId::new(sprint)),
+            )
+            .await
+            .expect("planning items");
+    assert_eq!(shown.progress, page.progress);
+    assert_eq!(
+        shown.progress,
+        Some(Progress {
+            closed: 2,
+            total: 7,
+            percent: 28
+        })
+    );
+}
+
+/// FR-VIEW-112: the days between the current UTC date and `enddt`, whatever the time of day.
+#[tokio::test]
+async fn fr_view_112_the_time_left_of_the_active_sprint() {
+    let p = Proj::new().await;
+    let sprint = p.sprint("S1", "2026-06-01", "2026-06-30").await;
+    p.activate(sprint).await;
+    for (now, expected) in [
+        ("2026-06-15T10:00:00", SprintTime::Left(15)),
+        ("2026-06-28T12:00:00", SprintTime::Left(2)),
+        ("2026-06-29T00:00:00", SprintTime::Left(1)),
+        ("2026-06-29T23:59:59", SprintTime::Left(1)),
+        ("2026-06-30T00:00:00", SprintTime::EndsToday),
+        ("2026-06-30T23:59:59", SprintTime::EndsToday),
+        ("2026-07-01T00:00:00", SprintTime::EndedAgo(1)),
+        ("2026-07-02T00:00:00", SprintTime::EndedAgo(2)),
+        ("2026-07-31T12:00:00", SprintTime::EndedAgo(31)),
+    ] {
+        p.w.clock.set(at(now));
+        let OverviewSprint::Active(active) = p.overview(&p.viewer_c()).await.sprint else {
+            panic!("not active at {now}");
+        };
+        assert_eq!(active.time, expected, "{now}");
+    }
+}
+
+/// FR-VIEW-113: without an `active` Sprint, the `planned` one of the lowest `startdt`, then of the
+/// lowest `id`, also when that date has passed; none without a `planned` one.
+#[tokio::test]
+async fn fr_view_113_the_next_planned_sprint() {
+    let p = Proj::new().await;
+    let next = async || match p.overview(&p.viewer_c()).await.sprint {
+        OverviewSprint::Next(sprint) => Some(sprint.id.get()),
+        OverviewSprint::None => None,
+        OverviewSprint::Active(active) => panic!("active: {active:?}"),
+    };
+    assert_eq!(next().await, None);
+    let done = p.sprint("Done", "2026-01-01", "2026-01-14").await;
+    p.activate(done).await;
+    p.w.sprints_unit()
+        .close_sprint(&p.member_c(), p.name, done)
+        .await
+        .expect("close");
+    assert_eq!(next().await, None, "only a closed one");
+    let late = p.sprint("Late", "2026-08-01", "2026-08-14").await;
+    assert_eq!(next().await, Some(late));
+    let first = p.sprint("First", "2026-07-01", "2026-07-21").await;
+    p.sprint("Tie", "2026-07-01", "2026-07-07").await;
+    assert_eq!(next().await, Some(first), "the tie goes to the lowest id");
+    let past = p.sprint("Past", "2026-06-01", "2026-06-07").await;
+    assert_eq!(next().await, Some(past));
+    p.activate(late).await;
+    assert!(
+        matches!(
+            p.overview(&p.viewer_c()).await.sprint,
+            OverviewSprint::Active(active) if active.sprint.id.get() == late
+        ),
+        "the active one comes before every planned one"
+    );
+}
+
+/// FR-VIEW-114: the first 5 open Issues by ascending `id`, with the assignee if any, and the total
+/// of all of them; no other kind and none closed.
+#[tokio::test]
+async fn fr_view_114_the_open_issues() {
+    let p = Proj::new().await;
+    p.wi("task", "Task").await;
+    let closed = p.wi("issue", "Closed").await;
+    p.close(closed).await;
+    let read = async || p.overview(&p.viewer_c()).await.issues;
+    assert_eq!(read().await, OpenIssues::default());
+    let member = p.member.get();
+    let mut expected = Vec::new();
+    for n in 0..5 {
+        let assignee = (n % 2 == 1).then_some(member);
+        let id = p
+            .wi_with("issue", "Issue", |i| {
+                i.assignee = assignee.map(UserInput::from);
+            })
+            .await;
+        expected.push((id, "issue", "Issue", assignee));
+    }
+    let five = read().await;
+    assert_eq!(planning_rows(&five.items), expected);
+    assert_eq!(five.total, 5);
+    p.wi("issue", "Sixth").await;
+    p.wi("issue", "Seventh").await;
+    let seven = read().await;
+    assert_eq!(planning_rows(&seven.items), expected);
+    assert_eq!(seven.total, 7);
+}
+
+/// FR-VIEW-019, FR-VIEW-020: every reader is served; a caller without a role is refused, and an
+/// unknown project is `NOT_FOUND`.
+#[tokio::test]
+async fn fr_view_020_project_overview_access() {
+    let p = Proj::new().await;
+    for caller in [p.viewer_c(), p.member_c(), p.owner_c(), p.admin_c()] {
+        let overview = p.overview(&caller).await;
+        assert_eq!(overview.sprint, OverviewSprint::None);
+        assert_eq!(overview.issues, OpenIssues::default());
     }
     assert_role_refusal(
-        p.w.views().work_item_tree(&p.outsider_c(), p.name).await,
+        p.w.views().project_overview(&p.outsider_c(), p.name).await,
         None,
         Role::Viewer,
     );
+    for unknown in ["absent", "Not a name"] {
+        assert_code(
+            p.w.views().project_overview(&p.admin_c(), unknown).await,
+            Code::NotFound,
+        );
+    }
 }
 
 // =============================================================================================

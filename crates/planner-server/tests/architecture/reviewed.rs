@@ -349,12 +349,11 @@ pub const SCRIPT: &[Reviewed] = &[
 pub const TEMPLATES: &[Reviewed] = &[
     Reviewed {
         why: "The place of a list, a row or a day in the page: the page shown among the others, every second row, \
-     the height of the chart, the first level of the tree.",
+     the height of the chart.",
         places: &[
             "gantt.html: loop.index0 % 2 == 1",
             "gantt.html: view.rows.len()",
             "macros.html: *n == block.page [2 times]",
-            "macros.html: top_open && node.depth == 0",
         ],
     },
     Reviewed {
@@ -377,12 +376,13 @@ pub const TEMPLATES: &[Reviewed] = &[
             "fragments/card_places.html: column.count > 0",
             "fragments/column_cards.html: following || !page.items.is_empty()",
             "fragments/comments.html: page.total == 0",
+            "fragments/overview_my_work.html: work.overdue > 0",
+            "fragments/overview_sprint.html: active.unstarted > 0",
             "fragments/wi_activity.html: lines.len() == 1",
             "fragments/wi_activity.html: lines.len() > 1",
             "fragments/wi_links.html: page.blocked_by.is_empty() && page.blocks.is_empty()",
             "fragments/wi_panel_main.html: view.open_blockers > 0",
-            "fragments/wi_row_body.html: row.open_blockers > 0",
-            "project.html: tree.roots.is_empty() && tree.no_parent.is_empty()",
+            "fragments/wi_row_body.html: row.open_blockers > 0 [2 times]",
             "wi_detail.html: children.total == 0",
             "wi_detail.html: view.open_blockers > 0",
         ],
@@ -390,8 +390,11 @@ pub const TEMPLATES: &[Reviewed] = &[
     Reviewed {
         why: "The plural of a noun after its count.",
         places: &[
+            "fragments/overview_sprint.html: *n != 1 [2 times]",
+            "fragments/overview_totals.html: velocity.sprints != 1",
             "fragments/wi_bulk_result.html: n != 1 [2 times]",
             "fragments/wi_panel_main.html: view.open_blockers != 1",
+            "fragments/wi_row_body.html: row.open_blockers != 1",
             "wi_detail.html: view.open_blockers != 1",
         ],
     },
@@ -460,6 +463,11 @@ pub const TEMPLATES: &[Reviewed] = &[
     Reviewed {
         why: "The kinds that the business layer offers, each with its definition.",
         places: &["macros.html: kinds.contains(kind)"],
+    },
+    Reviewed {
+        why: "The tags of a row, which only the layout of My work leaves out, whatever the Work Item (FR-VIEW-109; \
+     architecture.md, Overview page): `mine` is the place of the row, not a value of the domain.",
+        places: &["fragments/wi_row_body.html: !place.mine && !row.tags.is_empty()"],
     },
 ];
 
@@ -587,11 +595,12 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
         ],
     },
     Reviewed {
-        why: "The levels of the tree of the Overview page, from the depth that the business layer gives each node \
-     (FR-VIEW-023, FR-VIEW-026).",
+        why: "How a number of the business layer is written or drawn on the Overview page: tenths with their \
+     decimal, and the place of a slice of the donut in degrees (FR-VIEW-120, FR-VIEW-121).",
         places: &[
-            "templates/overview.rs closes: depth(nodes, *i).saturating_sub(depth(nodes, i.saturating_add(1)))",
-            "templates/overview.rs has_children: depth(nodes, i.saturating_add(1)) == depth(nodes, *i).saturating_add(1)",
+            "templates/overview.rs fmt: f64::from(self.0) * 360.0 / 1000.0",
+            "templates/overview.rs fmt: self.0 % 10",
+            "templates/overview.rs fmt: self.0 / 10",
         ],
     },
     Reviewed {

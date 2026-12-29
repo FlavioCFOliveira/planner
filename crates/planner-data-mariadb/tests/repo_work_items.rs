@@ -15,8 +15,7 @@ use planner_data::error::ForeignKeyKind;
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
-    AssignedTo, AssignedWorkItem, IWorkItemRepository, OutlineScope, WorkItemFilter,
-    WorkItemOutline,
+    AssignedTo, AssignedWorkItem, IWorkItemRepository, OpenWorkItem, WorkItemCount, WorkItemFilter,
 };
 use planner_data_mariadb::repositories::project::WorkItemRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
@@ -659,138 +658,71 @@ async fn mediumint_ids_above_255_round_trip() {
     env.rollback(tx).await;
 }
 
-/// The outline the business layer asks for: no Issue, no title of a closed Work Item.
-const TREE: OutlineScope<'static> = OutlineScope {
-    without: &[WorkItemKind::Issue],
-    closed_titles: false,
-};
-
-/// `list_outline` (layered-architecture.md Work Item outline; testing.md Work Item outline):
-/// every Work Item of the scope in ascending id, `closed` and `parent` as stored, the titles the
-/// scope asks for; ids above 255 (MEDIUMINT).
+/// `list_counts` (FR-VIEW-116): every Work Item of the project, open and closed, in the group of
+/// its kind, state, Sprint and presence of an assignee, whoever the assignee is; nothing for a
+/// project without Work Items.
 #[tokio::test]
-async fn list_outline_reads_the_kinds_and_the_titles_of_its_scope() {
+async fn list_counts_groups_every_work_item() {
     let (env, p) = Env::project().await;
     let repo = WorkItemRepository::new(env.pool.clone());
-    set_auto_increment(&env, &database(&p), "work_items", 300).await;
-    let create = |new: NewWorkItem| {
-        let repo = repo.clone();
-        let p = p.clone();
-        async move { repo.create(None, &p, &new).await.expect("create") }
-    };
-    let close = |id: WorkItemId| {
-        let repo = repo.clone();
-        let p = p.clone();
-        async move {
-            let mut item = repo.get(None, &p, &id).await.expect("get").expect("exists");
+    assert_eq!(repo.list_counts(None, &p).await.expect("empty"), []);
+    let first = create_sprint(&env, &p, "S1").await;
+    let second = create_sprint(&env, &p, "S2").await;
+    let user = |id| Some(UserId::new(id).expect("in range"));
+    let (task, epic) = (WorkItemKind::Task, WorkItemKind::Epic);
+    for (kind, closed, sprint, assignee) in [
+        (task, false, None, None),
+        (task, false, None, None),
+        (task, false, None, user(7)),
+        (task, false, None, user(8)),
+        (task, false, Some(first), user(7)),
+        (task, true, Some(first), user(7)),
+        (task, true, Some(second), None),
+        (epic, false, None, None),
+        (epic, true, None, None),
+    ] {
+        let id = create_work_item(&env, &p, kind).await;
+        let mut item = repo.get(None, &p, &id).await.expect("get").expect("exists");
+        item.set_sprint(sprint).expect("assign");
+        item.set_assignee(assignee);
+        if closed {
             item.close(dt_ms(2026, 12, 3, (10, 0, 0), 0))
                 .expect("close");
-            assert!(repo.update(None, &p, &item).await.expect("update"));
         }
-    };
-    assert_eq!(
-        repo.list_outline(None, &p, TREE).await.expect("empty"),
-        Vec::<WorkItemOutline>::new()
-    );
-    let epic = create(new_work_item(WorkItemKind::Epic, "epic", None, None, None)).await;
-    let issue = create(new_work_item(
-        WorkItemKind::Issue,
-        "issue",
-        None,
-        None,
-        None,
-    ))
-    .await;
-    let feature = create(new_work_item(
-        WorkItemKind::Feature,
-        "feature",
-        parent(epic, WorkItemKind::Epic),
-        None,
-        None,
-    ))
-    .await;
-    let story = create(new_work_item(
-        WorkItemKind::UserStory,
-        "story",
-        parent(feature, WorkItemKind::Feature),
-        None,
-        None,
-    ))
-    .await;
-    let done = create(new_work_item(
-        WorkItemKind::Task,
-        "done",
-        parent(story, WorkItemKind::UserStory),
-        None,
-        None,
-    ))
-    .await;
-    let spike = create(new_work_item(
-        WorkItemKind::Spike,
-        "spike",
-        None,
-        None,
-        None,
-    ))
-    .await;
-    close(done).await;
-    assert!(issue.get() > 255 && epic.get() >= 300);
-
-    let outline = |id, kind, parent: Option<WorkItemId>, title: Option<&str>| WorkItemOutline {
-        id,
+        assert!(repo.update(None, &p, &item).await.expect("update"));
+    }
+    let group = |(kind, closed, sprint, assigned, count)| WorkItemCount {
         kind,
-        parent,
-        closed: title.is_none(),
-        title: title.map(|t| Title::new(t).expect("title")),
+        closed,
+        sprint,
+        assigned,
+        count,
     };
-    let expected = vec![
-        outline(epic, WorkItemKind::Epic, None, Some("epic")),
-        outline(feature, WorkItemKind::Feature, Some(epic), Some("feature")),
-        outline(story, WorkItemKind::UserStory, Some(feature), Some("story")),
-        outline(done, WorkItemKind::Task, Some(story), None),
-        outline(spike, WorkItemKind::Spike, None, Some("spike")),
-    ];
+    let expected = [
+        (epic, false, None, false, 1),
+        (epic, true, None, false, 1),
+        (task, false, None, false, 2),
+        (task, false, None, true, 2),
+        (task, false, Some(first), true, 1),
+        (task, true, Some(first), true, 1),
+        (task, true, Some(second), false, 1),
+    ]
+    .map(group);
+    let sorted = |mut counts: Vec<WorkItemCount>| {
+        counts.sort_by_key(|c| (c.kind.as_str(), c.closed, c.sprint, c.assigned));
+        counts
+    };
     assert_eq!(
-        repo.list_outline(None, &p, TREE).await.expect("outline"),
+        sorted(repo.list_counts(None, &p).await.expect("counts")),
         expected
     );
-    // Inside a transaction, the same rows.
+    // Inside a transaction, the same groups.
     let mut tx = env.begin().await;
     assert_eq!(
-        repo.list_outline(Some(&mut tx), &p, TREE)
-            .await
-            .expect("in tx"),
+        sorted(repo.list_counts(Some(&mut tx), &p).await.expect("in tx")),
         expected
     );
     env.rollback(tx).await;
-
-    // Another scope: every kind, and the titles of closed Work Items.
-    let everything = repo
-        .list_outline(
-            None,
-            &p,
-            OutlineScope {
-                without: &[],
-                closed_titles: true,
-            },
-        )
-        .await
-        .expect("outline");
-    let titles: Vec<_> = everything
-        .iter()
-        .map(|row| (row.id, row.title.as_ref().map(Title::as_str)))
-        .collect();
-    assert_eq!(
-        titles,
-        [
-            (epic, Some("epic")),
-            (issue, Some("issue")),
-            (feature, Some("feature")),
-            (story, Some("story")),
-            (done, Some("done")),
-            (spike, Some("spike")),
-        ]
-    );
 }
 
 /// `list_assigned` (layered-architecture.md Assigned Work Items; FR-SPR-030…033, FR-REL-027):
@@ -932,6 +864,105 @@ async fn list_assigned_reads_every_row_of_a_sprint_or_a_release() {
         assert_eq!(plan.len(), 1, "{plan:?}");
         assert_eq!(plan[0][5].as_deref(), Some(index), "{plan:?}");
     }
+}
+
+/// `list_open_of_assignee` (FR-VIEW-107): the open Work Items of one user, of every kind, in
+/// ascending id, with their planned end and Sprint as stored; none closed, unassigned or of
+/// another user; read through `ix_work_items_assignee`.
+#[tokio::test]
+async fn list_open_of_assignee_reads_the_open_rows_of_one_user() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    let sprint = create_sprint(&env, &p, "S").await;
+    let user = UserId::new(MEDIUMINT_MAX).expect("user id");
+    let other = UserId::new(1).expect("user id");
+    assert_empty(
+        &repo
+            .list_open_of_assignee(None, &p, user)
+            .await
+            .expect("empty"),
+    );
+    let mut expected = Vec::new();
+    // Planned ends in descending order: the rows stay in ascending id.
+    for (n, kind) in (0_u8..).zip(WorkItemKind::ALL) {
+        let id = create_work_item(&env, &p, kind).await;
+        let mut item = repo.get(None, &p, &id).await.expect("get").expect("exists");
+        item.set_assignee(Some(user));
+        item.planend = (n % 2 == 0).then(|| date(2026, 12, 30 - n));
+        if kind == WorkItemKind::Task {
+            item.set_sprint(Some(sprint)).expect("assign");
+        }
+        assert!(repo.update(None, &p, &item).await.expect("update"));
+        expected.push(OpenWorkItem {
+            id,
+            planend: item.planend,
+            sprint: item.sprint(),
+        });
+    }
+    assert!(expected.iter().any(|row| row.sprint == Some(sprint)));
+    for (assignee, closed) in [(Some(user), true), (Some(other), false), (None, false)] {
+        let id = create_work_item(&env, &p, WorkItemKind::Task).await;
+        let mut item = repo.get(None, &p, &id).await.expect("get").expect("exists");
+        item.set_assignee(assignee);
+        if closed {
+            item.close(dt_ms(2026, 12, 3, (10, 0, 0), 0))
+                .expect("close");
+        }
+        assert!(repo.update(None, &p, &item).await.expect("update"));
+    }
+    assert_eq!(
+        repo.list_open_of_assignee(None, &p, user)
+            .await
+            .expect("open"),
+        expected
+    );
+    // Inside a transaction, the same rows.
+    let mut tx = env.begin().await;
+    assert_eq!(
+        repo.list_open_of_assignee(Some(&mut tx), &p, user)
+            .await
+            .expect("in tx"),
+        expected
+    );
+    env.rollback(tx).await;
+
+    // 300 of 5,000 more rows are of the user: read whole, through the index of the assignee.
+    let db = database(&p);
+    root_rows(
+        &env,
+        &format!(
+            "INSERT INTO {db}.work_items (kind, title, description, assignee_id) \
+             SELECT 'task', CONCAT('bulk ', seq), 'd', IF(seq <= 300, {}, NULL) \
+             FROM {db}.seq_1_to_5000",
+            user.get()
+        ),
+    )
+    .await;
+    root_rows(&env, &format!("ANALYZE TABLE {db}.work_items")).await;
+    let rows = repo
+        .list_open_of_assignee(None, &p, user)
+        .await
+        .expect("bulk");
+    assert_eq!(rows.len(), expected.len() + 300);
+    assert!(rows.is_sorted_by_key(|row| row.id));
+    // EXPLAIN columns: id, select_type, table, type, possible_keys, key, key_len, ref, rows,
+    // Extra.
+    let plan = root_rows(
+        &env,
+        &format!(
+            "EXPLAIN SELECT `id`, `planend`, `sprint_id` FROM {db}.`work_items` \
+             WHERE `assignee_id` = {} AND `closeddt` IS NULL ORDER BY `id`",
+            user.get()
+        ),
+    )
+    .await;
+    println!("list_open_of_assignee: {plan:?}");
+    assert_eq!(plan.len(), 1, "{plan:?}");
+    assert_eq!(
+        plan[0][5].as_deref(),
+        Some("ix_work_items_assignee"),
+        "{plan:?}"
+    );
 }
 
 /// The Work Items of a set of ids: each existing one once, whole, in ascending id.
