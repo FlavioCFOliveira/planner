@@ -473,3 +473,83 @@ async fn reads_by_ids_and_work_item_ends() {
     let found: Vec<CommentId> = found.iter().map(|c| c.id).collect();
     assert_eq!(found, [1, 2].map(CommentId::new));
 }
+
+/// D34: the total of a page is that of `COUNT(*)` before and after a count is stored, with ids
+/// missing in the log, as a rollback leaves them; `counted` tells what the total read one by one. A
+/// count is stored once: not behind the stored point, nor twice by two calls at once.
+#[tokio::test]
+async fn d34_the_total_is_exact_whatever_count_is_stored() {
+    let (env, p) = Env::project().await;
+    let repo = ProjectAuditLogRepository::new(env.pool.clone());
+    let at = dt_ms(2026, 12, 29, (9, 0, 0), 1);
+    let some = |n: u32| -> Vec<_> {
+        (0..n)
+            .map(|k| entry(at, "GUI", ProjectAuditEntity::WorkItem, k + 1))
+            .collect()
+    };
+    let read = async |offset| {
+        let found = repo
+            .page(None, &p, &page(offset, 2, Order::Desc))
+            .await
+            .expect("page");
+        let all = repo
+            .list_all(None, &p, &ProjectAuditLogFilter {})
+            .await
+            .expect("every entry");
+        assert_eq!(usize::try_from(found.page.total).expect("few"), all.len());
+        (found.page.total, found.counted)
+    };
+    assert_eq!(repo.last_id(None, &p).await.expect("last"), None);
+    assert_eq!(read(0).await, (0, 0), "an empty log");
+
+    repo.create_many(None, &p, &some(5)).await.expect("create");
+    let mut tx = env.begin().await;
+    repo.create_many(Some(&mut tx), &p, &some(3))
+        .await
+        .expect("create");
+    env.rollback(tx).await;
+    repo.create_many(None, &p, &some(4)).await.expect("create");
+    assert_eq!(read(0).await, (9, 9), "no count stored");
+
+    let last = repo.last_id(None, &p).await.expect("last").expect("some");
+    assert!(last.get() > 9, "the rollback left ids unused: {last:?}");
+    let (one, two) = tokio::join!(
+        repo.store_count(None, &p, last),
+        repo.store_count(None, &p, last)
+    );
+    assert_eq!(
+        [one, two]
+            .into_iter()
+            .filter(|stored| matches!(stored, Ok(true)))
+            .count(),
+        1,
+        "stored once"
+    );
+    assert_eq!(read(0).await, (9, 0), "every entry is in the stored count");
+    assert!(
+        !repo.store_count(None, &p, id(3)).await.expect("store"),
+        "not back to an earlier entry"
+    );
+    repo.create_many(None, &p, &some(2)).await.expect("create");
+    assert_eq!(read(0).await, (11, 2));
+    assert_eq!(read(10).await, (11, 0), "the last page gives the total");
+    assert_eq!(read(50).await, (11, 2), "beyond the end");
+
+    // In a transaction that began before a new count was stored, the count and the entries are
+    // those of its snapshot.
+    let mut tx = env.begin().await;
+    let before = repo
+        .page(Some(&mut tx), &p, &page(0, 1, Order::Asc))
+        .await
+        .expect("page");
+    repo.create_many(None, &p, &some(6)).await.expect("create");
+    let last = repo.last_id(None, &p).await.expect("last").expect("some");
+    assert!(repo.store_count(None, &p, last).await.expect("store"));
+    let after = repo
+        .page(Some(&mut tx), &p, &page(0, 1, Order::Asc))
+        .await
+        .expect("page");
+    assert_eq!(after, before);
+    env.rollback(tx).await;
+    assert_eq!(read(0).await, (17, 0));
+}

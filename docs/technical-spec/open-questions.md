@@ -1,7 +1,7 @@
 ---
 title: Technical open questions
 status: draft
-last-reviewed: 2026-12-27
+last-reviewed: 2026-12-29
 related: [README.md, business-outputs.md, web-api.md, security.md, cli.md, database-schema.md, testing.md, layered-architecture.md, architecture.md, domain-model.md, ../functional-spec/open-questions.md]
 ---
 
@@ -99,3 +99,18 @@ Which generator must the server draw its secrets from? For the user to decide (f
 |--------|-------------|
 | a) `SysRng` for every secret | The code changes to match the earlier text; each secret costs a system call, and a failure of the source becomes an error to handle |
 | b) The thread-local generator on the server | The specification changes to match the code; `rand` describes it as cryptographic, not reseeded after a virtual machine snapshot is restored, and leaves its fitness to the user [S174] |
+
+### TOQ-060: Positions of the cards with gaps
+
+May the stored positions of a column have gaps after a reorder? For the user to decide, in the functional specification (found in rmp #303).
+
+[FR-KBN-025](../functional-spec/kanban-boards.md), FR-KBN-026 and FR-KBN-043 require that, after a reorder or a move to a named position, the positions of the column's cards are numbered from 1 to n. No interface shows a position; only the order can be seen. The system writes the cards whose number changes: all those after the place for a card put near the start, thousands in the `closed` column of a large project.
+
+| Option | Consequence |
+|--------|-------------|
+| a) Keep 1 to n | Nothing changes. The cost of a reorder grows with the cards after the place, under the lock of that column |
+| b) Require the order only, not the numbers | A reorder writes one card, and now and then a few neighbours to make room; the three requirements and their acceptance criteria change |
+
+### TOQ-061: A request cancelled while its transaction begins
+
+Reported by the independent review of rmp #303, from the source of sqlx 0.9.1, and not reproduced: when a request is cancelled during `BEGIN`, its connection may go back to the pool with the transaction open. It does not depend on this work: `begin` and `begin_read_committed` are alike in it. To settle: reproduce it with a request dropped at that moment, then choose between a check when a connection is acquired, a correction in sqlx, or running the operation in a task that a cancelled request does not stop.

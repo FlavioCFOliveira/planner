@@ -1,7 +1,7 @@
 ---
 title: WEB API
 status: draft
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-29
 related: [architecture.md, security.md, cli.md, data-integrity-and-concurrency.md, database-schema.md, domain-model.md, ../functional-spec/overview.md, ../functional-spec/closing-rules.md, ../functional-spec/work-items.md, ../functional-spec/users-and-identity.md, ../functional-spec/sprints.md, ../functional-spec/releases.md, ../functional-spec/cli.md, ../functional-spec/cli-authentication.md, ../functional-spec/actors-and-roles.md, ../functional-spec/audit-log.md, ../functional-spec/project-views.md, ../functional-spec/kanban-boards.md]
 ---
 
@@ -476,7 +476,7 @@ The `assignee` token of the filter, its `email` form, the deprecated `no_assigne
 | Aspect | Rule |
 |--------|------|
 | Locks | Steps 2 and 3 for an `email` hold no lock, as W17; a change between step 3 and the transaction is caught by step 4. |
-| Display | The business layer reads the `users` row of each distinct assignee of the response once, by primary key, with plain reads after the permission check ([business-outputs.md](business-outputs.md#work-items-and-comments)). A set read in one statement is not used: central SQL is `query!` with a literal (DA3, [architecture.md](architecture.md#database-access)), which fixes the number of bound values, so it cannot carry a variable-length `IN` list, and `FIND_IN_SET` would scan `users`. |
+| Display | The business layer reads the `users` rows of the distinct assignees of the response in one statement, by primary key, with plain reads after the permission check ([business-outputs.md](business-outputs.md#work-items-and-comments)): `IUserRepository::list_by_ids`. Central SQL is `query!` with a literal (DA3, [architecture.md](architecture.md#database-access)), which cannot carry an `IN` list of any length, so the ids go as one parameter, a JSON array read by `JSON_TABLE`. The members of a project and the actors of an audit page are read the same way. (P, rmp #304; before, one statement per user) |
 | Business contract | The input is `UserInput`: `Id(text)`, a JSON number or a form field; or `IdOrEmail(text)`, a JSON text or a path segment of `/api/v1`. The application layer passes it on as given. The operation resolves an `email` itself (`internal/designators.rs`), after its field validation and its permission check, so the order of the refusals does not depend on how the user is designated (LA35). This holds for W17 too. (P, rmp #295) |
 | WEBSITE | The WEBSITE takes the user `id` only ([WEBSITE routes](#website-routes), Assignee controls). `ACC_USER_AMBIGUOUS` and the `email` refusals are therefore `/api/v1`-only. |
 | Cost | An `email` scans `users` ([Index coverage](#index-coverage)), as W17. |
@@ -1021,30 +1021,30 @@ Checked against the DDL of [database-schema.md](database-schema.md) and the NFR-
 | Work Item by id, comment by id, Sprint/Release/tag/board by id (NFR-PERF-004) | Primary key | Covered |
 | Work Item list, unfiltered | Primary key, read from the start of the order to the end of the interval | Covered; [Cost of an offset](#cost-of-an-offset) |
 | Work Item list, filtered (FR-VIEW-035…043): `sprint`, `release`, `parent`, `assignee` with `=` | `ix_work_items_sprint (sprint_id, closeddt)`, `ix_work_items_release (release_id, closeddt)`, `ix_work_items_parent`, `ix_work_items_assignee`, chosen by the optimiser, then sort by `id`; or the primary-key range | Adequate: lists have no latency target (NFR-PERF-004); at most 10,000 rows per project (NFR-PERF-005). That MariaDB 11.8 uses `ix_work_items_assignee` for `assignee_id IS NULL` (`assignee=None`) is not confirmed in the MariaDB documentation (TOQ-055). |
-| Count of the other state on the WEBSITE list ([business-outputs.md](business-outputs.md#work-item-rows)) | As the list under the same filter; `state` alone has no index of its own, so it visits up to the project's 10,000 rows | Adequate: a list operation. No index added. Not measured. |
+| Count of the open or of the closed Work Items, with `kind` or without (the list, the count of the other state of the WEBSITE list, the `closed` column of a filtered board) | `ix_work_items_state (closeddt, kind)` | Covered: only the entries counted, by an index named in the statement: from the second execution of a prepared statement on, MariaDB 11.8 no longer takes the index as covering when the connection also executes that of the page, and reads the whole table (measured; P, rmp #304). Under other conditions, the rows of the state, or the index the optimiser picks. |
 | Children of a Work Item | `ix_work_items_parent` | Covered |
 | Work Item list or board cards by `!=`, `\|\|`, `kind`, `state`, special values, `search` | Row conditions on the rows the access path above returns; `state` uses the `closeddt` suffix of those indexes; `search` with a leading `%` uses no index | Adequate, as above; the board read is a list operation (`perf/p95.sh`, [testing.md](testing.md#perfp95sh)). No index added (P, rmp #223). |
 | Board column cards, filtered (FR-KBN-034) | `ix_board_cards_order`, then a primary-key lookup into `work_items` per card | Covered |
 | Tag tokens: `EXISTS` / `NOT EXISTS` per Work Item | PK of `work_item_tags (work_item_id, tag_id)`: one index probe per row and token | Covered |
 | `Released` / `Unreleased` | PK of `releases`, one probe per row with a Release | Covered |
 | `Current` Sprint; filter values named by id | `uq_sprints_one_active`; PKs of `sprints`, `releases`, `work_items`, `planner`.`users`; tags by `uq_tags_name_value` | Covered |
-| Column counts of a board read (FR-KBN-035) | No filter: one `COUNT(*)` per column over `ix_board_cards_order (column_id, …)`. Filter: the same range joined to `work_items` by primary key, every card of the board visited once | Adequate: the `open` and `closed` columns of a board together hold every Work Item, so a filtered count visits up to the project's 10,000 Work Items plus the tag columns' cards; a list operation. That MariaDB 11.8 counts the unfiltered case from the index alone is not confirmed in its documentation (TOQ-056). |
+| Column counts of a board read (FR-KBN-035) | No filter: one `COUNT(*)` per column over `ix_board_cards_order (column_id, …)`. Filter: `open` and the tag columns, the same ranges joined to `work_items` by primary key; `closed`, the closed Work Items by `ix_work_items_state`, without a card | Adequate: a filtered count visits the open Work Items and the entries of the closed ones (P, rmp #304). |
 | WIP state of the board list (FR-KBN-037) | One `COUNT(*)` per tag column with a limit, over `ix_board_cards_order` | Covered |
 | Card contents: open blockers and child progress of a page (FR-KBN-040) | `ix_blockings_blocked`, then the blocker's PK (`closeddt`); `ix_work_items_parent (parent_id, parent_kind, closeddt)` | Covered |
 | Board switcher (FR-KBN-053, FR-KBN-054) | Scan of `boards` (`id`, `name`), sorted and searched in the business layer | Adequate: at most 65,535 rows (D2); names compared after `str::to_lowercase` [S158], which no collation gives (D5 also ignores accents). |
 | Distinct assignees of a project (filter suggestions) | `ix_work_items_assignee` | Covered |
 | Assignee eligibility (FR-WI-030) | PK of `users`; `uq_project_roles` | Covered |
-| Name to display of each distinct assignee of a response | PK of `users`, one read per distinct user | Covered |
-| Columns holding a card on one board (inferred source, FR-KBN-029) | `ix_board_cards_work_item (work_item_id)`, filtered by the board's column ids | Covered: one row per board column holding the Work Item |
+| Names to display of the users of a response | PK of `users`, one statement for all of them (`EXPLAIN`: `JSON_TABLE`, then `eq_ref` on `PRIMARY`) | Covered |
+| Columns holding a card of a Work Item (source of a move, card maintenance, FR-KBN-029) | `ix_board_cards_work_item (work_item_id)` | Covered: one row per column holding the Work Item |
 | Named Work Items of a bulk assignment | Primary key, one locking read per id | Covered |
 | Comments of a Work Item, by id | `ix_comments_work_item (work_item_id)` + `id` | Covered |
 | Tags of a Work Item; Work Items of a tag | PK of `work_item_tags`; `ix_work_item_tags_tag` | Covered |
 | Board column cards in order | `ix_board_cards_order (column_id, position)` + `work_item_id` (tie order) | Covered. Sprint/Release filter: PK lookups into `work_items`. |
-| Gantt (FR-VIEW-003…010) | Full `work_items` scan (10,000 rows), or the Sprint/Release index when filtered; all `sprints`, `releases` | Adequate: a list operation. No index added. |
+| Gantt (FR-VIEW-003…010) | Full `work_items` scan (10,000 rows), or the Sprint/Release index when filtered, of the rows with a date and without `description`; all `sprints`, `releases` | Adequate: a list operation. No index added. |
 | Work Items of a Sprint or a Release, unpaged (FR-SPR-030, FR-REL-027) | `ix_work_items_sprint` or `ix_work_items_release`, then a sort by `id` (`EXPLAIN` at 5,000 rows, 303 matching) | Covered |
 | Overview Work Item tree (FR-VIEW-019…027) | Full `work_items` primary-key scan (10,000 rows), Issues filtered out ([layered-architecture.md](layered-architecture.md#work-item-outline)) | Adequate: not a simple operation (NFR-PERF-004), WEBSITE only. No index added. |
 | Project audit log, either direction | Primary key, read from the start of the order to the end of the interval | Covered; [Cost of an offset](#cost-of-an-offset) |
-| `total` of a list ([layered-architecture.md](layered-architecture.md#capability-traits) R1) | `COUNT(*)` under the list's conditions, over the index that serves them; without conditions, over a secondary index alone: `uq_work_items_id_kind` for `work_items`, `ix_audit_log_entity` for the project and central `audit_log` (`EXPLAIN` at 5,000 rows per table, TOQ-057) | No index added; [Cost of an offset](#cost-of-an-offset) |
+| `total` of a list ([layered-architecture.md](layered-architecture.md#capability-traits) R1) | `COUNT(*)` under the list's conditions, over the index that serves them; without conditions, over a secondary index alone: `uq_work_items_id_kind` for `work_items`, `ix_audit_log_entity` for the central `audit_log` (`EXPLAIN` at 5,000 rows per table, TOQ-057). Project `audit_log`: the stored count, then the primary-key range after it (D34) | No index added; [Cost of an offset](#cost-of-an-offset) |
 | Projects readable by a user / members of a project | `ix_project_roles_user`; `uq_project_roles` | Covered |
 | Token by access credential; refresh credential by hash; login code by hash; session by id | `uq_tokens_access_hash`; `uq_refresh_credentials_hash`; PK of `auth_codes`; PK of `sessions` | Covered |
 | Active `login` tokens of a user on a device (FR-AUTH-048); active tokens of a user (token list) | `ix_tokens_user`, then a filter on `deviceid`, `kind`, `revoked`, `expiresdt` | Adequate: a user holds few tokens. No index added. |
@@ -1054,7 +1054,7 @@ Checked against the DDL of [database-schema.md](database-schema.md) and the NFR-
 | User search | Scan of `users` | Adequate ([above](#user-search)) |
 | Active users by `email` ([Member designation](#member-designation), [Work Item assignee](#work-item-assignee)) | Scan of `users`; no index on `email` | Adequate: as the user search (≥ 500 rows at NFR-PERF-001); owners only for membership, writers and readers of the project for the assignee. No index added. |
 
-Project migration 3 adds `ix_work_items_assignee` ([database-schema.md](database-schema.md#project-migration-3-work_item_assignee)); no other index was added to the project schema (migration 4 adds a column only). The `DATETIME(3)` migration widens the keys that contain `closeddt` or `createddt` ([database-schema.md](database-schema.md#project-migration-2-ms_dates_audit_changes)).
+Project migration 3 adds `ix_work_items_assignee` ([database-schema.md](database-schema.md#project-migration-3-work_item_assignee)) and migration 5 `ix_work_items_state` ([database-schema.md](database-schema.md#project-migration-5-list_totals)); no other index was added to the project schema (migration 4 adds a column only). The `DATETIME(3)` migration widens the keys that contain `closeddt` or `createddt` ([database-schema.md](database-schema.md#project-migration-2-ms_dates_audit_changes)).
 
 ### Cost of an offset
 
@@ -1064,9 +1064,9 @@ MariaDB finds the rows before the offset and steps over them [S170], so a page c
 |------|-----------------------------|------------|---------|
 | Work Items, a column's cards | 10,000 per project | 10,000 rows | 10,000 index entries; under a filter, up to 10,000 rows |
 | Comments of a Work Item | 100,000 per project, on average 10 per Work Item | the Work Item's comments | the same, through `ix_comments_work_item` |
-| Project audit log | 500,000 per project | 500,000 rows, `changes` included | 500,000 index entries on every full page, page 1 included |
+| Project audit log | 500,000 per project | 500,000 rows, `changes` included | the entries written since the count was last stored: from 5,000 on, a page that finds no write in progress stores it again; while none does, more (D34; P, rmp #304) |
 | Sprints, Releases, tags, boards, members, tokens, users, projects | tens to hundreds | the whole list | none while the list fits one page |
 
-Verdict: accepted. Lists have no latency target (NFR-PERF-004), and FR-PLT-025 requires the exact total. The audit log is the one list whose count grows without bound; at the performance test's load (200 requests/s, one `audit_list` in 19 steps) it counts about 10.5 × 500,000 ≈ 5.3 million index entries per second beside the simple operations, whose target (NFR-PERF-003) it could affect. The count reads only a secondary index (`EXPLAIN` at 5,000 entries); its cost at 500,000 entries is **not measured** (TOQ-057). "Newest first" (`order=desc`) keeps the recent entries on the cheap first pages.
+Verdict: accepted. Lists have no latency target (NFR-PERF-004), and FR-PLT-025 requires the exact total. The audit log is the one list that grows without bound; its count no longer does (D34, [Total of the audit log](data-integrity-and-concurrency.md#total-of-the-audit-log)).
 
 The title search behind the `parent` suggestions of the filter bar ([business-outputs.md](business-outputs.md#work-item-filter)) reads 21 items through `list_view`, so it also issues the count, whose result it does not use, when 21 or more Work Items match. Cost **not measured**.

@@ -161,6 +161,7 @@ async fn created_project_is_at_the_expected_version_with_baseline_rows_settings_
     .iter()
     .map(|table| format!("{table}|{host}|{full}|"))
     .collect();
+    expected_grants.push(format!("audit_checkpoint|{host}|Select,Update|"));
     expected_grants.push(format!("audit_log|{host}|Select,Insert|"));
     expected_grants.push(format!("schema_version|{host}|Select|"));
     expected_grants.sort();
@@ -172,7 +173,7 @@ async fn created_project_is_at_the_expected_version_with_baseline_rows_settings_
     .fetch_one(&mut root)
     .await
     .expect("count tables");
-    assert_eq!(tables, 14);
+    assert_eq!(tables, 15);
 
     // The runtime account can use the project.
     let mut runtime = connect(&set, &set.runtime).await;

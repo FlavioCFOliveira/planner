@@ -108,15 +108,17 @@ where
     pub fn runner(&self) -> TxRunner<'_, B, D> {
         TxRunner::new(&*self.source)
     }
+
+    /// The runner of the transactions that write Work Items, their tags, links and comments, and the
+    /// boards: they read the latest committed rows (data-integrity-and-concurrency.md L10).
+    #[must_use]
+    pub fn write_runner(&self) -> TxRunner<'_, B, D> {
+        TxRunner::read_committed(&*self.source)
+    }
 }
 
 /// The locked permission check of a write to `project` needing `need`, S on every row
 /// (data-integrity-and-concurrency.md, Permission check in writes).
-#[expect(
-    clippy::manual_async_fn,
-    reason = "the future is declared Send so callers need no auto-trait leakage through \
-              `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
-)]
 pub fn check_write<'a, B, R, C>(
     tx: &'a mut B::Tx<'_>,
     central: &'a R,
@@ -130,10 +132,65 @@ where
     R: ICentralRepositories<B>,
     C: IClock,
 {
+    check_write_with::<B, R, C>(
+        tx,
+        (central, clock),
+        caller,
+        project,
+        need,
+        LockModes::SHARED,
+    )
+}
+
+/// As [`check_write`], for an operation that must run alone in the project: X on the `projects`
+/// row, which waits for the writes in progress and holds back the next ones until the commit
+/// ([`LockModes::ALONE_IN_PROJECT`]).
+pub fn check_write_alone<'a, B, R, C>(
+    tx: &'a mut B::Tx<'_>,
+    central: &'a R,
+    clock: &'a C,
+    caller: &'a Caller,
+    project: &'a ProjectName,
+    need: Need,
+) -> impl Future<Output = Result<PermissionGrant, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+    C: IClock,
+{
+    check_write_with::<B, R, C>(
+        tx,
+        (central, clock),
+        caller,
+        project,
+        need,
+        LockModes::ALONE_IN_PROJECT,
+    )
+}
+
+/// The locked permission check of a write with the lock `modes` of its rows.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send so callers need no auto-trait leakage through \
+              `&mut B::Tx<'_>`, which rustc cannot prove (rust-lang/rust#100013)"
+)]
+fn check_write_with<'a, B, R, C>(
+    tx: &'a mut B::Tx<'_>,
+    (central, clock): (&'a R, &'a C),
+    caller: &'a Caller,
+    project: &'a ProjectName,
+    need: Need,
+    modes: LockModes,
+) -> impl Future<Output = Result<PermissionGrant, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+    C: IClock,
+{
     async move {
         Ok(central
             .permission(clock)
-            .check_write::<B>(tx, caller, project, need, LockModes::SHARED)
+            .check_write::<B>(tx, caller, project, need, modes)
             .await?)
     }
 }

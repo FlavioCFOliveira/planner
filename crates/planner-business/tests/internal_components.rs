@@ -124,6 +124,11 @@ impl planner_data::source::IDataSource<FakeBackend> for CountingSource {
         self.inner.begin().await
     }
 
+    async fn begin_read_committed(&self) -> Result<planner_testkit::fakes::FakeTx, DataError> {
+        self.counts.begin.fetch_add(1, Ordering::SeqCst);
+        self.inner.begin_read_committed().await
+    }
+
     async fn commit(&self, tx: planner_testkit::fakes::FakeTx) -> Result<(), DataError> {
         self.counts.commit.fetch_add(1, Ordering::SeqCst);
         self.inner.commit(tx).await

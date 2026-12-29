@@ -159,14 +159,14 @@ async fn project_migration_4_adds_the_wip_limit_and_its_check() {
         exec(&mut root, sql).await;
     }
 
-    // Migration 4 is `board_wip_limit`, the current project version (D33): two DDL steps, no
-    // GRANT step (TOQ-056).
+    // Migration 4 is `board_wip_limit` (D33): two DDL steps, no GRANT step (TOQ-056). Migration 5
+    // (`migration_list_totals.rs`) follows it.
     let migration_4 = PROJECT_CATALOGUE
         .iter()
         .find(|m| m.number == 4)
         .expect("project migration 4");
     assert_eq!(migration_4.name, "board_wip_limit");
-    assert_eq!(PROJECT_SCHEMA_VERSION, 4);
+    assert_eq!(PROJECT_SCHEMA_VERSION, 5);
     assert_eq!(migration_4.steps.len(), 2);
 
     // Interrupted after step 0's statement ran, its counter not moved: step 0 runs again on

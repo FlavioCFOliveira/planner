@@ -7,10 +7,12 @@
 //! * **before**: the lock order of the code before #181. The pair deadlocks: exactly one
 //!   session gets error 1213, the other completes, and the server's `Innodb_deadlocks` grows
 //!   by one;
-//! * **after**: the same statements in the order of the current code (the boards and columns
-//!   step first, never S then X on a column, the first-administrator scan before the own row).
-//!   The second session waits for the first, then completes: no 1213, `Innodb_deadlocks`
-//!   unchanged.
+//! * **after**: the same statements in the order of the current code (an operation that changes the
+//!   boards or a tag's name alone in the project, X on its `projects` row; the columns a card enters
+//!   X, after the Work Item and before any card; READ COMMITTED; the link changes one after the other
+//!   under the `project_settings` row; the first-administrator scan before the own row). The second
+//!   session waits for the first only where the test says so, then completes: no 1213,
+//!   `Innodb_deadlocks` unchanged. (L3, L10…L12; rmp #303, #306.)
 //!
 //! The statements mirror the repositories' locking reads and writes (`FOR UPDATE` is X,
 //! `LOCK IN SHARE MODE` is S); the steps that do not take a conflicting lock are left out.
@@ -18,7 +20,9 @@
 //! served by a covering secondary index locks no clustered record, so it would not show the
 //! conflicts. The
 //! same pairs run through the services of the current server, 50 times each, in
-//! `crates/planner-server/tests/deadlocks.rs`.
+//! `crates/planner-server/tests/deadlocks.rs`. The "after" halves are written by hand: that the
+//! repositories issue such statements is proved there and, step by step on the repositories, in
+//! `lock_order.rs`.
 
 mod support_repo;
 
@@ -169,6 +173,7 @@ impl Fixture {
              INSERT INTO `{db}`.`work_item_tags` (work_item_id, tag_id) VALUES (1, 2), (2, 1); \
              INSERT INTO `{db}`.`board_cards` (column_id, work_item_id, position) VALUES \
                (3, 1, 1), (1, 2, 1), (1, 3, 2); \
+             INSERT INTO `planner`.`projects` (id, name, state) VALUES (1, 'alpha', 'active'); \
              INSERT INTO `planner`.`users` (id, idp_subject, is_admin) VALUES \
                (1, 'admin', 1), (2, 'target', 0), (3, 'first-admin', 0)"
         );
@@ -253,7 +258,7 @@ async fn assert_no_deadlock(fixture: &mut Fixture, name: &str, run: impl AsyncFn
 /// Board configuration change (B) against a Work Item close (A). Before: the close took X on
 /// the Work Item, then S on the boards for the card sync; the change took X on the board and
 /// its columns, then inserted the new column's cards, whose foreign-key check takes S on the
-/// Work Item. After: both take the boards and columns step first.
+/// Work Item. After: the change waits, alone in the project, for the close.
 #[tokio::test]
 async fn board_update_vs_close() {
     let mut fixture = Fixture::new().await;
@@ -297,53 +302,34 @@ async fn board_update_vs_close() {
     .await
     .expect("reset");
 
-    assert_no_deadlock(
-        &mut fixture,
-        "board update vs close",
-        async |f: &Fixture| {
-            let (a, mut b) = f.sessions().await;
-            a.ok("BEGIN").await;
-            a.ok(&f.sql("SELECT * FROM `{db}`.boards ORDER BY id LOCK IN SHARE MODE"))
-                .await;
-            a.ok(&f.sql("SELECT * FROM `{db}`.board_columns ORDER BY id FOR UPDATE"))
-                .await;
-            a.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 2 FOR UPDATE"))
-                .await;
-            a.ok(&f.sql("UPDATE `{db}`.work_items SET closeddt = UTC_TIMESTAMP() WHERE id = 2"))
-                .await;
-            b.ok("BEGIN").await;
-            b.waits(&f.sql("SELECT * FROM `{db}`.boards WHERE id = 1 FOR UPDATE"))
-                .await;
-            a.ok(&f.sql("DELETE FROM `{db}`.board_cards WHERE column_id = 1 AND work_item_id = 2"))
-                .await;
-            a.ok(&f.sql(
-            "INSERT INTO `{db}`.board_cards (column_id, work_item_id, position) VALUES (2, 2, 1)",
-        ))
-        .await;
-            a.ok("COMMIT").await;
-            assert_eq!(b.resumed().await, Ok(()));
-            b.ok(&f.sql(
-                "SELECT * FROM `{db}`.board_columns WHERE board_id = 1 ORDER BY id FOR UPDATE",
-            ))
-            .await;
-            b.ok(&f.sql(
-                "INSERT INTO `{db}`.board_columns (id, board_id, kind, tag_id, position) \
-             VALUES (4, 1, 'tag', 1, 2)",
-            ))
-            .await;
-            b.ok(&f.sql(
-            "INSERT INTO `{db}`.board_cards (column_id, work_item_id, position) VALUES (4, 2, 1)",
-        ))
-        .await;
-            b.ok("COMMIT").await;
-        },
-    )
+    assert_no_deadlock(&mut fixture, "board update vs close", async |f: &Fixture| {
+        let (a, mut b) = f.sessions().await;
+        a.ok("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await;
+        a.ok("BEGIN").await;
+        a.ok("SELECT * FROM `planner`.projects WHERE id = 1 LOCK IN SHARE MODE").await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 2 FOR UPDATE")).await;
+        a.ok(&f.sql("UPDATE `{db}`.work_items SET closeddt = UTC_TIMESTAMP() WHERE id = 2")).await;
+        b.ok("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await;
+        b.ok("BEGIN").await;
+        b.waits("SELECT * FROM `planner`.projects WHERE id = 1 FOR UPDATE").await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.board_columns WHERE id = 2 FOR UPDATE")).await;
+        a.ok(&f.sql("SELECT MAX(position) FROM `{db}`.board_cards WHERE column_id = 2")).await;
+        a.ok(&f.sql("INSERT INTO `{db}`.board_cards (column_id, work_item_id, position) VALUES (2, 2, 1)")).await;
+        a.ok(&f.sql("DELETE FROM `{db}`.board_cards WHERE column_id = 1 AND work_item_id = 2")).await;
+        a.ok("COMMIT").await;
+        assert_eq!(b.resumed().await, Ok(()));
+        b.ok(&f.sql("SELECT * FROM `{db}`.boards WHERE id = 1 FOR UPDATE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.board_columns WHERE board_id = 1 ORDER BY id FOR UPDATE")).await;
+        b.ok(&f.sql("INSERT INTO `{db}`.board_columns (id, board_id, kind, tag_id, position) VALUES (4, 1, 'tag', 1, 2)")).await;
+        b.ok(&f.sql("INSERT INTO `{db}`.board_cards (column_id, work_item_id, position) VALUES (4, 2, 1)")).await;
+        b.ok("COMMIT").await;
+    })
     .await;
 }
 
 /// Two card syncs (two Work Item creations appending to `open`). Before: each read every board
-/// and column with S, then asked for X on the target column. After: S on the boards and X on
-/// every column first.
+/// and column with S, then asked for X on the target column. After: neither locks a column before
+/// it puts its card there, X at once.
 #[tokio::test]
 async fn two_concurrent_card_syncs() {
     let mut fixture = Fixture::new().await;
@@ -373,44 +359,31 @@ async fn two_concurrent_card_syncs() {
     .await;
 
     assert_no_deadlock(&mut fixture, "two card syncs", async |f: &Fixture| {
+        // Both are created at once; only the end of the first, once it holds the column, is waited for.
         let (a, mut b) = f.sessions().await;
+        a.ok("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await;
         a.ok("BEGIN").await;
-        a.ok(&f.sql("SELECT * FROM `{db}`.boards ORDER BY id LOCK IN SHARE MODE"))
-            .await;
-        a.ok(&f.sql("SELECT * FROM `{db}`.board_columns ORDER BY id FOR UPDATE"))
-            .await;
+        b.ok("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await;
         b.ok("BEGIN").await;
-        b.ok(&f.sql("SELECT * FROM `{db}`.boards ORDER BY id LOCK IN SHARE MODE"))
-            .await;
-        b.waits(&f.sql("SELECT * FROM `{db}`.board_columns ORDER BY id FOR UPDATE"))
-            .await;
-        a.ok(&f.sql(
-            "INSERT INTO `{db}`.work_items (id, kind, title, description) \
-             VALUES (20, 'task', 'new', 'd')",
-        ))
-        .await;
-        a.ok(&f.sql(
-            "INSERT INTO `{db}`.board_cards (column_id, work_item_id, position) VALUES (1, 20, 3)",
-        ))
-        .await;
+        a.ok("SELECT * FROM `planner`.projects WHERE id = 1 LOCK IN SHARE MODE").await;
+        b.ok("SELECT * FROM `planner`.projects WHERE id = 1 LOCK IN SHARE MODE").await;
+        a.ok(&f.sql("INSERT INTO `{db}`.work_items (id, kind, title, description) VALUES (20, 'task', 'new', 'd')")).await;
+        b.ok(&f.sql("INSERT INTO `{db}`.work_items (id, kind, title, description) VALUES (21, 'task', 'new', 'd')")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.board_columns WHERE id = 1 FOR UPDATE")).await;
+        a.ok(&f.sql("SELECT MAX(position) FROM `{db}`.board_cards WHERE column_id = 1")).await;
+        a.ok(&f.sql("INSERT INTO `{db}`.board_cards (column_id, work_item_id, position) VALUES (1, 20, 3)")).await;
+        b.waits(&f.sql("SELECT * FROM `{db}`.board_columns WHERE id = 1 FOR UPDATE")).await;
         a.ok("COMMIT").await;
         assert_eq!(b.resumed().await, Ok(()));
-        b.ok(&f.sql(
-            "INSERT INTO `{db}`.work_items (id, kind, title, description) \
-             VALUES (21, 'task', 'new', 'd')",
-        ))
-        .await;
-        b.ok(&f.sql(
-            "INSERT INTO `{db}`.board_cards (column_id, work_item_id, position) VALUES (1, 21, 4)",
-        ))
-        .await;
+        b.ok(&f.sql("SELECT MAX(position) FROM `{db}`.board_cards WHERE column_id = 1")).await;
+        b.ok(&f.sql("INSERT INTO `{db}`.board_cards (column_id, work_item_id, position) VALUES (1, 21, 4)")).await;
         b.ok("COMMIT").await;
     })
     .await;
 }
 
 /// Two reorders of one column. Before: S on the board and its columns, then X on the column.
-/// After: S on the board and X on its columns in one step.
+/// After: X on the one column, at once.
 #[tokio::test]
 async fn two_reorders_of_one_board() {
     let mut fixture = Fixture::new().await;
@@ -438,28 +411,20 @@ async fn two_reorders_of_one_board() {
 
     assert_no_deadlock(&mut fixture, "two reorders", async |f: &Fixture| {
         let (a, mut b) = f.sessions().await;
+        a.ok("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await;
         a.ok("BEGIN").await;
-        a.ok(&f.sql("SELECT * FROM `{db}`.boards WHERE id = 1 LOCK IN SHARE MODE"))
-            .await;
-        a.ok(&f.sql("SELECT * FROM `{db}`.board_columns WHERE board_id = 1 ORDER BY id FOR UPDATE"))
-            .await;
+        b.ok("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await;
         b.ok("BEGIN").await;
-        b.ok(&f.sql("SELECT * FROM `{db}`.boards WHERE id = 1 LOCK IN SHARE MODE"))
-            .await;
-        b.waits(
-            &f.sql("SELECT * FROM `{db}`.board_columns WHERE board_id = 1 ORDER BY id FOR UPDATE"),
-        )
-        .await;
-        a.ok(&f.sql("SELECT * FROM `{db}`.board_cards WHERE column_id = 1 FOR UPDATE"))
-            .await;
-        a.ok(&f.sql("UPDATE `{db}`.board_cards SET position = 3 - position WHERE column_id = 1"))
-            .await;
+        a.ok("SELECT * FROM `planner`.projects WHERE id = 1 LOCK IN SHARE MODE").await;
+        b.ok("SELECT * FROM `planner`.projects WHERE id = 1 LOCK IN SHARE MODE").await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.board_columns WHERE id = 1 FOR UPDATE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.board_cards WHERE column_id = 1 FOR UPDATE")).await;
+        b.waits(&f.sql("SELECT * FROM `{db}`.board_columns WHERE id = 1 FOR UPDATE")).await;
+        a.ok(&f.sql("UPDATE `{db}`.board_cards SET position = 3 - position WHERE column_id = 1 AND work_item_id IN (2, 3)")).await;
         a.ok("COMMIT").await;
         assert_eq!(b.resumed().await, Ok(()));
-        b.ok(&f.sql("SELECT * FROM `{db}`.board_cards WHERE column_id = 1 FOR UPDATE"))
-            .await;
-        b.ok(&f.sql("UPDATE `{db}`.board_cards SET position = 3 - position WHERE column_id = 1"))
-            .await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.board_cards WHERE column_id = 1 FOR UPDATE")).await;
+        b.ok(&f.sql("UPDATE `{db}`.board_cards SET position = 3 - position WHERE column_id = 1 AND work_item_id IN (2, 3)")).await;
         b.ok("COMMIT").await;
     })
     .await;
@@ -469,8 +434,8 @@ async fn two_reorders_of_one_board() {
 /// column of board 1, is deleted (B). Before: the application held X on the Work Item and
 /// asked for S on the boards for the card sync; the deletion held X on the tag, its
 /// assignments and the board, then appended the Work Item to `open`, a `board_cards` insert
-/// whose foreign-key check takes S on the Work Item. After: both take the boards and columns
-/// step first (S and X for the application, X and X for the deletion).
+/// whose foreign-key check takes S on the Work Item. After: the deletion waits, alone in the project,
+/// for the application.
 #[tokio::test]
 async fn tag_apply_vs_tag_delete() {
     let mut fixture = Fixture::new().await;
@@ -511,43 +476,28 @@ async fn tag_apply_vs_tag_delete() {
     drop(fixture);
     let mut fixture = Fixture::new().await;
 
-    assert_no_deadlock(
-        &mut fixture,
-        "tag apply vs tag delete",
-        async |f: &Fixture| {
-            let (a, mut b) = f.sessions().await;
-            a.ok("BEGIN").await;
-            a.ok(&f.sql("SELECT * FROM `{db}`.boards ORDER BY id LOCK IN SHARE MODE"))
-                .await;
-            a.ok(&f.sql("SELECT * FROM `{db}`.board_columns ORDER BY id FOR UPDATE"))
-                .await;
-            a.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 1 FOR UPDATE"))
-                .await;
-            a.ok(&f.sql("SELECT * FROM `{db}`.tags WHERE id = 1 LOCK IN SHARE MODE"))
-                .await;
-            a.ok(&f.sql("INSERT INTO `{db}`.work_item_tags (work_item_id, tag_id) VALUES (1, 1)"))
-                .await;
-            b.ok("BEGIN").await;
-            b.waits(&f.sql("SELECT * FROM `{db}`.boards ORDER BY id FOR UPDATE"))
-                .await;
-            a.ok("COMMIT").await;
-            assert_eq!(b.resumed().await, Ok(()));
-            b.ok(&f.sql("SELECT * FROM `{db}`.board_columns ORDER BY id FOR UPDATE"))
-                .await;
-            b.ok(&f.sql("SELECT * FROM `{db}`.work_items ORDER BY id LOCK IN SHARE MODE"))
-                .await;
-            b.ok(&f.sql("SELECT * FROM `{db}`.tags WHERE id = 2 FOR UPDATE"))
-                .await;
-            b.ok(&f.sql("SELECT * FROM `{db}`.work_item_tags WHERE tag_id = 2 FOR UPDATE"))
-                .await;
-            b.ok(&f.sql("DELETE FROM `{db}`.tags WHERE id = 2")).await;
-            b.ok(&f.sql(
-            "INSERT INTO `{db}`.board_cards (column_id, work_item_id, position) VALUES (1, 1, 3)",
-        ))
-        .await;
-            b.ok("COMMIT").await;
-        },
-    )
+    assert_no_deadlock(&mut fixture, "tag apply vs tag delete", async |f: &Fixture| {
+        let (a, mut b) = f.sessions().await;
+        a.ok("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await;
+        a.ok("BEGIN").await;
+        a.ok("SELECT * FROM `planner`.projects WHERE id = 1 LOCK IN SHARE MODE").await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 1 FOR UPDATE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.tags WHERE id = 1 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("INSERT INTO `{db}`.work_item_tags (work_item_id, tag_id) VALUES (1, 1)")).await;
+        b.ok("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await;
+        b.ok("BEGIN").await;
+        b.waits("SELECT * FROM `planner`.projects WHERE id = 1 FOR UPDATE").await;
+        a.ok("COMMIT").await;
+        assert_eq!(b.resumed().await, Ok(()));
+        b.ok(&f.sql("SELECT * FROM `{db}`.boards ORDER BY id FOR UPDATE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.board_columns ORDER BY id FOR UPDATE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.work_items ORDER BY id LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.tags WHERE id = 2 FOR UPDATE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.work_item_tags WHERE tag_id = 2 FOR UPDATE")).await;
+        b.ok(&f.sql("DELETE FROM `{db}`.tags WHERE id = 2")).await;
+        b.ok(&f.sql("INSERT INTO `{db}`.board_cards (column_id, work_item_id, position) VALUES (1, 1, 3)")).await;
+        b.ok("COMMIT").await;
+    })
     .await;
 }
 
@@ -600,5 +550,76 @@ async fn deactivation_vs_first_admin_login() {
             b.ok("COMMIT").await;
         },
     )
+    .await;
+}
+
+/// Two blocking links between different Work Items of one project (rmp #306). Before: each read the
+/// link sets of its ends with S, whose gaps are those of the other's while the table is empty or its
+/// links are few, and only then took the `project_settings` row, so the first insert waited for the gap
+/// of the second transaction, and the second for that row. After: the row first, before any Work Item
+/// and any link, at READ COMMITTED: the second waits, and nothing else.
+#[tokio::test]
+async fn two_blocking_links_of_different_work_items() {
+    let mut fixture = Fixture::new().await;
+    sqlx::raw_sql(AssertSqlSafe(fixture.sql(
+        "INSERT INTO `{db}`.work_items (id, kind, title, description) VALUES (30, 'issue', 'i', 'd'), (31, 'issue', 'j', 'd')",
+    )))
+    .execute(&mut fixture.observer)
+    .await
+    .expect("two Issues");
+    assert_deadlocks(&mut fixture, "two links", async |f: &Fixture| {
+        let (mut a, b) = f.sessions().await;
+        a.ok("BEGIN").await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 2 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 30 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocker_id = 2 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocked_id = 2 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocker_id = 30 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocked_id = 30 LOCK IN SHARE MODE")).await;
+        b.ok("BEGIN").await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 3 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 31 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocker_id = 3 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocked_id = 3 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocker_id = 31 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocked_id = 31 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.project_settings WHERE id = 1 FOR UPDATE")).await;
+        a.waits(&f.sql("INSERT INTO `{db}`.blockings (blocker_id, blocker_kind, blocked_id) VALUES (30, 'issue', 2)")).await;
+        deadlock(&b, &mut a, &f.sql("SELECT * FROM `{db}`.project_settings WHERE id = 1 FOR UPDATE")).await
+    })
+    .await;
+    sqlx::raw_sql(AssertSqlSafe(fixture.sql("DELETE FROM `{db}`.blockings")))
+        .execute(&mut fixture.observer)
+        .await
+        .expect("reset");
+
+    assert_no_deadlock(&mut fixture, "two links", async |f: &Fixture| {
+        let (a, mut b) = f.sessions().await;
+        a.ok("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await;
+        a.ok("BEGIN").await;
+        b.ok("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await;
+        b.ok("BEGIN").await;
+        a.ok("SELECT * FROM `planner`.projects WHERE id = 1 LOCK IN SHARE MODE").await;
+        b.ok("SELECT * FROM `planner`.projects WHERE id = 1 LOCK IN SHARE MODE").await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.project_settings WHERE id = 1 FOR UPDATE")).await;
+        b.waits(&f.sql("SELECT * FROM `{db}`.project_settings WHERE id = 1 FOR UPDATE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 2 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 30 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocker_id = 2 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocked_id = 2 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocker_id = 30 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocked_id = 30 LOCK IN SHARE MODE")).await;
+        a.ok(&f.sql("INSERT INTO `{db}`.blockings (blocker_id, blocker_kind, blocked_id) VALUES (30, 'issue', 2)")).await;
+        a.ok("COMMIT").await;
+        assert_eq!(b.resumed().await, Ok(()));
+        b.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 3 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.work_items WHERE id = 31 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocker_id = 3 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocked_id = 3 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocker_id = 31 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("SELECT * FROM `{db}`.blockings WHERE blocked_id = 31 LOCK IN SHARE MODE")).await;
+        b.ok(&f.sql("INSERT INTO `{db}`.blockings (blocker_id, blocker_kind, blocked_id) VALUES (31, 'issue', 3)")).await;
+        b.ok("COMMIT").await;
+    })
     .await;
 }

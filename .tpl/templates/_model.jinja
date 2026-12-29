@@ -27,6 +27,9 @@
                                               (no `?`), false drops it,
     is never required.
 
+  `audit_checkpoint` is absent from the map too: the repository of `audit_log` reads and writes its
+  one row by hand (database-schema.md D34).
+
   Tables absent from both maps (`schema_version`, `schema_migrations`) belong to the
   migrator and the provisioner (LA6): they get validation rules and row structs, no
   repository SQL.

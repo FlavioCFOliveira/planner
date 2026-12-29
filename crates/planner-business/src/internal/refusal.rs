@@ -96,11 +96,11 @@ pub fn conflict(code: Code, requirement: &'static str, detail: &str) -> Business
 pub fn has_items(
     code: Code,
     requirement: &'static str,
-    assigned: &[planner_domain::entities::WorkItem],
+    assigned: &[planner_domain::ids::WorkItemId],
 ) -> BusinessError {
     let detail = crate::internal::tx_runner::constraint_detail(code)
         .unwrap_or("Work Items are assigned to it, so it cannot be deleted.");
-    let mut ids: Vec<u32> = assigned.iter().map(|w| w.id.get()).collect();
+    let mut ids: Vec<u32> = assigned.iter().map(|id| id.get()).collect();
     ids.sort_unstable();
     conflict(code, requirement, detail).with_extension(ErrorExtension::AssignedItems(ids))
 }

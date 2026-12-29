@@ -3,7 +3,7 @@
 //! assignee (FR-WI-030, FR-WI-031), and the `UserRef` of each distinct assignee of an output,
 //! with whether the user has a photo for a card (FR-WI-037, FR-KBN-040).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use planner_business_contracts::dto::UserRef;
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
@@ -141,7 +141,7 @@ where
 ///
 /// As [`user_refs`].
 pub async fn add_user_refs<B, R>(
-    mut tx: Option<&mut B::Tx<'_>>,
+    tx: Option<&mut B::Tx<'_>>,
     central: &R,
     refs: &mut BTreeMap<UserId, UserRef>,
     ids: impl IntoIterator<Item = UserId>,
@@ -150,16 +150,34 @@ where
     B: IDataBackend,
     R: ICentralRepositories<B>,
 {
-    for id in ids {
-        if refs.contains_key(&id) {
-            continue;
-        }
-        let user = users::get::<B, R::Users>(central.users(), tx.as_deref_mut(), &id)
-            .await?
-            .ok_or_else(|| internal("a Work Item names an assignee without a users row"))?;
+    let ids: BTreeSet<UserId> = ids.into_iter().collect();
+    for (id, user) in read_assignees::<B, R>(tx, central, ids, |id| refs.contains_key(id)).await? {
         refs.insert(id, user_ref(&user));
     }
     Ok(())
+}
+
+/// The rows of the users of `ids` that are not `known`, in one statement, or none when there is
+/// nobody to read. Users are never deleted (FR-IDN-011): a missing row is a defect.
+async fn read_assignees<B, R>(
+    tx: Option<&mut B::Tx<'_>>,
+    central: &R,
+    ids: BTreeSet<UserId>,
+    known: impl Fn(&UserId) -> bool,
+) -> Result<BTreeMap<UserId, User>, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+{
+    let wanted: Vec<UserId> = ids.into_iter().filter(|id| !known(id)).collect();
+    if wanted.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let found = calls::users_by_ids::<B, R::Users>(central.users(), tx, &wanted).await?;
+    if found.len() < wanted.len() {
+        return Err(internal("a Work Item names an assignee without a users row").into());
+    }
+    Ok(found)
 }
 
 /// The assignee of a card: the `UserRef` and whether the user has a photo (FR-KBN-040,
@@ -174,7 +192,7 @@ pub type CardAssignee = (UserRef, bool);
 ///
 /// As [`user_refs`].
 pub async fn add_card_assignees<B, R>(
-    mut tx: Option<&mut B::Tx<'_>>,
+    tx: Option<&mut B::Tx<'_>>,
     central: &R,
     cards: &mut BTreeMap<UserId, CardAssignee>,
     ids: impl IntoIterator<Item = UserId>,
@@ -183,13 +201,8 @@ where
     B: IDataBackend,
     R: ICentralRepositories<B>,
 {
-    for id in ids {
-        if cards.contains_key(&id) {
-            continue;
-        }
-        let user = users::get::<B, R::Users>(central.users(), tx.as_deref_mut(), &id)
-            .await?
-            .ok_or_else(|| internal("a Work Item names an assignee without a users row"))?;
+    let ids: BTreeSet<UserId> = ids.into_iter().collect();
+    for (id, user) in read_assignees::<B, R>(tx, central, ids, |id| cards.contains_key(id)).await? {
         cards.insert(id, (user_ref(&user), user.photo.is_some()));
     }
     Ok(())

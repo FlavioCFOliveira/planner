@@ -597,3 +597,36 @@ async fn mediumint_ids_above_255_round_trip() {
         [named(a, Some("Big A")), named(b, Some("Big B"))]
     );
 }
+
+/// The users that one answer names, in one statement: each once, in ascending id, the unknown ones
+/// left out, and no statement for nobody.
+#[tokio::test]
+async fn list_by_ids_reads_each_user_once() {
+    let env = Env::central().await;
+    let repo = UserRepository::new(env.pool.clone());
+    let mut users = Vec::new();
+    for n in 0..60 {
+        let new = new_user(
+            &format!("many-{n}"),
+            Some(&format!("User {n}")),
+            None,
+            false,
+        );
+        users.push(repo.create(None, &S, &new).await.expect("create"));
+    }
+    let unknown = UserId::new(support_repo::MEDIUMINT_MAX).expect("id");
+    let wanted: Vec<UserId> = users
+        .iter()
+        .rev()
+        .chain([&unknown, &users[0]])
+        .copied()
+        .collect();
+    let found = repo.list_by_ids(None, &wanted).await.expect("read");
+    assert_eq!(found.iter().map(|u| u.id).collect::<Vec<_>>(), users);
+    assert_eq!(
+        Some(&found[7]),
+        repo.get(None, &S, &users[7]).await.expect("get").as_ref()
+    );
+    let closed = UserRepository::new(env.closed_pool().await);
+    assert_eq!(closed.list_by_ids(None, &[]).await.expect("nobody"), []);
+}

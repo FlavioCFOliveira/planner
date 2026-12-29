@@ -72,6 +72,12 @@ pub(crate) fn map_insert_error(table: &'static str, error: sqlx::Error) -> DataE
     }
 }
 
+/// Whether `error` is that of a lock that was not free: the timeout of a wait, or a `NOWAIT` read,
+/// which gives it at once.
+pub(crate) fn is_lock_not_free(error: &sqlx::Error) -> bool {
+    server_number(error) == Some(ER_LOCK_WAIT_TIMEOUT)
+}
+
 /// The MariaDB error number of `error`, when the server returned one.
 fn server_number(error: &sqlx::Error) -> Option<u16> {
     match error {

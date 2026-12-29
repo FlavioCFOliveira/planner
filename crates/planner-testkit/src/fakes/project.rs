@@ -12,13 +12,14 @@ use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, Page, PageRequest};
 use planner_data::query::{Condition, ReleaseState, Search, WorkItemQuery};
 use planner_data::repositories::{
-    ActivityFilter, ActivityKey, ActivityPage, AssignedTo, AssignedWorkItem, BlockingFilter,
-    BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress, CommentFilter,
-    IBlockingRepository, IBoardCardRepository, IBoardColumnRepository, IBoardRepository,
-    ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository, IReleaseRepository,
-    ISprintRepository, ITagRepository, IWorkItemRepository, IWorkItemTagRepository, OutlineScope,
-    ProjectAuditLogFilter, ProjectSettingsFilter, ReleaseFilter, SprintFilter, TagFilter,
-    WorkItemEnds, WorkItemFilter, WorkItemOutline, WorkItemTagFilter,
+    ActivityFilter, ActivityKey, ActivityPage, AssignedTo, AssignedWorkItem, AuditPage,
+    BlockingFilter, BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress, CommentFilter,
+    DatedWorkItem, IBlockingRepository, IBoardCardRepository, IBoardColumnRepository,
+    IBoardRepository, ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository,
+    IReleaseRepository, ISprintRepository, ITagRepository, IWorkItemRepository,
+    IWorkItemTagRepository, OutlineScope, ProjectAuditLogFilter, ProjectSettingsFilter,
+    ReleaseFilter, SprintFilter, TagFilter, WorkItemEnds, WorkItemFilter, WorkItemOutline,
+    WorkItemTagFilter,
 };
 use planner_domain::entities::{
     AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
@@ -682,6 +683,17 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
         })
     }
 
+    async fn lock_ids_assigned(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        to: AssignedTo,
+        _: LockMode,
+    ) -> Result<Vec<WorkItemId>, DataError> {
+        let assigned = self.list_assigned(Some(tx), project, to).await?;
+        Ok(assigned.iter().map(|w| w.id).collect())
+    }
+
     async fn list_outline(
         &self,
         tx: Option<&mut Tx<'_>>,
@@ -758,6 +770,55 @@ impl IWorkItemRepository<FakeBackend> for FakeWorkItemRepository {
                 .cloned()
                 .collect();
             Ok(page_of(items, page))
+        })
+    }
+
+    async fn count_view(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        query: &WorkItemQuery,
+    ) -> Result<u32, DataError> {
+        self.faults.check()?;
+        check_query(query)?;
+        self.data.read(tx, |state| {
+            let db = state.project(project)?;
+            let items = db.work_items.rows.values();
+            Ok(fake_count(
+                items.filter(|w| query_matches(db, w, query)).count(),
+            ))
+        })
+    }
+
+    async fn list_dated(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &WorkItemFilter,
+    ) -> Result<Vec<DatedWorkItem>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .work_items
+                .rows
+                .values()
+                .filter(|w| Self::matches(state, project, w, filter))
+                .map(|w| DatedWorkItem {
+                    id: w.id,
+                    title: w.title.clone(),
+                    planstart: w.planstart,
+                    planend: w.planend,
+                    starteddt: w.starteddt,
+                    closeddt: w.closeddt(),
+                })
+                .filter(|w| {
+                    w.planstart.is_some()
+                        || w.planend.is_some()
+                        || w.starteddt.is_some()
+                        || w.closeddt.is_some()
+                })
+                .collect())
         })
     }
 
@@ -1927,14 +1988,26 @@ impl IDeleteRepository<FakeBackend> for FakeBoardCardRepository {
 }
 
 impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
-    async fn lock_max_position(
+    async fn lock_cards_of_column(
         &self,
         tx: &mut Tx<'_>,
         project: &ProjectName,
         column: BoardColumnId,
-        _: LockMode,
-    ) -> Result<Option<u32>, DataError> {
+    ) -> Result<Vec<BoardCard>, DataError> {
         // The fakes do not model locks: a locking read is a plain read (module documentation).
+        let filter = BoardCardFilter {
+            column: Some(column),
+            wiid: None,
+        };
+        self.list_all(Some(tx), project, &filter).await
+    }
+
+    async fn max_position(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        column: BoardColumnId,
+    ) -> Result<Option<u32>, DataError> {
         self.faults.check()?;
         self.data.read(Some(tx), |state| {
             Ok(state
@@ -1970,19 +2043,19 @@ impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
         })
     }
 
-    async fn renumber(
+    async fn set_positions(
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
         column: BoardColumnId,
-        wiids: &[WorkItemId],
+        positions: &[(WorkItemId, u32)],
     ) -> Result<(), DataError> {
         self.faults.check()?;
         self.data.write(tx, |state| {
             let db = state.project_mut(project)?;
-            for (position, wiid) in (1u32..).zip(wiids) {
+            for (wiid, position) in positions {
                 if let Some(card) = db.board_cards.rows.get_mut(&(column, *wiid)) {
-                    card.set_position(position);
+                    card.set_position(*position);
                 }
             }
             Ok(())
@@ -2082,29 +2155,6 @@ impl IBoardCardRepository<FakeBackend> for FakeBoardCardRepository {
             Ok(out)
         })
     }
-
-    async fn lock_columns_of_work_item(
-        &self,
-        tx: &mut Tx<'_>,
-        project: &ProjectName,
-        wiid: WorkItemId,
-        columns: &[BoardColumnId],
-        _: LockMode,
-    ) -> Result<Vec<BoardColumnId>, DataError> {
-        self.faults.check()?;
-        self.data.read(Some(tx), |state| {
-            let mut found: Vec<BoardColumnId> = state
-                .project(project)?
-                .board_cards
-                .rows
-                .keys()
-                .filter(|&&(column, w)| w == wiid && columns.contains(&column))
-                .map(|&(column, _)| column)
-                .collect();
-            found.sort_unstable();
-            Ok(found)
-        })
-    }
 }
 
 // --- audit_log (project) ---------------------------------------------------------------------
@@ -2190,6 +2240,50 @@ impl IProjectAuditLogRepository<FakeBackend> for FakeProjectAuditLogRepository {
             }
             Ok(())
         })
+    }
+
+    async fn page(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        page: &PageRequest,
+    ) -> Result<AuditPage, DataError> {
+        let page = self
+            .list(tx, project, &ProjectAuditLogFilter {}, page)
+            .await?;
+        // The fake stores no count, so the total counts every entry.
+        Ok(AuditPage {
+            counted: page.total,
+            page,
+        })
+    }
+
+    async fn last_id(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Option<AuditEntryId>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .project(project)?
+                .audit_log
+                .rows
+                .keys()
+                .next_back()
+                .copied())
+        })
+    }
+
+    async fn store_count(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        _: AuditEntryId,
+    ) -> Result<bool, DataError> {
+        self.faults.check()?;
+        self.data
+            .read(tx, |state| state.project(project).map(|_| false))
     }
 
     async fn list_work_item_activity(

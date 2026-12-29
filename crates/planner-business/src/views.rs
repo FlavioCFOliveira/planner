@@ -24,11 +24,11 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::{Order, PageRequest};
 use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
-    AssignedTo, OutlineScope, ProjectRoleFilter, ReleaseFilter, SprintFilter, TagFilter,
-    WorkItemFilter, WorkItemOutline,
+    AssignedTo, DatedWorkItem, OutlineScope, ProjectRoleFilter, ReleaseFilter, SprintFilter,
+    TagFilter, WorkItemFilter, WorkItemOutline,
 };
 use planner_data::source::IDataSource;
-use planner_domain::entities::{Release, Sprint, Tag, WorkItem};
+use planner_domain::entities::{Release, Sprint, Tag};
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::{ProjectId, ReleaseId, SprintId, UserId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
@@ -42,7 +42,7 @@ use crate::internal::filter::{self, LabelSearch};
 use crate::internal::input::{Fields, invalid_field, trimmed, work_item_path};
 use crate::internal::outputs::{progress, user_ref};
 use crate::internal::permission::Need;
-use crate::internal::plumbing::central::{project_roles, users};
+use crate::internal::plumbing::central::project_roles;
 use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::{self, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
@@ -96,7 +96,7 @@ where
             ..WorkItemFilter::default()
         };
         let items =
-            work_items::list_all::<B, P::WorkItems>(repositories.work_items(), None, name, &filter)
+            calls::dated_work_items::<B, P::WorkItems>(repositories.work_items(), name, &filter)
                 .await
                 .map_err(from_op)?;
         let sprints = self.sprints(name).await?;
@@ -497,16 +497,20 @@ where
             project_roles::list_all::<B, R::ProjectRoles>(central.project_roles(), None, &filter)
                 .await
                 .map_err(from_op)?;
+        let ids: Vec<UserId> = roles
+            .iter()
+            .map(planner_domain::entities::ProjectRole::user)
+            .collect();
+        let named = calls::users_by_ids::<B, R::Users>(central.users(), None, &ids)
+            .await
+            .map_err(from_op)?;
         let mut members = Vec::new();
         for role in &roles {
-            let user = users::get::<B, R::Users>(central.users(), None, &role.user())
-                .await
-                .map_err(from_op)?
-                .ok_or_else(|| {
-                    refusal::internal("a project role names a user without a users row")
-                })?;
-            if assignee::may_be_assigned(&user, Some(role.role)) {
-                members.push(user_ref(&user));
+            let user = named.get(&role.user()).ok_or_else(|| {
+                refusal::internal("a project role names a user without a users row")
+            })?;
+            if assignee::may_be_assigned(user, Some(role.role)) {
+                members.push(user_ref(user));
             }
         }
         assignee::sort_by_display(&mut members);
@@ -670,13 +674,13 @@ struct RowDates {
 impl RowDates {
     /// The marks of `item`, `today` being the current UTC date (FR-VIEW-004, FR-VIEW-005,
     /// FR-VIEW-011…014).
-    fn of(item: &WorkItem, today: Date) -> Self {
+    fn of(item: &DatedWorkItem, today: Date) -> Self {
         let (plan, plan_marker) = match (item.planstart, item.planend) {
             (Some(start), Some(end)) => (Some(Bar::new(start.get(), end.get())), None),
             (Some(one), None) | (None, Some(one)) => (None, Some(one.get())),
             (None, None) => (None, None),
         };
-        let closed = item.closeddt().map(date_of);
+        let closed = item.closeddt.map(date_of);
         let (history, close_marker) = match (item.starteddt.map(date_of), closed) {
             (Some(started), Some(closed)) => (Some((Bar::new(started, closed), false)), None),
             (Some(started), None) => (Some((Bar::new(started, today), true)), None),
@@ -790,7 +794,7 @@ fn release_dates(release: &Release) -> impl Iterator<Item = Date> {
 /// allocations whatever the number of Work Items.
 #[must_use]
 pub fn gantt_view(
-    items: Vec<WorkItem>,
+    items: Vec<DatedWorkItem>,
     sprints: Vec<Sprint>,
     releases: Vec<Release>,
     today: UtcDate,

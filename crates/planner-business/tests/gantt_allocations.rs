@@ -11,11 +11,12 @@
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 use planner_business::views::gantt_view;
-use planner_domain::entities::{Release, Sprint, WorkItem};
-use planner_domain::enums::{SprintState, WorkItemKind};
+use planner_data::repositories::DatedWorkItem;
+use planner_domain::entities::{Release, Sprint};
+use planner_domain::enums::SprintState;
 use planner_domain::ids::{ReleaseId, SprintId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
-use planner_domain::values::{LongText, Name200, Title};
+use planner_domain::values::{Name200, Title};
 use time::{Date, Duration, Month, PrimitiveDateTime, Time};
 
 /// The first day of the fixtures.
@@ -31,7 +32,7 @@ fn at(offset: i64) -> UtcDateTimeMs {
 /// `n` Work Items, by ascending id, cycling through the five row shapes: a plan bar and a
 /// closed history bar, a plan marker and an open history bar, an inverted plan bar, a close
 /// marker, nothing drawn.
-fn items(n: u32) -> Vec<WorkItem> {
+fn items(n: u32) -> Vec<DatedWorkItem> {
     (1..=n)
         .map(|id| {
             let o = i64::from(id % 600);
@@ -43,20 +44,14 @@ fn items(n: u32) -> Vec<WorkItem> {
                 3 => (None, None, None, Some(at(o + 3))),
                 _ => (None, None, None, None),
             };
-            WorkItem::restore(
-                WorkItemId::new(id).expect("id"),
-                WorkItemKind::Task,
-                Title::new(&format!("Work item {id}")).expect("title"),
-                LongText::new("description").expect("desc"),
-                None,
+            DatedWorkItem {
+                id: WorkItemId::new(id).expect("id"),
+                title: Title::new(&format!("Work item {id}")).expect("title"),
                 planstart,
                 planend,
                 starteddt,
                 closeddt,
-                None,
-                None,
-                None,
-            )
+            }
         })
         .collect()
 }

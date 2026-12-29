@@ -11,7 +11,7 @@ use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, Fie
 use planner_business_contracts::services::sprints::ISprintService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
-use planner_data::repositories::{SprintFilter, WorkItemFilter};
+use planner_data::repositories::{AssignedTo, SprintFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewSprint, Sprint};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity};
@@ -26,7 +26,7 @@ use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, project_path};
 use crate::internal::permission::Need;
-use crate::internal::plumbing::project::{sprints, work_items};
+use crate::internal::plumbing::project::sprints;
 use crate::internal::refusal::{conflict, entity_refusal, from_op, has_items, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
@@ -246,14 +246,11 @@ where
             // FR-SPR-021: under the X on the Sprint, an S locking read of every Work Item
             // assigned to it, open and closed (data-integrity-and-concurrency.md, Rule
             // enforcement); `fk_work_items_sprint` stays as safety net.
-            let assigned = work_items::list_locked::<B, P::WorkItems>(
+            let assigned = calls::lock_ids_assigned::<B, P::WorkItems>(
                 repositories.work_items(),
                 &mut *tx,
                 name,
-                &WorkItemFilter {
-                    sprint: Some(id),
-                    ..WorkItemFilter::default()
-                },
+                AssignedTo::Sprint(id),
                 LockMode::Shared,
             )
             .await?;

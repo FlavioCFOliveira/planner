@@ -954,3 +954,157 @@ async fn list_by_ids_gives_the_existing_rows_in_id_order() {
     let none = repo.list_by_ids(None, &p, &[]).await.expect("no id");
     assert_empty(&none);
 }
+
+/// The Gantt chart reads the Work Items with a date, of the filter given, and nothing else of them;
+/// `count_view` gives the total of `list_view`, whatever the page.
+#[tokio::test]
+async fn list_dated_and_count_view() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    let sprint = create_sprint(&env, &p, "S").await;
+    let mut ids = Vec::new();
+    for n in 0..6_u32 {
+        let id = create_work_item(&env, &p, WorkItemKind::Task).await;
+        let mut item = repo.get(None, &p, &id).await.expect("get").expect("exists");
+        match n {
+            0 => item.planstart = Some(date(2026, 1, 2)),
+            1 => item.planend = Some(date(2026, 1, 3)),
+            2 => item.starteddt = Some(dt_ms(2026, 1, 4, (1, 2, 3), 456)),
+            3 => item
+                .close(dt_ms(2026, 1, 5, (1, 2, 3), 789))
+                .expect("close"),
+            _ => {}
+        }
+        if n % 2 == 0 {
+            item.set_sprint(Some(sprint)).expect("assign");
+        }
+        assert!(repo.update(None, &p, &item).await.expect("update"));
+        ids.push(id);
+    }
+    let dated = async |filter: WorkItemFilter| {
+        repo.list_dated(None, &p, &filter)
+            .await
+            .expect("the dated Work Items")
+    };
+    let all = dated(WorkItemFilter::default()).await;
+    assert_eq!(all.iter().map(|w| w.id).collect::<Vec<_>>(), ids[..4]);
+    for row in &all {
+        let item = repo
+            .get(None, &p, &row.id)
+            .await
+            .expect("get")
+            .expect("exists");
+        assert_eq!(
+            (
+                &row.title,
+                row.planstart,
+                row.planend,
+                row.starteddt,
+                row.closeddt
+            ),
+            (
+                &item.title,
+                item.planstart,
+                item.planend,
+                item.starteddt,
+                item.closeddt()
+            )
+        );
+    }
+    let of_sprint = dated(WorkItemFilter {
+        sprint: Some(sprint),
+        ..WorkItemFilter::default()
+    })
+    .await;
+    assert_eq!(
+        of_sprint.iter().map(|w| w.id).collect::<Vec<_>>(),
+        [ids[0], ids[2]]
+    );
+
+    for (conditions, want) in [
+        (vec![], 6),
+        (vec![Condition::Open], 5),
+        (vec![Condition::Closed], 1),
+        (
+            vec![Condition::Open, Condition::KindIn(vec![WorkItemKind::Task])],
+            5,
+        ),
+        (
+            vec![
+                Condition::Closed,
+                Condition::KindIn(vec![WorkItemKind::Epic]),
+            ],
+            0,
+        ),
+        (vec![Condition::Closed, Condition::SprintIs(sprint)], 0),
+    ] {
+        let query = WorkItemQuery {
+            conditions,
+            search: None,
+        };
+        let count = repo.count_view(None, &p, &query).await.expect("count");
+        assert_eq!(count, want, "{query:?}");
+    }
+    let empty_list = WorkItemQuery {
+        conditions: vec![Condition::KindIn(Vec::new())],
+        search: None,
+    };
+    assert!(repo.count_view(None, &p, &empty_list).await.is_err());
+}
+
+/// D35 (rmp #304): the total of the open Work Items is read from `ix_work_items_state` at every request,
+/// not only at the first of a connection. Without the index named, the second execution of the two
+/// statements of the list reads the whole table.
+#[tokio::test]
+async fn the_open_total_keeps_its_index_when_the_list_is_read_again() {
+    let (env, p) = Env::project().await;
+    let repo = WorkItemRepository::new(env.pool.clone());
+    // Enough rows for a scan to be the cheaper way once the index does not cover the count.
+    let mut tx = env.begin().await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO `planner_{}`.`work_items` (`kind`, `title`, `description`) \
+         WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 900) \
+         SELECT 'task', 'T', REPEAT('d', 200) FROM n",
+        p.as_str()
+    )))
+    .execute(&mut *tx)
+    .await
+    .expect("insert");
+    for conditions in [
+        vec![Condition::Open],
+        vec![
+            Condition::Open,
+            Condition::KindIn(vec![WorkItemKind::Task, WorkItemKind::Epic]),
+        ],
+    ] {
+        let query = WorkItemQuery {
+            conditions,
+            search: None,
+        };
+        let page = PageRequest {
+            limit: 2,
+            offset: 0,
+            order: Order::Asc,
+        };
+        for execution in 0..3 {
+            let before = rows_scanned(&mut tx).await;
+            let read = repo.list_view(Some(&mut tx), &p, &query, &page).await;
+            assert_eq!(read.expect("list").total, 900);
+            // Reading the status scans a few rows itself, the same number each time.
+            let after = rows_scanned(&mut tx).await;
+            let own = rows_scanned(&mut tx).await - after;
+            assert_eq!(after - before, own, "execution {execution}: {query:?}");
+        }
+    }
+    env.rollback(tx).await;
+}
+
+/// The rows this session has read by scanning tables.
+async fn rows_scanned(tx: &mut support_repo::Tx) -> u64 {
+    let (_, rows): (String, String) =
+        sqlx::query_as("SHOW SESSION STATUS LIKE 'Handler_read_rnd_next'")
+            .fetch_one(&mut **tx)
+            .await
+            .expect("read the status");
+    rows.parse().expect("a number")
+}
