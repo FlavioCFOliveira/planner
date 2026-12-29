@@ -17,6 +17,11 @@ reported by `planner --version` and `planner-server --version`.
 - Server: the lists of a large project answer sooner, with the same exact totals: the audit log, the
   open Work Items, a filtered board, the Gantt chart and the members. The server migrates every
   project database at its first start (project migration 5) (rmp #304).
+- CLI: a command that connects over `https` uses much less CPU: 4.8 ms instead of 62.5 ms on a
+  Raspberry Pi 5. The TLS library no longer measures the timing of the processor at
+  each start to seed its random generator; it takes the seed from the operating system. The server's
+  TLS library is built the same way. The checks of the server certificate, the TLS versions and the
+  key exchange are unchanged.
 
 ### Fixed
 

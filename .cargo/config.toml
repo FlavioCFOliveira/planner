@@ -1,6 +1,10 @@
 # Builds never need a live database: compile-time checked queries read `.sqlx/` (DA3).
 [env]
 SQLX_OFFLINE = "true"
+# AWS-LC, the cryptography of rustls, takes the seed of its random generator from the operating system
+# instead of measuring CPU jitter, which cost most of the CPU time of each CLI command (security.md
+# SE18). Read when `aws-lc-sys` is built, so it holds only for builds that read this file.
+AWS_LC_SYS_NO_JITTER_ENTROPY = "1"
 
 # Link with LLVM lld (system `ld.lld`, Debian package `lld`) through the `cc` driver: far less
 # memory and time than GNU ld when linking the many test binaries, so local builds can run in
