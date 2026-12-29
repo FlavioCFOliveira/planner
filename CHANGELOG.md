@@ -20,9 +20,10 @@ the costs and the upgrade steps: [docs/releases/v0.2.1.md](docs/releases/v0.2.1.
 
 - Server: many users can move, create, close and tag the Work Items of one project at the same time;
   before, each of these operations waited for the one before it to end. An operation now locks only the
-  board columns that its card enters or whose cards it orders, at its end. Changing the columns of a
-  board, deleting a tag and changing the name or the value of a tag now run alone in the project: they
-  wait for the writes in progress, and the next writes wait for them (rmp #303).
+  board columns that its card enters or whose cards it orders, at its end. Creating, changing or
+  deleting a board, its columns and their WIP limits included, deleting a tag and changing the name or
+  the value of a tag now run alone in the project: they wait for the writes in progress, and the next
+  writes wait for them (rmp #303).
 - Server: the lists of a large project answer sooner, with the same exact totals: the audit log, the
   open Work Items, a filtered board, the Gantt chart and the members. The server migrates every
   project database at its first start (project migration 5) (rmp #304).
@@ -249,8 +250,8 @@ See also [Removed](#removed).
 - WEBSITE: the form that adds a comment opens with the type `NOTE` chosen, on the item page and in
   the board drawer, so a plain comment needs only its text (FR-CMT-015).
 - Dependencies updated to their newest versions, except `tokio` (1.54.2; 1.55.0 has an open
-  regression), `testcontainers` (0.28.0, tests only; a licence of 0.29 is not allowed) and `rsa`
-  (0.9.10, required by `openidconnect` 4.1.0).
+  regression), `testcontainers` (0.28.0, tests only; a licence of 0.29 is not allowed), `rsa`
+  (0.9.10, required by `openidconnect` 4.1.0) and the indirect `generic-array` and `matchit`.
 - WEBSITE: a refusal names what caused it, as the WEB API does: the open children, the blocking
   Issues, the closed Sprint, the role needed and the others, by their id (FR-PLT-010, FR-PLT-034).
 
@@ -345,9 +346,9 @@ refer to the [functional specification](docs/functional-spec/README.md). Release
   creation.
 - Kanban boards whose columns are defined by tags, with positioned card moves, column reordering,
   an inferred source column when none is named, and the moved Work Item returned.
-- Views: the Work Item list (filters by Sprint, Release, parent, kind, title and state), Kanban
-  boards, the Gantt chart, and, on the WEBSITE, the project Overview with its open Work Item tree
-  and Task progress.
+- Views: the Work Item list (filters by Sprint, Release and parent and, in the WEB API and the CLI
+  only, by kind, title and state), Kanban boards, the Gantt chart, and, on the WEBSITE, the project
+  Overview with its open Work Item tree and Task progress.
 - Append-only audit log of every state-changing operation, per project and platform-wide, with a
   summary of the changed fields.
 - Multiple projects, with the fixed project roles `owner`, `member` and `viewer` and platform
