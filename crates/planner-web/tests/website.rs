@@ -822,18 +822,29 @@ fn write_comment(method: &Method, uri: &str, current: &str) -> Req {
 #[tokio::test]
 async fn fr_plt_040_a_comment_written_keeps_the_page_size() {
     let item = "/projects/demo/workitems/10";
-    let shown =
-        format!("{item}?children_limit=500&children_page=2&activity_limit=50&activity_page=2");
-    for (method, uri, address) in [
+    let sized = format!("{item}?children_limit=500&children_page=2&activity_limit=50");
+    let newest =
+        format!("{item}?children_limit=500&children_page=2&activity_order=desc&activity_limit=50");
+    let shown = format!("{sized}&activity_page=2");
+    for (method, uri, shown, address) in [
+        // The new comment is on the last of 3 pages, or on the first when the newest come first.
         (
             Method::POST,
             format!("{item}/comments"),
-            format!("{item}?children_limit=500&children_page=2&activity_limit=50"),
+            shown.clone(),
+            format!("{sized}&activity_page=3"),
+        ),
+        (
+            Method::POST,
+            format!("{item}/comments"),
+            format!("{newest}&activity_page=2"),
+            newest,
         ),
         (
             Method::DELETE,
             "/projects/demo/comments/1?place=page".to_owned(),
             shown.clone(),
+            shown,
         ),
     ] {
         let app = App::scripted();
@@ -945,14 +956,14 @@ async fn a_malformed_page_is_refused_before_any_operation() {
         let item = "/projects/demo/workitems/10";
         uris.extend(bad(name).iter().map(|query| format!("{item}?{query}")));
     }
-    // FR-VIEW-083: no other choice and no other order, the defaults included.
+    // FR-VIEW-083: no other choice, the default included, and no other order.
     uris.extend(
         [
             "activity=other",
             "activity=all",
             "activity=comments&activity=history",
-            "activity_order=desc",
             "activity_order=newest",
+            "activity_order=DESC",
             "activity_order=asc&activity_order=asc",
         ]
         .map(|query| format!("/projects/demo/workitems/10?{query}")),
@@ -1117,8 +1128,11 @@ fn activity_of(total: u32) -> planner_business_contracts::dto::WorkItemActivityV
     view
 }
 
-/// What each read of the activity asked for: the choice, the order and the page.
-fn activity_reads(app: &App) -> Vec<(ActivityShow, String, u32)> {
+/// What one read of the activity asked for: the choice, the order, if any, and the page.
+type ActivityRead = (ActivityShow, Option<String>, u32);
+
+/// What each read of the activity asked for.
+fn activity_reads(app: &App) -> Vec<ActivityRead> {
     app.services
         .work_items()
         .work_item_activity
@@ -1126,11 +1140,7 @@ fn activity_reads(app: &App) -> Vec<(ActivityShow, String, u32)> {
         .iter()
         .map(|call| {
             let input = &call.3;
-            (
-                input.show,
-                input.page.order.clone().expect("an order"),
-                page_read(&input.page),
-            )
+            (input.show, input.page.order.clone(), page_read(&input.page))
         })
         .collect()
 }
@@ -1141,9 +1151,9 @@ fn page_read(input: &PageInput) -> u32 {
     input.page.unwrap_or(1)
 }
 
-/// One read of [`activity_reads`].
-fn read(show: ActivityShow, order: &str, page: u32) -> (ActivityShow, String, u32) {
-    (show, order.to_owned(), page)
+/// One read of [`activity_reads`]; no order is that of the business layer.
+fn read(show: ActivityShow, order: Option<&str>, page: u32) -> ActivityRead {
+    (show, order.map(str::to_owned), page)
 }
 
 /// FR-PLT-030, FR-PLT-032, FR-VIEW-083: the item page shows a page of the children and one of the
@@ -1154,7 +1164,7 @@ async fn fr_plt_030_the_item_page_pages_children_and_activity_independently() {
     let app = App::scripted();
     item_lists(&app, 120, 150);
     let uri =
-        format!("{item}?children_page=2&activity=comments&activity_order=asc&activity_page=3");
+        format!("{item}?children_page=2&activity=comments&activity_order=desc&activity_page=3");
     let response = app.send(Req::get(&uri).session()).await;
     assert_html(&response, StatusCode::OK, &uri);
     let children = &app.services.work_items().list_work_item_rows.calls()[0].2;
@@ -1173,15 +1183,15 @@ async fn fr_plt_030_the_item_page_pages_children_and_activity_independently() {
     );
     assert_eq!(
         activity_reads(&app),
-        [read(ActivityShow::Comments, "asc", 3)]
+        [read(ActivityShow::Comments, Some("desc"), 3)]
     );
     let text = response.text();
     for address in [
         format!(
-            "{item}?children_page=3&activity=comments&activity_order=asc&activity_page=3#children"
+            "{item}?children_page=3&activity=comments&activity_order=desc&activity_page=3#children"
         ),
         format!(
-            "{item}?children_page=2&activity=comments&activity_order=asc&activity_page=2#activity"
+            "{item}?children_page=2&activity=comments&activity_order=desc&activity_page=2#activity"
         ),
     ] {
         assert!(text.contains(&attribute("href", &address)), "{address}");
@@ -1196,10 +1206,17 @@ async fn fr_plt_030_the_item_page_pages_children_and_activity_independently() {
         ("children_page=9&activity_page=2", 0, 51, "?activity_page=2"),
         ("children_page=2&activity_page=2", 1, 0, ""),
         (
-            "children_page=2&activity=history&activity_order=asc&activity_page=8",
+            "children_page=2&activity=history&activity_order=desc&activity_page=8",
             120,
             120,
-            "?children_page=2&activity=history&activity_order=asc&activity_page=3",
+            "?children_page=2&activity=history&activity_order=desc&activity_page=3",
+        ),
+        // The default order is left out of the addresses that the server writes.
+        (
+            "activity=history&activity_order=asc&activity_page=8",
+            0,
+            120,
+            "?activity=history&activity_page=3",
         ),
     ] {
         let app = App::scripted();
@@ -1216,28 +1233,57 @@ async fn fr_plt_030_the_item_page_pages_children_and_activity_independently() {
     }
 }
 
-/// FR-VIEW-081 to FR-VIEW-083: what each address reads; without parameters, all the activity,
-/// newest first.
+/// FR-VIEW-081 to FR-VIEW-083: what each address reads and the order that the page states; without
+/// an order, the business layer is asked for none and the page is oldest first.
 #[tokio::test]
 async fn fr_view_083_the_address_of_the_activity() {
-    for (query, want) in [
-        ("", read(ActivityShow::All, "desc", 1)),
+    let (oldest, newest) = (
+        "Order: oldest first. Show newest first",
+        "Order: newest first. Show oldest first",
+    );
+    for (query, want, order) in [
+        ("", read(ActivityShow::All, None, 1), oldest),
         (
             "activity=&activity_order=",
-            read(ActivityShow::All, "desc", 1),
+            read(ActivityShow::All, None, 1),
+            oldest,
         ),
-        ("activity=comments", read(ActivityShow::Comments, "desc", 1)),
+        (
+            "activity=comments",
+            read(ActivityShow::Comments, None, 1),
+            oldest,
+        ),
+        (
+            "activity=history",
+            read(ActivityShow::History, None, 1),
+            oldest,
+        ),
         (
             "activity=history&activity_order=asc",
-            read(ActivityShow::History, "asc", 1),
+            read(ActivityShow::History, Some("asc"), 1),
+            oldest,
         ),
-        ("activity_page=2", read(ActivityShow::All, "desc", 2)),
+        (
+            "activity_order=desc",
+            read(ActivityShow::All, Some("desc"), 1),
+            newest,
+        ),
+        (
+            "activity=comments&activity_order=desc",
+            read(ActivityShow::Comments, Some("desc"), 1),
+            newest,
+        ),
+        ("activity_page=2", read(ActivityShow::All, None, 2), oldest),
     ] {
         let app = App::scripted();
         let uri = format!("/projects/demo/workitems/10?{query}");
         let response = app.send(Req::get(&uri).session()).await;
         assert_html(&response, StatusCode::OK, &uri);
         assert_eq!(activity_reads(&app), [want], "{query}");
+        assert!(
+            response.text().contains(&attribute("aria-label", order)),
+            "{query}: {order}"
+        );
         // The item, with its links and dates, comes from one read.
         assert_eq!(app.services.work_items().work_item_page.call_count(), 1);
         assert_eq!(app.services.work_items().get_work_item.call_count(), 0);
@@ -1417,29 +1463,48 @@ async fn a_comment_created_on_the_page_answers_the_activity_and_the_address() {
     // (the query of the page, the reads, the address stated)
     for (query, reads, address) in [
         (
-            "?children_page=2&activity_page=2",
-            vec![read(ActivityShow::All, "desc", 1)],
-            "?children_page=2",
+            "?children_page=2&activity_order=desc&activity_limit=50&activity_page=2",
+            vec![read(ActivityShow::All, Some("desc"), 1)],
+            "?children_page=2&activity_order=desc&activity_limit=50",
         ),
         (
-            "?children_page=2&activity=comments&activity_order=asc#activity",
+            "",
             vec![
-                read(ActivityShow::Comments, "asc", 1),
-                read(ActivityShow::Comments, "asc", 2),
+                read(ActivityShow::All, None, 1),
+                read(ActivityShow::All, None, 2),
             ],
-            "?children_page=2&activity=comments&activity_order=asc&activity_page=2",
+            "?activity_page=2",
         ),
-        // The history holds no comment.
+        (
+            "?children_page=2&activity=comments&activity_order=asc&activity_limit=50#activity",
+            vec![
+                read(ActivityShow::Comments, Some("asc"), 1),
+                read(ActivityShow::Comments, Some("asc"), 2),
+            ],
+            "?children_page=2&activity=comments&activity_limit=50&activity_page=2",
+        ),
+        // The history holds no comment; the order is kept.
         (
             "?activity=history",
-            vec![read(ActivityShow::All, "desc", 1)],
-            "",
+            vec![
+                read(ActivityShow::All, None, 1),
+                read(ActivityShow::All, None, 2),
+            ],
+            "?activity_page=2",
+        ),
+        (
+            "?activity=history&activity_order=desc",
+            vec![read(ActivityShow::All, Some("desc"), 1)],
+            "?activity_order=desc",
         ),
         // A malformed parameter of the address is its default.
         (
-            "?children_page=x&activity=other",
-            vec![read(ActivityShow::All, "desc", 1)],
-            "",
+            "?children_page=x&activity=other&activity_order=newest",
+            vec![
+                read(ActivityShow::All, None, 1),
+                read(ActivityShow::All, None, 2),
+            ],
+            "?activity_page=2",
         ),
     ] {
         let app = App::scripted();
@@ -1465,16 +1530,23 @@ async fn a_comment_created_on_the_page_answers_the_activity_and_the_address() {
     // An address of another origin or page states nothing.
     for current in [
         "https://evil.example/projects/demo/workitems/10?children_page=2".to_owned(),
-        format!("{ORIGIN}/projects/demo/workitems/11?children_page=2&activity_order=asc"),
+        format!("{ORIGIN}/projects/demo/workitems/11?children_page=2&activity_order=desc"),
     ] {
         let app = App::scripted();
         let response = app.send(create(&current)).await;
         assert_eq!(
             activity_reads(&app),
-            [read(ActivityShow::All, "desc", 1)],
-            "one page: one read"
+            [
+                read(ActivityShow::All, None, 1),
+                read(ActivityShow::All, None, 3)
+            ],
+            "{current}: the last of 3 pages"
         );
-        assert_eq!(response.header("hx-replace-url"), Some(item), "{current}");
+        assert_eq!(
+            response.header("hx-replace-url"),
+            Some(format!("{item}?activity_page=3").as_str()),
+            "{current}"
+        );
     }
 }
 
@@ -1483,7 +1555,7 @@ async fn a_comment_created_on_the_page_answers_the_activity_and_the_address() {
 #[tokio::test]
 async fn a_comment_deleted_on_the_page_answers_the_page_shown() {
     let item = "/projects/demo/workitems/10";
-    for (order, param) in [("desc", ""), ("asc", "activity_order=asc&")] {
+    for (order, param) in [(None, ""), (Some("desc"), "activity_order=desc&")] {
         for (total, pages, address) in [
             (120, &[2][..], format!("{item}?{param}activity_page=2")),
             (
@@ -1512,7 +1584,7 @@ async fn a_comment_deleted_on_the_page_answers_the_page_shown() {
                         ),
                 )
                 .await;
-            let what = format!("{order} of {total}");
+            let what = format!("{order:?} of {total}");
             assert_html(&response, StatusCode::OK, &what);
             assert_eq!(
                 activity_reads(&app),
@@ -1538,7 +1610,7 @@ async fn a_comment_deleted_on_the_page_answers_the_page_shown() {
 async fn a_comment_of_the_page_keeps_its_place() {
     let item = "/projects/demo/workitems/10";
     let place = "/projects/demo/comments/1";
-    let current = format!("{ORIGIN}{item}?activity_order=asc&activity_page=2");
+    let current = format!("{ORIGIN}{item}?activity_order=desc&activity_page=2");
     for request in [
         Req::get(&format!("{place}?place=page")).session().htmx(),
         Req::new(Method::PATCH, &format!("{place}?place=page"))
@@ -1554,7 +1626,7 @@ async fn a_comment_of_the_page_keeps_its_place() {
             ("hx-delete", format!("{place}?place=page")),
             (
                 "href",
-                format!("{item}?activity_order=asc&activity_page=2#comment-1"),
+                format!("{item}?activity_order=desc&activity_page=2#comment-1"),
             ),
         ] {
             assert!(

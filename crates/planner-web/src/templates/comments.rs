@@ -140,7 +140,7 @@ impl PageAddress for CommentsAddress<'_> {
             let item = ItemUrl {
                 activity: ActivityAt {
                     show: ActivityShow::Comments,
-                    order: self.order.unwrap_or(ListOrder::Asc),
+                    order: self.order,
                     limit: self.limit,
                     page,
                 },

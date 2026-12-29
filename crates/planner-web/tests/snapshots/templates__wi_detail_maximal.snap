@@ -277,11 +277,11 @@ Second line of a long description.</div></div></section><aside class="wi-page-de
 </div></li></ul><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
 <p class="m-0 me-auto text-secondary">1000 records, 20 pages</p>
 <nav aria-label="Children pagination">
-<ul class="pagination flex-wrap justify-content-end"><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=9&#38;activity_order=asc&#38;activity_page=10#children" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?activity_order=asc&#38;activity_page=10#children" aria-label="Page 1">1</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=9&#38;activity_order=asc&#38;activity_page=10#children" aria-label="Page 9">9</a></li><li class="page-item active"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=10#children" aria-label="Page 10" aria-current="page">10</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=11&#38;activity_order=asc&#38;activity_page=10#children" aria-label="Page 11">11</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=20&#38;activity_order=asc&#38;activity_page=10#children" aria-label="Page 20">20</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=11&#38;activity_order=asc&#38;activity_page=10#children" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=9&#38;activity_order=desc&#38;activity_page=10#children" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?activity_order=desc&#38;activity_page=10#children" aria-label="Page 1">1</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=9&#38;activity_order=desc&#38;activity_page=10#children" aria-label="Page 9">9</a></li><li class="page-item active"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=10#children" aria-label="Page 10" aria-current="page">10</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=11&#38;activity_order=desc&#38;activity_page=10#children" aria-label="Page 11">11</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=20&#38;activity_order=desc&#38;activity_page=10#children" aria-label="Page 20">20</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=11&#38;activity_order=desc&#38;activity_page=10#children" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
 </nav>
 <div class="dropup">
 <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="50 per page, Children pagination">50 per page</button>
-<div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_limit=50&#38;activity_order=asc&#38;activity_page=10#children" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_limit=100&#38;activity_order=asc&#38;activity_page=10#children">100</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_limit=500&#38;activity_order=asc&#38;activity_page=10#children">500</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_limit=1000&#38;activity_order=asc&#38;activity_page=10#children">1000</a></div>
+<div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_limit=50&#38;activity_order=desc&#38;activity_page=10#children" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_limit=100&#38;activity_order=desc&#38;activity_page=10#children">100</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_limit=500&#38;activity_order=desc&#38;activity_page=10#children">500</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_limit=1000&#38;activity_order=desc&#38;activity_page=10#children">1000</a></div>
 </div>
 </div></section><section class="card wi-page-links" id="links" data-item-part>
 <div class="card-header">
@@ -386,308 +386,8 @@ Second line of a long description.</div></div></section><aside class="wi-page-de
 </div></li></ul></div></section><section class="card wi-page-activity" id="activity" data-item-part>
 <div class="card-header">
 <h2 class="card-title">Activity</h2>
-<nav class="wi-activity-filter" aria-label="Activity"><a class="btn btn-sm active" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-current="page">All activity <span class="badge">1000</span></a><a class="btn btn-sm" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity=comments&#38;activity_order=asc" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity=comments&#38;activity_order=asc" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">Comments <span class="badge">600</span></a><a class="btn btn-sm" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity=history&#38;activity_order=asc" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity=history&#38;activity_order=asc" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">History <span class="badge">400</span></a></nav><div class="card-actions"><a class="btn btn-sm" data-activity-order="asc" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Order: oldest first. Show newest first"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Oldest first</a></div>
-</div><ol class="wi-activity-list" id="activity-list"><li class="wi-activity-change" id="change-1"><span class="wi-activity-icon"><span class="icon ti ti-plus" aria-hidden="true"></span></span><div class="wi-activity-text"><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> created this Work Item <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=10#change-1">2026-11-30 14:05:09 UTC</a></div></li><li class="wi-activity-change" id="change-2"><span class="wi-activity-icon"><span class="icon ti ti-check" aria-hidden="true"></span></span><div class="wi-activity-text"><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=10#change-2">2026-11-30 14:05:09 UTC</a><ul class="wi-activity-changes"><li>closed this Work Item</li><li>moved this from <strong>Open</strong> to <span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span> on the board <strong>Delivery</strong></li><li>changed the title from <strong>Old title</strong> to <strong>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</strong></li><li>changed the description</li><li>changed the parent from <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/33">#33 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></strong> to <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/34">#34 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></strong></li><li>set the planned start to <strong>2026-12-21</strong></li><li>changed the planned end from <strong>2026-12-30</strong> to <strong>2026-12-31</strong></li><li>changed the start from <strong>2026-12-21 10:30:00 UTC</strong> to <strong>2026-12-21 10:30:05 UTC</strong></li><li>moved this from the Sprint <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/3">Sprint 3</a></strong> to the Sprint <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/2">Sprint 2</a></strong></li><li>removed this from the Release <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/1">1.0.0</a></strong></li><li>assigned this to <strong><span class="user">User #9</span></strong> and unassigned <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong></li><li>added the tag <span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span> and removed the tag <span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></li><li>marked this as blocked by <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/33">#33 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></strong></li><li>removed the block on <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/34">#34 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></strong></li></ul></div></li><li class="wi-activity-change" id="change-3"><span class="wi-activity-icon"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span></span><div class="wi-activity-text"><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> via CLI <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=10#change-3">2026-11-30 14:05:09 UTC</a><ul class="wi-activity-changes"><li>moved this from <strong>a deleted list (#965)</strong> to <strong>a deleted list (#966)</strong> on <strong>a deleted board (#907)</strong></li><li>added <strong>#72 (deleted)</strong> as parent</li><li>added this to <strong>a deleted Sprint (#73)</strong></li><li>removed this from <strong>a deleted Release (#74)</strong></li><li>added <strong>a deleted tag (#905)</strong></li><li>removed the block by <strong>#76 (deleted)</strong></li></ul></div></li><li class="wi-activity-change" id="change-4"><span class="wi-activity-icon"><span class="icon ti ti-history" aria-hidden="true"></span></span><div class="wi-activity-text"><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> changed this Work Item (details not recorded) <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=10#change-4">2026-11-30 14:05:09 UTC</a></div></li><li class="wi-activity-comment comment" id="comment-1">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">HYPOTHESIS</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-1">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-1"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-1-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-1-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-1-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-1-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-2">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">TEST</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-2">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-2"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-2-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-2-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-2-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-2-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-3">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">FINDING</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-3">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-3"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-3-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-3-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-3-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-3-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-4">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">DECISION</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-4">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-4"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-4" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-4-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-4-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-4-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-4-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-5">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">PROGRESS</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-5">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-5"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-5" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-5-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-5-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-5-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-5-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-6">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">UPDATE</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-6">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-6"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-6" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-6-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-6-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-6-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-6-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-7">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">NOTE</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-7">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-7"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-7" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-7-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-7-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-7-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-7-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-8">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">QUESTION</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-8">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-8"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-8" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-8-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-8-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-8-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-8-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-9">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">FOLLOW-UP</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-9">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-9"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-9" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-9-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-9-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-9-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-9-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-10">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">BLOCKER</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-10">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-10"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-10" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-10-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-10-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-10-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-10-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-11">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">HANDOFF</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-11">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-11"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-11" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-11-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-11-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-11-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-11-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-12">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">ASSUMPTION</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-12">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-12"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-12" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-12-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-12-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-12-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-12-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-13">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">RISK</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-13">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-13"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-13" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-13-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-13-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-13-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-13-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-14">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">REVIEW</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-14">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-14"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-14" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-14-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-14-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-14-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-14-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li><li class="wi-activity-comment comment" id="comment-15">
-<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">DEBT</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=asc&#38;activity_page=10#comment-15">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-15"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-15" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-15-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-body text-center py-4">
-<h3 id="confirm-comment-delete-15-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-15-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="submit" form="confirm-comment-delete-15-form" class="btn btn-danger w-100">Delete</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></span></div>
-<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
-Second line of a long description.</div>
-</li></ol><div class="wi-activity-new"><form novalidate class="comment-form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments" hx-target="#activity" hx-swap="outerHTML" data-draft="px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z.110.comment">
+<nav class="wi-activity-filter" aria-label="Activity"><a class="btn btn-sm active" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-current="page">All activity <span class="badge">1000</span></a><a class="btn btn-sm" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity=comments&#38;activity_order=desc" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity=comments&#38;activity_order=desc" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">Comments <span class="badge">600</span></a><a class="btn btn-sm" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity=history&#38;activity_order=desc" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity=history&#38;activity_order=desc" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">History <span class="badge">400</span></a></nav><div class="card-actions"><a class="btn btn-sm" data-activity-order="desc" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Order: newest first. Show oldest first"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Newest first</a></div>
+</div><div class="wi-activity-new"><form novalidate class="comment-form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110/comments" hx-target="#activity" hx-swap="outerHTML" data-draft="px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z.110.comment">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"><input type="hidden" name="place" value="page">
 <div class="alert alert-info" data-draft-note hidden><div>Unsaved draft<span data-draft-changed hidden>. The stored text has changed since you began to edit it.</span></div></div><label class="form-label" for="comment-text">New comment</label>
 <textarea class="form-control" id="comment-text" name="text" rows="3" required></textarea>
@@ -717,14 +417,314 @@ Second line of a long description.</div>
 <dd>Result of a review of the Work Item&#39;s work (code, design, documentation): what was reviewed, observations, and verdict (approved or changes requested).</dd><dt>DEBT</dt>
 <dd>Existing technical debt identified while working on the Work Item; it may give rise to a Refactoring.</dd></dl>
 </details>
-</form></div><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
+</form></div><ol class="wi-activity-list" id="activity-list"><li class="wi-activity-comment comment" id="comment-15">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">DEBT</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-15">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-15"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-15" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-15-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-15-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-15-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/15?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-15-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-14">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">REVIEW</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-14">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-14"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-14" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-14-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-14-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-14-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/14?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-14-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-13">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">RISK</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-13">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-13"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-13" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-13-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-13-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-13-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/13?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-13-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-12">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">ASSUMPTION</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-12">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-12"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-12" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-12-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-12-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-12-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/12?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-12-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-11">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">HANDOFF</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-11">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-11"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-11" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-11-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-11-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-11-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/11?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-11-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-10">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">BLOCKER</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-10">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-10"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-10" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-10-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-10-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-10-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/10?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-10-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-9">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">FOLLOW-UP</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-9">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-9"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-9" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-9-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-9-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-9-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/9?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-9-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-8">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">QUESTION</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-8">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-8"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-8" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-8-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-8-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-8-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/8?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-8-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-7">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">NOTE</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-7">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-7"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-7" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-7-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-7-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-7-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/7?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-7-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-6">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">UPDATE</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-6">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-6"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-6" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-6-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-6-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-6-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/6?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-6-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-5">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">PROGRESS</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-5">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-5"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-5" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-5-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-5-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-5-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/5?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-5-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-4">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">DECISION</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-4">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-4"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-4" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-4-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-4-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-4-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/4?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-4-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-3">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">FINDING</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-3">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-3"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-3-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-3-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-3-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/3?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-3-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-2">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">User #9</span></strong> <span class="badge bg-blue-lt">TEST</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-2">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by User #9, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by User #9, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-2"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-2-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-2-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-2-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/2?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-2-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-comment comment" id="comment-1">
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2 comment-meta"><span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <span class="badge bg-blue-lt">HYPOTHESIS</span> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/101?children_page=10&#38;activity_order=desc&#38;activity_page=10#comment-1">2026-11-30 14:05:09 UTC</a> <span class="text-secondary">(edited 2026-12-31 23:59:59 UTC)</span><span class="btn-list ms-auto"><button type="button" class="btn btn-action btn-sm" aria-label="Edit comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1/edit?place=page" hx-target="closest li" hx-swap="outerHTML"><span class="icon ti ti-pencil" aria-hidden="true"></span></button><button type="button" class="btn btn-action btn-sm" aria-label="Delete comment by &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;, 2026-11-30 14:05:09 UTC" data-bs-toggle="modal" data-bs-target="#confirm-comment-delete-1"><span class="icon ti ti-x" aria-hidden="true"></span></button><div class="modal modal-blur fade" id="confirm-comment-delete-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-comment-delete-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-comment-delete-1-title">Delete this comment?</h3><div class="text-secondary">The comment is deleted.</div><form novalidate id="confirm-comment-delete-1-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/comments/1?place=page" hx-target="#activity" hx-swap="outerHTML"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-comment-delete-1-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></span></div>
+<div class="comment-text" data-stored="text">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;
+Second line of a long description.</div>
+</li><li class="wi-activity-change" id="change-4"><span class="wi-activity-icon"><span class="icon ti ti-history" aria-hidden="true"></span></span><div class="wi-activity-text"><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> changed this Work Item (details not recorded) <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=10#change-4">2026-11-30 14:05:09 UTC</a></div></li><li class="wi-activity-change" id="change-3"><span class="wi-activity-icon"><span class="icon ti ti-layout-kanban" aria-hidden="true"></span></span><div class="wi-activity-text"><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> via CLI <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=10#change-3">2026-11-30 14:05:09 UTC</a><ul class="wi-activity-changes"><li>moved this from <strong>a deleted list (#965)</strong> to <strong>a deleted list (#966)</strong> on <strong>a deleted board (#907)</strong></li><li>added <strong>#72 (deleted)</strong> as parent</li><li>added this to <strong>a deleted Sprint (#73)</strong></li><li>removed this from <strong>a deleted Release (#74)</strong></li><li>added <strong>a deleted tag (#905)</strong></li><li>removed the block by <strong>#76 (deleted)</strong></li></ul></div></li><li class="wi-activity-change" id="change-2"><span class="wi-activity-icon"><span class="icon ti ti-check" aria-hidden="true"></span></span><div class="wi-activity-text"><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=10#change-2">2026-11-30 14:05:09 UTC</a><ul class="wi-activity-changes"><li>closed this Work Item</li><li>moved this from <strong>Open</strong> to <span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span> on the board <strong>Delivery</strong></li><li>changed the title from <strong>Old title</strong> to <strong>&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</strong></li><li>changed the description</li><li>changed the parent from <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/33">#33 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></strong> to <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/34">#34 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></strong></li><li>set the planned start to <strong>2026-12-21</strong></li><li>changed the planned end from <strong>2026-12-30</strong> to <strong>2026-12-31</strong></li><li>changed the start from <strong>2026-12-21 10:30:00 UTC</strong> to <strong>2026-12-21 10:30:05 UTC</strong></li><li>moved this from the Sprint <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/3">Sprint 3</a></strong> to the Sprint <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/2">Sprint 2</a></strong></li><li>removed this from the Release <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/releases/1">1.0.0</a></strong></li><li>assigned this to <strong><span class="user">User #9</span></strong> and unassigned <strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong></li><li>added the tag <span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span> and removed the tag <span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></li><li>marked this as blocked by <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/33">#33 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></strong></li><li>removed the block on <strong><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/34">#34 &#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</a></strong></li></ul></div></li><li class="wi-activity-change" id="change-1"><span class="wi-activity-icon"><span class="icon ti ti-plus" aria-hidden="true"></span></span><div class="wi-activity-text"><strong><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></strong> created this Work Item <a class="wi-activity-time" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=10#change-1">2026-11-30 14:05:09 UTC</a></div></li></ol><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
 <p class="m-0 me-auto text-secondary">1000 records, 20 pages</p>
 <nav aria-label="Activity pagination">
-<ul class="pagination flex-wrap justify-content-end"><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=9#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=9" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Page 1">1</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=9#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=9" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Page 9">9</a></li><li class="page-item active"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=10#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=10" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Page 10" aria-current="page">10</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=11#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=11" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Page 11">11</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=20#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=20" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Page 20">20</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=11#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_page=11" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=9#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=9" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Page 1">1</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=9#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=9" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Page 9">9</a></li><li class="page-item active"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=10#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=10" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Page 10" aria-current="page">10</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=11#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=11" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Page 11">11</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=20#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=20" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Page 20">20</a></li><li class="page-item"><a class="page-link" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=11#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_page=11" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
 </nav>
 <div class="dropup">
 <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="50 per page, Activity pagination">50 per page</button>
-<div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_limit=50#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_limit=50" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_limit=100#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_limit=100" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">100</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_limit=500#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_limit=500" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">500</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_limit=1000#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=asc&#38;activity_limit=1000" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">1000</a></div>
+<div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_limit=50#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_limit=50" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_limit=100#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_limit=100" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">100</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_limit=500#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_limit=500" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">500</a><a class="dropdown-item" data-page-size href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_limit=1000#activity" hx-get="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/workitems/110?children_page=10&#38;activity_order=desc&#38;activity_limit=1000" hx-select="#activity" hx-target="#activity" hx-swap="outerHTML" hx-push-url="true">1000</a></div>
 </div>
 </div></section></div>
 <div id="wi-dialog-slot" data-dialog-slot></div>

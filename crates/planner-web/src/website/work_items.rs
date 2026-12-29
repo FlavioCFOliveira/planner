@@ -81,7 +81,7 @@ use crate::templates::activity::{
 };
 use crate::templates::boards::{CardBody, ColumnTag};
 use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, Comments, CommentsAt};
-use crate::templates::pagination::{self, ListAddress, ListOrder, page_count};
+use crate::templates::pagination::{self, ListAddress, page_count};
 use crate::templates::work_items::{
     CHILDREN_LIMIT, CHILDREN_PAGE, ChildrenAt, ItemUrl, PanelChoices, PanelPlace, PanelSection,
     RowPlace, WorkItemBulk, WorkItemBulkFields, WorkItemBulkParents, WorkItemBulkResult,
@@ -405,16 +405,25 @@ async fn bulk_parents<S: IServices>(
 }
 
 /// The activity that the address `query` of an item page asks for: absent or empty is the
-/// default, any other value than those of [`show_param`] and `asc` is 400 `INVALID_REQUEST`
-/// (FR-VIEW-083).
+/// default, any other value than those of [`show_param`] and the orders that the business layer
+/// reads is 400 `INVALID_REQUEST` (FR-VIEW-083).
 fn activity_at<S: IServices>(web: &Web<S>, query: &Fields) -> Result<ActivityAt, WebError> {
     let show = parse_show(web.once(query, ACTIVITY)?.unwrap_or_default()).ok_or_else(|| {
         web.invalid(format!(
             "The parameter `{ACTIVITY}` is neither `comments` nor `history`."
         ))
     })?;
-    let order = parse_order(web.once(query, ACTIVITY_ORDER)?.unwrap_or_default())
-        .ok_or_else(|| web.invalid(format!("The parameter `{ACTIVITY_ORDER}` is not `asc`.")))?;
+    let order = match web.once(query, ACTIVITY_ORDER)?.unwrap_or_default() {
+        "" => None,
+        text => {
+            let order = web.services.work_items().list_order(Some(text));
+            Some(order.ok_or_else(|| {
+                web.invalid(format!(
+                    "The parameter `{ACTIVITY_ORDER}` is neither `asc` nor `desc`."
+                ))
+            })?)
+        }
+    };
     Ok(ActivityAt {
         show,
         order,
@@ -433,15 +442,6 @@ fn parse_show(text: &str) -> Option<ActivityShow> {
         .find(|show| show_param(*show) == Some(text))
 }
 
-/// The value `text` of the parameter `activity_order`.
-fn parse_order(text: &str) -> Option<ListOrder> {
-    match text {
-        "" => Some(ListOrder::Desc),
-        "asc" => Some(ListOrder::Asc),
-        _ => None,
-    }
-}
-
 /// The page `at` of the activity of the Work Item `id`.
 async fn read_activity<S: IServices>(
     web: &Web<S>,
@@ -454,7 +454,7 @@ async fn read_activity<S: IServices>(
         page: page_input(
             at.page,
             at.limit.map(|limit| limit.to_string()),
-            Some(at.order.as_param().to_owned()),
+            at.order.map(|order| order.as_param().to_owned()),
         ),
     };
     web.run(
@@ -1452,10 +1452,10 @@ impl ItemShown {
             },
             activity: ActivityAt {
                 show: query.get(ACTIVITY).and_then(parse_show).unwrap_or_default(),
-                order: query
-                    .get(ACTIVITY_ORDER)
-                    .and_then(parse_order)
-                    .unwrap_or(ListOrder::Desc),
+                order: web
+                    .services
+                    .work_items()
+                    .list_order(query.get(ACTIVITY_ORDER)),
                 limit: web.page_limit(query.get(ACTIVITY_LIMIT))?,
                 page: page(ACTIVITY_PAGE),
             },

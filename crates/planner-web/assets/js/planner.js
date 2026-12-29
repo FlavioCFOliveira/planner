@@ -1185,7 +1185,7 @@
   if (!any) { ddrop(k); return; }
   if (/\.comment-\d+$/.test(k)) {
    l = d.querySelector('#comments .page-link[aria-current="page"]');
-   // The page of the comments in the drawer: the item page has another order, and keeps the one known
+   // The page of the comments in the drawer: the item page counts other items too, and keeps the one known
    n.page = (l && Number(l.textContent)) || (page() && Number(o.page)) || 1;
    y = l ? l.closest("#comments").dataset.limit : page() && o.limit;
    if (y) n.limit = String(y);

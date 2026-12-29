@@ -502,10 +502,9 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
         places: &[
             "templates/activity.rs empty: self.total > 0",
             "templates/activity.rs is_history: matches!(self.at.show, ActivityShow::History)",
-            "templates/activity.rs newest_first: matches!(self.order, ListOrder::Desc)",
+            "templates/activity.rs newest_first: matches!(self.order, Some(ListOrder::Desc))",
             "templates/activity.rs shows: self.at.show == show",
             "templates/work_items.rs filter_state: filter.tokens.iter().filter(|token|token.field == FilterField::State).flat_map(|token|&token.values).find_map(|value|match value { FilterValue::State(state) => Some(*state), _ => None, })",
-            "templates/work_items.rs fmt: order == ListOrder::Asc",
             "templates/work_items.rs newest_first: matches!(self.at.order, Some(ListOrder::Desc))",
             "templates/work_items.rs states: shown == state",
         ],

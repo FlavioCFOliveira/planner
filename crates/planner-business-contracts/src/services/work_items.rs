@@ -59,7 +59,8 @@ pub trait IWorkItemService: Send + Sync {
 
     /// The order that a list reads in `order`, the text of the parameter in the address of a list
     /// already shown (web-api.md Pagination): what the links drawn again into that list carry. It
-    /// reads no data. `None` without a text, or for one that a list refuses.
+    /// reads no data. `None` without a text, or for one that a list refuses. Also the order of the
+    /// activity that the address of an item page carries (FR-VIEW-083).
     fn list_order(&self, order: Option<&str>) -> Option<ListOrder>;
 
     /// The page size that a list reads in `limit`, the text of a parameter that states it
@@ -93,8 +94,9 @@ pub trait IWorkItemService: Send + Sync {
     ) -> impl Future<Output = Result<WorkItemPageView, BusinessError>> + Send;
 
     /// One page of the activity of a Work Item: its comments and its own audit entries merged by
-    /// date, an entry before a comment of the same second, with the names of what the entries
-    /// refer to (FR-CMT-002, FR-AUD-010). The entries of its comments are not part of it.
+    /// date, oldest first unless `input` gives the other order (FR-VIEW-082), an entry before a
+    /// comment of the same second, with the names of what the entries refer to (FR-CMT-002,
+    /// FR-AUD-010). The entries of its comments are not part of it.
     /// Refusals as [`IWorkItemService::get_work_item`], and those of the page (web-api.md W3).
     /// WEBSITE only.
     fn work_item_activity(

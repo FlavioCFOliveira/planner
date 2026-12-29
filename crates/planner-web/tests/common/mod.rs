@@ -1219,8 +1219,8 @@ pub fn every_name(title_text: &str) -> ActivityNames {
 }
 
 /// The activity of `w` and the part shown: none, by default (empty); comments and changes, one
-/// made by the CLI, newest first (typical); every comment type and every change, deleted objects
-/// included, oldest first at page 10 (maximal).
+/// made by the CLI, oldest first (typical); every comment type and every change, deleted objects
+/// included, newest first at page 10 (maximal).
 fn item_activity(w: &World) -> (WorkItemActivityView, ActivityAt) {
     let wiid = w.panel.detail.item.id.get();
     let comments = w.comments.items.iter().cloned().map(ActivityItem::Comment);
@@ -1240,33 +1240,33 @@ fn item_activity(w: &World) -> (WorkItemActivityView, ActivityAt) {
             let change = |id, device, changes| {
                 ActivityItem::Change(change_view(id, wiid, ana(), device, changes))
             };
-            let items = comments
-                .rev()
-                .chain([
-                    change(
-                        7,
-                        DeviceId::Device(device()),
-                        Some(vec![AuditChange::values(
-                            "tags",
-                            AuditValue::Ids(vec![1, 2]),
-                            AuditValue::Ids(vec![1, 3]),
-                        )]),
-                    ),
-                    change(
-                        6,
-                        DeviceId::Gui,
-                        Some(vec![
-                            AuditChange::name_only("desc"),
-                            AuditChange::values(
-                                "closeddt",
-                                AuditValue::DateTimeMs(datetime_ms((2026, 11, 30), (9, 0, 0), 0)),
-                                AuditValue::Absent,
-                            ),
-                        ]),
-                    ),
-                    change(1, DeviceId::Gui, None),
-                ])
-                .collect();
+            let items = [
+                change(1, DeviceId::Gui, None),
+                change(
+                    6,
+                    DeviceId::Gui,
+                    Some(vec![
+                        AuditChange::name_only("desc"),
+                        AuditChange::values(
+                            "closeddt",
+                            AuditValue::DateTimeMs(datetime_ms((2026, 11, 30), (9, 0, 0), 0)),
+                            AuditValue::Absent,
+                        ),
+                    ]),
+                ),
+                change(
+                    7,
+                    DeviceId::Device(device()),
+                    Some(vec![AuditChange::values(
+                        "tags",
+                        AuditValue::Ids(vec![1, 2]),
+                        AuditValue::Ids(vec![1, 3]),
+                    )]),
+                ),
+            ]
+            .into_iter()
+            .chain(comments)
+            .collect();
             (
                 WorkItemActivityView {
                     page: paged(items, 120, 1),
@@ -1291,6 +1291,7 @@ fn item_activity(w: &World) -> (WorkItemActivityView, ActivityAt) {
             ]
             .into_iter()
             .chain(comments)
+            .rev()
             .collect();
             (
                 WorkItemActivityView {
@@ -1301,7 +1302,7 @@ fn item_activity(w: &World) -> (WorkItemActivityView, ActivityAt) {
                     names: every_name(&payload(200)),
                 },
                 ActivityAt {
-                    order: ListOrder::Asc,
+                    order: Some(ListOrder::Desc),
                     page: 10,
                     ..ActivityAt::FIRST
                 },

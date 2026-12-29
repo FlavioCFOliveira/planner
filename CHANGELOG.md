@@ -9,6 +9,20 @@ reported by `planner --version` and `planner-server --version`.
 
 ## [Unreleased]
 
+### Changed
+
+- WEBSITE: the activity of the Work Item page shows the oldest first when no order is chosen; before,
+  it showed the newest first. The order control still offers both, and the address carries
+  `activity_order=desc` for the newest first. A saved address with a page of the activity and no order
+  now counts that page from the oldest, so it shows other items; one with `activity_order=asc` shows
+  the same items as before (FR-VIEW-082, FR-VIEW-083).
+
+### Fixed
+
+- WEBSITE: on the Work Item page, with the oldest first, the pagination block of the activity stood
+  after the form that adds a comment. It now stands at the end of the list, before the form
+  (FR-PLT-027, FR-VIEW-084).
+
 ## [0.2.1] - 2026-12-29
 
 Faster work of many users on one project, faster lists of large projects and a CLI that starts with

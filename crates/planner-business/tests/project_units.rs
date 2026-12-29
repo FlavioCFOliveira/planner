@@ -1807,6 +1807,14 @@ async fn fr_cmt_002_fr_aud_010_work_item_activity_order_show_and_pages() {
             .activity(task, &activity_input(show, "50", "0", "asc"))
             .await;
         assert_eq!(labels(&asc), expected, "{show:?}");
+        // FR-VIEW-082: without an order, each choice is oldest first, from page 1.
+        let default = ActivityInput {
+            show,
+            page: PageInput::default(),
+        };
+        let default = p.activity(task, &default).await;
+        assert_eq!(default.page.items, asc.page.items, "{show:?}");
+        assert_eq!((default.page.offset, default.page.order), (0, None));
         let mut desc = p
             .activity(task, &activity_input(show, "50", "0", "desc"))
             .await;

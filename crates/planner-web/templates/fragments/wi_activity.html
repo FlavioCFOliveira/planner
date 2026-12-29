@@ -1,7 +1,8 @@
 {%- import "macros.html" as m -%}
 {#- The activity of the item page (FR-VIEW-079 to FR-VIEW-088): the filter, the order, the comment
-    form, then comments and lines of history in one list, and the pagination block. The form stands
-    where a new comment appears: above the newest first, below the oldest first. -#}
+    form, and comments and lines of history in one list, with the pagination block right after it
+    (FR-PLT-027). The form stands where a new comment appears: above the list when the newest come
+    first, after the block when the oldest do. -#}
 <section class="card wi-page-activity" id="activity" data-item-part>
 <div class="card-header">
 <h2 class="card-title">Activity</h2>
@@ -12,7 +13,7 @@
 </nav>
 {%- let reordered = activity.reordered() %}
 {#- As the order control of the Work Item list (FR-VIEW-053): it shows the current order. -#}
-<div class="card-actions"><a class="btn btn-sm" data-activity-order="{{ activity.at.order.as_param() }}" href="{{ reordered }}"{% call m::activity_swap(reordered) %}{% endcall +%} aria-label="{% if activity.at.newest_first() %}Order: newest first. Show oldest first{% else %}Order: oldest first. Show newest first{% endif %}">{% call m::icon("chevron-down", "") %}{% endcall %}{% if activity.at.newest_first() %}Newest first{% else %}Oldest first{% endif %}</a></div>
+<div class="card-actions"><a class="btn btn-sm" data-activity-order="{% if activity.at.newest_first() %}desc{% else %}asc{% endif %}" href="{{ reordered }}"{% call m::activity_swap(reordered) %}{% endcall +%} aria-label="{% if activity.at.newest_first() %}Order: newest first. Show oldest first{% else %}Order: oldest first. Show newest first{% endif %}">{% call m::icon("chevron-down", "") %}{% endcall %}{% if activity.at.newest_first() %}Newest first{% else %}Oldest first{% endif %}</a></div>
 </div>
 {%- if activity.at.newest_first() %}
 {% include "fragments/wi_activity_new.html" %}
@@ -43,12 +44,10 @@
 {%- endmatch %}
 {%- endfor %}
 </ol>
+{%- let block = activity.block() %}
+{% call m::pagination(block) %}{% endcall %}
 {%- endif %}
 {%- if !activity.at.newest_first() %}
 {% include "fragments/wi_activity_new.html" %}
-{%- endif %}
-{%- if activity.empty().is_none() %}
-{%- let block = activity.block() %}
-{% call m::pagination(block) %}{% endcall %}
 {%- endif %}
 </section>

@@ -1698,7 +1698,8 @@ html:has(.wi-page) {
   border-bottom: var(--tblr-border-width) solid var(--tblr-border-color);
 }
 
-.wi-activity-list + .wi-activity-new {
+/* Oldest first: the form ends the card, after the pagination block or the text of an empty list. */
+.wi-activity-new:last-child {
   border-top: var(--tblr-border-width) solid var(--tblr-border-color);
   border-bottom: 0;
 }

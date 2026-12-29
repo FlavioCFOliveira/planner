@@ -54,8 +54,9 @@ pub const fn show_param(show: ActivityShow) -> Option<&'static str> {
 pub struct ActivityAt {
     /// What is shown.
     pub show: ActivityShow,
-    /// Newest first (`Desc`) unless the address says otherwise (FR-VIEW-082).
-    pub order: ListOrder,
+    /// The order that the address gives, as the business layer read it; `None` when it gives none,
+    /// and the activity is then in its own order, oldest first (FR-VIEW-082).
+    pub order: Option<ListOrder>,
     /// The page size, when the address carries one.
     pub limit: Option<u16>,
     /// The page, 1-based.
@@ -63,18 +64,19 @@ pub struct ActivityAt {
 }
 
 impl ActivityAt {
-    /// All the activity, newest first, at its first page: what an address without parameters shows.
+    /// All the activity, in its own order, at its first page: what an address without parameters
+    /// shows.
     pub const FIRST: Self = Self {
         show: ActivityShow::All,
-        order: ListOrder::Desc,
+        order: None,
         limit: None,
         page: 1,
     };
 
-    /// True when the newest items come first.
+    /// True when the newest items come first (`activity_order=desc`).
     #[must_use]
     pub const fn newest_first(self) -> bool {
-        matches!(self.order, ListOrder::Desc)
+        matches!(self.order, Some(ListOrder::Desc))
     }
 
     /// Everything but the page kept, at the page `page`.
@@ -708,7 +710,7 @@ impl<'a> Activity<'a> {
     #[must_use]
     pub fn reordered(&self) -> ItemUrl<'a> {
         self.url(ActivityAt {
-            order: self.other_order(),
+            order: Some(self.other_order()),
             page: 1,
             ..self.at
         })

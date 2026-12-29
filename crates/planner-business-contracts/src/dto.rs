@@ -409,8 +409,8 @@ pub struct WorkItemPageView {
 /// itself, merged by date (FR-CMT-002, FR-AUD-010).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItemActivityView {
-    /// The page, oldest first for `asc` and newest first for `desc` (web-api.md W3); `total`
-    /// counts what [`ActivityInput::show`] selects.
+    /// The page, oldest first by default and for `asc`, newest first for `desc` (web-api.md W3);
+    /// `total` counts what [`ActivityInput::show`] selects.
     pub page: ResultPage<ActivityItem>,
     /// The comments of the Work Item, whatever `show`.
     pub comments: u32,
@@ -1841,7 +1841,7 @@ pub enum ActivityShow {
 pub struct ActivityInput {
     /// What to show; everything by default.
     pub show: ActivityShow,
-    /// The page: `asc` is oldest first, `desc` newest first.
+    /// The page: `asc`, the default, is oldest first, `desc` newest first (FR-VIEW-082).
     pub page: PageInput,
 }
 

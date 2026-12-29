@@ -438,10 +438,7 @@ impl fmt::Display for ItemUrl<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "/projects/{}/workitems/{}", self.project, self.wiid)?;
         let ActivityAt {
-            show,
-            order,
-            limit,
-            page,
+            show, limit, page, ..
         } = self.activity;
         let mut separator = Separator::new();
         write_place(
@@ -454,9 +451,10 @@ impl fmt::Display for ItemUrl<'_> {
             separator.write(f)?;
             write!(f, "{ACTIVITY}={show}")?;
         }
-        if order == ListOrder::Asc {
+        // Oldest first is the order of an address that carries none.
+        if self.activity.newest_first() {
             separator.write(f)?;
-            write!(f, "{ACTIVITY_ORDER}={}", order.as_param())?;
+            write!(f, "{ACTIVITY_ORDER}={}", ListOrder::Desc.as_param())?;
         }
         write_place(
             f,

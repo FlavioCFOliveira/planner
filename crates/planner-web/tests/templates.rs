@@ -2039,7 +2039,9 @@ fn closed_cards(dom: &Dom) -> usize {
     html::walk(dom.root(), &mut |node| {
         let is_card =
             attr(node, "class").is_some_and(|c| c.split_ascii_whitespace().any(|c| c == "card"));
-        let children = element_children(node);
+        let mut children = element_children(node);
+        // With the oldest first, the form of a new comment follows the block (FR-VIEW-084).
+        children.pop_if(|c| attr(c, "class").as_deref() == Some("wi-activity-new"));
         if is_card
             && children
                 .last()
@@ -2102,7 +2104,7 @@ fn fr_plt_027_every_paged_list_has_one_block() {
                 assert_eq!(
                     closed_cards(&dom),
                     want,
-                    "{name}: the block ends the card of its list"
+                    "{name}: the block ends the card of its list, but for the form of a new comment"
                 );
             }
         )+};
@@ -2111,7 +2113,7 @@ fn fr_plt_027_every_paged_list_has_one_block() {
     assert_eq!(seen.len(), paged.len() + 1, "{seen:?}");
 }
 
-/// An item page at page 2 of 3 of its children and page 3 of 3 of its comments, oldest first, with the
+/// An item page at page 2 of 3 of its children and page 3 of 3 of its comments, newest first, with the
 /// page size 50 chosen for both.
 fn two_lists_dom() -> Dom {
     let w = world(Variant::Typical);
@@ -2139,7 +2141,7 @@ fn two_lists_dom() -> Dom {
                 },
                 ActivityAt {
                     show: ActivityShow::Comments,
-                    order: ListOrder::Asc,
+                    order: Some(ListOrder::Desc),
                     limit: Some(50),
                     page: 3,
                 },
@@ -2162,7 +2164,7 @@ fn fr_plt_030_the_two_blocks_of_the_item_page() {
     let some = |tail: &str| Some(format!("{item}{tail}"));
     let found = blocks(&dom);
     assert_eq!(found[0].0, "Children pagination");
-    let kept = "activity=comments&activity_order=asc&activity_limit=50&activity_page=3#children";
+    let kept = "activity=comments&activity_order=desc&activity_limit=50&activity_page=3#children";
     assert_eq!(
         addresses(&found[0]),
         [
@@ -2174,7 +2176,7 @@ fn fr_plt_030_the_two_blocks_of_the_item_page() {
         ]
     );
     assert_eq!(found[1].0, "Activity pagination");
-    let shown = "?children_limit=50&children_page=2&activity=comments&activity_order=asc";
+    let shown = "?children_limit=50&children_page=2&activity=comments&activity_order=desc";
     let first = format!("{shown}&activity_limit=50");
     assert_eq!(
         addresses(&found[1]),
@@ -2215,8 +2217,8 @@ fn fr_plt_030_the_two_blocks_of_the_item_page() {
 fn fr_plt_040_the_two_page_sizes_of_the_item_page() {
     let dom = two_lists_dom();
     let item = "/projects/demo/workitems/10";
-    let kept = "activity=comments&activity_order=asc&activity_limit=50&activity_page=3#children";
-    let shown = "?children_limit=50&children_page=2&activity=comments&activity_order=asc";
+    let kept = "activity=comments&activity_order=desc&activity_limit=50&activity_page=3#children";
+    let shown = "?children_limit=50&children_page=2&activity=comments&activity_order=desc";
     let sizes = size_menus(&dom);
     let children = plain(&sizes[0]);
     assert_eq!(
@@ -2491,9 +2493,9 @@ fn the_drawer_block_swaps_the_comments_section() {
             .map(|e| e.2.clone().expect("an address"))
             .collect::<Vec<_>>(),
         [
-            format!("{item}?activity=comments&activity_order=asc#activity"),
-            format!("{item}?activity=comments&activity_order=asc#activity"),
-            format!("{item}?activity=comments&activity_order=asc&activity_page=2#activity"),
+            format!("{item}?activity=comments#activity"),
+            format!("{item}?activity=comments#activity"),
+            format!("{item}?activity=comments&activity_page=2#activity"),
         ]
     );
     let mut swaps = Vec::new();
@@ -2535,7 +2537,7 @@ fn the_drawer_block_swaps_the_comments_section() {
         assert_eq!(*hx_get, Some(format!("{item}/comments?limit={size}")));
         assert_eq!(
             *href,
-            format!("{item}?activity=comments&activity_order=asc&activity_limit={size}#activity")
+            format!("{item}?activity=comments&activity_limit={size}#activity")
         );
     }
 }
@@ -8151,7 +8153,7 @@ fn fr_view_085_087_an_entry_of_the_history() {
     );
     let at = ActivityAt {
         show: ActivityShow::History,
-        order: ListOrder::Asc,
+        order: Some(ListOrder::Desc),
         ..ActivityAt::FIRST
     };
     let dom = activity_dom(
@@ -8188,7 +8190,7 @@ fn fr_view_085_087_an_entry_of_the_history() {
         assert_eq!(
             attr(&link, "href"),
             Some(format!(
-                "/projects/demo/workitems/10?children_page=2&activity=history&activity_order=asc#change-{id}"
+                "/projects/demo/workitems/10?children_page=2&activity=history&activity_order=desc#change-{id}"
             ))
         );
     }
@@ -8238,8 +8240,26 @@ fn the_icons_of_the_history_exist() {
     }
 }
 
-/// FR-VIEW-081 to FR-VIEW-084, FR-VIEW-088: the choices with their counts, the order, where the
-/// form stands, what takes its place in the history, and the text of an empty list.
+/// FR-VIEW-082: the order control of the activity states the order `shown`, as in the Work Item
+/// list, and links to the other one at `href`; its name states both.
+fn assert_order_control(dom: &Dom, shown: ListOrder, href: &str) {
+    let control = &with_any_attr(dom, "data-activity-order")[0];
+    let (label, name) = match shown {
+        ListOrder::Desc => ("Newest first", "Order: newest first. Show oldest first"),
+        ListOrder::Asc => ("Oldest first", "Order: oldest first. Show newest first"),
+    };
+    assert_eq!(words(control), label);
+    assert_eq!(
+        attr(control, "data-activity-order").as_deref(),
+        Some(shown.as_param())
+    );
+    assert_eq!(attr(control, "aria-label").as_deref(), Some(name));
+    assert_eq!(attr(control, "href").as_deref(), Some(href));
+    assert_activity_swap(control);
+}
+
+/// FR-VIEW-081 to FR-VIEW-084, FR-VIEW-088: the choices with their counts, the order, the form,
+/// what takes its place in the history, and the text of an empty list.
 #[test]
 fn fr_view_081_084_the_filter_the_order_and_the_form() {
     let item = "/projects/demo/workitems/10?children_page=2";
@@ -8256,9 +8276,21 @@ fn fr_view_081_084_the_filter_the_order_and_the_form() {
             "No changes recorded",
         ),
     ] {
-        for (order, kept, other, label) in [
-            (ListOrder::Desc, "", "&activity_order=asc", "Newest first"),
-            (ListOrder::Asc, "&activity_order=asc", "", "Oldest first"),
+        // Oldest first by default; an address that asks for it gives links without the order.
+        for (order, kept, other, shown) in [
+            (None, "", "&activity_order=desc", ListOrder::Asc),
+            (
+                Some(ListOrder::Asc),
+                "",
+                "&activity_order=desc",
+                ListOrder::Asc,
+            ),
+            (
+                Some(ListOrder::Desc),
+                "&activity_order=desc",
+                "",
+                ListOrder::Desc,
+            ),
         ] {
             let what = format!("{show:?} {order:?}");
             let at = ActivityAt {
@@ -8292,20 +8324,7 @@ fn fr_view_081_084_the_filter_the_order_and_the_form() {
                 "{what}"
             );
             choices.iter().for_each(assert_activity_swap);
-            let switch = &with_any_attr(&dom, "data-activity-order")[0];
-            // The current order, as in the Work Item list, and what the control does.
-            assert_eq!(words(switch), label);
-            assert_eq!(
-                attr(switch, "data-activity-order").as_deref(),
-                Some(order.as_param())
-            );
-            let name = match order {
-                ListOrder::Desc => "Order: newest first. Show oldest first",
-                ListOrder::Asc => "Order: oldest first. Show newest first",
-            };
-            assert_eq!(attr(switch, "aria-label").as_deref(), Some(name));
-            assert_eq!(attr(switch, "href"), Some(format!("{item}{param}{other}")));
-            assert_activity_swap(switch);
+            assert_order_control(&dom, shown, &format!("{item}{param}{other}"));
             assert!(words(dom.root()).contains(empty), "{what}");
             assert!(blocks(&dom).is_empty(), "{what}");
             let place = &with_class(&dom, "wi-activity-new")[0];
@@ -8318,24 +8337,60 @@ fn fr_view_081_084_the_filter_the_order_and_the_form() {
             } else {
                 assert_eq!(elements(&dom, "form").len(), 1);
             }
-            // The form is above the newest and below the oldest.
-            let w = world(Variant::Typical);
-            let dom = activity_dom(
-                vec![ActivityItem::Comment(w.comment_view.clone())],
-                ActivityNames::default(),
-                at,
-                true,
-            );
-            let parts: Vec<String> = element_children(&by_id(&dom, "activity"))
-                .iter()
-                .filter_map(|n| attr(n, "class"))
-                .filter(|c| c.starts_with("wi-activity"))
-                .collect();
-            let mut want = ["wi-activity-new", "wi-activity-list"];
-            if order == ListOrder::Asc {
-                want.reverse();
-            }
-            assert_eq!(parts, want, "{what}");
+        }
+    }
+}
+
+/// FR-PLT-027, FR-VIEW-084, FR-VIEW-088: the pagination block follows the list at once; the form is
+/// above the list when the newest come first, and after the block when the oldest do. The text of an
+/// empty choice stands in the place of the list and of its block.
+#[test]
+fn fr_view_084_the_place_of_the_form_the_list_and_the_block() {
+    let w = world(Variant::Typical);
+    let (form, list, block, empty) = (
+        "wi-activity-new",
+        "wi-activity-list",
+        "card-footer",
+        "card-body",
+    );
+    for (order, with_items, without) in [
+        (None, [list, block, form], [empty, form]),
+        (Some(ListOrder::Asc), [list, block, form], [empty, form]),
+        (Some(ListOrder::Desc), [form, list, block], [form, empty]),
+    ] {
+        for show in [
+            ActivityShow::All,
+            ActivityShow::Comments,
+            ActivityShow::History,
+        ] {
+            let parts = |items: Vec<ActivityItem>| -> Vec<String> {
+                let at = ActivityAt {
+                    show,
+                    order,
+                    ..ActivityAt::FIRST
+                };
+                let dom = activity_dom(items, common::every_name("Checkout"), at, true);
+                element_children(&by_id(&dom, "activity"))
+                    .iter()
+                    .skip(1) // The header of the card.
+                    .map(|part| {
+                        let class = attr(part, "class").expect("a class");
+                        class.split(' ').next().unwrap_or_default().to_owned()
+                    })
+                    .collect()
+            };
+            let item = match show {
+                ActivityShow::History => ActivityItem::Change(common::change_view(
+                    1,
+                    10,
+                    common::user(2, None),
+                    DeviceId::Gui,
+                    None,
+                )),
+                _ => ActivityItem::Comment(w.comment_view.clone()),
+            };
+            assert_eq!(parts(vec![item]), with_items, "{show:?} {order:?}");
+            assert_eq!(parts(Vec::new()), without, "{show:?} {order:?}");
         }
     }
 }
@@ -8349,7 +8404,7 @@ fn fr_view_084_087_a_comment_of_the_activity() {
         vec![ActivityItem::Comment(w.comment_view.clone())],
         common::every_name("Checkout"),
         ActivityAt {
-            order: ListOrder::Asc,
+            order: Some(ListOrder::Desc),
             ..ActivityAt::FIRST
         },
         true,
@@ -8357,7 +8412,7 @@ fn fr_view_084_087_a_comment_of_the_activity() {
     let comment = by_id(&dom, "comment-1");
     assert_eq!(
         attr(&with_class(&dom, "wi-activity-time")[0], "href").as_deref(),
-        Some("/projects/demo/workitems/10?children_page=2&activity_order=asc#comment-1")
+        Some("/projects/demo/workitems/10?children_page=2&activity_order=desc#comment-1")
     );
     let named: Vec<String> = with_any_attr(&dom, "aria-label")
         .iter()

@@ -958,7 +958,7 @@ async fn fr_plt_030_032_the_item_page_and_its_activity() {
     let site = Site::new(&env, &env.member.session);
     let item = format!("/projects/{PROJECT}/workitems/{story}");
     // The comments, oldest first: 100 of them, so that each page is known.
-    let asked = "activity=comments&activity_order=asc&activity_limit=50";
+    let asked = "activity=comments&activity_limit=50";
 
     let html = site
         .ok(&format!(
@@ -990,15 +990,27 @@ async fn fr_plt_030_032_the_item_page_and_its_activity() {
         &format!("{item}?children_limit=50&children_page=2&{asked}&activity_page=2"),
     )
     .await;
-    // By default, all the activity, newest first: the 100 comments and the creation, which is the
-    // last of them; the history holds it alone (FR-VIEW-080).
-    let first = site.ok(&format!("{item}?activity_limit=50")).await;
+    // By default, all the activity, oldest first: the creation, then the 100 comments; the history
+    // holds the creation alone (FR-VIEW-080, FR-VIEW-082). `asc` says the same.
+    for order in ["", "&activity_order=asc"] {
+        let first = site.ok(&format!("{item}?activity_limit=50{order}")).await;
+        let first = item_parts(&first).1;
+        assert_eq!(comment_ids(first), written[..49], "{order}");
+        assert_eq!(change_ids(first).len(), 1, "{order}");
+        assert_summary(first, "101 records, 3 pages");
+        assert!(first.contains("Order: oldest first. Show newest first"));
+    }
+    // `desc` is the exact reverse: the creation is the last of them.
     let newest: Vec<u32> = written[50..].iter().rev().copied().collect();
+    let desc = format!("{item}?activity_order=desc&activity_limit=50");
+    let first = site.ok(&desc).await;
     assert_eq!(comment_ids(item_parts(&first).1), newest);
-    assert_summary(item_parts(&first).1, "101 records, 3 pages");
-    let last = site
-        .ok(&format!("{item}?activity_limit=50&activity_page=3"))
-        .await;
+    assert!(
+        item_parts(&first)
+            .1
+            .contains("Order: newest first. Show oldest first")
+    );
+    let last = site.ok(&format!("{desc}&activity_page=3")).await;
     assert_eq!(comment_ids(item_parts(&last).1).len(), 0);
     let created = change_ids(item_parts(&last).1);
     assert_eq!(created.len(), 1);
@@ -1050,18 +1062,17 @@ async fn fr_plt_030_032_the_item_page_and_its_activity() {
         .write(
             Method::POST,
             &post,
-            &format!("{item}?activity_limit=50&activity_page=2"),
+            &format!("{desc}&activity_page=2"),
             &form,
         )
         .await;
-    let sized = format!("{item}?activity_limit=50");
-    assert_eq!(created.replace_url.as_deref(), Some(sized.as_str()));
+    assert_eq!(created.replace_url.as_deref(), Some(desc.as_str()));
     let shown = comment_ids(&created.body);
     assert_eq!(shown.len(), 50);
     assert!(shown[0] > written[99], "{shown:?}");
     let delete = format!("/projects/{PROJECT}/comments/{}?place=page", shown[0]);
-    let deleted = site.write(Method::DELETE, &delete, &sized, &[]).await;
-    assert_eq!(deleted.replace_url.as_deref(), Some(sized.as_str()));
+    let deleted = site.write(Method::DELETE, &delete, &desc, &[]).await;
+    assert_eq!(deleted.replace_url.as_deref(), Some(desc.as_str()));
     assert_eq!(comment_ids(&deleted.body), newest);
 
     // From the drawer of a board: the comments alone, at the last page, links that swap the
