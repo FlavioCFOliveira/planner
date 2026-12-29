@@ -24,13 +24,13 @@ use planner_business_contracts::dto::{
     BulkEditRefusal, BulkEditResult, CallerContext, CardColumnView, CardPlace, CardPlacesView,
     ColumnName, CommentListView, CommentView, ConsentView, CreationOptions, EmptyList, FilterField,
     FilterOp, FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel,
-    GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle, PlanningItem,
-    PlanningItems, PlanningTarget, ProfileView, Progress, ProjectContext, ProjectMember,
-    ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption, ReleaseView, ResultPage,
-    SpecialValue, SprintOption, SprintView, TagOptions, TokenView, UserCard, UserRef,
-    UserSearchResult, WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemPageView,
-    WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemTree, WorkItemTreeNode,
-    WorkItemView,
+    GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle, PhotoVersion,
+    PlanningItem, PlanningItems, PlanningTarget, ProfileView, Progress, ProjectContext,
+    ProjectMember, ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption,
+    ReleaseView, ResultPage, SpecialValue, SprintOption, SprintView, TagOptions, TokenView,
+    UserCard, UserRef, UserSearchResult, WorkItemActivityView, WorkItemCandidates, WorkItemDetail,
+    WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemTree,
+    WorkItemTreeNode, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_domain::entities::{
@@ -506,6 +506,12 @@ pub fn audit_entry<E: Copy>(
     )
 }
 
+/// The version of the photo of every fixture that has one.
+#[must_use]
+pub fn photo_version() -> PhotoVersion {
+    PhotoVersion::new("9f86d081884c7d65".to_owned())
+}
+
 #[must_use]
 /// A profile; the name to display is `displayname`, else `name` (FR-IDN-021), as the Identity
 /// unit computes it.
@@ -521,7 +527,7 @@ pub fn profile(
         name: name.map(str::to_owned),
         email: email.map(str::to_owned),
         displayname: displayname.map(name200),
-        has_photo,
+        photo: has_photo.then(photo_version),
     }
 }
 
@@ -1621,6 +1627,7 @@ fn empty() -> World {
         variant: Variant::Empty,
         caller: PageCaller::new(CallerContext {
             user: user(1, None),
+            photo: None,
             is_admin: false,
             csrf_token: CSRF.to_owned(),
         }),
@@ -1956,6 +1963,7 @@ fn typical() -> World {
         variant: Variant::Typical,
         caller: PageCaller::new(CallerContext {
             user: user(2, Some("Ana Silva")),
+            photo: Some(photo_version()),
             is_admin: false,
             csrf_token: CSRF.to_owned(),
         }),
@@ -2523,6 +2531,7 @@ fn maximal() -> World {
         variant: Variant::Maximal,
         caller: PageCaller::new(CallerContext {
             user: user(1, Some(XSS)),
+            photo: Some(photo_version()),
             is_admin: true,
             csrf_token: CSRF.to_owned(),
         }),

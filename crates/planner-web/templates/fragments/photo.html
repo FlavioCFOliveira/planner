@@ -6,8 +6,8 @@
 <div class="card-body">
 <div class="row align-items-center g-3">
 <div class="col-auto">
-{%- if profile.has_photo %}
-<span class="avatar avatar-xl" style="background-image: url(/users/{{ profile.user.id.get() }}/photo)" role="img" aria-label="Photo"></span>
+{%- if let Some(version) = profile.photo %}
+<span class="avatar avatar-xl" style="background-image: url({% call m::photo_url(profile.user.id, version) %}{% endcall %})" role="img" aria-label="Photo"></span>
 {%- else %}
 <span class="avatar avatar-xl">{% call m::icon("user", "") %}{% endcall %}</span>
 {%- endif %}
@@ -23,13 +23,13 @@
 </div>
 </form>
 </div>
-{%- if profile.has_photo %}
+{%- if profile.photo.is_some() %}
 <div class="col-auto">
 {% call m::confirm("photo", profile.user.id.get(), "Remove photo", "Remove the photo?", "The photo is deleted.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="{{ base }}/photo" hx-target="closest .photo" hx-swap="outerHTML">Remove</button>{% endcall %}
 </div>
 {%- endif %}
 </div>
-{%- if !profile.has_photo %}
+{%- if profile.photo.is_none() %}
 <p class="text-secondary mt-3 mb-0">No photo</p>
 {%- endif %}
 </div>

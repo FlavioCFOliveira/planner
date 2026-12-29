@@ -726,19 +726,21 @@ fn has_photo_shows_the_photo_and_its_removal() {
     let w = world(Variant::Typical);
     for has_photo in [false, true] {
         let mut profile = w.profile.clone();
-        profile.has_photo = has_photo;
+        profile.photo = has_photo.then(common::photo_version);
         let dom = render(
             "photo",
             &PhotoFragment {
                 profile: &profile,
                 base: w.profile_path,
                 csrf_token: CSRF,
+                own: false,
             },
         );
         // The photo is a Tabler avatar whose `style` names the photo URL (SE7 typed value).
         let photo_style = format!(
-            "background-image: url(/users/{}/photo)",
-            profile.user.id.get()
+            "background-image: url(/users/{}/photo?v={})",
+            profile.user.id.get(),
+            common::photo_version().as_str()
         );
         assert_eq!(
             with_attr(&dom, "style", &photo_style).len(),
@@ -760,6 +762,52 @@ fn has_photo_shows_the_photo_and_its_removal() {
             with_attr(&dom, "style", "background-image: url(/users/3/photo)").len(),
             usize::from(has_photo)
         );
+    }
+}
+
+/// FR-IDN-034: the user menu of the header shows the photo of the session user, at the address of its
+/// version, else the icon. The avatar is decorative: the menu button keeps its name.
+#[test]
+fn fr_idn_034_the_header_shows_the_photo_or_the_icon() {
+    let w = world(Variant::Typical);
+    for photo in [None, Some(common::photo_version())] {
+        let mut caller = w.caller.clone();
+        caller.ctx.photo.clone_from(&photo);
+        let dom = render("layout", &Layout { caller: &caller });
+        let avatar = by_id(&dom, "header-avatar");
+        assert_eq!(attr(&avatar, "class").as_deref(), Some("avatar avatar-sm"));
+        assert_eq!(attr(&avatar, "hx-swap-oob"), None);
+        assert_eq!(
+            attr(&avatar, "style"),
+            photo.as_ref().map(|version| format!(
+                "background-image: url(/users/{}/photo?v={})",
+                w.caller.user.id.get(),
+                version.as_str()
+            ))
+        );
+        // What `planner.js` needs to bring a page that the browser kept up to date: the version, the
+        // address up to it, and the icon, hidden behind a photo.
+        assert_eq!(
+            attr(&avatar, "data-version").as_deref(),
+            Some(photo.as_ref().map_or("", |version| version.as_str()))
+        );
+        assert_eq!(
+            attr(&avatar, "data-photo"),
+            Some(format!("/users/{}/photo?v=", w.caller.user.id.get()))
+        );
+        let icons: Vec<Node> = with_attr(&dom, "class", "icon ti ti-user")
+            .into_iter()
+            .filter(|icon| inside(icon, &avatar))
+            .collect();
+        assert_eq!(icons.len(), 1);
+        assert_eq!(attr(&icons[0], "hidden").is_some(), photo.is_some());
+        assert_eq!(
+            (attr(&avatar, "role"), attr(&avatar, "aria-label")),
+            (None, None)
+        );
+        let button = with_attr(&dom, "aria-label", "Open user menu");
+        assert_eq!(button.len(), 1);
+        assert!(inside(&avatar, &button[0]));
     }
 }
 
@@ -1503,6 +1551,7 @@ fn the_photo_input_has_no_accept() {
             profile: &w.profile,
             base: w.profile_path,
             csrf_token: CSRF,
+            own: false,
         },
     );
     let inputs = with_attr(&dom, "type", "file");
@@ -2674,6 +2723,14 @@ fn the_checks_reject_what_they_must() {
     assert!(!rejected(
         r#"<span style="background-image: url(/users/3/photo)"></span>"#
     ));
+    assert!(!rejected(
+        r#"<span style="background-image: url(/users/3/photo?v=9f86d081884c7d65)"></span>"#
+    ));
+    for version in ["", "x-1", "ab)c", "ab&w=1"] {
+        assert!(rejected(&format!(
+            r#"<span style="background-image: url(/users/3/photo?v={version})"></span>"#
+        )));
+    }
     assert!(rejected(r#"<p style="color:red">x</p>"#));
     assert!(rejected(
         r#"<p style="width: 1px; background: url(/x.png)">x</p>"#
@@ -3686,6 +3743,7 @@ fn profiles_and_tokens_resolve_their_fields() {
                 profile: &w.profile,
                 base: w.profile_path,
                 csrf_token: CSRF,
+                own: false,
             },
         );
         family(
@@ -5029,6 +5087,7 @@ fn fr_plt_021_the_photo_form_resets_the_file() {
             profile: &w.profile,
             base: w.profile_path,
             csrf_token: CSRF,
+            own: false,
         },
     );
     let found: Vec<Node> = cancels(&dom)

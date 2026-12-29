@@ -5,10 +5,10 @@
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
 //! | `/users/{id}` | GET | fragment: `UserCard` |
-//! | `/users/{id}/photo` | GET | `image/webp`, or 404 without a photo |
+//! | `/users/{id}/photo` | GET (`v`, the version, which only makes the address distinct) | `image/webp`, or 404 without a photo |
 //! | `/profile` | GET, PATCH (`name`, `email`, `displayname`) | page: own `ProfileView` / fragment |
 //! | `/profile/edit` | GET | fragment: profile form |
-//! | `/profile/photo` | PUT (`multipart/form-data`, field `photo`; body limit 2,162,688 bytes, P5), DELETE | fragment: photo |
+//! | `/profile/photo` | PUT (`multipart/form-data`, field `photo`; body limit 2,162,688 bytes, P5), DELETE | fragment: photo, and the avatar of the header out of band |
 //! | `/tokens` | GET | page: the active tokens (paged); no issue form (FR-AUTH-045) |
 //! | `/tokens/{id}/revoke` | POST | fragment: token row |
 //!
@@ -22,7 +22,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
-use planner_business_contracts::dto::ProfilePatch;
+use planner_business_contracts::dto::{ProfilePatch, ProfileView};
 use planner_business_contracts::error::Code;
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::identity::IIdentityService;
@@ -40,6 +40,17 @@ use crate::templates::tokens::{TokenRow, TokensPage};
 
 /// The media type of a stored photo (architecture.md, User photo storage).
 const IMAGE_WEBP: &str = "image/webp";
+
+/// `Cache-Control` of a photo asked for with its version: kept, since the header of every page shows
+/// it, and an upload gives a version never used before (FR-IDN-034).
+const VERSIONED_PHOTO: &str = "private, max-age=31536000, immutable";
+
+/// `Cache-Control` of a photo asked for without its version: the address stays the same when the
+/// photo changes, so the browser asks again each time.
+const UNVERSIONED_PHOTO: &str = "private, no-cache";
+
+/// `Cache-Control` of the 404 of a user without a photo, who can have one next time.
+const NO_PHOTO: &str = "no-store";
 
 /// The routes of this module.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
@@ -73,14 +84,36 @@ pub fn profile_patch<S: IServices>(web: &Web<S>, form: &Fields) -> Result<Profil
     })
 }
 
-/// A response with `status`, the SE7 header and no body.
-fn bare(status: StatusCode) -> Response {
+/// The answer to a change of the photo of `profile`, shown at `base`: the photo block, and the
+/// avatar of the header when the profile is that of the session user (FR-IDN-034).
+#[must_use]
+pub fn photo_changed<S: IServices>(
+    web: &Web<S>,
+    profile: &ProfileView,
+    base: ProfilePath,
+) -> Response {
+    fragment(
+        StatusCode::OK,
+        &PhotoFragment {
+            profile,
+            base,
+            csrf_token: web.csrf(),
+            own: profile.user.id == web.ctx.user.id,
+        },
+    )
+}
+
+/// The answer of the photo route with `status`: the SE7 header, `cache` as its `Cache-Control` and
+/// no body.
+fn bare_photo(status: StatusCode, cache: &'static str) -> Response {
     let mut response = Response::new(Body::empty());
     *response.status_mut() = status;
-    response.headers_mut().insert(
+    let headers = response.headers_mut();
+    headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(CONTENT_SECURITY_POLICY),
     );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     response
 }
 
@@ -94,18 +127,32 @@ async fn user_card<S: IServices>(web: Web<S>, WebPath(id): WebPath<u32>) -> WebR
 
 /// `GET /users/{id}/photo`: the photo as `image/webp`; on `IDN_NO_PHOTO` a bare 404 with an
 /// empty body, never the error page, since it is an `<img>` source (web-api.md WEBSITE
-/// routes; FR-IDN-032).
-async fn user_photo<S: IServices>(web: Web<S>, WebPath(id): WebPath<u32>) -> WebResult {
+/// routes; FR-IDN-032). `v`, the version of the photo, only makes the address of each photo
+/// distinct, so that the browser can keep the photo (FR-IDN-034): the answer is always the current
+/// one.
+async fn user_photo<S: IServices>(
+    web: Web<S>,
+    WebPath(id): WebPath<u32>,
+    WebQuery(query): WebQuery,
+) -> WebResult {
+    web.accept(&query, &["v"], &[])?;
+    let cache = if web.once(&query, "v")?.is_some() {
+        VERSIONED_PHOTO
+    } else {
+        UNVERSIONED_PHOTO
+    };
     match web.services.identity().user_photo(&web.caller, id).await {
         Ok(bytes) => {
-            let mut response = bare(StatusCode::OK);
+            let mut response = bare_photo(StatusCode::OK, cache);
             *response.body_mut() = Body::from(bytes);
             response
                 .headers_mut()
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static(IMAGE_WEBP));
             Ok(response)
         }
-        Err(error) if error.code() == Code::IdnNoPhoto => Ok(bare(StatusCode::NOT_FOUND)),
+        Err(error) if error.code() == Code::IdnNoPhoto => {
+            Ok(bare_photo(StatusCode::NOT_FOUND, NO_PHOTO))
+        }
         Err(error) => Err(web.refused()(error)),
     }
 }
@@ -165,14 +212,7 @@ async fn set_photo<S: IServices>(PhotoWrite { web, photo }: PhotoWrite<S>) -> We
     let profile = web
         .run(web.services.identity().set_own_photo(&web.caller, &photo))
         .await?;
-    Ok(fragment(
-        StatusCode::OK,
-        &PhotoFragment {
-            profile: &profile,
-            base: ProfilePath::Own,
-            csrf_token: web.csrf(),
-        },
-    ))
+    Ok(photo_changed(&web, &profile, ProfilePath::Own))
 }
 
 /// `DELETE /profile/photo`: the photo fragment.
@@ -180,14 +220,7 @@ async fn remove_photo<S: IServices>(Act(web): Act<S>) -> WebResult {
     let profile = web
         .run(web.services.identity().remove_own_photo(&web.caller))
         .await?;
-    Ok(fragment(
-        StatusCode::OK,
-        &PhotoFragment {
-            profile: &profile,
-            base: ProfilePath::Own,
-            csrf_token: web.csrf(),
-        },
-    ))
+    Ok(photo_changed(&web, &profile, ProfilePath::Own))
 }
 
 /// `GET /tokens`: the caller's tokens (`page`, `limit`, `order`; web-api.md List pages).

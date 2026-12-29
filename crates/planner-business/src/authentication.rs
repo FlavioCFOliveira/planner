@@ -37,7 +37,7 @@ use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, page_request, trimmed};
-use crate::internal::outputs::user_ref;
+use crate::internal::outputs::{photo_version, user_ref};
 use crate::internal::permission::valid_token;
 use crate::internal::plumbing::central::{
     auth_codes, refresh_credentials, sessions, tokens, users,
@@ -592,6 +592,7 @@ where
             .ok_or_else(|| internal("a session names a user without a users row"))?;
         let context = CallerContext {
             user: user_ref(&user),
+            photo: photo_version(&user),
             is_admin: user.is_admin(),
             csrf_token: token,
         };

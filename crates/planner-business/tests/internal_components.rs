@@ -1689,7 +1689,7 @@ fn business_outputs_admin_user_view_flags_and_profile_without_subject() {
     let profile = profile_view(&user_row(Some("D"), Some("N"), false, false));
     assert_eq!(profile.name.as_deref(), Some("N"));
     assert_eq!(profile.email.as_deref(), Some("u@example.org"));
-    assert!(!profile.has_photo);
+    assert_eq!(profile.photo, None);
     assert!(
         !format!("{profile:?}").contains("sub-7"),
         "FR-IDN-027: no IdP subject"

@@ -11,7 +11,7 @@
 //! | `/admin/users` | GET (`page`, `limit`, `order`) | page: users (paged) |
 //! | `/admin/users/{id}` | GET, PATCH (`name`, `email`, `displayname`) | page: the user's `ProfileView` / fragment |
 //! | `/admin/users/{id}/edit` | GET | fragment: profile form |
-//! | `/admin/users/{id}/photo` | PUT (`multipart/form-data`, field `photo`; body limit 2,162,688 bytes, P5), DELETE | fragment: photo |
+//! | `/admin/users/{id}/photo` | PUT (`multipart/form-data`, field `photo`; body limit 2,162,688 bytes, P5), DELETE | fragment: photo, and the avatar of the header out of band for the caller's own |
 //! | `/admin/users/{id}/deactivate` | POST | fragment: user row |
 //! | `/admin/users/{id}/reactivate` | POST | fragment: user row |
 //! | `/admin/users/{id}/admin` | PUT, DELETE | fragment: user row |
@@ -35,7 +35,7 @@ use planner_business_contracts::services::registry::IServices;
 use super::extract::{
     Act, PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
 };
-use super::identity::profile_patch;
+use super::identity::{photo_changed, profile_patch};
 use super::render::{fragment, page, refresh};
 use crate::http::p5_body_limit::PHOTO_BODY_LIMIT;
 use crate::templates::admin::{
@@ -43,9 +43,7 @@ use crate::templates::admin::{
     PROJECT_ADD_FORM,
 };
 use crate::templates::audit::PlatformAuditPage;
-use crate::templates::identity::{
-    PhotoFragment, ProfileForm, ProfileFragment, ProfilePage, ProfilePath,
-};
+use crate::templates::identity::{ProfileForm, ProfileFragment, ProfilePage, ProfilePath};
 use crate::templates::projects::UserSearch;
 
 /// The routes of this module.
@@ -247,18 +245,6 @@ async fn edit_user<S: IServices>(web: Web<S>, WebPath(id): WebPath<u32>) -> WebR
     ))
 }
 
-/// The photo fragment of `profile`.
-fn photo_fragment<S: IServices>(web: &Web<S>, profile: &ProfileView) -> Response {
-    fragment(
-        StatusCode::OK,
-        &PhotoFragment {
-            profile,
-            base: admin_path(profile),
-            csrf_token: web.csrf(),
-        },
-    )
-}
-
 /// `PUT /admin/users/{id}/photo` (`photo`): the photo fragment.
 async fn set_photo<S: IServices>(
     WebPath(id): WebPath<u32>,
@@ -271,7 +257,7 @@ async fn set_photo<S: IServices>(
                 .set_user_photo(&web.caller, id, &photo),
         )
         .await?;
-    Ok(photo_fragment(&web, &profile))
+    Ok(photo_changed(&web, &profile, admin_path(&profile)))
 }
 
 /// `DELETE /admin/users/{id}/photo`: the photo fragment.
@@ -279,7 +265,7 @@ async fn remove_photo<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>)
     let profile = web
         .run(web.services.identity().remove_user_photo(&web.caller, id))
         .await?;
-    Ok(photo_fragment(&web, &profile))
+    Ok(photo_changed(&web, &profile, admin_path(&profile)))
 }
 
 /// The row of `view`.

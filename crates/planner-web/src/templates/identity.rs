@@ -6,8 +6,8 @@
 //! The structs borrow the business outputs `ProfileView` and `UserCard` as the Identity unit
 //! returns them (LA28; business-outputs.md Users and profiles). `ProfileView` carries no domain
 //! `User`, so the `IdP` subject cannot be rendered (FR-IDN-027): the templates read `user`,
-//! `name`, `email`, `displayname` and `has_photo`. The photo and its removal render only when
-//! `has_photo` is set; the file input has no `accept` attribute (LA29).
+//! `name`, `email`, `displayname` and `photo`. The photo and its removal render only when
+//! `photo` is set; the file input has no `accept` attribute (LA29).
 
 use std::fmt;
 
@@ -77,12 +77,14 @@ pub struct ProfileForm<'a> {
     pub csrf_token: &'a str,
 }
 
-/// `fragments/photo.html`: the photo block, the response to `PUT` and `DELETE {base}/photo`:
-/// the photo (`/users/{id}/photo`) and its removal (`hx-delete`) when `has_photo` is set, and
-/// the upload form (`multipart/form-data`, the file in `photo`, `hx-put`) (FR-IDN-006,
-/// FR-IDN-007; web-api.md Request bodies).
+/// `fragments/photo_changed.html`: the response to `PUT` and `DELETE {base}/photo`.
+///
+/// The photo block (`fragments/photo.html`): the photo (`/users/{id}/photo?v=<version>`) and its
+/// removal (`hx-delete`) when `photo` is set, and the upload form (`multipart/form-data`, the file
+/// in `photo`, `hx-put`) (FR-IDN-006, FR-IDN-007; web-api.md Request bodies). With `own`, the
+/// avatar of the header too, swapped out of band (FR-IDN-034).
 #[derive(Debug, Template)]
-#[template(path = "fragments/photo.html")]
+#[template(path = "fragments/photo_changed.html")]
 pub struct PhotoFragment<'a> {
     /// The profile whose photo is shown.
     pub profile: &'a ProfileView,
@@ -90,6 +92,8 @@ pub struct PhotoFragment<'a> {
     pub base: ProfilePath,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
+    /// The profile is that of the session user, whose photo the header shows.
+    pub own: bool,
 }
 
 /// `fragments/user_card.html`: the user card of `/users/{id}`: the name to display, or

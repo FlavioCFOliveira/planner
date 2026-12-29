@@ -1373,11 +1373,33 @@
    hide(m);
   } else bye();
  }
+ // The avatar of the header (FR-IDN-034). The version of the photo that the server gave last, empty
+ // without one, is kept per user in localStorage, planner.photo.<user>. A page that the browser kept
+ // from before a change, made on another page or in another tab, shows that version when it comes back
+ var face = null;
+ function avatar() { return d.getElementById("header-avatar"); }
+ function faceKey() { return "planner.photo." + d.body.dataset.user; }
+ function faceKeep() {
+  var h = avatar();
+  if (!h || h.dataset.version === face) return;
+  face = h.dataset.version;
+  // Removed first: when the browser refuses the new version, no old one stays
+  try { localStorage.removeItem(faceKey()); localStorage.setItem(faceKey(), face); } catch (x) { /* a page kept shows the photo it had */ }
+ }
+ function faceShow() {
+  var h = avatar(), v = h && sget(faceKey());
+  if (!h || v === null || v === h.dataset.version || !/^([0-9a-f]{16})?$/.test(v)) return;
+  face = h.dataset.version = v;
+  h.style.backgroundImage = v ? 'url("' + h.dataset.photo + v + '")' : "";
+  h.querySelector(".icon").hidden = !!v;
+ }
+ d.addEventListener("htmx:after:swap", faceKeep);
  // Back or Forward can show the list as the browser kept it, from before a change made on the item
  // page: it is read again, at once or when its drawer closes, and so is the drawer, unless that
  // would lose text the browser could not store
  window.addEventListener("pageshow", function (e) {
   var b = e.persisted && host();
+  if (e.persisted) faceShow();
   if (e.persisted && page()) { stale = true; update(); }
   if (!b || !b.matches("[data-wi-list]")) return;
   if (bulk()) bulkOff(); // FR-VIEW-094: nothing is selected
@@ -2159,7 +2181,7 @@
   t.innerHTML = s.snap;
   fel(f, "tokens").replaceChildren(t.content);
  });
- d.addEventListener("DOMContentLoaded", function () { bind(d); boardInit(); itemInit(); bulkInit(); });
+ d.addEventListener("DOMContentLoaded", function () { bind(d); faceKeep(); boardInit(); itemInit(); bulkInit(); });
  d.addEventListener("htmx:after:process", function (e) { bind(e.target); });
  // Tag picker (FR-KBN-072; architecture.md, Board page, Tag picker; macro tag_picker): a select-only
  // combobox (WAI-ARIA APG). The button [data-tag-picker] keeps the focus and holds the value; its

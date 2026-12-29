@@ -50,6 +50,24 @@
 {%- if photo %}<span class="avatar {{+ class }}" style="background-image:url(/users/{{ id.get() }}/photo)"></span>{% else %}<span class="avatar {{+ class }}">{% call icon("user", "") %}{% endcall %}</span>{% endif -%}
 {%- endmacro -%}
 
+{#- The address of the photo of a user in the version `version`: a new photo has a new address, so
+    the browser does not show the one before (FR-IDN-034). -#}
+{%- macro photo_url(id, version) -%}
+/users/{{ id.get() }}/photo?v={{ version.as_str() }}
+{%- endmacro -%}
+
+{#- The avatar of the signed-in user in the user menu of the header (FR-IDN-034), decorative: the
+    menu button has its name. With `oob`, the out-of-band swap that replaces the one of the page
+    when the user changes their own photo. `data-version`, empty without a photo, and `data-photo`,
+    the address up to the version, let `planner.js` bring a page that the browser kept up to date;
+    the icon is there for it too, hidden behind a photo. -#}
+{%- macro header_avatar(id, photo, oob) -%}
+<span class="avatar avatar-sm" id="header-avatar"{% if oob +%} hx-swap-oob="outerHTML"{% endif +%} data-photo="/users/{{ id.get() }}/photo?v="
+{%- if let Some(version) = photo +%} data-version="{{ version.as_str() }}" style="background-image: url({% call photo_url(id, version) %}{% endcall %})"><span class="icon ti ti-user" aria-hidden="true" hidden></span></span>
+{%- else +%} data-version="">{% call icon("user", "") %}{% endcall %}</span>
+{%- endif -%}
+{%- endmacro -%}
+
 {#- A piece of a line of history (FR-VIEW-085, FR-VIEW-086): values are emphasised, a tag is its
     pill, and Work Items, Sprints and Releases link to their pages. `p` is the project name. -#}
 {%- macro history_part(p, part) -%}

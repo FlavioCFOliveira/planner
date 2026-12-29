@@ -1894,6 +1894,11 @@ async fn fr_idn_032_no_photo_is_an_idn_no_photo_problem() {
         )
         .with_requirement("FR-IDN-032"),
     );
+    // FR-IDN-034: the version of a photo belongs to the addresses of the WEBSITE.
+    let versioned = "/api/v1/users/3/photo?v=9f86d081884c7d65";
+    let response = app.send(Req::get(versioned).bearer()).await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(app.services.identity().user_photo.calls().len(), 0);
     let response = app.send(Req::get("/api/v1/users/3/photo").bearer()).await;
     assert_eq!(response.status, StatusCode::NOT_FOUND);
     assert_eq!(

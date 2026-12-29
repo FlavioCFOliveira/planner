@@ -8,7 +8,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="card-body">
 <div class="row align-items-center g-3">
-<div class="col-auto"><span class="avatar avatar-xl" style="background-image: url(/users/9/photo)" role="img" aria-label="Photo"></span></div>
+<div class="col-auto"><span class="avatar avatar-xl" style="background-image: url(/users/9/photo?v=9f86d081884c7d65)" role="img" aria-label="Photo"></span></div>
 <div class="col">
 <form novalidate hx-put="/admin/users/16777215/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">

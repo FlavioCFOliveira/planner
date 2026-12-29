@@ -76,6 +76,28 @@ pub struct UserRef {
     pub display: Option<String>,
 }
 
+/// The version of a user's photo: a short opaque text that every upload changes (FR-IDN-034).
+///
+/// It makes the address of each photo distinct, so a page never reuses the image of a photo that
+/// was replaced. Lowercase hexadecimal digits, safe in an address and in a `style` attribute; it is
+/// not the key of the photo, which names its file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoVersion(String);
+
+impl PhotoVersion {
+    /// The version written `text`, which the business layer derives from the photo.
+    #[must_use]
+    pub const fn new(text: String) -> Self {
+        Self(text)
+    }
+
+    /// The text.
+    #[must_use]
+    pub const fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
 /// The result of a user search: the project search and the administrator search
 /// (FR-ACC-019, FR-ACC-020, FR-ACC-021; web-api.md User search).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +118,8 @@ pub struct UserSearchResult {
 pub struct CallerContext {
     /// The session user, for the layout header (FR-IDN-021).
     pub user: UserRef,
+    /// The photo of the session user, for the layout header; `None` without one (FR-IDN-034).
+    pub photo: Option<PhotoVersion>,
     /// Shows the administrator navigation and pages (FR-ACC-007).
     pub is_admin: bool,
     /// The session's synchronizer token, base64url, for the forms and the
@@ -1639,9 +1663,9 @@ pub struct ProfileView {
     pub email: Option<String>,
     /// The profile `displayname` the page shows and edits (FR-IDN-006, FR-IDN-007, FR-IDN-022).
     pub displayname: Option<Name200>,
-    /// True when the profile has a photo; the photo and its "Remove photo" control are shown
-    /// only then (FR-IDN-006, FR-IDN-007).
-    pub has_photo: bool,
+    /// The photo of the profile, `None` without one; the photo and its "Remove photo" control are
+    /// shown only when it has one (FR-IDN-006, FR-IDN-007, FR-IDN-034).
+    pub photo: Option<PhotoVersion>,
 }
 
 // ---------------------------------------------------------------------------------------------

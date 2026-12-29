@@ -129,6 +129,16 @@ pub const SCRIPT: &[Reviewed] = &[
         ],
     },
     Reviewed {
+        why: "Whether the header shows the photo whose version the server gave last to this user in this browser \
+     (FR-IDN-034): a page that the browser kept from before a change shows that one. No version is \
+     newer than another here: it is the same or not, and it must have its form to go into an address.",
+        places: &[
+            "faceKeep: h.dataset.version === face",
+            "faceShow: !/^([0-9a-f]{16})?$/.test(v)",
+            "faceShow: v === h.dataset.version",
+        ],
+    },
+    Reviewed {
         why: "Milliseconds between two gestures of the user: the click that ends a drag, and the pause between \
      two keys.",
         places: &[

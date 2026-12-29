@@ -1991,7 +1991,7 @@ async fn architecture_photo_replacement_order_write_touch_then_commit() {
             .set_own_photo(&p.member_c(), &PhotoInput { content: png })
             .await
             .expect("set photo");
-    assert!(view.has_photo);
+    assert!(view.photo.is_some());
     let new_key = p.w.get_user(p.member).await.photo.expect("new key");
     assert_ne!(new_key, old);
     let calls = p.w.photo_calls.lock().expect("calls").clone();
@@ -2028,6 +2028,69 @@ async fn architecture_photo_replacement_order_write_touch_then_commit() {
         p.member.get(),
         p.member,
     );
+}
+
+/// FR-IDN-034: the session and the profile give the same version of the photo, another one after each
+/// upload, of the same image too, and none without a photo; the key is in neither.
+#[tokio::test]
+async fn fr_idn_034_the_version_of_the_photo_changes_with_each_upload() {
+    let p = Proj::new().await;
+    seed_session(&p.w, p.member).await;
+    let identity = p.w.identity();
+    let header = async || {
+        let (_, context) =
+            p.w.authentication()
+                .authenticate_session(Some(COOKIE))
+                .await
+                .expect("ok")
+                .expect("session");
+        context.photo
+    };
+    assert_eq!(header().await, None);
+    let png = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(4, 4, image::Rgb([1, 2, 3]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .expect("png");
+        out.into_inner()
+    };
+    let mut versions = Vec::new();
+    for _ in 0..3 {
+        let photo = PhotoInput {
+            content: png.clone(),
+        };
+        let view = identity
+            .set_own_photo(&p.member_c(), &photo)
+            .await
+            .expect("set photo");
+        let version = view.photo.expect("a version");
+        assert_eq!(header().await.as_ref(), Some(&version));
+        let shown = identity.own_profile(&p.member_c()).await.expect("profile");
+        assert_eq!(shown.photo.as_ref(), Some(&version));
+        let text = version.as_str().to_owned();
+        assert_eq!(text.len(), 16, "{text}");
+        assert!(
+            text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "{text}"
+        );
+        let key = p.w.get_user(p.member).await.photo.expect("a key");
+        let key: String = key
+            .as_bytes()
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 15])
+            .filter_map(|digit| char::from_digit(digit.into(), 16))
+            .collect();
+        assert_eq!(key.len(), 32);
+        assert!(!key.contains(&text), "the version is no part of the key");
+        assert!(!versions.contains(&text), "{text} again");
+        versions.push(text);
+    }
+    let view = identity
+        .remove_own_photo(&p.member_c())
+        .await
+        .expect("remove photo");
+    assert_eq!(view.photo, None);
+    assert_eq!(header().await, None);
 }
 
 #[tokio::test]

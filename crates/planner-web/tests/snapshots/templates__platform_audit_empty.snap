@@ -25,9 +25,7 @@ expression: "html::normalise(&out)"
 <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">Projects</span></a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable"><a class="dropdown-item" href="/projects">All projects</a>
 </div>
-</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
-<span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span>
-<div class="d-none d-xl-block ps-2">
+</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu"><span class="avatar avatar-sm" id="header-avatar" data-photo="/users/1/photo?v=" data-version=""><span class="icon ti ti-user" aria-hidden="true"></span></span><div class="d-none d-xl-block ps-2">
 <div><span class="user">User #1</span></div></div>
 </a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">

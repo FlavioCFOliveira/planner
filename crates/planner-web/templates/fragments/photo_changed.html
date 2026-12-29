@@ -1,0 +1,7 @@
+{%- import "macros.html" as m -%}
+{#- The answer to a change of a photo: the photo block, and the avatar of the header out of band when
+    the photo is that of the signed-in user (FR-IDN-034). -#}
+{% include "fragments/photo.html" %}
+{%- if own %}
+{% call m::header_avatar(profile.user.id, profile.photo, true) %}{% endcall %}
+{%- endif %}

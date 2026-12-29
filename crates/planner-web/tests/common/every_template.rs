@@ -35,7 +35,7 @@ macro_rules! every_template {
             profile_page, true => |w| t::identity::ProfilePage { caller: &w.caller, profile: &w.profile, base: w.profile_path };
             profile_fragment, true => |w| t::identity::ProfileFragment { profile: &w.profile, base: w.profile_path };
             profile_form, true => |w| t::identity::ProfileForm { profile: &w.profile, base: w.profile_path, csrf_token: $crate::common::CSRF };
-            photo_fragment, false => |w| t::identity::PhotoFragment { profile: &w.profile, base: w.profile_path, csrf_token: $crate::common::CSRF };
+            photo_fragment, false => |w| t::identity::PhotoFragment { profile: &w.profile, base: w.profile_path, csrf_token: $crate::common::CSRF, own: w.profile.user.id == w.caller.user.id };
             user_card, false => |w| t::identity::UserCardFragment { card: &w.user_card };
             projects, true => |w| t::projects::Projects { caller: &w.caller, projects: &w.projects.items };
             project_rows, false => |w| t::projects::ProjectRows { projects: &w.projects.items };

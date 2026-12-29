@@ -26,8 +26,8 @@ use harness::{
 };
 use planner_business_contracts::dto::{
     ActivityShow, ColumnCardsView, ListOrder, LoginCallbackInput, LoginRedirect, LoginSession,
-    NewTagInput, PageInput, PlanningItems, PlanningTarget, ProjectSwitcher, ResultPage, TagPatch,
-    UserInput,
+    NewTagInput, PageInput, PhotoVersion, PlanningItems, PlanningTarget, ProjectSwitcher,
+    ResultPage, TagPatch, UserInput,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
@@ -395,20 +395,116 @@ async fn the_user_photo_is_webp_or_a_bare_404() {
     assert_eq!(response.header("content-type"), Some("image/webp"));
     assert_eq!(&response.body[..], b"RIFF....WEBP");
     assert_csp(&response, "photo");
+    // FR-IDN-034: this address stays the same when the photo changes.
+    assert_eq!(
+        response.header("cache-control"),
+        Some("private, no-cache"),
+        "without its version"
+    );
+    // With a version, whichever: the current photo, which the browser keeps.
+    for version in ["9f86d081884c7d65", "0000000000000000"] {
+        let uri = format!("/users/3/photo?v={version}");
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_eq!(response.status, StatusCode::OK, "{uri}");
+        assert_eq!(&response.body[..], b"RIFF....WEBP", "{uri}");
+        assert_eq!(
+            response.header("cache-control"),
+            Some("private, max-age=31536000, immutable"),
+            "{uri}"
+        );
+    }
+    let calls = app.services.identity().user_photo.calls().len();
+    for query in ["w=1", "v=1&w=1", "v=1&v=1"] {
+        let uri = format!("/users/3/photo?{query}");
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, &uri);
+        assert!(response.text().contains("INVALID_REQUEST"), "{uri}");
+    }
+    assert_eq!(app.services.identity().user_photo.calls().len(), calls);
 
     // FR-IDN-032: IDN_NO_PHOTO is an empty 404 on the WEBSITE route, never the error page.
-    app.services.identity().user_photo.push_err(
-        BusinessError::new(
-            ErrorKind::NotFound,
-            Code::IdnNoPhoto,
-            "The user has no photo.",
-        )
-        .with_requirement("FR-IDN-032"),
-    );
-    let response = app.send(Req::get("/users/3/photo").session()).await;
-    assert_eq!(response.status, StatusCode::NOT_FOUND);
-    assert!(response.body.is_empty(), "{:?}", response.body);
-    assert_csp(&response, "photo 404");
+    for uri in ["/users/3/photo", "/users/3/photo?v=9f86d081884c7d65"] {
+        app.services.identity().user_photo.push_err(
+            BusinessError::new(
+                ErrorKind::NotFound,
+                Code::IdnNoPhoto,
+                "The user has no photo.",
+            )
+            .with_requirement("FR-IDN-032"),
+        );
+        let response = app.send(Req::get(uri).session()).await;
+        assert_eq!(response.status, StatusCode::NOT_FOUND, "{uri}");
+        assert!(response.body.is_empty(), "{:?}", response.body);
+        assert_csp(&response, "photo 404");
+        assert_eq!(response.header("cache-control"), Some("no-store"), "{uri}");
+    }
+}
+
+/// FR-IDN-034: the answer to each of the four writes of a photo replaces the avatar of the header out
+/// of band when the profile is that of the session user, in the version that the write gave, not in
+/// the one that the request arrived with; and never for another user.
+#[tokio::test]
+async fn fr_idn_034_a_photo_write_updates_the_header_of_its_own_user_only() {
+    let world = common::World::new(common::Variant::Typical);
+    let me = world.caller.user.id.get();
+    let other = me + 1;
+    let before = common::photo_version();
+    let after = "0123456789abcdef";
+    assert_eq!(world.caller.photo.as_ref(), Some(&before));
+    for (path, user) in [
+        ("/profile/photo".to_owned(), me),
+        (format!("/admin/users/{me}/photo"), me),
+        (format!("/admin/users/{other}/photo"), other),
+    ] {
+        for method in [Method::PUT, Method::DELETE] {
+            let what = format!("{method} {path}");
+            let put = method == Method::PUT;
+            let mut profile = common::profile(user, Some("Ana"), None, None, false);
+            profile.photo = put.then(|| PhotoVersion::new(after.to_owned()));
+            let app = App::scripted();
+            let identity = app.services.identity();
+            match (path.starts_with("/profile"), put) {
+                (true, true) => identity.set_own_photo.push_ok(profile),
+                (true, false) => identity.remove_own_photo.push_ok(profile),
+                (false, true) => identity.set_user_photo.push_ok(profile),
+                (false, false) => identity.remove_user_photo.push_ok(profile),
+            }
+            let request = Req::new(method, &path)
+                .web_write()
+                .header("x-csrf-token", CSRF);
+            let request = if put {
+                request.photo(b"x", None)
+            } else {
+                request
+            };
+            let response = app.send(request).await;
+            assert_html(&response, StatusCode::OK, &what);
+            let text = response.text();
+            assert!(text.contains(r#"class="card mb-3 photo""#), "{what}");
+            assert!(!text.contains(before.as_str()), "{what}: {text}");
+            let image = format!(r#"style="background-image: url(/users/{user}/photo?v={after})""#);
+            let avatar = format!(
+                r#"<span class="avatar avatar-sm" id="header-avatar" hx-swap-oob="outerHTML" data-photo="/users/{user}/photo?v=""#
+            );
+            let own = user == me;
+            assert_eq!(text.contains("header-avatar"), own, "{what}: {text}");
+            assert_eq!(text.contains("hx-swap-oob"), own, "{what}: {text}");
+            assert_eq!(
+                text.matches(&image).count(),
+                usize::from(put) + usize::from(put && own),
+                "{what}: {text}"
+            );
+            if own {
+                let icon = r#"<span class="icon ti ti-user" aria-hidden="true""#;
+                let rest = if put {
+                    format!(r#" data-version="{after}" {image}>{icon} hidden></span></span>"#)
+                } else {
+                    format!(r#" data-version="">{icon}></span></span>"#)
+                };
+                assert!(text.contains(&format!("{avatar}{rest}")), "{what}: {text}");
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -6798,6 +6894,7 @@ async fn every_route_refuses_a_parameter_given_twice() {
                 | "/projects/{p}/tag-search",
             ) => &["q"],
             ("GET", "/projects/{p}/workitems/new") => &["parent"],
+            ("GET", "/users/{id}/photo") => &["v"],
             ("GET", "/projects/{p}/workitems/{id}") => &[
                 "children_limit",
                 "children_page",
