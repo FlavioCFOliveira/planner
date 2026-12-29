@@ -18,7 +18,7 @@ use planner_data::repositories::{
     IBoardRepository, ICommentRepository, IProjectAuditLogRepository, IProjectRepository,
     IProjectRoleRepository, IRefreshCredentialRepository, ISessionRepository, ISprintRepository,
     ITagRepository, ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository,
-    OutlineScope, UserFound, UserSearch, WorkItemEnds, WorkItemFilter, WorkItemOutline,
+    OpenWorkItem, UserFound, UserSearch, WorkItemCount, WorkItemEnds, WorkItemFilter,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -779,26 +779,49 @@ where
     }
 }
 
-/// `IWorkItemRepository::list_outline`, plain read: the outline of every Work Item of `scope`,
-/// open and closed, in ascending id (business-outputs.md, Work Item tree).
+/// `IWorkItemRepository::list_counts`, plain read in `tx`: the Work Items of the project counted by
+/// kind, state, Sprint and presence of an assignee (FR-VIEW-116).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
 )]
-pub fn work_item_outline<'a, B, R>(
+pub fn work_item_counts<'a, B, R>(
     repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
     project: &'a ProjectName,
-    scope: OutlineScope<'a>,
-) -> impl Future<Output = Result<Vec<WorkItemOutline>, OpError>> + Send + 'a
+) -> impl Future<Output = Result<Vec<WorkItemCount>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: IWorkItemRepository<B> + Sync,
 {
     async move {
         repository
-            .list_outline(None, project, scope)
+            .list_counts(Some(tx), project)
             .await
             .on(work_items::TABLE)
+    }
+}
+
+/// `IBlockingRepository::count_open_blocked`, plain read in `tx`: the open Work Items that an open
+/// Issue blocks (FR-WI-009, FR-VIEW-117).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn count_open_blocked<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+) -> impl Future<Output = Result<u32, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IBlockingRepository<B> + Sync,
+{
+    async move {
+        repository
+            .count_open_blocked(Some(tx), project)
+            .await
+            .on(blockings::TABLE)
     }
 }
 
@@ -820,6 +843,30 @@ where
     async move {
         repository
             .list_assigned(None, project, to)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
+/// `IWorkItemRepository::list_open_of_assignee`, plain read in `tx`: the open Work Items assigned to
+/// `assignee`, in ascending id (FR-VIEW-107).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn open_of_assignee<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    assignee: UserId,
+) -> impl Future<Output = Result<Vec<OpenWorkItem>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_open_of_assignee(Some(tx), project, assignee)
             .await
             .on(work_items::TABLE)
     }

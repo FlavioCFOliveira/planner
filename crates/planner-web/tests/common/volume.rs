@@ -5,18 +5,19 @@
 //! The seven pages: a Work Item list of 200 rows (one page of the list, W3 maximum), a Work Item
 //! detail with 100 comments, a board of 6 columns × 50 cards, a Gantt chart of 10,000 rows
 //! (every Work Item of a project), 50 Sprints and 20 Releases, an audit page of 200 entries,
-//! a project list of 500 projects, and the Overview page with a Work Item tree of 10,000 open
-//! Work Items.
+//! a project list of 500 projects, and the Overview page with its totals of every kind, 10
+//! rows of My work, an active Sprint and 5 open Issues.
 
 use planner_business_contracts::dto::{
-    ActivityItem, ActivityNames, AssigneeOptions, AuditEntryView, BoardCardView, BoardView,
-    CallerContext, CommentView, FilterOptions, GanttRow, GanttView, ProjectContext,
-    ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage, SprintOption,
+    ActiveSprint, ActivityItem, ActivityNames, AssigneeOptions, AuditEntryView, BoardCardView,
+    BoardView, CallerContext, CommentView, FilterOptions, GanttRow, GanttView, MyWork, OpenIssues,
+    OverviewSprint, PlanningItem, ProjectContext, ProjectOverview, ProjectSettingsView,
+    ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage, SprintOption, SprintTime,
     TagOptions, WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView,
-    WorkItemRowView, WorkItemRowsView, WorkItemTree,
+    WorkItemRowView, WorkItemRowsView,
 };
 use planner_domain::entities::{Board, Tag, WorkItem};
-use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, WorkItemKind};
+use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, SprintState, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::values::DeviceId;
 use planner_web::templates::gantt::GanttFilters;
@@ -24,8 +25,8 @@ use planner_web::templates::layout::{PageCaller, SwitcherView};
 
 use super::{
     CSRF, Wi, audit_entry, axis, board, board_view, comment, date, datetime, datetime_ms, device,
-    gantt_release, gantt_row, gantt_sprint, history, name200, paged, photo_version, project_name,
-    span, tag, tree_node, user, whole, wid,
+    gantt_release, gantt_row, gantt_sprint, history, name200, paged, photo_version, progress,
+    project_name, span, sprint, tag, user, whole, wid,
 };
 
 /// Days of the Gantt axis: two years.
@@ -57,7 +58,7 @@ pub struct Volume {
     /// The Overview description.
     pub settings: ProjectSettingsView,
     /// 10,000 open Work Items.
-    pub tree: WorkItemTree,
+    pub overview: ProjectOverview,
 }
 
 /// A realistic title of about 50 characters for the Work Item `id`.
@@ -212,7 +213,7 @@ impl Volume {
                     .expect("desc"),
                 ),
             },
-            tree: tree(),
+            overview: overview(&tags),
             activity: WorkItemActivityView {
                 page: paged(
                     (1..=100_u32)
@@ -338,45 +339,50 @@ fn gantt() -> GanttView {
     }
 }
 
-/// A Work Item tree of 10,000 open Work Items (NFR-PERF-005) with every kind, depth and
-/// progress case: 9,000 nodes in the roots, blocks of an Epic with two Features, each with a
-/// User Story of Tasks, then a Defect with Tasks, a Refactoring and a Spike; 1,000 nodes in the
-/// "No parent" group, Features with User Stories and Tasks, and lone Tasks.
-fn tree() -> WorkItemTree {
-    use WorkItemKind::{Defect, Epic, Feature, Refactoring, Spike, Task, UserStory};
-    let mut next = 0_u32;
-    let mut node = |kind, depth, progress| {
-        next += 1;
-        tree_node(next, kind, &wi_title(next), depth, progress)
-    };
-    let mut roots = Vec::with_capacity(9_000);
-    while roots.len() < 9_000 {
-        roots.push(node(Epic, 0, Some((3, 8))));
-        for closed in [0, 3] {
-            roots.push(node(Feature, 1, Some((closed, 4))));
-            roots.push(node(UserStory, 2, Some((closed, 4))));
-            for _ in 0..4 - closed {
-                roots.push(node(Task, 3, None));
-            }
-        }
-        roots.push(node(Defect, 0, Some((1, 3))));
-        roots.push(node(Task, 1, None));
-        roots.push(node(Task, 1, None));
-        roots.push(node(Refactoring, 0, Some((2, 2))));
-        roots.push(node(Spike, 0, None));
-        roots.push(node(Epic, 0, None));
+/// The Overview page with each block at the most it lists.
+fn overview(tags: &[Tag]) -> ProjectOverview {
+    ProjectOverview {
+        totals: crate::common::maximal_totals(),
+        my_work: Some(MyWork {
+            rows: (1..=10_u32)
+                .map(|i| WorkItemRowView {
+                    tags: tags.to_vec(),
+                    overdue: true,
+                    open_blockers: i,
+                    ..crate::common::row(work_item(i))
+                })
+                .collect(),
+            total: 1_000,
+            overdue: 100,
+            unassigned: None,
+        }),
+        sprint: OverviewSprint::Active(ActiveSprint {
+            sprint: sprint(
+                1,
+                "Sprint 1",
+                Some("Members can sign in."),
+                date(2026, 12, 1),
+                date(2026, 12, 14),
+                SprintState::Active,
+            ),
+            time: SprintTime::Left(5),
+            progress: Some(progress(100, 1_000)),
+            unstarted: 500,
+            ongoing: 400,
+            completed: 100,
+        }),
+        issues: OpenIssues {
+            items: (1..=5_u32)
+                .map(|i| PlanningItem {
+                    id: wid(i),
+                    kind: WorkItemKind::Issue,
+                    title: crate::common::title(&wi_title(i)),
+                    assignee: Some(user(2, Some("Rui Costa"))),
+                })
+                .collect(),
+            total: 1_000,
+        },
     }
-    roots.truncate(9_000);
-    let mut no_parent = Vec::with_capacity(1_000);
-    while no_parent.len() < 1_000 {
-        no_parent.push(node(Feature, 0, Some((1, 2))));
-        no_parent.push(node(UserStory, 1, Some((1, 2))));
-        no_parent.push(node(Task, 2, None));
-        no_parent.push(node(UserStory, 0, None));
-        no_parent.push(node(Task, 0, None));
-    }
-    no_parent.truncate(1_000);
-    WorkItemTree { roots, no_parent }
 }
 
 /// Calls `$visit!(name, &template)` for each of the seven pages of `$volume`, in the order of
@@ -452,12 +458,12 @@ macro_rules! for_each_page {
             }
         );
         $visit!(
-            "overview_tree_10000",
+            "overview",
             &planner_web::templates::projects::ProjectPage {
                 caller: &v.caller,
                 project: &v.project,
                 settings: &v.settings,
-                tree: &v.tree,
+                overview: &v.overview,
             }
         );
     }};

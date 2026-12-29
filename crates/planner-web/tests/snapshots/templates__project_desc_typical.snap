@@ -5,6 +5,9 @@ expression: "html::normalise(&out)"
 <div class="card project-desc">
 <div class="card-header">
 <h2 class="card-title">Description</h2></div>
-<div class="card-body"><div class="desc">The planner project.
-Scrum and Kanban.</div></div>
+<div class="card-body"><div class="planner-long planner-long-6">
+<div class="desc">The planner project.
+Scrum and Kanban.</div>
+<details><summary>Full description</summary></details>
+</div></div>
 </div>

@@ -79,29 +79,71 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 <div class="page-wrapper">
-<main id="content" class="d-flex flex-column flex-fill"><div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">Project</div>
-<h1 class="page-title">demo</h1>
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-body">
+<div class="container-fluid planner-fill">
+<div id="errors" tabindex="-1"></div><h1 class="visually-hidden">demo</h1>
+<div class="row row-cards planner-overview">
+<div class="col-12"><section id="totals">
+<h2 class="visually-hidden">Totals</h2>
+<div class="row row-cards">
+<div class="col-6 col-lg-3">
+<div class="card card-sm">
+<div class="card-body">
+<h3 class="subheader mb-0"><a class="planner-all" href="/projects/demo/workitems?state=open">Open tasks</a></h3><div class="planner-total">
+<span class="h1 mb-0">0</span>
+</div><div class="text-secondary">Work Items: 0 ongoing, 0 blocked</div>
 </div>
 </div>
 </div>
-</div><div class="page-body">
-<div class="container-xl">
-<div id="errors" tabindex="-1"></div><div class="card project-desc">
+<div class="col-6 col-lg-3">
+<div class="card card-sm">
+<div class="card-body">
+<h3 class="subheader mb-0"><a class="planner-all" href="/projects/demo/workitems?state=closed">Completed</a></h3><div class="planner-total">
+<span class="h1 mb-0">0</span>
+</div><div class="text-secondary">0 of 0 Work Items</div></div>
+</div>
+</div>
+<div class="col-6 col-lg-3">
+<div class="card card-sm">
+<div class="card-body">
+<h3 class="subheader mb-0"><a class="planner-all" href="/projects/demo/workitems?sprint=None&amp;or%5Bkind%5D=userstory&amp;or%5Bkind%5D=task&amp;or%5Bkind%5D=defect&amp;or%5Bkind%5D=refactoring&amp;or%5Bkind%5D=spike&amp;or%5Bkind%5D=issue&amp;state=open">Backlog</a></h3><div class="planner-total">
+<span class="h1 mb-0">0</span>
+</div><div class="text-secondary">Work Items in no Sprint</div>
+</div>
+</div>
+</div>
+<div class="col-6 col-lg-3">
+<div class="card card-sm">
+<div class="card-body">
+<h3 class="subheader mb-0"><span class="planner-all">Average velocity</span></h3><div class="planner-total"><span class="h1 mb-0"><span aria-hidden="true">–</span><span class="visually-hidden">no value</span></span></div>
+<div class="text-secondary">No closed Sprint yet</div></div>
+</div>
+</div>
+</div>
+</section></div>
+<div class="col-lg-8">
+<div class="row row-cards"><div class="col-12"><section class="card" id="current-sprint">
+<div class="card-header">
+<h2 class="card-title">Current Sprint</h2>
+</div>
+<div class="card-body"><p class="text-secondary">No active Sprint</p>
+<a class="planner-all" href="/projects/demo/sprints">View the Sprints</a></div>
+</section></div>
+<div class="col-12"><section class="card" id="open-issues">
+<div class="card-header">
+<h2 class="card-title">Open Issues</h2>
+<span class="badge ms-auto">0</span>
+</div><div class="card-body text-secondary">No open Issues</div></section></div></div>
+</div>
+<div class="col-lg-4">
+<div class="row row-cards"><div class="col-12"><div class="card project-desc">
 <div class="card-header">
 <h2 class="card-title">Description</h2></div>
 <div class="card-body"><p class="text-secondary mb-0">No description.</p></div>
-</div><section class="card mt-3 planner-overview">
-<div class="card-header">
-<h2 class="card-title">Work Item tree</h2>
-</div>
-<div class="card-body"><div class="empty">
-<p class="empty-title">No open Work Items</p>
 </div></div>
-</section></div>
+</div>
+</div>
+</div></div>
 </div>
 </main>
 </div>

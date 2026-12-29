@@ -9,8 +9,8 @@ use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, Page, PageRequest};
 use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
-    AssignedTo, AssignedWorkItem, ChildProgress, DatedWorkItem, IWorkItemRepository, OutlineScope,
-    WorkItemFilter, WorkItemOutline,
+    AssignedTo, AssignedWorkItem, ChildProgress, DatedWorkItem, IWorkItemRepository, OpenWorkItem,
+    WorkItemCount, WorkItemFilter,
 };
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::WorkItemKind;
@@ -99,22 +99,18 @@ fn user_id(id: u32) -> Result<UserId, DataError> {
     UserId::new(id).map_err(mapping::corrupt)
 }
 
-/// A row of the outline query: `id`, `kind`, `parent_id`, `closed`, `title` (NULL when not asked
-/// for).
-type OutlineRow = (u32, String, Option<u32>, bool, Option<String>);
+/// A row of the counts query: `kind`, `closed`, `sprint_id`, `assigned`, the count.
+type CountRow = (String, bool, Option<u16>, bool, u64);
 
-fn outline(row: &OutlineRow) -> Result<WorkItemOutline, DataError> {
-    let (id, kind_literal, parent, closed, title) = row;
-    Ok(WorkItemOutline {
-        id: work_item_id(*id)?,
-        kind: kind("kind", kind_literal)?,
-        parent: parent.map(work_item_id).transpose()?,
+fn counted(
+    (literal, closed, sprint, assigned, number): &CountRow,
+) -> Result<WorkItemCount, DataError> {
+    Ok(WorkItemCount {
+        kind: kind("kind", literal)?,
         closed: *closed,
-        title: title
-            .as_deref()
-            .map(Title::new)
-            .transpose()
-            .map_err(mapping::corrupt)?,
+        sprint: sprint.map(SprintId::new),
+        assigned: *assigned,
+        count: count(*number)?,
     })
 }
 
@@ -129,6 +125,17 @@ fn assigned(row: &AssignedRow) -> Result<AssignedWorkItem, DataError> {
         title: Title::new(title).map_err(mapping::corrupt)?,
         closed: *closed,
         assignee: assignee.map(user_id).transpose()?,
+    })
+}
+
+/// A row of the open Work Items query: `id`, `planend`, `sprint_id`.
+type OpenRow = (u32, Option<Date>, Option<u16>);
+
+fn open(&(id, planend, sprint): &OpenRow) -> Result<OpenWorkItem, DataError> {
+    Ok(OpenWorkItem {
+        id: work_item_id(id)?,
+        planend: planend.map(mapping::date),
+        sprint: sprint.map(SprintId::new),
     })
 }
 
@@ -484,32 +491,24 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
         lock_ids(tx, project, place, u32::from(id), mode).await
     }
 
-    async fn list_outline(
+    async fn list_counts(
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
-        scope: OutlineScope<'_>,
-    ) -> Result<Vec<WorkItemOutline>, DataError> {
-        // One primary-key scan (layered-architecture.md Work Item outline): no `description`,
-        // and only the kinds and the titles asked for.
+    ) -> Result<Vec<WorkItemCount>, DataError> {
+        // One scan of the table: every Work Item counts, and no index holds the four columns.
         let db = project_database(project);
-        let kinds = if scope.without.is_empty() {
-            String::new()
-        } else {
-            let marks = vec!["?"; scope.without.len()].join(", ");
-            format!("WHERE `kind` NOT IN ({marks}) ")
-        };
-        let mut query = sqlx::query_as(AssertSqlSafe(format!(
-            "SELECT `id`, `kind`, `parent_id`, `closeddt` IS NOT NULL AS `closed`, \
-             IF(`closeddt` IS NULL OR ?, `title`, NULL) AS `title` \
-             FROM {db}.`work_items` {kinds}ORDER BY `id`"
-        )))
-        .bind(scope.closed_titles);
-        for kind in scope.without {
-            query = query.bind(kind.as_str());
-        }
-        let rows: Vec<OutlineRow> = run!(query, fetch_all, tx, self.pool)?;
-        rows.iter().map(outline).collect()
+        let rows: Vec<CountRow> = run!(
+            sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT `kind`, `closeddt` IS NOT NULL AS `closed`, `sprint_id`, \
+                 `assignee_id` IS NOT NULL AS `assigned`, CAST(COUNT(*) AS UNSIGNED) \
+                 FROM {db}.`work_items` GROUP BY `kind`, `closed`, `sprint_id`, `assigned`"
+            ))),
+            fetch_all,
+            tx,
+            self.pool
+        )?;
+        rows.iter().map(counted).collect()
     }
 
     async fn list_assigned(
@@ -536,6 +535,29 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
             self.pool
         )?;
         rows.iter().map(assigned).collect()
+    }
+
+    async fn list_open_of_assignee(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        assignee: UserId,
+    ) -> Result<Vec<OpenWorkItem>, DataError> {
+        check("assignee_id", u64::from(assignee.get()))?;
+        // `ix_work_items_assignee` (assignee_id): the rows of one user, then the state of each; the
+        // index holds the primary key, so they come in the order by id.
+        let db = project_database(project);
+        let rows: Vec<OpenRow> = run!(
+            sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT `id`, `planend`, `sprint_id` FROM {db}.`work_items` \
+                 WHERE `assignee_id` = ? AND `closeddt` IS NULL ORDER BY `id`"
+            )))
+            .bind(assignee.get()),
+            fetch_all,
+            tx,
+            self.pool
+        )?;
+        rows.iter().map(open).collect()
     }
 
     async fn list_view(

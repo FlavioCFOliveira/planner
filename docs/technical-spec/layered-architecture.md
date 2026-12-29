@@ -293,7 +293,7 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
 | `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
 | `releases` | `IReleaseRepository` | project | R C U D | — |
-| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { sprint, release, parent }` (the conditions of the rule checks; `parent` alone gives all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); `list_view(project, query: &WorkItemQuery, page)`: the filtered Work Item list ([below](#work-item-query); P, rmp #223); `child_progress(project, ids)`: per Work Item of the set, its children's total and closed count, one `GROUP BY parent_id` statement through `ix_work_items_parent` (FR-KBN-040; P, rmp #223); `count_view(project, query)`: the total of `list_view` alone (P, rmp #304); `list_dated(project, filter)`: id, title and the four dates of the Work Items that have at least one of them, for the Gantt chart, a fact row (R4) without `description` (P, rmp #304); lock open children; lock open WIs of a Sprint / Release; `lock_ids_assigned`: lock every WI of a Sprint / Release, open and closed (P, rmp #303); these lock the entries of one covering index and no row (L3 of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)); clear the parent of all children of a WI; `list_outline` ([below](#work-item-outline)); `list_assigned` ([below](#assigned-work-items)); `list_by_ids`: the Work Items of a set of ids, by primary key, in ascending id (links and names of the Work Item page, [business-outputs.md](business-outputs.md#work-item-page-and-activity); P, rmp #284 to #287); `list_assignees`: the distinct non-NULL `assignee_id` values, ascending, through `ix_work_items_assignee` (WEBSITE filter options, [business-outputs.md](business-outputs.md#sprints-and-releases); P, rmp #217) |
+| `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { sprint, release, parent }` (the conditions of the rule checks; `parent` alone gives all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); `list_view(project, query: &WorkItemQuery, page)`: the filtered Work Item list ([below](#work-item-query); P, rmp #223); `child_progress(project, ids)`: per Work Item of the set, its children's total and closed count, one `GROUP BY parent_id` statement through `ix_work_items_parent` (FR-KBN-040; P, rmp #223); `count_view(project, query)`: the total of `list_view` alone (P, rmp #304); `list_dated(project, filter)`: id, title and the four dates of the Work Items that have at least one of them, for the Gantt chart, a fact row (R4) without `description` (P, rmp #304); lock open children; lock open WIs of a Sprint / Release; `lock_ids_assigned`: lock every WI of a Sprint / Release, open and closed (P, rmp #303); these lock the entries of one covering index and no row (L3 of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)); clear the parent of all children of a WI; `list_assigned` ([below](#assigned-work-items)); `list_open_of_assignee` ([below](#open-work-items-of-an-assignee); coordinator, 2026-12-29); the grouped counts and the count of the blocked Work Items ([below](#work-item-counts); coordinator, 2026-12-29); `list_by_ids`: the Work Items of a set of ids, by primary key, in ascending id (links and names of the Work Item page, [business-outputs.md](business-outputs.md#work-item-page-and-activity); P, rmp #284 to #287); `list_assignees`: the distinct non-NULL `assignee_id` values, ascending, through `ix_work_items_assignee` (WEBSITE filter options, [business-outputs.md](business-outputs.md#sprints-and-releases); P, rmp #217) |
 | `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion, and for the `before` sets of L8); lock open blocking Issues of a WI; `open_blocker_counts(project, ids)`: per blocked Work Item of the set, the number of open Issues blocking it, one `GROUP BY blocked_id` statement through `ix_blockings_blocked` (FR-KBN-040; P, rmp #223); reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
 | `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`); `lock_ids_of_name(tx, project, name)`: the ids of every tag of a name, S on its range in `uq_tags_name_value` ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#one-tag-of-each-name); P, rmp #291) |
 | `work_item_tags` | `IWorkItemTagRepository` | project | R C D | list WIs carrying a tag; list tags of a WI, also as a locking read of its key range (L8); list the tags of a set of WIs with their `Tag` rows in one statement (join on `tags`; card page read) |
@@ -311,34 +311,6 @@ Aggregates are read whole and written per table (U, 2026-11-30):
 
 - `ITokenRepository` returns `Token` and writes only the `tokens` row; the business layer creates and replaces `refresh_credentials` rows through `IRefreshCredentialRepository` in the same transaction ([security.md](security.md#refresh)). `IAuthCodeRepository` has `Entity` `AuthCode` and `Id` `CredentialHash`, supplied by the business layer (DM3).
 - `IBoardRepository` returns `Board` with its columns; its `create` and `update` write only the `boards` row. Under the X lock on the board, the business layer writes the columns through `IBoardColumnRepository` (`Entity` `BoardColumn`, `New` `NewBoardColumn`): `create` for `NewBoard::columns` and `add_tag_column`, `delete` after `remove_tag_column`, `update` of `position` after any column change ([domain-model.md](domain-model.md#board-aggregate-with-columns)).
-
-### Work Item outline
-
-`IWorkItemRepository::list_outline(tx: Option<&mut B::Tx>, project: &ProjectName, scope: OutlineScope<'_>) -> Vec<WorkItemOutline>`, the only read of the [Work Item tree](business-outputs.md#work-item-tree) (FR-VIEW-021…025). (U, 2026-12-03; rmp #196) Hand-written (R4, CG6), unpaginated like `list_all` (R8).
-
-```rust
-// planner-data
-pub struct OutlineScope<'a> { pub without: &'a [WorkItemKind], pub closed_titles: bool }
-pub struct WorkItemOutline { pub id: WorkItemId, pub kind: WorkItemKind, pub parent: Option<WorkItemId>,
-                             pub closed: bool, pub title: Option<Title> }   // None: closed, without closed_titles
-```
-
-```sql
-SELECT id, kind, parent_id, closeddt IS NOT NULL AS closed,
-       IF(closeddt IS NULL OR ?, title, NULL) AS title   -- closed_titles
-FROM `planner_<project>`.`work_items`
-WHERE kind NOT IN (?, …)                                 -- without; no WHERE when it is empty
-ORDER BY id;
-```
-
-The business layer passes both choices in `OutlineScope`; the data layer holds neither (LA34). The Views unit asks for the rows and titles below: `without` is `issue`, `closed_titles` is false. They stay in the statement so that no unused title is read. (Coordinator, 2026-12-27)
-
-| Aspect | Rule |
-|--------|------|
-| Type | A fact row (R4), not an entity: domain-typed fields (LA8), no `restore`, declared in `planner-data` beside the filters. `list_all` is not used: it returns whole `WorkItem`s, `description` (`MEDIUMTEXT`) included. |
-| Rows | Every non-Issue Work Item, open and closed: closed rows carry the parent links and Task states the progress counts need (FR-VIEW-025). Issues have neither parent nor children (BR-WI-013, BR-WI-014, BR-WI-016), so they take no part. |
-| Title | Read for open rows only: closed rows are never shown (FR-VIEW-021). |
-| Access path | Primary-key scan, at most 10,000 rows at NFR-PERF-005 ([web-api.md](web-api.md#index-coverage)). |
 
 ### Assigned Work Items
 
@@ -358,7 +330,65 @@ WHERE sprint_id = ?          -- or release_id = ?
 ORDER BY id;
 ```
 
-A fact row (R4), as the outline. `list_all` with `WorkItemFilter { sprint }` selects the same rows but is not used: it returns whole `WorkItem`s, `description` (`MEDIUMTEXT`) included. `list_view` is paged. Access path: `ix_work_items_sprint` or `ix_work_items_release` ([web-api.md](web-api.md#index-coverage)).
+A fact row (R4), not an entity: domain-typed fields (LA8), no `restore`, declared in `planner-data` beside the filters. `list_all` with `WorkItemFilter { sprint }` selects the same rows but is not used: it returns whole `WorkItem`s, `description` (`MEDIUMTEXT`) included. `list_view` is paged. Access path: `ix_work_items_sprint` or `ix_work_items_release` ([web-api.md](web-api.md#index-coverage)).
+
+### Open Work Items of an assignee
+
+`IWorkItemRepository::list_open_of_assignee(tx: Option<&mut B::Tx>, project: &ProjectName, assignee: UserId) -> Vec<OpenWorkItem>`, the read behind My work of the [Overview page](business-outputs.md#project-overview) (FR-VIEW-107). Hand-written (R4, CG6), unpaginated like `list_all` (R8), one statement. (Coordinator, 2026-12-29)
+
+```rust
+// planner-data
+pub struct OpenWorkItem { pub id: WorkItemId, pub planend: Option<UtcDate>, pub sprint: Option<SprintId> }
+```
+
+```sql
+SELECT id, planend, sprint_id
+FROM `planner_<project>`.`work_items`
+WHERE assignee_id = ? AND closeddt IS NULL
+ORDER BY id;
+```
+
+| Aspect | Rule |
+|--------|------|
+| Type | A fact row (R4), as `AssignedWorkItem`: the three values that the order and the counts need, without `title` or `description`. |
+| Not in it | The order of FR-VIEW-108 (the rows come in ascending `id`), the overdue rule, the limit and the count: the business layer applies them (LA34). Rejected: `ORDER BY` and `LIMIT` in SQL, which would write the overdue rule (FR-KBN-040) a second time. |
+| Access path | `ix_work_items_assignee`, then `closeddt` checked on each row ([web-api.md](web-api.md#index-coverage)). |
+
+### Work Item counts
+
+Two reads for the [totals](business-outputs.md#totals) of the Overview page (FR-VIEW-116…120), in the caller's transaction, plain, one statement each, hand-written (R4, CG6). (Coordinator, 2026-12-29)
+
+- `IWorkItemRepository::list_counts(tx: Option<&mut B::Tx>, project: &ProjectName) -> Vec<WorkItemCount>`, the grouped counts.
+- `IBlockingRepository::count_open_blocked(tx: Option<&mut B::Tx>, project: &ProjectName) -> u32`, the blocked ones.
+
+```rust
+// planner-data
+pub struct WorkItemCount { pub kind: WorkItemKind, pub closed: bool, pub sprint: Option<SprintId>,
+                           pub assigned: bool, pub count: u32 }   // count ≥ 1
+```
+
+```sql
+SELECT kind, closeddt IS NOT NULL AS closed, sprint_id, assignee_id IS NOT NULL AS assigned,
+       CAST(COUNT(*) AS UNSIGNED)
+FROM `planner_<project>`.`work_items`
+GROUP BY kind, closed, sprint_id, assigned;
+
+SELECT CAST(COUNT(DISTINCT b.blocked_id) AS UNSIGNED)
+FROM `planner_<project>`.`blockings` AS b
+JOIN `planner_<project>`.`work_items` AS i ON i.id = b.blocker_id
+JOIN `planner_<project>`.`work_items` AS w ON w.id = b.blocked_id
+WHERE i.closeddt IS NULL AND w.closeddt IS NULL;
+```
+
+| Aspect | Rule |
+|--------|------|
+| Grouped counts | Fact rows (R4): the number of Work Items for each combination that exists of kind, closed or not, Sprint, and with or without an assignee. |
+| Blocked | The number of open Work Items that at least one open Issue blocks, each counted once. |
+| Not in them | What is ongoing, backlog or velocity, which Sprints count, and every sum and rounding: the business layer decides them (LA34). |
+| Size | The grouped read returns at most 4 rows per kind and Sprint (no Sprint included), never more than there are Work Items. It grows with the Sprints that have Work Items, not with the Work Items in them. |
+| Access path | [web-api.md](web-api.md#index-coverage). |
+
+Rejected: one count per number shown. More statements, and one per closed Sprint of the velocity.
 
 ### Work Item activity
 
@@ -514,7 +544,7 @@ pub trait IServices: Send + Sync + 'static {
 | Sprints | `ISprintService` | [sprints.md](../functional-spec/sprints.md), bulk assignment included ([business-outputs.md](business-outputs.md#bulk-edit)) | sprints, work_items, project audit log |
 | Releases | `IReleaseService` | [releases.md](../functional-spec/releases.md), bulk assignment included | releases, work_items, project audit log |
 | Boards | `IBoardService` | [kanban-boards.md](../functional-spec/kanban-boards.md): boards, columns, card pages under the filter with counts and WIP state (FR-KBN-034…037, [business-outputs.md](business-outputs.md#board-read)), card contents (FR-KBN-040), WIP limits (`set_wip_limit`, FR-KBN-036, FR-KBN-039), the change of one tag column (`add_column`, `remove_column`, `place_column`; FR-KBN-070, FR-KBN-084) and the check of the starting configuration (`BoardPatch::base`, required with `name` or `tags`, FR-KBN-068, FR-KBN-083), for both applications ([web-api.md](web-api.md#board-column-writes)), the board switcher and the remembered board (`board_switcher`, `remembered_board`; FR-KBN-053…063), reorder to start or end (FR-KBN-043), card move with its optional source column (inferred when absent, FR-KBN-029) and its result, the moved `WorkItemDetail` (FR-KBN-028), the places of a card on the board after a move (`card_places`), the column that takes a new Work Item (`creation_column`), the tags offered in the board forms (`board_configuration`, `new_board_tags`), and with its optional position (input `anchor` and `place`, texts, validated by the unit, [web-api.md](web-api.md#board-column-pages); placed in the move's transaction, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance), FR-KBN-026), manual card order (a subset of a column's cards exchanges its own places in the column's order, FR-KBN-025, [web-api.md](web-api.md#board-column-pages)) | boards, board_columns, board_cards, work_items, work_item_tags, tags, blockings, sprints, releases, users, project audit log |
-| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only), the Work Item tree of the Overview page ([business-outputs.md](business-outputs.md#work-item-tree)); the Work Items of a Sprint or a Release ([business-outputs.md](business-outputs.md#planning-items)); `FilterOptions` and `TagOptions`, with the search of the tags (`search_tags`; P, rmp #300) ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01); `AssigneeOptions` (P, rmp #217); `CreationOptions` and `BulkEditOptions`; the filter's resolution and suggestions (`resolve_filter`, `filter_suggestions`, [business-outputs.md](business-outputs.md#work-item-filter); P, rmp #223) | sprints, releases, work_items, tags, users, project_roles |
+| Views | `IViewService` | [project-views.md](../functional-spec/project-views.md): Gantt and other views (view models only), the blocks of the Overview page in one operation, `project_overview` ([business-outputs.md](business-outputs.md#project-overview); coordinator, 2026-12-29); the Work Items of a Sprint or a Release ([business-outputs.md](business-outputs.md#planning-items)); `FilterOptions` and `TagOptions`, with the search of the tags (`search_tags`; P, rmp #300) ([business-outputs.md](business-outputs.md#sprints-and-releases); U, 2026-12-01); `AssigneeOptions` (P, rmp #217); `CreationOptions` and `BulkEditOptions`; the filter's resolution and suggestions (`resolve_filter`, `filter_suggestions`, [business-outputs.md](business-outputs.md#work-item-filter); P, rmp #223) | sprints, releases, work_items, work_item_tags, blockings, tags, users, project_roles |
 | Audit | `IAuditService` | [audit-log.md](../functional-spec/audit-log.md): reading the logs | both audit logs |
 | Maintenance | `IMaintenanceService` | startup sequence, recovery, periodic tasks, readiness, and `shutdown`, which closes the pool once no request is served ([architecture.md](architecture.md#startup-sequence)) | projects, sessions, users; `IInstanceGuard`, `ISchemaMigrator`, `IProjectProvisioner`, `IPhotoStore` |
 
@@ -665,7 +695,7 @@ In `planner-server/tests/architecture.rs`, over the sources without their unit t
 | `planner-business/src` | No literal with a word that starts with `uq_`, `fk_` or `ck_`, anywhere in it, or with `planner_{`. |
 | `planner-domain`, data crates | No call of `<Type>::now()` or `<Type>::now_…()`, and no literal with an SQL function that gives the instant: `NOW(`, `SYSDATE(`, `CURDATE(`, `CURTIME(`, `UNIX_TIMESTAMP(`, `UTC_TIMESTAMP`, `UTC_DATE`, `UTC_TIME`, `CURRENT_TIMESTAMP`, `CURRENT_DATE`, `CURRENT_TIME`. |
 | `planner-server/src` | No file but `container.rs` names a data crate by a path. There, only `new` and `lazy_pool` are called on a data type, and only `clone` on a value of one. |
-| `planner-web/src` and its templates | No call of a rule of the kinds: `may_have_parent_of`, `may_have_parent`, `allowed_parent_kinds`, `common_parent_kinds`, `allowed_child_kinds`, `longest_parent_chain`, `may_join_sprint`, `may_join_release`. |
+| `planner-web/src` and its templates | No call of a rule of the kinds: `may_have_parent_of`, `may_have_parent`, `allowed_parent_kinds`, `common_parent_kinds`, `allowed_child_kinds`, `may_join_sprint`, `may_join_release`. |
 | `planner-web/src` | No `::new`, `::parse…` or `::from_literal` on a type of `planner-domain`. |
 | `planner-web/src` | No `BusinessError` built, but a `NotFound` in `website/boards.rs`, for a part of a page that the address names and does not exist, and an `Internal` in `website/extract.rs`, for a defect. |
 | `planner-web/src` and its templates | A `can_…` is given only a right of the same name, taken as it is; no `fn can_…`. |
@@ -708,8 +738,8 @@ The rules that the audit of the rules wrote once (`the_rules_corrected_by_the_au
 | Where | Check |
 |-------|-------|
 | `planner-business/src` | No `<`, `>`, `<=` or `>=` beside a value `…expiresdt`. `planner-domain/src/entities.rs` has exactly three. |
-| `planner-business/src` | No `WorkItemKind::Issue`, but in `views.rs`, whose tree leaves the Issues out (FR-VIEW-021): what blocks is `may_block`. |
-| `planner-business/src` | No `SprintState::`, `releaseddt().is_some()` or `releaseddt().is_none()`, but in `views.rs`, whose Gantt chart draws a Release that has a date. `planner-domain/src/entities.rs` tests each state once. |
+| `planner-business/src` | No `WorkItemKind::Issue`, but in `views.rs`, whose Overview page lists the open Issues (FR-VIEW-114): what blocks is `may_block`. |
+| `planner-business/src` | No `SprintState::`, `releaseddt().is_some()` or `releaseddt().is_none()`, but in `views.rs`, whose Gantt chart draws a Release that has a date and whose Overview page chooses Sprints by state (FR-VIEW-111, FR-VIEW-113, FR-VIEW-120). `planner-domain/src/entities.rs` tests each state once. |
 | `planner-business/src` | The texts of the refusals shared by the units (a project or a user that does not exist, `FORBIDDEN`, `INTERNAL`, a released Release) are in `internal/refusal.rs` only. |
 | `planner-web/src` and its templates | `User #` is written in `templates/filters.rs` only; `planner-server/tests/limits.rs` compares it with the text by which the business layer orders users (FR-IDN-030). |
 
@@ -770,7 +800,7 @@ A new kind of deviation gets a check in the same change that corrects it (LA17).
 | Data validation failure, `CHECK` violation (4025), out-of-range value (1264) | business maps to `INTERNAL` and logs at ERROR | LA22 |
 | Gantt SVG | business: view model, positions in whole days computed with the business clock; application: SVG rendering, days scaled to pixels | [business-outputs.md](business-outputs.md#gantt-view-model) |
 | Work Items of a Sprint or a Release | data: one flat read (`list_assigned`); business: the three groups, assignees, counts, progress percentage; application: markup | [business-outputs.md](business-outputs.md#planning-items) |
-| Overview Work Item tree | data: one flat read (`list_outline`); business: tree, order, `depth`, Task progress with its percentage; application: nested markup from `depth` | [business-outputs.md](business-outputs.md#work-item-tree), [architecture.md](architecture.md#overview-work-item-tree) |
+| Overview page: totals, My work, current Sprint, open Issues | data: plain reads, the totals as counts by group (`GROUP BY`), My work by one flat read (`list_open_of_assignee`) in ascending `id`; business: visibility by role, order, limits, counts, time left, next Sprint, backlog, velocity, progress percentage, start of each slice of a donut; application: words, links, layout and the SVG of the donuts | [business-outputs.md](business-outputs.md#project-overview), [architecture.md](architecture.md#overview-page) |
 | Rights and state flags of WEBSITE controls | business computes; application renders | LA29 |
 | Project switcher and WEBSITE home | business: project list, its order and the current project from the raw cookie value (`project_switcher`); application: the cookie (P8), the target of each entry from the route table, the `/` redirect | [web-api.md](web-api.md#project-switcher-targets), [security.md](security.md#remembered-project-cookie) |
 | Audit entry description (FR-AUD-008) | application | LA30 |

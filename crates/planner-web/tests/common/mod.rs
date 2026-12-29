@@ -17,20 +17,21 @@ pub mod every_template;
 pub mod volume;
 
 use planner_business_contracts::dto::{
-    ActivityItem, ActivityNames, AdminUserView, AppliedFilter, AppliedToken, AssigneeOptions,
-    AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary, BoardColumnView, BoardRef,
-    BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions, BoardView, BulkEditChange,
-    BulkEditFailure, BulkEditFields, BulkEditItem, BulkEditOptions, BulkEditParents,
-    BulkEditRefusal, BulkEditResult, CallerContext, CardColumnView, CardPlace, CardPlacesView,
-    ColumnName, CommentListView, CommentView, ConsentView, CreationOptions, EmptyList, FilterField,
-    FilterOp, FilterOptions, FilterSuggestions, FilterValue, GanttAxis, GanttHistory, GanttLabel,
-    GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, ParentTitle, PhotoVersion,
-    PlanningItem, PlanningItems, PlanningTarget, ProfileView, Progress, ProjectContext,
-    ProjectMember, ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption,
-    ReleaseView, ResultPage, SpecialValue, SprintOption, SprintView, TagOptions, TokenView,
-    UserCard, UserRef, UserSearchResult, WorkItemActivityView, WorkItemCandidates, WorkItemDetail,
-    WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemTree,
-    WorkItemTreeNode, WorkItemView,
+    ActiveSprint, ActivityItem, ActivityNames, AdminUserView, AppliedFilter, AppliedToken,
+    AssigneeOptions, AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary,
+    BoardColumnView, BoardRef, BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions,
+    BoardView, BulkEditChange, BulkEditFailure, BulkEditFields, BulkEditItem, BulkEditOptions,
+    BulkEditParents, BulkEditRefusal, BulkEditResult, CallerContext, CardColumnView, CardPlace,
+    CardPlacesView, ColumnName, CommentListView, CommentView, ConsentView, CreationOptions,
+    EmptyList, FilterField, FilterOp, FilterOptions, FilterSuggestions, FilterValue, GanttAxis,
+    GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint, GanttView, KindCount,
+    KindCounts, MyWork, OpenIssues, OverviewSprint, ParentTitle, PhotoVersion, PlanningItem,
+    PlanningItems, PlanningTarget, ProfileView, Progress, ProjectContext, ProjectMember,
+    ProjectOverview, ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption,
+    ReleaseView, ResultPage, SpecialValue, SprintOption, SprintTime, SprintView, TagOptions,
+    TokenView, UserCard, UserRef, UserSearchResult, Velocity, WorkItemActivityView,
+    WorkItemCandidates, WorkItemDetail, WorkItemPageView, WorkItemPanelView, WorkItemRowView,
+    WorkItemRowsView, WorkItemTotals, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_domain::entities::{
@@ -573,79 +574,101 @@ pub fn progress(closed: u32, total: u32) -> Progress {
     }
 }
 
-/// A Work Item tree node; `progress` is `(closed, total)`.
+/// The Work Items of each kind of `counts`, which are in the order of the kinds, with slices like
+/// those of the business layer (FR-VIEW-121): 42 thousandths each and a part of the rest, whose
+/// units left by the rounding go to the greatest remainders.
 #[must_use]
-pub fn tree_node(
-    id: u32,
-    kind: WorkItemKind,
-    text: &str,
-    depth: u8,
-    progress: Option<(u32, u32)>,
-) -> WorkItemTreeNode {
-    WorkItemTreeNode {
-        id: wid(id),
-        kind,
-        title: title(text),
-        depth,
-        progress: progress.map(|(closed, total)| self::progress(closed, total)),
+pub fn kind_counts(counts: &[(WorkItemKind, u32)]) -> KindCounts {
+    let total: u32 = counts.iter().map(|&(_, count)| count).sum();
+    let rest = 1000 - 42 * u32::try_from(counts.len()).expect("the kinds");
+    let part = |count: u32| u64::from(count) * u64::from(rest);
+    let share = |count| u32::try_from(part(count) / u64::from(total)).expect("a share");
+    let left = rest - counts.iter().map(|&(_, count)| share(count)).sum::<u32>();
+    let mut order: Vec<usize> = (0..counts.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(part(counts[i].1) % u64::from(total)));
+    order.truncate(left as usize);
+    let mut start = 0;
+    let kinds = counts
+        .iter()
+        .enumerate()
+        .map(|(i, &(kind, count))| {
+            let length = 42 + share(count) + u32::from(order.contains(&i));
+            start += length;
+            KindCount {
+                kind,
+                count,
+                start: start - length,
+                length,
+            }
+        })
+        .collect();
+    KindCounts { total, kinds }
+}
+
+/// The totals of a project without Work Items and without a closed Sprint (FR-VIEW-116).
+#[must_use]
+pub fn no_totals() -> WorkItemTotals {
+    WorkItemTotals {
+        backlog_kinds: WorkItemKind::ALL
+            .into_iter()
+            .filter(|kind| kind.may_join_sprint())
+            .collect(),
+        ..WorkItemTotals::default()
     }
 }
 
-/// The tree of the Overview scenarios of project-views.md: Epic #1, Feature #2, User Story #3
-/// and its Tasks #5 and #6 (1/3 with closed #4); Defect #10 and its Task #11 (1/2); Spike #13;
-/// "No parent": Feature #30 and its User Story #31, User Story #32, Task #33.
+/// The totals of a project with Work Items of some kinds.
 #[must_use]
-pub fn typical_tree() -> WorkItemTree {
-    use WorkItemKind::{Defect, Epic, Feature, Spike, Task, UserStory};
-    WorkItemTree {
-        roots: vec![
-            tree_node(1, Epic, "Sign-in", 0, Some((1, 3))),
-            tree_node(2, Feature, "Identity provider login", 1, Some((1, 3))),
-            tree_node(3, UserStory, "As a user I can sign in", 2, Some((1, 3))),
-            tree_node(5, Task, "Callback handler", 3, None),
-            tree_node(6, Task, "Session cookie", 3, None),
-            tree_node(10, Defect, "Logout keeps the session", 0, Some((1, 2))),
-            tree_node(11, Task, "Clear the cookie", 1, None),
-            tree_node(13, Spike, "Evaluate passkeys", 0, None),
-        ],
-        no_parent: vec![
-            tree_node(30, Feature, "Project list", 0, None),
-            tree_node(31, UserStory, "As a user I can see my projects", 1, None),
-            tree_node(32, UserStory, "As a user I can rename a project", 0, None),
-            tree_node(33, Task, "Update the README", 0, None),
-        ],
+pub fn typical_totals() -> WorkItemTotals {
+    use WorkItemKind::{Defect, Epic, Feature, Issue, Task, UserStory};
+    WorkItemTotals {
+        open: kind_counts(&[
+            (Epic, 1),
+            (Feature, 2),
+            (UserStory, 4),
+            (Task, 7),
+            (Issue, 2),
+        ]),
+        ongoing: 6,
+        blocked: 2,
+        completed: kind_counts(&[(UserStory, 2), (Task, 5), (Defect, 1)]),
+        progress: Some(progress(8, 24)),
+        backlog: kind_counts(&[(Task, 3)]),
+        velocity: Some(Velocity {
+            tenths: 14,
+            sprints: 3,
+        }),
+        ..no_totals()
     }
 }
 
-/// Every kind, depth and progress case with 200-character titles; both lists end on a deep
-/// node, so several levels close at once.
+/// The totals with every kind, and more digits than a project of 10,000 Work Items has.
 #[must_use]
-pub fn maximal_tree(t200: &str) -> WorkItemTree {
-    use WorkItemKind::{Defect, Epic, Feature, Refactoring, Spike, Task, UserStory};
-    WorkItemTree {
-        roots: vec![
-            tree_node(1, Epic, t200, 0, Some((2, 3))),
-            tree_node(2, Feature, t200, 1, Some((2, 2))),
-            tree_node(3, UserStory, t200, 2, Some((2, 2))),
-            tree_node(4, Feature, t200, 1, Some((0, 1))),
-            tree_node(5, UserStory, t200, 2, Some((0, 1))),
-            tree_node(6, Task, t200, 3, None),
-            tree_node(7, Epic, t200, 0, None),
-            tree_node(8, Defect, t200, 0, None),
-            tree_node(9, Refactoring, t200, 0, Some((0, 2))),
-            tree_node(10, Task, t200, 1, None),
-            tree_node(11, Task, t200, 1, None),
-            tree_node(12, Spike, t200, 0, Some((16_777_214, 16_777_215))),
-            tree_node(13, Task, t200, 1, None),
-        ],
-        no_parent: vec![
-            tree_node(20, Feature, t200, 0, Some((1, 1))),
-            tree_node(21, UserStory, t200, 1, Some((1, 1))),
-            tree_node(22, Task, t200, 0, None),
-            tree_node(23, Feature, t200, 0, None),
-            tree_node(24, UserStory, t200, 1, Some((0, 1))),
-            tree_node(25, Task, t200, 2, None),
-        ],
+pub fn maximal_totals() -> WorkItemTotals {
+    let every = |count: u32| {
+        let kinds: Vec<_> = WorkItemKind::ALL
+            .into_iter()
+            .map(|kind| (kind, count))
+            .collect();
+        kind_counts(&kinds)
+    };
+    let joined: Vec<_> = no_totals()
+        .backlog_kinds
+        .into_iter()
+        .map(|kind| (kind, 9_999))
+        .collect();
+    WorkItemTotals {
+        open: every(12_345),
+        ongoing: 98_765,
+        blocked: 98_765,
+        completed: every(12_344),
+        progress: Some(progress(98_752, 197_512)),
+        backlog: kind_counts(&joined),
+        velocity: Some(Velocity {
+            tenths: 99_999,
+            sprints: 5,
+        }),
+        ..no_totals()
     }
 }
 
@@ -819,7 +842,7 @@ pub struct World {
     pub error_requirement: Option<&'static str>,
     pub gantt: GanttView,
     pub gantt_filters: GanttFilters,
-    pub tree: WorkItemTree,
+    pub overview: ProjectOverview,
 }
 
 impl World {
@@ -856,7 +879,136 @@ impl World {
         w.creation = creation(&w);
         w.parents = found(&w.wi_rows.page.items, variant);
         w.links = found(&w.page.blocked_by, variant);
+        fill_overview(&mut w);
         w
+    }
+}
+
+/// The Overview page of a project with `totals` and nothing else to show (FR-VIEW-106).
+#[must_use]
+pub const fn overview_of(totals: WorkItemTotals) -> ProjectOverview {
+    ProjectOverview {
+        totals,
+        my_work: None,
+        sprint: OverviewSprint::None,
+        issues: OpenIssues {
+            items: Vec::new(),
+            total: 0,
+        },
+    }
+}
+
+/// `rows` as My work, all of it: none beyond them.
+#[must_use]
+pub fn my_work(rows: Vec<WorkItemRowView>) -> MyWork {
+    let count = |n: usize| u32::try_from(n).expect("count");
+    MyWork {
+        total: count(rows.len()),
+        overdue: count(rows.iter().filter(|row| row.overdue).count()),
+        rows,
+        unassigned: None,
+    }
+}
+
+/// The blocks of the Overview page below the totals. Empty keeps none of them: a `viewer` without
+/// work, no Sprint and no Issue. Maximal has more than each block lists, a Sprint past its end, and
+/// a goal longer than its first lines.
+fn fill_overview(w: &mut World) {
+    let issue = |id: u32, text: &str, assignee: Option<UserRef>| PlanningItem {
+        id: wid(id),
+        kind: WorkItemKind::Issue,
+        title: title(text),
+        assignee,
+    };
+    match w.variant {
+        Variant::Empty => {}
+        Variant::Typical => {
+            let open = w.wi_rows.page.items.iter();
+            let mut rows: Vec<WorkItemRowView> = open
+                .filter(|row| row.item.closeddt().is_none())
+                .cloned()
+                .collect();
+            rows.push(WorkItemRowView {
+                open_blockers: 1,
+                ..row(Wi::minimal(13, "Write the release notes").build())
+            });
+            w.overview.my_work = Some(my_work(rows));
+            w.overview.sprint = OverviewSprint::Active(ActiveSprint {
+                sprint: sprint(
+                    2,
+                    "Sprint 2",
+                    Some("Members can sign in."),
+                    date(2026, 11, 30),
+                    date(2026, 12, 13),
+                    SprintState::Active,
+                ),
+                time: SprintTime::Left(5),
+                progress: Some(progress(2, 5)),
+                unstarted: 1,
+                ongoing: 2,
+                completed: 2,
+            });
+            w.overview.issues = OpenIssues {
+                items: vec![
+                    issue(20, "The staging server is down", w.wi_row.assignee.clone()),
+                    issue(21, "The certificate expires soon", None),
+                ],
+                total: 2,
+            };
+        }
+        Variant::Maximal => {
+            let (spaced, solid) = (payload(200), "W".repeat(200));
+            let mut rows = Vec::new();
+            for i in 0..10_u32 {
+                rows.push(WorkItemRowView {
+                    tags: w.tag_options.tags.clone(),
+                    sprint: Some(SprintOption {
+                        id: SprintId::new(2),
+                        name: name200(&spaced),
+                    }),
+                    overdue: true,
+                    open_blockers: i,
+                    ..row(Wi {
+                        planend: Some(date(2026, 1, 31)),
+                        ..Wi::minimal(16_777_200 + i, if i == 0 { &solid } else { &spaced })
+                    }
+                    .build())
+                });
+            }
+            w.overview.my_work = Some(MyWork {
+                rows,
+                total: 9_999,
+                overdue: 1_234,
+                unassigned: None,
+            });
+            w.overview.sprint = OverviewSprint::Active(ActiveSprint {
+                sprint: sprint(
+                    65_535,
+                    &solid,
+                    Some(&format!("{XSS}\nTwo\nThree\nFour\nFive")),
+                    date(2026, 1, 1),
+                    date(2026, 1, 31),
+                    SprintState::Active,
+                ),
+                time: SprintTime::EndedAgo(334),
+                progress: Some(progress(9_998, 9_999)),
+                unstarted: 9_999,
+                ongoing: 9_999,
+                completed: 9_999,
+            });
+            w.overview.issues = OpenIssues {
+                items: (0..5_u32)
+                    .map(|i| {
+                        issue(
+                            16_777_210 + i,
+                            if i == 0 { &solid } else { &spaced },
+                            maximal_assignee(i),
+                        )
+                    })
+                    .collect(),
+                total: 9_999,
+            };
+        }
     }
 }
 
@@ -1781,7 +1933,7 @@ fn empty() -> World {
             releases: Vec::new(),
         },
         gantt_filters: GanttFilters::default(),
-        tree: WorkItemTree::default(),
+        overview: overview_of(no_totals()),
     }
 }
 
@@ -2328,7 +2480,7 @@ fn typical() -> World {
             sprint: None,
             release: Some(1),
         },
-        tree: typical_tree(),
+        overview: overview_of(typical_totals()),
         project,
     }
 }
@@ -2929,7 +3081,7 @@ fn maximal() -> World {
             sprint: Some(2),
             release: Some(1),
         },
-        tree: maximal_tree(&t200),
+        overview: overview_of(maximal_totals()),
     }
 }
 

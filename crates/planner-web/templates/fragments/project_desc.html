@@ -1,15 +1,17 @@
+{%- import "macros.html" as m -%}
+{#- The description block of the Overview page. Block `focus` is for `project_desc_saved.html`. -#}
 <div class="card project-desc">
 <div class="card-header">
 <h2 class="card-title">Description</h2>
 {%- if project.can_manage_settings %}
 <div class="card-actions">
-<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/edit" hx-target="closest .project-desc" hx-swap="outerHTML">Edit description</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/edit" hx-target="closest .project-desc" hx-swap="outerHTML"{% block focus %}{% endblock %}>Edit description</button>
 </div>
 {%- endif %}
 </div>
 <div class="card-body">
 {%- if let Some(desc) = settings.desc %}
-<div class="desc">{{ desc.as_str() }}</div>
+{% call m::long_text(desc.as_str(), "description", 6) %}{% endcall %}
 {%- else %}
 <p class="text-secondary mb-0">No description.</p>
 {%- endif %}

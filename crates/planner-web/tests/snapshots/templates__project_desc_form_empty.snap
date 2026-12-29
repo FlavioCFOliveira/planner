@@ -9,7 +9,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="card-body">
 <label class="form-label" for="project-desc">Description</label>
-<textarea class="form-control" id="project-desc" name="desc" rows="6"></textarea>
+<textarea class="form-control" id="project-desc" name="desc" rows="6" autofocus></textarea>
 </div>
 <div class="card-footer text-end">
 <div class="btn-list justify-content-end">

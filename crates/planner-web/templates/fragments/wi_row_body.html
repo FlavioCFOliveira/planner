@@ -4,7 +4,9 @@
     visible word "overdue", so that colour is never alone) and tags, each a link adding its `tag` token to the filter (FR-VIEW-057); on the right the
     state, the open blockers and the assignee. An absent field is not shown, except the assignee.
     With `oob`, the out-of-band swap of a drawer write. `place` sets the level and the id of the
-    title: the children and the blocking links of an item page are such rows too. -#}
+    title: the children and the blocking links of an item page are such rows too. With `place.mine`,
+    in My work of the Overview page, the row leaves out the tags, and the state and the assignee, the
+    same in every row, and says in words that Issues block it (FR-VIEW-109). -#}
 {%- let wid = row.item.id.get() %}
 <div class="wi-row-body{% if row.item.closeddt().is_some() +%} is-closed{% endif %}" data-wiid="{{ wid }}"{% if oob +%} hx-swap-oob="outerHTML:.wi-row-body[data-wiid='{{ wid }}']"{% endif %}>
 <div class="wi-row-main">
@@ -17,12 +19,17 @@
 {%- if row.item.planend.is_some() %}
 <span class="wi-row-item{% if row.overdue +%} text-danger{% endif %}">{% call m::icon("calendar", "") %}{% endcall %}<span class="visually-hidden">Planned end </span>{{ row.item.planend|utc_date }}{% if row.overdue +%} overdue{% endif %}</span>
 {%- endif %}
-{%- if !row.tags.is_empty() %}
+{%- if !place.mine && !row.tags.is_empty() %}
 <span class="wi-row-tags">{% for t in row.tags %}{% call m::card_tag(t, crate::templates::work_items::row_tag_link(project.name, filter, order, limit, t), false) %}{% endcall %}{% endfor %}</span>
 {%- endif %}
 </div>
 </div>
 <div class="wi-row-meta">
+{%- if place.mine %}
+{%- if row.open_blockers > 0 %}
+<span class="wi-row-item text-danger">{% call m::icon("lock", "") %}{% endcall %}Blocked by {{+ row.open_blockers +}} open Issue{% if row.open_blockers != 1 %}s{% endif %}</span>
+{%- endif %}
+{%- else %}
 {%- if row.item.closeddt().is_some() %}
 <span class="wi-row-item"><span class="badge bg-secondary-lt">Closed</span></span>
 {%- else %}
@@ -36,5 +43,6 @@
 {%- if row.assignee_has_photo %}<span class="avatar avatar-xs" style="background-image:url(/users/{{ a.id.get() }}/photo)"></span>{% else %}{% call m::icon("user", "") %}{% endcall %}{% endif %}<span class="visually-hidden">Assignee </span>{% call m::user(a) %}{% endcall %}
 {%- else %}{% call m::icon("user", "") %}{% endcall %}<span class="visually-hidden">No assignee</span>{% endif -%}
 </span>
+{%- endif +%}
 </div>
 </div>

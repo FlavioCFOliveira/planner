@@ -539,30 +539,20 @@ pub struct ChildProgress {
     pub closed: u32,
 }
 
-/// What [`IWorkItemRepository::list_outline`] reads, as the business layer decides it.
+/// How many Work Items share a kind, a state, a Sprint and the presence of an assignee: a fact row
+/// (R4), not an entity, read by [`IWorkItemRepository::list_counts`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OutlineScope<'a> {
-    /// The kinds left out.
-    pub without: &'a [WorkItemKind],
-    /// Whether the title of a closed Work Item is read too.
-    pub closed_titles: bool,
-}
-
-/// One row of the Work Item outline, the only read of the Work Item tree
-/// (layered-architecture.md Work Item outline; FR-VIEW-021…025): a fact row (R4), not an
-/// entity, read by [`IWorkItemRepository::list_outline`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkItemOutline {
-    /// The Work Item id.
-    pub id: WorkItemId,
-    /// The kind; none of [`OutlineScope::without`].
+pub struct WorkItemCount {
+    /// The kind.
     pub kind: WorkItemKind,
-    /// The parent Work Item id, as stored.
-    pub parent: Option<WorkItemId>,
-    /// Whether the Work Item is closed (`closeddt` set).
+    /// Whether they are closed (`closeddt` set).
     pub closed: bool,
-    /// The title; `None` for a closed Work Item unless [`OutlineScope::closed_titles`].
-    pub title: Option<Title>,
+    /// The Sprint, as stored.
+    pub sprint: Option<SprintId>,
+    /// Whether they have an assignee.
+    pub assigned: bool,
+    /// The number of Work Items, at least 1.
+    pub count: u32,
 }
 
 /// What Work Items are assigned to, for [`IWorkItemRepository::list_assigned`].
@@ -589,6 +579,18 @@ pub struct AssignedWorkItem {
     pub closed: bool,
     /// The assignee, as stored.
     pub assignee: Option<UserId>,
+}
+
+/// One open Work Item of an assignee, with what places it among the others: a fact row (R4), not
+/// an entity, read by [`IWorkItemRepository::list_open_of_assignee`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenWorkItem {
+    /// The Work Item id.
+    pub id: WorkItemId,
+    /// The planned end.
+    pub planend: Option<UtcDate>,
+    /// The Sprint, as stored.
+    pub sprint: Option<SprintId>,
 }
 
 /// The dates of one Work Item and the title that names them: a fact row (R4), not an entity, read
@@ -659,15 +661,14 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         mode: LockMode,
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
 
-    /// The outline of every Work Item of `scope`, open and closed, in ascending id, unpaginated:
-    /// one primary-key scan for the Work Item tree (layered-architecture.md Work Item outline;
-    /// FR-VIEW-021…025).
-    fn list_outline(
+    /// Every Work Item of the project, open and closed, counted by kind, state, Sprint and presence
+    /// of an assignee, in no particular order, in one statement (FR-VIEW-116). A group without a
+    /// Work Item is absent. Plain read.
+    fn list_counts(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
-        scope: OutlineScope<'_>,
-    ) -> impl Future<Output = Result<Vec<WorkItemOutline>, DataError>> + Send;
+    ) -> impl Future<Output = Result<Vec<WorkItemCount>, DataError>> + Send;
 
     /// Every Work Item assigned to `to`, open and closed, in ascending id, unpaginated, in one
     /// statement through `ix_work_items_sprint` or `ix_work_items_release`
@@ -679,6 +680,16 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         project: &ProjectName,
         to: AssignedTo,
     ) -> impl Future<Output = Result<Vec<AssignedWorkItem>, DataError>> + Send;
+
+    /// Every open Work Item assigned to `assignee`, of every kind, in ascending id, unpaginated,
+    /// in one statement through `ix_work_items_assignee` (FR-VIEW-107). Empty for an unknown user.
+    /// Plain read. Refuses an id beyond its column (LA19).
+    fn list_open_of_assignee(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        assignee: UserId,
+    ) -> impl Future<Output = Result<Vec<OpenWorkItem>, DataError>> + Send;
 
     /// A page of the Work Items matching `query`, in id order (`page.order`), and their total,
     /// as `list` (R1; the filtered Work Item list, layered-architecture.md Work Item query;
@@ -812,6 +823,14 @@ pub trait IBlockingRepository<B: IDataBackend>:
         project: &ProjectName,
         blocked: &[WorkItemId],
     ) -> impl Future<Output = Result<Vec<(WorkItemId, u32)>, DataError>> + Send;
+
+    /// The number of open Work Items that at least one open Issue blocks, each counted once
+    /// (FR-WI-009, FR-VIEW-117). One statement, plain read.
+    fn count_open_blocked(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+    ) -> impl Future<Output = Result<u32, DataError>> + Send;
 }
 
 // --- tags ------------------------------------------------------------------------------------

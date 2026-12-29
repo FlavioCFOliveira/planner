@@ -9,7 +9,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="card-body">
 <label class="form-label" for="project-desc">Description</label>
-<textarea class="form-control" id="project-desc" name="desc" rows="6">The planner project.
+<textarea class="form-control" id="project-desc" name="desc" rows="6" autofocus>The planner project.
 Scrum and Kanban.</textarea>
 </div>
 <div class="card-footer text-end">

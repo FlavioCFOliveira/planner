@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use planner_business_contracts::dto::{SprintOption, WorkItemRowView};
 use planner_data::backend::IDataBackend;
 use planner_data::repositories::SprintFilter;
-use planner_domain::entities::{Tag, WorkItem};
+use planner_domain::entities::{Sprint, Tag, WorkItem};
 use planner_domain::ids::{SprintId, UserId, WorkItemId};
 use planner_domain::time::UtcDate;
 use planner_domain::values::ProjectName;
@@ -49,25 +49,33 @@ impl RowContext {
             name,
             &SprintFilter {},
         )
-        .await?
-        .into_iter()
-        .map(|s| {
-            (
-                s.id,
-                SprintOption {
-                    id: s.id,
-                    name: s.name().clone(),
-                },
-            )
-        })
-        .collect();
-        Ok(Self { sprints, today })
+        .await?;
+        Ok(Self::new(&sprints, today))
     }
 
-    /// `overdue`: `planend` earlier than the current UTC date and the Work Item open
+    /// The context of one request that has already read `sprints`, every Sprint of the project.
+    #[must_use]
+    pub fn new(sprints: &[Sprint], today: UtcDate) -> Self {
+        let sprints = sprints
+            .iter()
+            .map(|s| {
+                (
+                    s.id,
+                    SprintOption {
+                        id: s.id,
+                        name: s.name().clone(),
+                    },
+                )
+            })
+            .collect();
+        Self { sprints, today }
+    }
+
+    /// `overdue`: `planend` earlier than the current UTC date and the Work Item `open`
     /// (FR-KBN-040).
-    fn overdue(&self, item: &WorkItem) -> bool {
-        item.closeddt().is_none() && item.planend.is_some_and(|end| end.get() < self.today.get())
+    #[must_use]
+    pub fn overdue(&self, open: bool, planend: Option<UtcDate>) -> bool {
+        open && planend.is_some_and(|end| end < self.today)
     }
 }
 
@@ -121,7 +129,7 @@ where
                 assignee_has_photo: assigned.is_some_and(|(_, photo)| *photo),
                 tags: by_item.remove(&item.id).unwrap_or_default(),
                 sprint: item.sprint().and_then(|s| context.sprints.get(&s).cloned()),
-                overdue: context.overdue(&item),
+                overdue: context.overdue(item.closeddt().is_none(), item.planend),
                 open_blockers: blockers.get(&item.id).copied().unwrap_or(0),
                 item,
             }

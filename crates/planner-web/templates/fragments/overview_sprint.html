@@ -1,0 +1,54 @@
+{%- import "macros.html" as m -%}
+{#- Current Sprint of the Overview page (FR-VIEW-111 to FR-VIEW-113), one markup for each case of
+    `OverviewSprint`. Counts only: the Work Items are on the page of the Sprint. -#}
+<section class="card" id="current-sprint">
+<div class="card-header">
+<h2 class="card-title">Current Sprint</h2>
+</div>
+<div class="card-body">
+{%- match overview.sprint %}
+{%- when planner_business_contracts::dto::OverviewSprint::Active(active) %}
+<h3 class="mb-1 text-break"><a href="/projects/{{ project.name.as_str() }}/sprints/{{ active.sprint.id.get() }}">{{ active.sprint.name().as_str() }}</a></h3>
+<div class="d-flex flex-wrap column-gap-3">
+<span class="text-secondary">{{ active.sprint.startdt()|utc_date +}} to {{+ active.sprint.enddt()|utc_date }}</span>
+{%- match active.time %}
+{%- when planner_business_contracts::dto::SprintTime::Left(n) %}
+<span>{{ n +}} day{% if *n != 1 %}s{% endif +%} left</span>
+{%- when planner_business_contracts::dto::SprintTime::EndsToday %}
+<span>ends today</span>
+{%- when planner_business_contracts::dto::SprintTime::EndedAgo(n) %}
+<span class="text-danger">ended {{+ n +}} day{% if *n != 1 %}s{% endif +%} ago</span>
+{%- endmatch %}
+</div>
+{%- if let Some(goal) = active.sprint.goal() %}
+<div class="mt-3">
+{% call m::long_text(goal.as_str(), "goal", 3) %}{% endcall %}
+</div>
+{%- endif %}
+{%- if let Some(progress) = active.progress %}
+<div class="d-flex justify-content-between mt-3 mb-2"><span>{{ progress.closed }}/{{ progress.total +}} closed</span><span class="text-secondary">{{ progress.percent }}%</span></div>
+{% call m::progress_bar(progress.percent) %}{% endcall %}
+{%- else %}
+<div class="mt-3">0/0 closed</div>
+{%- endif %}
+<dl class="row g-2 mt-2 mb-0">
+<div class="col-4"><dt class="fw-normal text-secondary">
+{%- if active.unstarted > 0 -%}
+<a href="/projects/{{ project.name.as_str() }}/workitems?assignee=None&amp;sprint=Current&amp;state=open">Unstarted</a>
+{%- else -%}
+Unstarted
+{%- endif -%}
+</dt><dd class="h3 mb-0">{{ active.unstarted }}</dd></div>
+<div class="col-4"><dt class="fw-normal text-secondary">Ongoing</dt><dd class="h3 mb-0">{{ active.ongoing }}</dd></div>
+<div class="col-4"><dt class="fw-normal text-secondary">Completed</dt><dd class="h3 mb-0">{{ active.completed }}</dd></div>
+</dl>
+{%- when planner_business_contracts::dto::OverviewSprint::Next(next) %}
+<p class="text-secondary">No active Sprint</p>
+<h3 class="mb-1 text-break"><span class="fw-normal">Next:</span> <a href="/projects/{{ project.name.as_str() }}/sprints/{{ next.id.get() }}">{{ next.name().as_str() }}</a></h3>
+<div class="text-secondary">{{ next.startdt()|utc_date +}} to {{+ next.enddt()|utc_date }}</div>
+{%- when planner_business_contracts::dto::OverviewSprint::None %}
+<p class="text-secondary">No active Sprint</p>
+<a class="planner-all" href="/projects/{{ project.name.as_str() }}/sprints">View the Sprints</a>
+{%- endmatch %}
+</div>
+</section>

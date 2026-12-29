@@ -1555,3 +1555,101 @@ async fn fr_kbn_016_036_043_access_over_http() {
     }
     env.stop().await;
 }
+
+/// The text between the first `from` in `html` and the next `to`.
+fn between<'a>(html: &'a str, from: &str, to: &str) -> Option<&'a str> {
+    html.split_once(from)?.1.split(to).next()
+}
+
+/// FR-VIEW-116, FR-VIEW-121: each card of the Overview page has the number of Work Items of the list
+/// that its label opens, for each role. The address answers without a redirect, so it is the
+/// canonical one (FR-VIEW-048), and the WEB API gives the same Work Items for the same filter. An
+/// Epic, a Feature and a Work Item in a Sprint are open and outside the backlog.
+#[tokio::test]
+async fn fr_view_121_each_card_of_the_overview_equals_the_list_it_opens() {
+    let env = Env::start().await;
+    let sprint = sprint(&env, "S1").await;
+    let epic = env.wi("epic", None).await;
+    let feature = env.wi("feature", Some(epic)).await;
+    let story = env.wi("userstory", Some(feature)).await;
+    let task = env.wi("task", Some(story)).await;
+    let in_sprint = NewWorkItemInput {
+        sprint: Some(sprint.to_string()),
+        assignee: Some(UserInput::from(env.member.id)),
+        ..new_wi("task", None)
+    };
+    let mut planned = Vec::new();
+    for _ in 0..2 {
+        let id = env.create(&env.member.caller, &in_sprint).await;
+        planned.push(id.expect("a Task in the Sprint"));
+    }
+    let defect = env.wi("defect", None).await;
+    let issue = env.wi("issue", None).await;
+    let spike = env.wi("spike", None).await;
+    let closed_epic = env.wi("epic", None).await;
+    for id in [planned[1], spike, closed_epic] {
+        env.close(id).await.expect("close");
+    }
+    let expected = [
+        (
+            "Open tasks",
+            vec![epic, feature, story, task, planned[0], defect, issue],
+        ),
+        ("Completed", vec![planned[1], spike, closed_epic]),
+        ("Backlog", vec![story, task, defect, issue]),
+    ];
+
+    let client = env.server.client();
+    let get = async |path: &str, actor: &rules_support::Actor| {
+        let answer = client
+            .web(Method::GET, path, &actor.session)
+            .send()
+            .await
+            .expect("the WEBSITE");
+        assert_eq!(
+            answer.status().as_u16(),
+            200,
+            "{path}: {:?}",
+            answer.headers().get("location")
+        );
+        answer.text().await.expect("a body")
+    };
+    let token = env.token(env.member.id).await;
+    for actor in [&env.member, &env.owner, &env.viewer, &env.admin] {
+        let page = get(&format!("/projects/{PROJECT}"), actor).await;
+        let totals = between(&page, "<section id=\"totals\">", "</section>").expect("the cards");
+        for (label, ids) in &expected {
+            let (before, after) = totals
+                .split_once(&format!("\">{label}</a>"))
+                .unwrap_or_else(|| panic!("no card {label}"));
+            let (_, href) = before.rsplit_once("href=\"").expect("a link");
+            let href = href.replace("&amp;", "&");
+            let number: usize = between(after, "<span class=\"h1 mb-0\">", "<")
+                .and_then(|number| number.parse().ok())
+                .unwrap_or_else(|| panic!("no number in {label}"));
+            assert_eq!(number, ids.len(), "{label}");
+            // Compared as sets: the order of the list is not the subject.
+            let list = get(&href, actor).await;
+            let mut listed: Vec<u32> = list
+                .split("<li class=\"wi-row\" data-wiid=\"")
+                .skip(1)
+                .filter_map(|row| row.split('"').next()?.parse().ok())
+                .collect();
+            listed.sort_unstable();
+            let mut ids = ids.clone();
+            ids.sort_unstable();
+            assert_eq!(listed, ids, "{label}: {href}");
+            let (status, body) = json(
+                client
+                    .api(Method::GET, &format!("/api/v1{href}"), &token)
+                    .send()
+                    .await
+                    .expect("the WEB API"),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(body["total"], json!(number), "{label}: {href}");
+        }
+    }
+    env.stop().await;
+}

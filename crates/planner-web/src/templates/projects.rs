@@ -1,5 +1,5 @@
 //! The project list, the project page and its description, the members, and the user search
-//! (FR-PRJ-001, FR-PRJ-010, FR-ACC-001, FR-ACC-009, FR-ACC-014, FR-ACC-019…021; web-api.md W7).
+//! (FR-PRJ-001, FR-PRJ-010, FR-VIEW-106, FR-ACC-001, FR-ACC-009, FR-ACC-014, FR-ACC-019…021; web-api.md W7).
 //!
 //! The structs borrow the business outputs as the services return them (LA28): pages take the
 //! `&PageCaller` of the layout and, inside a project, the `&ProjectContext` of the project
@@ -8,10 +8,11 @@
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    ProjectContext, ProjectMember, ProjectSettingsView, ReadableProject, ResultPage,
-    UserSearchResult, WorkItemTree,
+    ProjectContext, ProjectMember, ProjectOverview, ProjectSettingsView, ReadableProject,
+    ResultPage, UserSearchResult,
 };
 
+use super::filters;
 use super::layout::PageCaller;
 use super::pagination::{ListAddress, ListAt, PageBlock};
 use super::urls::{ProjectUrl, project_url};
@@ -38,9 +39,9 @@ pub struct ProjectRows<'a> {
     pub projects: &'a [ReadableProject],
 }
 
-/// `project.html`: the project Overview page, its name and description (FR-PRJ-010), then the
-/// Work Item tree card, or "No open Work Items" when the tree is empty (FR-VIEW-019…027;
-/// architecture.md, Overview Work Item tree).
+/// `project.html`: the project Overview page (FR-VIEW-019, FR-VIEW-106; architecture.md, Overview
+/// page): the totals (FR-VIEW-116…121), My work, only when the output has it (FR-VIEW-107…110), Current Sprint
+/// (FR-VIEW-111…113), Open Issues (FR-VIEW-114) and the description (FR-PRJ-010, FR-VIEW-115).
 #[derive(Debug, Template)]
 #[template(path = "project.html")]
 pub struct ProjectPage<'a> {
@@ -50,14 +51,15 @@ pub struct ProjectPage<'a> {
     pub project: &'a ProjectContext,
     /// The project settings: `desc`.
     pub settings: &'a ProjectSettingsView,
-    /// The Work Item tree.
-    pub tree: &'a WorkItemTree,
+    /// The blocks, as the business layer gives them.
+    pub overview: &'a ProjectOverview,
 }
 
-/// `fragments/project_desc.html`: the description block, the response to `PATCH /projects/{p}`;
-/// "Edit description" when `can_manage_settings` (FR-PRJ-010, FR-ACC-008).
+/// `fragments/project_desc_saved.html`: the description block (`fragments/project_desc.html`) as the
+/// response to `PATCH /projects/{p}`; "Edit description", which takes the focus, when
+/// `can_manage_settings` (FR-PRJ-010, FR-ACC-008).
 #[derive(Debug, Template)]
-#[template(path = "fragments/project_desc.html")]
+#[template(path = "fragments/project_desc_saved.html")]
 pub struct ProjectDesc<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,

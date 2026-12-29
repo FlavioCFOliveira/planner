@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use support_repo::{
     Env, MEDIUMINT_MAX, assert_fk, assert_invalid, assert_other, assert_retryable, assert_unique,
-    create_work_item, database, dt_ms, set_auto_increment,
+    create_work_item, database, dt_ms, root_rows, set_auto_increment,
 };
 
 fn link(from: WorkItemId, to: WorkItemId) -> Blocking {
@@ -376,4 +376,103 @@ async fn lock_is_reachable_never_reads_the_snapshot_and_locks_the_path() {
         env.rollback(tx).await;
         assert!(repo.delete(None, &p, &key(wb, wc)).await.expect("delete"));
     }
+}
+
+/// `count_open_blocked` (FR-WI-009, FR-VIEW-117): the open Work Items with at least one open
+/// blocker, each once however many block it; a closed blocker or a closed blocked one does not
+/// count.
+#[tokio::test]
+async fn count_open_blocked_counts_each_open_work_item_once() {
+    let (env, p) = Env::project().await;
+    let repo = BlockingRepository::new(env.pool.clone());
+    let items = WorkItemRepository::new(env.pool.clone());
+    let close = async |id: WorkItemId| {
+        let mut item = items
+            .get(None, &p, &id)
+            .await
+            .expect("get")
+            .expect("exists");
+        item.close(dt_ms(2026, 12, 3, (10, 0, 0), 0))
+            .expect("close");
+        assert!(items.update(None, &p, &item).await.expect("update"));
+    };
+    let count = async || repo.count_open_blocked(None, &p).await.expect("count");
+    assert_eq!(count().await, 0);
+    let first = create_work_item(&env, &p, WorkItemKind::Issue).await;
+    let second = create_work_item(&env, &p, WorkItemKind::Issue).await;
+    let task = create_work_item(&env, &p, WorkItemKind::Task).await;
+    let epic = create_work_item(&env, &p, WorkItemKind::Epic).await;
+    for (from, to) in [
+        (first, second),
+        (first, task),
+        (second, task),
+        (second, epic),
+    ] {
+        repo.create(None, &p, &link(from, to)).await.expect("link");
+    }
+    assert_eq!(count().await, 3, "`task` is blocked twice and counts once");
+    let mut tx = env.begin().await;
+    assert_eq!(
+        repo.count_open_blocked(Some(&mut tx), &p)
+            .await
+            .expect("in tx"),
+        3
+    );
+    env.rollback(tx).await;
+    close(epic).await;
+    assert_eq!(count().await, 2, "a closed Work Item is not blocked");
+    close(second).await;
+    assert_eq!(count().await, 1, "only `task`, by the Issue still open");
+    close(first).await;
+    assert_eq!(count().await, 0, "no open blocker");
+
+    // 300 links among 5,000 more Work Items: read from the links, and each end by primary key.
+    let db = database(&p);
+    let last = create_work_item(&env, &p, WorkItemKind::Task).await.get();
+    root_rows(
+        &env,
+        &format!(
+            "INSERT INTO {db}.work_items (id, kind, title, description) \
+             SELECT {last} + seq, IF(seq <= 300, 'issue', 'task'), CONCAT('bulk ', seq), 'd' \
+             FROM {db}.seq_1_to_5000"
+        ),
+    )
+    .await;
+    root_rows(
+        &env,
+        &format!(
+            "INSERT INTO {db}.blockings (blocker_id, blocker_kind, blocked_id) \
+             SELECT {last} + seq, 'issue', {last} + 300 + seq FROM {db}.seq_1_to_300"
+        ),
+    )
+    .await;
+    root_rows(
+        &env,
+        &format!("ANALYZE TABLE {db}.work_items, {db}.blockings"),
+    )
+    .await;
+    assert_eq!(count().await, 300);
+    // EXPLAIN columns: id, select_type, table, type, possible_keys, key, key_len, ref, rows,
+    // Extra.
+    let plan = root_rows(
+        &env,
+        &format!(
+            "EXPLAIN SELECT CAST(COUNT(DISTINCT b.`blocked_id`) AS UNSIGNED) \
+             FROM {db}.`blockings` AS b \
+             JOIN {db}.`work_items` AS i ON i.`id` = b.`blocker_id` \
+             JOIN {db}.`work_items` AS w ON w.`id` = b.`blocked_id` \
+             WHERE i.`closeddt` IS NULL AND w.`closeddt` IS NULL"
+        ),
+    )
+    .await;
+    println!("count_open_blocked: {plan:?}");
+    let access: Vec<_> = plan
+        .iter()
+        .map(|row| (row[2].as_deref(), row[3].as_deref(), row[5].as_deref()))
+        .collect();
+    assert_eq!(access[0].0, Some("b"), "{plan:?}");
+    for (_, kind, key) in &access[1..] {
+        assert_eq!((*kind, *key), (Some("eq_ref"), Some("PRIMARY")), "{plan:?}");
+    }
+    assert_eq!(access.len(), 3, "{plan:?}");
 }

@@ -6,7 +6,9 @@ use planner_business_contracts::dto::{
 };
 use planner_data::repositories::UserFound;
 use planner_domain::entities::{Comment, User};
+use planner_domain::enums::WorkItemKind;
 use planner_domain::values::Name200;
+use std::cmp::Reverse;
 
 use crate::internal::permission::EffectivePermission;
 use crate::internal::secrets::sha256;
@@ -99,7 +101,7 @@ pub fn user_card(user: &User) -> UserCard {
 }
 
 /// The progress of `total` Work Items of which `closed` are closed, its percentage rounded down
-/// (FR-SPR-034, FR-VIEW-025, FR-VIEW-076); `None` without a Work Item.
+/// (FR-SPR-034, FR-VIEW-076, FR-VIEW-118); `None` without a Work Item.
 #[must_use]
 pub fn progress(closed: u32, total: u32) -> Option<Progress> {
     let percent = (u64::from(closed) * 100).checked_div(u64::from(total))?;
@@ -109,6 +111,45 @@ pub fn progress(closed: u32, total: u32) -> Option<Progress> {
         // At most 100: the closed ones are among all of them.
         percent: u8::try_from(percent).unwrap_or(100),
     })
+}
+
+/// The length of a whole circle, in the unit of a slice (FR-VIEW-121).
+const CIRCLE: u32 = 1000;
+
+/// The least length of a slice: about 3.7 px of the ring of a donut of 36 px, which can be seen and
+/// pointed at (FR-VIEW-121).
+const LEAST_SLICE: u32 = 42;
+
+const _: () = assert!(LEAST_SLICE as usize * WorkItemKind::ALL.len() <= CIRCLE as usize);
+
+/// The length of the slice of each of `counts`, one for each kind, which add up to [`CIRCLE`]
+/// (FR-VIEW-121). Each takes [`LEAST_SLICE`], and the rest of the circle is shared in proportion to
+/// the counts, rounded down; the units left go to the greatest remainders, the first ones among
+/// equals. So a greater count never has a shorter slice, and equal ones differ by 1 at most.
+#[must_use]
+pub fn slice_lengths(counts: &[(WorkItemKind, u32)]) -> Vec<u32> {
+    let total: u64 = counts.iter().map(|&(_, count)| u64::from(count)).sum();
+    if total == 0 {
+        return vec![0; counts.len()];
+    }
+    let mut left = counts.iter().fold(CIRCLE, |left, _| left - LEAST_SLICE);
+    let rest = u64::from(left);
+    let mut lengths = Vec::with_capacity(counts.len());
+    let mut remainders = Vec::with_capacity(counts.len());
+    for (i, &(_, count)) in counts.iter().enumerate() {
+        let part = u64::from(count) * rest;
+        // At most `rest`: a count is among the total.
+        let share = u32::try_from(part / total).unwrap_or(left);
+        lengths.push(LEAST_SLICE + share);
+        remainders.push((part % total, i));
+        left -= share;
+    }
+    remainders.sort_by_key(|&(remainder, i)| (Reverse(remainder), i));
+    // Fewer than the slices: each remainder is less than one unit.
+    for &(_, i) in remainders.iter().take(left as usize) {
+        lengths[i] += 1;
+    }
+    lengths
 }
 
 /// The comment view of `comment` by `author` for a caller with `permission` (LA29): edit and
@@ -132,7 +173,65 @@ pub fn comment_view(
 
 #[cfg(test)]
 mod tests {
-    use super::progress;
+    use super::{LEAST_SLICE, progress, slice_lengths};
+    use planner_domain::enums::WorkItemKind;
+
+    fn lengths(counts: &[u32]) -> Vec<u32> {
+        let of_kinds: Vec<_> = WorkItemKind::ALL
+            .into_iter()
+            .zip(counts.iter().copied())
+            .collect();
+        assert_eq!(of_kinds.len(), counts.len());
+        slice_lengths(&of_kinds)
+    }
+
+    /// FR-VIEW-121: a thin slice has the least length and a part of the rest, a single kind the
+    /// whole circle, and the units left by the rounding go to the first of the equal ones.
+    #[test]
+    fn a_slice_is_never_too_thin_to_point_at() {
+        for (counts, expected) in [
+            (vec![], vec![]),
+            (vec![1], vec![1000]),
+            (vec![10_000], vec![1000]),
+            (vec![1, 1], vec![500, 500]),
+            (vec![5, 5, 5], vec![334, 333, 333]),
+            (vec![7; 8], vec![125; 8]),
+            (
+                vec![30, 45, 40, 60, 2, 20, 1, 12],
+                vec![137, 184, 169, 232, 48, 105, 45, 80],
+            ),
+            (
+                vec![1, 1, 1, 1, 1, 1, 1, 10_000],
+                vec![42, 42, 42, 42, 42, 42, 42, 706],
+            ),
+            (vec![1, u32::MAX], vec![42, 958]),
+        ] {
+            assert_eq!(lengths(&counts), expected, "{counts:?}");
+        }
+    }
+
+    /// FR-VIEW-121: for every order of thin and thick slices, the circle is whole, no slice is
+    /// below the least length, and their order is that of the counts.
+    #[test]
+    fn the_slices_fill_the_circle_in_the_order_of_the_counts() {
+        const COUNTS: [u32; 6] = [1, 2, 3, 50, 9_999, 10_000];
+        for kinds in 1..=5_u32 {
+            for n in 0..COUNTS.len().pow(kinds) {
+                let counts: Vec<u32> = (0..kinds)
+                    .map(|i| COUNTS[n / COUNTS.len().pow(i) % COUNTS.len()])
+                    .collect();
+                let lengths = lengths(&counts);
+                assert_eq!(lengths.iter().sum::<u32>(), 1000, "{counts:?}");
+                for (a, x) in counts.iter().zip(&lengths) {
+                    assert!(*x >= LEAST_SLICE, "{counts:?}: {lengths:?}");
+                    for (b, y) in counts.iter().zip(&lengths) {
+                        assert!(a <= b || x >= y, "{counts:?}: {lengths:?}");
+                        assert!(a != b || x.abs_diff(*y) <= 1, "{counts:?}: {lengths:?}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn fr_spr_034_the_percentage_is_rounded_down() {

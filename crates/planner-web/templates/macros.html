@@ -319,29 +319,37 @@
 <span class="progress progress-sm"><span class="progress-bar" style="width:{{ n }}%" role="progressbar" aria-valuenow="{{ n }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ n }}% Complete"><span class="visually-hidden">{{ n }}% Complete</span></span></span>
 {%- endmacro -%}
 
-{#- One node of the Overview Work Item tree (FR-VIEW-024, FR-VIEW-025; architecture.md,
-    Overview Work Item tree): kind badge, `#id`, title linking to the Work Item, then the
-    progress of its descendant Tasks when it has any. Phrasing content only, since it goes in a
-    `summary`. `p` is the project name. -#}
-{%- macro tree_node(p, node) -%}
-<span class="badge">{{ node.kind.as_str() }}</span> <span class="text-secondary">#{{ node.id.get() }}</span> <a href="/projects/{{ p.as_str() }}/workitems/{{ node.id.get() }}">{{ node.title.as_str() }}</a>
-{%- if let Some(progress) = node.progress +%} <span class="planner-tree-progress"><span class="text-secondary">{{ progress.closed }}/{{ progress.total }}</span>{% call progress_bar(progress.percent) %}{% endcall %}</span>
-{%- endif %}
+{#- A text that can be long, a `what` such as "description" (FR-VIEW-115): the whole text is in the
+    page, and `planner.css` shows its first `lines` lines (3 or 6) while the control below it is
+    closed. The control is a native `<details>` without content, so it needs no script and has the
+    keyboard and the states of one; the stylesheet leaves it out when the text fits. -#}
+{%- macro long_text(text, what, lines) -%}
+<div class="planner-long planner-long-{{ lines }}">
+<div class="desc">{{ text }}</div>
+<details><summary>Full {{+ what }}</summary></details>
+</div>
 {%- endmacro -%}
 
-{#- A pre-order list of Work Item tree nodes (business-outputs.md, Work Item tree), one loop and
-    no recursion: a node with a child node opens `<li><details><summary>…</summary><ul>`, open
-    on the load when `top_open` and it is a depth-0 node (FR-VIEW-026); a node without one is a
-    plain item, after which the levels that end are closed. `p` is the project name. -#}
-{%- macro tree_nodes(p, nodes, top_open) -%}
-{%- for node in nodes %}
-{%- if crate::templates::overview::has_children(nodes, loop.index0) %}
-<li><details{% if top_open && node.depth == 0 +%} open{% endif %}><summary>{% call tree_node(p, node) %}{% endcall %}</summary><ul>
-{%- else %}
-<li><span class="planner-tree-node">{% call tree_node(p, node) %}{% endcall %}</span></li>
-{%- for _ in 0..crate::templates::overview::closes(nodes, loop.index0) %}</ul></details></li>{% endfor %}
-{%- endif %}
+{#- The number of a card of the Overview page and, unless it is 0, its donut by kind (FR-VIEW-121):
+    `counts` is a `KindCounts`. Each slice is a circle of length 1000 with one dash, of the
+    length of the slice from the place where it starts, and a line parts it from the one before. Its
+    tooltip is Tabler's and says its kind and its count. The accessible name says all of them. -#}
+{%- macro total(counts, label) -%}
+<div class="planner-total">
+<span class="h1 mb-0">{{ counts.total }}</span>
+{%- if !counts.kinds.is_empty() %}
+<svg class="planner-donut" viewBox="0 0 64 64" role="img" aria-label="{{ label +}} by kind: {%+ for k in counts.kinds %}{% if !loop.first %}, {%+ endif %}{{ k.kind.as_str() +}} {{+ k.count }}{% endfor %}">
+<g transform="rotate(-90 32 32)">
+{%- for k in counts.kinds %}
+<circle class="is-{{ k.kind.as_str() }}" cx="32" cy="32" r="25" pathLength="1000" stroke-dasharray="{{ k.length +}} 1000" stroke-dashoffset="-{{ k.start }}" data-bs-toggle="tooltip" data-bs-title="{{ k.kind.as_str() }}: {{+ k.count }}" data-bs-placement="top" data-bs-offset="0,12" data-bs-delay="0" data-bs-animation="false" data-bs-custom-class="planner-donut-tip"/>
 {%- endfor %}
+{%- for k in counts.kinds %}
+<path d="M50 32h14" transform="rotate({{ crate::templates::overview::turn(k.start) +}} 32 32)"/>
+{%- endfor %}
+</g>
+</svg>
+{%- endif +%}
+</div>
 {%- endmacro -%}
 
 {#- A filter value as its token pill shows it (architecture.md, Board page, Filter bar): a user

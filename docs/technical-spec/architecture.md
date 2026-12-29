@@ -71,7 +71,7 @@ A15, A16, A17. (U, 2026-12-03, unless marked.)
 | Aspect | Rule |
 |--------|------|
 | Reference | The Tabler documentation examples [S105] and the preview pages of `tabler/tabler` at tag `@tabler/core@1.8.0` [S104]. A template copies the reference markup of the component it renders (page layout `page` / `page-wrapper` / `page-body`, navigation, cards, tables, forms, badges, avatars, empty states, dropdowns): element structure, classes, `data-bs-*` attributes, and inline `style` attributes within SE7's rule on their values ([security.md](security.md#content-security-policy)). |
-| Deviations | Only those SE7, W7 and A19 require: no inline `<script>`, no `<style>` element, no event-handler attribute, no URL of another origin; htmx attributes, routes and texts are planner's ([security.md](security.md#content-security-policy), [web-api.md](web-api.md#website-routes)). One more, from the HTML content model: `span` for `div` inside `summary` ([Overview Work Item tree](#overview-work-item-tree)). |
+| Deviations | Only those SE7, W7 and A19 require: no inline `<script>`, no `<style>` element, no event-handler attribute, no URL of another origin; htmx attributes, routes and texts are planner's ([security.md](security.md#content-security-policy), [web-api.md](web-api.md#website-routes)). One more: the progress bar (macro `progress_bar`) has `span` where Tabler has `div` [S121], so that it can stand in phrasing content. |
 | Assets | Vendored under `crates/planner-web/assets/vendor/` with their licence files and `SHA256SUMS` entries, as the existing vendored libraries (A5, A13). The layout loads `tabler.min.css` before `planner.css`, and `tabler.min.js` with the other scripts. |
 | Icons | CSS masks over individual SVG files: [Template icons](#template-icons). |
 | Browser floor | Tabler's: Chrome and Edge 123, Firefox 128, Safari 17.5 [S104]. |
@@ -106,20 +106,58 @@ A17. Reference: the scoped-label image of the GitLab "Labels" page [S115]. Requi
 | Accessibility | The `::` stays in the text content, hidden visually by Tabler's `visually-hidden` [S104]: the pill's text is `name::value` for assistive technology. No `aria-label`. |
 | One macro | Macro `tag` in `crates/planner-web/templates/macros.html` renders every tag occurrence (U, 2026-12-04; rmp #194): tag list (`fragments/tag_row.html`); the drawer and the Work Item page, applied pills and tag list (`fragments/wi_panel_tags.html`, `fragments/wi_panel_field.html`; FR-KBN-076, FR-VIEW-072), and the history of the page (macro `history_part`; FR-VIEW-085); board cards and the rows of the Work Item list, of the children and of the blocking links (macro `card_tag`, the pill as a link: `fragments/card_body.html`, the tag columns of `board.html`, `fragments/wi_row_body.html`; FR-KBN-041, FR-VIEW-057); board configuration, including the new-board column template (`fragments/board_config.html`, `fragments/board_new.html`, macros `tag_col_item` and `tag_col_add`); the tag picker of the board dialogs, its options and the chosen tag (macro `tag_picker`; [Board page](#board-page), Tag picker; FR-KBN-072); the title of the dialog that creates a Work Item from a tag column (`fragments/column_item_new.html`; FR-KBN-072); the filter bar's token pills and suggestions ([Board page](#board-page)). Exceptions: the title of a tag column of a board is plain text ([Board page](#board-page), Column header; FR-KBN-065; U, 2026-12-27); a pill inserted by `planner.js` (board form, tag picker, moved card) is a clone of a pill the macro rendered: into a `<template>` of the form or of the column, or into an option of the picker; `planner.js` builds no pill markup. |
 
-### Overview Work Item tree
+### Overview page
 
-Requirements: FR-VIEW-019…027. (U, 2026-12-03; rmp #196) Output: [business-outputs.md](business-outputs.md#work-item-tree). Page: `project.html` at `/projects/{p}`, navigation section `overview`: the description card (`fragments/project_desc.html`, FR-PRJ-010), then a card titled "Work Item tree" holding the tree.
+Requirements: FR-VIEW-019, FR-VIEW-106…121, FR-PRJ-010. Output: [business-outputs.md](business-outputs.md#project-overview). Page: `project.html` at `/projects/{p}`, navigation section `overview`. The templates match on the output and decide nothing (LA29). (Blocks and their order: U, 2026-12-29; the rest: coordinator, 2026-12-29)
 
 | Aspect | Rule |
 |--------|------|
-| Reference | No Tabler 1.8.0 component is a tree: `tabler.min.css` has no tree selector [S104]. Built from Tabler's card (`card`, `card-header`, `card-title`, `card-body`), badge, progress [S121] and empty state, with nested lists and the `planner-tree` rules of `planner.css`. |
-| Collapse | Native `<details>` and `<summary>`, no script [S119]. A node with a child node, and the "No parent" group: `<li><details><summary>…</summary><ul>…</ul></details></li>`. A node without one: `<li><span class="planner-tree-node">…</span></li>`, not collapsible (FR-VIEW-026). `open` is set on each node of `roots` with `depth` 0 that has a child node, and on the group; on no other node (FR-VIEW-026). Activating a `summary` toggles its `details`' `open` attribute [S119]. Tabler styles `summary` as `display: list-item` with `cursor: pointer` [S104], so the browser's disclosure marker shows. |
-| Node | Phrasing content only, since `summary` admits phrasing content [S119]: `<span class="badge">{kind}</span> <span class="text-secondary">#{id}</span> <a href="/projects/{p}/workitems/{id}">{title}</a>`, then the progress. `{kind}` is `WorkItemKind::as_str`, as in the Work Item list and on board cards. No state (FR-VIEW-024). Following the link does not toggle the node: the link is the first element of the click's event path with activation behaviour, so it is the activation target and the `summary`'s activation behaviour does not run [S120]. |
-| Progress | Only when `progress` is `Some` (FR-VIEW-025): `<span class="planner-tree-progress"><span class="text-secondary">{closed}/{total}</span><span class="progress progress-sm"><span class="progress-bar" style="width:{N}%" role="progressbar" aria-valuenow="{N}" aria-valuemin="0" aria-valuemax="100" aria-label="{N}% Complete"><span class="visually-hidden">{N}% Complete</span></span></span></span>`. Tabler's markup [S121], `span` for `div` (Node). *N* = ⌊100 × `closed` / `total`⌋ computed by the business layer (LA28): a typed number in `style`, as SE7 allows ([security.md](security.md#content-security-policy)). |
-| Group | Last item of the top-level list, only when `no_parent` is not empty: `<summary>No parent</summary>`, its nodes below; no progress (FR-VIEW-022, FR-VIEW-025). |
-| Empty | `roots` and `no_parent` both empty: `<div class="empty"><p class="empty-title">No open Work Items</p></div>` in the card body, as the Gantt page's empty state, and no list (FR-VIEW-027). |
-| Rendering | One askama macro renders a node list, called for `roots` and then for `no_parent`, as one `for` loop over the pre-order nodes: no recursion, no template per node. Functions of `crate::templates::overview` read the slice at index *i*: the node has a child node when node *i* + 1 has `depth(i)` + 1; after a node without one, the template closes `depth(i) − depth(i + 1)` levels, `depth` past the end being 0, with one `</ul></details></li>` each in a `{% for _ in 0..n %}` loop. Integer arithmetic only, so the render keeps T9's single allocation, the output buffer ([testing.md](testing.md#website-render-tests)). |
-| Tree lines | `planner.css`, from class `planner-tree` on the top-level `<ul>`: no list bullets or margins; nested lists indented 1.5rem; on each nested `li`, a vertical line (`::before`) and a horizontal elbow to the node (`::after`), `var(--tblr-border-width)` wide in `var(--tblr-border-color)` [S104]; the last child's vertical line ends at its elbow. `.planner-tree-progress` is `inline-flex` with `align-items: center` and a 5rem bar, since Tabler's `.progress` takes `width: 100%` [S104]. |
+| Order in the document | Totals, My work, Current Sprint, Open Issues, Description: the reading order, and the order of the single column of a narrow screen (FR-VIEW-106). |
+| Totals | Above every other block, full width, with or without My work: four cards, one row from 992 px (`col-lg-3`), two per row below that, phones included. The same for every reader (FR-VIEW-116). |
+| Wide screen, with My work | From 992 px (Tabler `col-lg-8` and `col-lg-4`), two columns: My work in the wide one; Current Sprint, Open Issues and Description in the narrow one beside it. |
+| Wide screen, without My work | `my_work` is `None`: nothing is rendered in its place. Current Sprint and Open Issues take the wide column, Description the narrow one beside them, with no gap and no empty column. The order in the document, so that of a narrow screen, does not change. An administrator without a role sees this layout (U, 2026-12-29). |
+| Area | The page fills the whole of `main` (U, 2026-12-29). No page header: the `h1`, the name of the project, is `visually-hidden` (U, 2026-12-29), and the project switcher shows the name. Width: `container-fluid`, at every width. Height, on a screen from 992 px: Totals keeps its own, the two columns take the rest and the last card of each grows to the bottom, less the margin of the page body; longer content is never squeezed and the window scrolls (coordinator, 2026-12-29). In CSS alone (`.planner-fill`); below 992 px and on paper every block has its own height. |
+| My work | Title, `total`, and `overdue` when above 0; the rows, those of the Work Item list (`fragments/wi_row_body.html` with `RowPlace::MINE`), without state, assignee or tags (tags: U, 2026-12-29; a matter of layout, the output carries them); the link to the full list, only with at least one row (coordinator default, 2026-12-29). With `total` 0, the message and the link that `unassigned` names (FR-VIEW-109, FR-VIEW-110). |
+| Current Sprint | One markup for each case of `OverviewSprint`. `SprintTime` gives the words of FR-VIEW-112, singular and plural; the percentage is `Progress::percent`. "Unstarted", when above 0, is a link for every reader (FR-VIEW-111). |
+| Open Issues | `total` in the header; the items; the link to the full list, only with at least one Issue (FR-VIEW-114; coordinator default, 2026-12-29). |
+| Description | `fragments/project_desc.html`, with its edit control under `can_manage_settings`: an administrator has it whatever the role (FR-PRJ-010). Opening the form gives the focus to the text, and a save gives it back to "Edit description" (`fragments/project_desc_saved.html`, the answer to the `PATCH`): htmx focuses the `autofocus` of what it swaps in. Cancel gives it back through `planner.js` (`data-restore`). |
+| Long description or goal | Shown shortened, with a control that shows all of it (FR-VIEW-115): the first 3 lines of the `goal` and the first 6 of the description are visible (coordinator default, 2026-12-29). Presentation only, in CSS: the whole text is always in the page, and the server neither cuts nor measures it. Macro `long_text`: `-webkit-line-clamp` on the text and, below it, a native `<details>` [S119] without content, whose open state removes the clamp by `:has()`. No script. |
+| Control of a short text | Hidden by CSS alone: a scroll timeline on the text runs only when the clamp cuts it, and shows the control then. A browser without scroll timelines always shows the control. Verified in Chromium 159, Firefox 162 and WebKitGTK 2.52 on 2026-12-29; Safari itself is open ([TOQ-064](open-questions.md#toq-064-unverified-claims-of-the-overview-page)). |
+| States | Overdue and blocked are written in words, never by colour alone. |
+
+The cards, from `WorkItemTotals` ([business-outputs.md](business-outputs.md#totals)):
+
+| Card | Number | Line below | Donut |
+|------|--------|------------|-------|
+| Open tasks | `open.total` | "Work Items: `ongoing` ongoing, `blocked` blocked" | `open.kinds` |
+| Completed | `completed.total` | "*c* of *m* Work Items", the percentage and Tabler's progress bar [S121], all of `progress`; without it, "0 of 0 Work Items" and no percentage | `completed.kinds` |
+| Backlog | `backlog.total` | "Work Items in no Sprint" | `backlog.kinds` |
+| Average velocity | `tenths`, written with one decimal; without `velocity`, "–", read out as "no value" | "Work Items per day, last *n* closed Sprints", singular for 1; without `velocity`, "No closed Sprint yet" | none |
+
+The labels are the user's (2026-12-29). "Task" is also a kind and the cards count every kind, so the line below each number says "Work Items" (OQ-267).
+
+| Donut | Rule |
+|-------|------|
+| Drawing | Inline SVG written by the server, about 64 px, as the Gantt chart (A4): no chart library, no script, no `style` attribute. |
+| Slices | One per `KindCount`, in the order given: `start` and `length` are its place on a circle of 1000 (`pathLength`), with a least length that the business layer gives ([business-outputs.md](business-outputs.md#slices-of-a-donut)). The template calculates no length. No donut when `total` is 0. |
+| Colour | One class per kind, its colour in `planner.css`: the same kind has the same colour in the three donuts. |
+| Words | The accessible name of the drawing (`role="img"`, `aria-label`) states every kind and its count, so the colour is never the only carrier (FR-VIEW-121). |
+| Tooltip | One per slice, with its kind and count ("task: 7"): Tabler's own (`data-bs-toggle="tooltip"`), which its script starts when the page loads, without delay or animation, so that two never show at once. A tap shows it too. No `<title>`, whose tooltip would be a second one, and no tab stop: the accessible name has the same words. |
+| Pointer | A slice is a dash of a whole circle, and only the dash takes the pointer (`pointer-events: stroke`), which makes it thicker inside the box of the drawing. The lines that part the slices and the tooltip take none: Chromium leaves the stroke out of the box of a circle, so the tooltip could cover the ring. Verified by pointer in Chromium 159 and Firefox 162 at 375 px and 1280 px on 2026-12-29, thin slices included; in WebKitGTK at 375 px every slice answers at its middle, but up to about 1 px from an edge its neighbour can answer. |
+
+Links to the [Work Item list](#work-item-list), under `/projects/{p}/workitems`, in the [canonical form](web-api.md#work-item-filter), so none is redirected:
+
+| Link | Query |
+|------|-------|
+| Open tasks | `state=open` |
+| Completed | `state=closed` |
+| Backlog | `sprint=None&or[kind]=<kind>&state=open`, one `or[kind]` for each of `backlog_kinds`, in their order; the brackets percent-encoded in the address (`or%5Bkind%5D`) |
+| All of My work | `assignee=Me&state=open` |
+| Unassigned, `CurrentSprint`, and "Unstarted" | `assignee=None&sprint=Current&state=open` |
+| Unassigned, `Project` | `assignee=None&state=open` |
+| All open Issues | `kind=issue&state=open&order=asc` |
+
+Each of the first three opens exactly the set that its card counts, so the list has the same total (coordinator default, 2026-12-29). The list orders by `id` only (FR-VIEW-053), so all of My work is not in the order of the block.
 
 ### Project switcher
 

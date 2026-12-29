@@ -1,36 +1,40 @@
 //! The `Views` unit: the Gantt view model, the unpaged `FilterOptions` and `TagOptions`, the
-//! Work Item tree of the Overview page, and the Work Items of a Sprint or a Release
+//! blocks of the Overview page, and the Work Items of a Sprint or a Release
 //! (layered-architecture.md, Business units; project-views.md; business-outputs.md, Gantt view
-//! model, Sprints and Releases, Work Item tree, Planning items).
+//! model, Sprints and Releases, Project overview, Planning items).
 //!
 //! Every operation is a read that decides nothing, so it runs with plain reads after the plain
-//! permission check (layered-architecture.md, Transactions). The Gantt geometry is computed
+//! permission check (layered-architecture.md, Transactions); those of the Overview page share one
+//! transaction, so that its blocks agree. The Gantt geometry is computed
 //! here, in whole UTC calendar days with integer arithmetic only; the presentation layer only
 //! scales day offsets to pixels (business-outputs.md, Gantt view model).
 
+use std::cmp::{Ordering, Reverse};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AppliedFilter, AssigneeOptions, BulkEditOptions, CreationOptions, FilterField, FilterInput,
-    FilterMode, FilterOptions, FilterSuggestions, FilterValue, FilterView, GanttAxis,
+    ActiveSprint, AppliedFilter, AssigneeOptions, BulkEditOptions, CreationOptions, FilterField,
+    FilterInput, FilterMode, FilterOptions, FilterSuggestions, FilterValue, FilterView, GanttAxis,
     GanttFilterInput, GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan, GanttSprint,
-    GanttView, PlanningItem, PlanningItems, PlanningTarget, ReleaseOption, SprintOption,
-    TagOptions, UserRef, WorkItemState, WorkItemTree, WorkItemTreeNode,
+    GanttView, KindCount, KindCounts, MyWork, OpenIssues, OverviewSprint, PlanningItem,
+    PlanningItems, PlanningTarget, ProjectOverview, ReleaseOption, SprintOption, SprintTime,
+    TagOptions, UnassignedWork, UserRef, Velocity, WorkItemState, WorkItemTotals,
 };
 use planner_business_contracts::error::{BusinessError, FieldCode};
 use planner_business_contracts::services::views::IViewService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::{Order, PageRequest};
-use planner_data::query::WorkItemQuery;
+use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
-    AssignedTo, DatedWorkItem, OutlineScope, ProjectRoleFilter, ReleaseFilter, SprintFilter,
-    TagFilter, WorkItemFilter, WorkItemOutline,
+    AssignedTo, DatedWorkItem, OpenWorkItem, ProjectRoleFilter, ReleaseFilter, SprintFilter,
+    TagFilter, WorkItemCount, WorkItemFilter,
 };
 use planner_data::source::IDataSource;
-use planner_domain::entities::{Release, Sprint, Tag};
-use planner_domain::enums::WorkItemKind;
-use planner_domain::ids::{ProjectId, ReleaseId, SprintId, UserId};
+use planner_domain::entities::{Release, Sprint, Tag, WorkItem};
+use planner_domain::enums::{SprintState, WorkItemKind};
+use planner_domain::ids::{ProjectId, ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::ProjectName;
 use time::Date;
@@ -39,14 +43,16 @@ use crate::internal::assignee;
 use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::filter::{self, LabelSearch};
-use crate::internal::input::{Fields, invalid_field, trimmed, work_item_path};
-use crate::internal::outputs::{progress, user_ref};
-use crate::internal::permission::Need;
+use crate::internal::input::{Fields, invalid_field, project_path, trimmed, work_item_path};
+use crate::internal::outputs::{progress, slice_lengths, user_ref};
+use crate::internal::permission::{Need, PermissionGrant};
 use crate::internal::plumbing::central::project_roles;
 use crate::internal::plumbing::project::{releases, sprints, tags, work_items};
 use crate::internal::refusal::{self, from_op};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
-use crate::internal::unit::ProjectDeps;
+use crate::internal::rows::{self, RowContext};
+use crate::internal::tx_runner::OpError;
+use crate::internal::unit::{ProjectDeps, check_read_in};
 
 /// The `Views` unit (LA2 naming: `IViewService` / `ViewService`), over the data source `D`, the
 /// clock `C`, the central repositories `R` and the project repositories `P`
@@ -349,20 +355,28 @@ where
         })
     }
 
-    async fn work_item_tree(
+    async fn project_overview(
         &self,
         caller: &Caller,
         project: &str,
-    ) -> Result<WorkItemTree, BusinessError> {
-        let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let rows = calls::work_item_outline::<B, P::WorkItems>(
-            self.deps.project.work_items(),
-            grant.project.name(),
-            TREE,
-        )
-        .await
-        .map_err(from_op)?;
-        work_item_tree(&rows).map_err(refusal::internal)
+    ) -> Result<ProjectOverview, BusinessError> {
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let name = &name;
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = overview_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                )
+                .await;
+                (tx, result)
+            })
+            .await
     }
 
     async fn planning_items(
@@ -410,11 +424,10 @@ where
         let (mut closed, mut total) = (0, 0);
         for row in rows {
             closed += u32::from(row.closed);
-            // FR-SPR-030: the state and the presence of an assignee, nothing else.
-            let group = match (row.closed, row.assignee) {
-                (true, _) => &mut items.completed,
-                (false, Some(_)) => &mut items.ongoing,
-                (false, None) => &mut items.unstarted,
+            let group = match PlanningGroup::of(row.closed, row.assignee.is_some()) {
+                PlanningGroup::Completed => &mut items.completed,
+                PlanningGroup::Ongoing => &mut items.ongoing,
+                PlanningGroup::Unstarted => &mut items.unstarted,
             };
             total += 1;
             group.push(PlanningItem {
@@ -428,6 +441,383 @@ where
         items.progress = progress(closed, total);
         Ok(items)
     }
+}
+
+/// The group of a Work Item assigned to a Sprint or a Release (FR-SPR-030, FR-REL-027).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlanningGroup {
+    Unstarted,
+    Ongoing,
+    Completed,
+}
+
+impl PlanningGroup {
+    /// The group of a Work Item: its state and the presence of an assignee, nothing else
+    /// (FR-SPR-030).
+    const fn of(closed: bool, assigned: bool) -> Self {
+        match (closed, assigned) {
+            (true, _) => Self::Completed,
+            (false, true) => Self::Ongoing,
+            (false, false) => Self::Unstarted,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Project overview
+// ---------------------------------------------------------------------------------------------
+
+/// The most Work Items that "My work" shows (FR-VIEW-109).
+const MY_WORK: usize = 10;
+
+/// The most Issues that "Open Issues" shows (FR-VIEW-114).
+const OPEN_ISSUES: u16 = 5;
+
+/// The most closed Sprints that the average velocity counts (FR-VIEW-120).
+const VELOCITY_SPRINTS: usize = 5;
+
+/// The blocks of the Overview page in `tx`, every statement on its one connection and snapshot,
+/// so that they agree with each other: the permission check, the Sprints and the counts of the
+/// Work Items once, and each block (FR-VIEW-106). The statement count does not depend on the
+/// number of rows.
+async fn overview_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+) -> Result<ProjectOverview, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let grant =
+        check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let today = clock.today();
+    let sprints = sprints::list_all::<B, P::Sprints>(
+        repositories.sprints(),
+        Some(&mut *tx),
+        name,
+        &SprintFilter {},
+    )
+    .await?;
+    let context = RowContext::new(&sprints, today);
+    let counts =
+        calls::work_item_counts::<B, P::WorkItems>(repositories.work_items(), &mut *tx, name)
+            .await?;
+    let blocked =
+        calls::count_open_blocked::<B, P::Blockings>(repositories.blockings(), &mut *tx, name)
+            .await?;
+    let totals = work_item_totals(&counts, blocked, &sprints);
+    let sprint = overview_sprint(&counts, sprints, today);
+    let my_work = my_work::<B, R, P>(
+        &mut *tx,
+        (central, repositories),
+        name,
+        &grant,
+        (&sprint, &counts, &context),
+    )
+    .await?;
+    let issues = open_issues::<B, R, P>(tx, (central, repositories), name).await?;
+    Ok(ProjectOverview {
+        totals,
+        my_work,
+        sprint,
+        issues,
+    })
+}
+
+/// The number of Work Items of `counts` that `select` keeps.
+fn counted(counts: &[WorkItemCount], select: impl Fn(&WorkItemCount) -> bool) -> u32 {
+    counts.iter().filter(|c| select(c)).map(|c| c.count).sum()
+}
+
+/// The Work Items of `counts` that `select` keeps, by kind (FR-VIEW-121).
+fn by_kind(counts: &[WorkItemCount], select: impl Fn(&WorkItemCount) -> bool) -> KindCounts {
+    let of_kinds: Vec<(WorkItemKind, u32)> = WorkItemKind::ALL
+        .into_iter()
+        .map(|kind| (kind, counted(counts, |c| c.kind == kind && select(c))))
+        .filter(|&(_, count)| count > 0)
+        .collect();
+    let mut out = KindCounts::default();
+    let mut start = 0;
+    for (&(kind, count), length) in of_kinds.iter().zip(slice_lengths(&of_kinds)) {
+        out.kinds.push(KindCount {
+            kind,
+            count,
+            start,
+            length,
+        });
+        out.total += count;
+        start += length;
+    }
+    out
+}
+
+/// The cards at the top of the page, over every Work Item of the project: `counts`, of which
+/// `blocked` are open and blocked by an open Issue, and its `sprints` (FR-VIEW-116…120).
+fn work_item_totals(counts: &[WorkItemCount], blocked: u32, sprints: &[Sprint]) -> WorkItemTotals {
+    let open = by_kind(counts, |c| !c.closed);
+    let completed = by_kind(counts, |c| c.closed);
+    WorkItemTotals {
+        ongoing: counted(counts, |c| {
+            PlanningGroup::of(c.closed, c.assigned) == PlanningGroup::Ongoing
+        }),
+        blocked,
+        progress: progress(completed.total, open.total + completed.total),
+        backlog: by_kind(counts, |c| {
+            !c.closed && c.sprint.is_none() && c.kind.may_join_sprint()
+        }),
+        backlog_kinds: WorkItemKind::ALL
+            .into_iter()
+            .filter(|kind| kind.may_join_sprint())
+            .collect(),
+        velocity: velocity(counts, sprints),
+        open,
+        completed,
+    }
+}
+
+/// The average velocity: the mean, over the last closed Sprints of `sprints`, of the closed Work
+/// Items per day of each, `None` without a closed Sprint (FR-VIEW-120). The last ones are those of
+/// the greatest `enddt`, then of the greatest `id`; the days are those from `startdt` to `enddt`,
+/// both included. Exact fractions, rounded once: 5 Sprints over the dates that a field accepts and
+/// the ids that a project has stay far below `u128`.
+fn velocity(counts: &[WorkItemCount], sprints: &[Sprint]) -> Option<Velocity> {
+    let mut closed: Vec<&Sprint> = sprints.iter().filter(|s| s.is_closed()).collect();
+    closed.sort_unstable_by_key(|s| Reverse((s.enddt(), s.id)));
+    closed.truncate(VELOCITY_SPRINTS);
+    // The sum of the ratios as `items / days`.
+    let (mut items, mut days, mut used) = (0_u128, 1_u128, 0_u32);
+    for sprint in closed {
+        let (first, last) = (sprint.startdt().get(), sprint.enddt().get());
+        let length = u128::from(last.to_julian_day().abs_diff(first.to_julian_day())) + 1;
+        let done = counted(counts, |c| c.closed && c.sprint == Some(sprint.id));
+        items = items * length + u128::from(done) * days;
+        days *= length;
+        used += 1;
+    }
+    let whole = days * u128::from(used);
+    // Half up: ⌊10 × items ÷ whole + ½⌋.
+    let tenths = (items * 20 + whole).checked_div(whole * 2)?;
+    Some(Velocity {
+        tenths: u32::try_from(tenths).unwrap_or(u32::MAX),
+        sprints: used,
+    })
+}
+
+/// The "Current Sprint" block of a project whose Sprints are `sprints`: the `active` one, at most
+/// one (BR-SPR-001), with its Work Items among `counts`, or else the next `planned` one
+/// (FR-VIEW-111, FR-VIEW-113).
+fn overview_sprint(
+    counts: &[WorkItemCount],
+    mut sprints: Vec<Sprint>,
+    today: UtcDate,
+) -> OverviewSprint {
+    let Some(active) = sprints
+        .iter()
+        .position(|s| s.state() == SprintState::Active)
+        .map(|i| sprints.swap_remove(i))
+    else {
+        return sprints
+            .into_iter()
+            .filter(|s| s.state() == SprintState::Planned)
+            .min_by_key(|s| (s.startdt(), s.id))
+            .map_or(OverviewSprint::None, OverviewSprint::Next);
+    };
+    let size = |group: PlanningGroup| {
+        counted(counts, |c| {
+            c.sprint == Some(active.id) && PlanningGroup::of(c.closed, c.assigned) == group
+        })
+    };
+    let (unstarted, ongoing, completed) = (
+        size(PlanningGroup::Unstarted),
+        size(PlanningGroup::Ongoing),
+        size(PlanningGroup::Completed),
+    );
+    OverviewSprint::Active(ActiveSprint {
+        time: sprint_time(active.enddt(), today),
+        sprint: active,
+        progress: progress(completed, unstarted + ongoing + completed),
+        unstarted,
+        ongoing,
+        completed,
+    })
+}
+
+/// The time left until `enddt` on `today`, both UTC dates (FR-VIEW-112).
+fn sprint_time(enddt: UtcDate, today: UtcDate) -> SprintTime {
+    let (end, now) = (enddt.get().to_julian_day(), today.get().to_julian_day());
+    let days = end.abs_diff(now);
+    match end.cmp(&now) {
+        Ordering::Greater => SprintTime::Left(days),
+        Ordering::Equal => SprintTime::EndsToday,
+        Ordering::Less => SprintTime::EndedAgo(days),
+    }
+}
+
+/// The groups of "My work", in their order (FR-VIEW-108).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum WorkGroup {
+    Overdue,
+    CurrentSprint,
+    Rest,
+}
+
+/// The place of `item` in "My work", the lowest first: its group, `planend`, those without one
+/// last, then `id` (FR-VIEW-108). `active` is the `active` Sprint.
+fn work_order(
+    item: &OpenWorkItem,
+    active: Option<SprintId>,
+    context: &RowContext,
+) -> (WorkGroup, bool, Option<UtcDate>, WorkItemId) {
+    let group = if context.overdue(true, item.planend) {
+        WorkGroup::Overdue
+    } else if item.sprint.is_some() && item.sprint == active {
+        WorkGroup::CurrentSprint
+    } else {
+        WorkGroup::Rest
+    };
+    (group, item.planend.is_none(), item.planend, item.id)
+}
+
+/// The "My work" block of the caller of `grant` (FR-VIEW-107…110). Without a Work Item, it is
+/// shown only to a user who may be assigned one: the role in the project decides, not the
+/// permission, which an administrator holds without a role (FR-WI-030, BR-ACC-003).
+async fn my_work<B, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, repositories): (&R, &P),
+    name: &ProjectName,
+    grant: &PermissionGrant,
+    (sprint, counts, context): (&OverviewSprint, &[WorkItemCount], &RowContext),
+) -> Result<Option<MyWork>, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let active = match sprint {
+        OverviewSprint::Active(active) => Some(active),
+        OverviewSprint::Next(_) | OverviewSprint::None => None,
+    };
+    let mut work = calls::open_of_assignee::<B, P::WorkItems>(
+        repositories.work_items(),
+        &mut *tx,
+        name,
+        grant.user.id,
+    )
+    .await?;
+    if work.is_empty() {
+        let role = grant.role.as_ref().map(|r| r.role);
+        if !assignee::may_be_assigned(&grant.user, role) {
+            return Ok(None);
+        }
+        return Ok(Some(MyWork {
+            unassigned: unassigned_work(counts, active),
+            ..MyWork::default()
+        }));
+    }
+    let (mut total, mut overdue) = (0_u32, 0_u32);
+    for item in &work {
+        total += 1;
+        overdue += u32::from(context.overdue(true, item.planend));
+    }
+    let active = active.map(|a| a.sprint.id);
+    work.sort_unstable_by_key(|item| work_order(item, active, context));
+    work.truncate(MY_WORK);
+    let ids: Vec<WorkItemId> = work.iter().map(|item| item.id).collect();
+    let mut found: BTreeMap<WorkItemId, _> =
+        calls::work_items_by_ids::<B, P::WorkItems>(repositories.work_items(), tx, name, &ids)
+            .await?
+            .into_iter()
+            .map(|item| (item.id, item))
+            .collect();
+    let items = ids
+        .iter()
+        .map(|id| found.remove(id))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| {
+            refusal::internal("a Work Item is absent from the snapshot that named it")
+        })?;
+    let rows = rows::read::<B, R, P>(
+        tx,
+        (central, repositories),
+        (&mut BTreeMap::new(), context),
+        name,
+        items,
+    )
+    .await?;
+    Ok(Some(MyWork {
+        rows,
+        total,
+        overdue,
+        unassigned: None,
+    }))
+}
+
+/// The open Work Items without an assignee that an empty "My work" offers: those of the `active`
+/// Sprint when it has any, else those of the project when it has any (FR-VIEW-110).
+fn unassigned_work(
+    counts: &[WorkItemCount],
+    active: Option<&ActiveSprint>,
+) -> Option<UnassignedWork> {
+    // "Unstarted" is open without an assignee (FR-SPR-030).
+    if active.is_some_and(|a| a.unstarted > 0) {
+        return Some(UnassignedWork::CurrentSprint);
+    }
+    counts
+        .iter()
+        .any(|c| PlanningGroup::of(c.closed, c.assigned) == PlanningGroup::Unstarted)
+        .then_some(UnassignedWork::Project)
+}
+
+/// The "Open Issues" block (FR-VIEW-114).
+async fn open_issues<B, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, repositories): (&R, &P),
+    name: &ProjectName,
+) -> Result<OpenIssues, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let query = WorkItemQuery {
+        conditions: vec![
+            Condition::Open,
+            Condition::KindIn(vec![WorkItemKind::Issue]),
+        ],
+        search: None,
+    };
+    let request = PageRequest {
+        offset: 0,
+        limit: OPEN_ISSUES,
+        order: Order::Asc,
+    };
+    let page = calls::list_view::<B, P::WorkItems>(
+        repositories.work_items(),
+        Some(&mut *tx),
+        name,
+        &query,
+        &request,
+    )
+    .await?;
+    let assigned: Vec<UserId> = page.items.iter().filter_map(WorkItem::assignee).collect();
+    let users = assignee::user_refs::<B, R>(Some(tx), central, assigned).await?;
+    Ok(OpenIssues {
+        total: page.total,
+        items: page
+            .items
+            .into_iter()
+            .map(|item| PlanningItem {
+                id: item.id,
+                kind: item.kind(),
+                assignee: assignee::lookup(&users, item.assignee()),
+                title: item.title,
+            })
+            .collect(),
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -892,271 +1282,5 @@ pub fn gantt_view(
         rows,
         sprints: bands,
         releases: markers,
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Work Item tree
-// ---------------------------------------------------------------------------------------------
-
-/// What the tree reads: no Issue, which is never in it, and no title of a closed Work Item, which
-/// is never shown (FR-VIEW-021).
-const TREE: OutlineScope<'static> = OutlineScope {
-    without: &[WorkItemKind::Issue],
-    closed_titles: false,
-};
-
-/// The longest parent chain BR-WI-014 allows: Task → User Story → Feature → Epic.
-const MAX_LINKS: u8 = {
-    let mut longest = 0;
-    let mut i = 0;
-    while i < WorkItemKind::ALL.len() {
-        let links = WorkItemKind::ALL[i].longest_parent_chain();
-        if links > longest {
-            longest = links;
-        }
-        i += 1;
-    }
-    longest
-};
-
-/// The Work Item tree of the outline `rows`, every Work Item of [`TREE`], open and closed, in
-/// ascending `id` (business-outputs.md, Work Item tree; FR-VIEW-021…025, BR-VIEW-001,
-/// BR-VIEW-002).
-///
-/// Parents are found by binary search in the rows; each Task adds itself to the counts of its
-/// at most 3 ancestors, closed ones included; children are kept in ascending `id` in one flat
-/// adjacency array; each list is emitted in pre-order with an explicit stack. Linear in the rows
-/// but for the binary searches.
-///
-/// # Errors
-///
-/// The defect found, when the rows break a guarantee of the outline read: ids not strictly
-/// ascending, a parent absent from the rows, a root kind with a parent, an open child of a
-/// closed parent (BR-VIEW-001), a parent chain longer than 3 links, or an open row without a
-/// title.
-fn work_item_tree(rows: &[WorkItemOutline]) -> Result<WorkItemTree, &'static str> {
-    let outline = Outline::new(rows)?;
-    // FR-VIEW-022: the Epics, then the other kinds that never have a parent (BR-WI-016).
-    let roots = outline.preorder(
-        outline
-            .top(|k| k == WorkItemKind::Epic)
-            .chain(outline.top(|k| k != WorkItemKind::Epic && !k.may_have_parent())),
-    )?;
-    let no_parent = outline.preorder(outline.top(WorkItemKind::may_have_parent))?;
-    Ok(WorkItemTree { roots, no_parent })
-}
-
-/// The outline rows with, for each row by index, its parent's index, its Task counts and its
-/// open children.
-struct Outline<'a> {
-    rows: &'a [WorkItemOutline],
-    parents: Vec<Option<usize>>,
-    /// The closed and all descendant Tasks.
-    tasks: Vec<(u32, u32)>,
-    /// `starts[i]..starts[i + 1]` is the range of row `i`'s open children in `children`.
-    starts: Vec<usize>,
-    children: Vec<usize>,
-}
-
-impl<'a> Outline<'a> {
-    fn new(rows: &'a [WorkItemOutline]) -> Result<Self, &'static str> {
-        if !rows.is_sorted_by(|a, b| a.id < b.id) {
-            return Err("work item outline not in strictly ascending id");
-        }
-        let parents = rows
-            .iter()
-            .map(|row| {
-                row.parent
-                    .map(|parent| {
-                        rows.binary_search_by_key(&parent, |r| r.id)
-                            .map_err(|_| "work item outline parent absent")
-                    })
-                    .transpose()
-            })
-            .collect::<Result<Vec<Option<usize>>, _>>()?;
-        let tasks = task_counts(rows, &parents)?;
-        let (starts, children) = open_children(rows, &parents)?;
-        Ok(Self {
-            rows,
-            parents,
-            tasks,
-            starts,
-            children,
-        })
-    }
-
-    /// The indices of the open parentless rows whose kind `kinds` selects, in ascending id.
-    fn top(&self, kinds: fn(WorkItemKind) -> bool) -> impl Iterator<Item = usize> + '_ {
-        self.rows
-            .iter()
-            .zip(&self.parents)
-            .enumerate()
-            .filter(move |(_, (row, parent))| !row.closed && parent.is_none() && kinds(row.kind))
-            .map(|(i, _)| i)
-    }
-
-    /// The nodes of the rows `top`, each followed by its subtree in pre-order (FR-VIEW-023).
-    fn preorder(
-        &self,
-        top: impl Iterator<Item = usize>,
-    ) -> Result<Vec<WorkItemTreeNode>, &'static str> {
-        let mut nodes = Vec::new();
-        let mut stack: Vec<(usize, u8)> = Vec::new();
-        for first in top {
-            stack.push((first, 0));
-            while let Some((i, depth)) = stack.pop() {
-                let row = &self.rows[i];
-                let (closed, total) = self.tasks[i];
-                nodes.push(WorkItemTreeNode {
-                    id: row.id,
-                    kind: row.kind,
-                    title: row
-                        .title
-                        .clone()
-                        .ok_or("work item outline open row without a title")?,
-                    depth,
-                    progress: progress(closed, total),
-                });
-                // Reversed, so that the lowest id is popped first.
-                for &child in self.children[self.starts[i]..self.starts[i + 1]]
-                    .iter()
-                    .rev()
-                {
-                    stack.push((child, depth.saturating_add(1)));
-                }
-            }
-        }
-        Ok(nodes)
-    }
-}
-
-/// The closed and all Tasks under every row: each Task, open or closed, counts for each of its ancestors
-/// (FR-VIEW-025, BR-VIEW-002).
-fn task_counts(
-    rows: &[WorkItemOutline],
-    parents: &[Option<usize>],
-) -> Result<Vec<(u32, u32)>, &'static str> {
-    let mut counts = vec![(0_u32, 0_u32); rows.len()];
-    for (row, parent) in rows.iter().zip(parents) {
-        if row.kind != WorkItemKind::Task {
-            continue;
-        }
-        let mut at = *parent;
-        let mut links = 0_u8;
-        while let Some(ancestor) = at {
-            links += 1;
-            if links > MAX_LINKS {
-                return Err("work item outline parent chain longer than the kinds admit");
-            }
-            let (closed, total) = &mut counts[ancestor];
-            *total = total.saturating_add(1);
-            *closed = closed.saturating_add(u32::from(row.closed));
-            at = parents[ancestor];
-        }
-    }
-    Ok(counts)
-}
-
-/// The open children of every row, in ascending id (FR-VIEW-023), as a flat adjacency array:
-/// `(starts, children)`, row `i`'s children being `children[starts[i]..starts[i + 1]]`.
-fn open_children(
-    rows: &[WorkItemOutline],
-    parents: &[Option<usize>],
-) -> Result<(Vec<usize>, Vec<usize>), &'static str> {
-    let mut starts = vec![0_usize; rows.len() + 1];
-    for (row, parent) in rows.iter().zip(parents) {
-        let Some(parent) = *parent else { continue };
-        if !row.kind.may_have_parent() {
-            return Err("work item outline root kind with a parent");
-        }
-        if row.closed {
-            continue;
-        }
-        if rows[parent].closed {
-            return Err("work item outline open child of a closed parent");
-        }
-        starts[parent + 1] += 1;
-    }
-    for i in 1..starts.len() {
-        starts[i] += starts[i - 1];
-    }
-    let mut filled = starts.clone();
-    let mut children = vec![0_usize; starts[rows.len()]];
-    for (i, (row, parent)) in rows.iter().zip(parents).enumerate() {
-        if let (Some(parent), false) = (*parent, row.closed) {
-            children[filled[parent]] = i;
-            filled[parent] += 1;
-        }
-    }
-    Ok((starts, children))
-}
-
-#[cfg(test)]
-mod tests {
-    //! The defect paths of the Work Item tree build: rows that break a guarantee of the outline
-    //! read, which the fakes and the database cannot produce.
-
-    use planner_data::repositories::WorkItemOutline;
-    use planner_domain::enums::WorkItemKind;
-    use planner_domain::ids::WorkItemId;
-    use planner_domain::values::Title;
-
-    use super::work_item_tree;
-
-    fn row(id: u32, kind: WorkItemKind, parent: Option<u32>, closed: bool) -> WorkItemOutline {
-        WorkItemOutline {
-            id: WorkItemId::new(id).expect("id"),
-            kind,
-            parent: parent.map(|p| WorkItemId::new(p).expect("id")),
-            closed,
-            title: (!closed).then(|| Title::new("t").expect("title")),
-        }
-    }
-
-    #[test]
-    fn rows_breaking_the_outline_guarantees_are_defects() {
-        use WorkItemKind::{Defect, Epic, Feature, Task, UserStory};
-        let cases: [(&str, Vec<WorkItemOutline>); 6] = [
-            (
-                "not in strictly ascending id",
-                vec![row(2, Epic, None, false), row(1, Epic, None, false)],
-            ),
-            ("parent absent", vec![row(2, Feature, Some(1), false)]),
-            (
-                "root kind with a parent",
-                vec![row(1, Epic, None, false), row(2, Defect, Some(1), false)],
-            ),
-            (
-                "open child of a closed parent",
-                vec![row(1, Epic, None, true), row(2, Feature, Some(1), false)],
-            ),
-            (
-                "parent chain longer than the kinds admit",
-                vec![
-                    row(1, Feature, Some(4), false),
-                    row(2, UserStory, Some(1), false),
-                    row(3, Task, Some(2), false),
-                    row(4, Feature, Some(1), false),
-                ],
-            ),
-            (
-                "open row without a title",
-                vec![WorkItemOutline {
-                    title: None,
-                    ..row(1, Epic, None, false)
-                }],
-            ),
-        ];
-        for (what, rows) in cases {
-            let error = work_item_tree(&rows).expect_err(what);
-            assert!(error.ends_with(what), "{what}: {error}");
-        }
-    }
-
-    #[test]
-    fn empty_outline_is_an_empty_tree() {
-        let tree = work_item_tree(&[]).expect("tree");
-        assert_eq!((tree.roots.len(), tree.no_parent.len()), (0, 0));
     }
 }

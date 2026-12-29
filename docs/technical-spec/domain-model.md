@@ -82,7 +82,6 @@ impl WorkItemKind {
     pub fn allowed_parent_kinds(self) -> Vec<WorkItemKind>;              // `common_parent_kinds` of this kind alone
     pub fn common_parent_kinds(kinds: &[WorkItemKind]) -> Vec<WorkItemKind>; // those that all of `kinds` may have as parent; FR-VIEW-096
     pub fn allowed_child_kinds(self) -> Vec<WorkItemKind>;               // those that may have it as parent; FR-VIEW-076
-    pub const fn longest_parent_chain(self) -> u8;                       // the most ancestors it can have; BR-WI-014
     pub fn parent_kinds() -> Vec<WorkItemKind>;                          // those that admit a child; FR-WI-016
     pub const fn may_block(self) -> bool;                                // FR-WI-009
     pub fn blocking_kinds() -> Vec<WorkItemKind>;                        // those that may block

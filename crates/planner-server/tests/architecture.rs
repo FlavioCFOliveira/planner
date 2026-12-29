@@ -816,13 +816,12 @@ fn the_refusals_of_a_shared_rule_are_raised_in_one_file() {
 
 /// The functions of the domain that say what a kind of Work Item admits (BR-WI-014, FR-SPR-011,
 /// FR-REL-007).
-const KIND_RULES: [&str; 8] = [
+const KIND_RULES: [&str; 7] = [
     "may_have_parent_of",
     "may_have_parent",
     "allowed_parent_kinds",
     "common_parent_kinds",
     "allowed_child_kinds",
-    "longest_parent_chain",
     "may_join_sprint",
     "may_join_release",
 ];
@@ -2351,7 +2350,7 @@ fn the_rules_corrected_by_the_audit_of_the_rules_are_written_once() {
         if expiries_compared(&text) > 0 {
             found.insert(format!("an expiry compared in planner-business/src/{path}"));
         }
-        // The tree of the Overview page leaves the Issues out for another rule, FR-VIEW-021.
+        // The Overview page lists the open Issues, a block of its own: FR-VIEW-114.
         if path != "views.rs" && forms_in(&text, &["WorkItemKind::Issue"]) > 0 {
             found.insert(format!(
                 "the kind that blocks in planner-business/src/{path}"

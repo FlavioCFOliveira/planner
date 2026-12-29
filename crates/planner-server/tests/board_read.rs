@@ -6,7 +6,8 @@
 //!
 //! The probe is MariaDB's general query log (`log_output = TABLE`): every statement of the
 //! runtime account between the two switches, with its connection `thread_id` and its command
-//! type (`Execute` for a prepared statement).
+//! type (`Execute` for a prepared statement). The other reads whose statements are counted, those
+//! of the Work Item list and of the Overview page, are here for that probe.
 
 #![allow(
     clippy::too_many_lines,
@@ -28,14 +29,16 @@ mod support;
 use std::collections::BTreeSet;
 
 use planner_business_contracts::dto::{
-    BoardReadInput, BoardView, NewBoardInput, NewTagInput, NewWorkItemInput, PageInput, UserInput,
-    WorkItemListInput, WorkItemRowsView,
+    BoardReadInput, BoardView, NewBoardInput, NewSprintInput, NewTagInput, NewWorkItemInput,
+    OverviewSprint, PageInput, ProjectOverview, UserInput, WorkItemListInput, WorkItemRowsView,
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
+use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::tags::ITagService;
+use planner_business_contracts::services::views::IViewService;
 use planner_business_contracts::services::work_items::IWorkItemService;
-use rules_support::{Env, PROJECT, new_wi};
+use rules_support::{Actor, Env, PROJECT, days_from_today, new_wi};
 use support::Method;
 
 /// The statements the runtime account ran while `read` ran: (`thread_id`, `command_type`), in
@@ -394,6 +397,152 @@ async fn nfr_perf_003_the_list_rows_cost_the_same_statements_for_3_or_50_rows() 
         1,
         "one pool connection: {large:?}"
     );
+    env.stop().await;
+}
+
+/// The blocks of the Overview page of `actor`, with the statements their read ran.
+async fn read_overview(env: &Env, actor: &Actor) -> (ProjectOverview, Vec<(String, String)>) {
+    logged(env, || async {
+        env.services()
+            .views()
+            .project_overview(&actor.caller, PROJECT)
+            .await
+            .expect("project overview")
+    })
+    .await
+}
+
+/// The Overview page (FR-VIEW-106; business-outputs.md, Build of the overview): 14 statements with
+/// every block full, whatever the number of Work Items, on one connection; fewer for a block
+/// without rows. The page itself is served to each role, with My work for whom has it.
+#[tokio::test]
+async fn nfr_perf_003_the_overview_costs_the_same_statements_whatever_the_work() {
+    let env = Env::start().await;
+    // Nothing in the project: the permission (3), the Sprints, the counts of the Work Items, the
+    // blocked ones, My work and the Issues (a short page needs no count of its total).
+    let (view, empty) = read_overview(&env, &env.member).await;
+    assert_eq!(
+        view.my_work.map(|work| (work.total, work.unassigned)),
+        Some((0, None))
+    );
+    assert_eq!(view.sprint, OverviewSprint::None);
+    assert_eq!(view.totals.open.total, 0);
+    assert_eq!(executes(&empty), 3 + 1 + 1 + 1 + 1 + 1, "{empty:?}");
+
+    let label = tag(&env, "label").await;
+    let sprints = env.services().sprints();
+    let sprint = sprints
+        .create_sprint(
+            &env.member.caller,
+            PROJECT,
+            &NewSprintInput {
+                name: Some("S1".to_owned()),
+                startdt: Some(days_from_today(-7)),
+                enddt: Some(days_from_today(7)),
+                ..NewSprintInput::default()
+            },
+        )
+        .await
+        .expect("create a Sprint")
+        .sprint
+        .id
+        .get();
+    sprints
+        .activate_sprint(&env.member.caller, PROJECT, sprint)
+        .await
+        .expect("activate the Sprint");
+    // Each round: 5 Issues, of two assignees, and 2 Tasks of the member in the Sprint, one overdue.
+    let add = async |rounds: usize| {
+        for _ in 0..rounds {
+            for n in 0..5 {
+                let assignee = if n % 2 == 0 { &env.owner } else { &env.member };
+                let input = NewWorkItemInput {
+                    assignee: Some(UserInput::from(assignee.id)),
+                    ..new_wi("issue", None)
+                };
+                env.create(&env.member.caller, &input).await.expect("Issue");
+            }
+            for planend in [None, Some(days_from_today(-1))] {
+                let input = NewWorkItemInput {
+                    assignee: Some(UserInput::from(env.member.id)),
+                    tags: vec![u32::from(label).to_string()],
+                    sprint: Some(sprint.to_string()),
+                    planend,
+                    ..new_wi("task", None)
+                };
+                env.create(&env.member.caller, &input).await.expect("Task");
+            }
+        }
+    };
+    add(1).await;
+    let (few, small) = read_overview(&env, &env.member).await;
+    add(20).await;
+    let (many, large) = read_overview(&env, &env.member).await;
+    for (view, rounds) in [(few, 1_u32), (many, 21)] {
+        let work = view.my_work.expect("My work");
+        assert_eq!((work.total, work.overdue), (4 * rounds, rounds));
+        assert_eq!(work.rows.len(), if rounds == 1 { 4 } else { 10 });
+        assert!(work.rows[0].overdue, "the overdue ones first");
+        assert_eq!(
+            (view.issues.items.len(), view.issues.total),
+            (5, 5 * rounds)
+        );
+        let OverviewSprint::Active(active) = view.sprint else {
+            panic!("the Sprint is active");
+        };
+        assert_eq!(
+            (active.unstarted, active.ongoing, active.completed),
+            (0, 2 * rounds, 0)
+        );
+        let totals = view.totals;
+        assert_eq!(
+            (totals.open.total, totals.ongoing, totals.backlog.total),
+            (7 * rounds, 7 * rounds, 5 * rounds)
+        );
+    }
+    println!(
+        "overview statements: {} empty, {} full, {} with 21 times the work",
+        executes(&empty),
+        executes(&small),
+        executes(&large)
+    );
+    // The permission (3), the Sprints, the counts of the Work Items, the blocked ones, My work (5),
+    // and the Issues with their total and their assignees (3).
+    assert_eq!(executes(&small), 3 + 1 + 1 + 1 + 5 + 3, "{small:?}");
+    assert_eq!(
+        executes(&large),
+        executes(&small),
+        "the statement count does not grow with the work: {large:?}"
+    );
+    for statements in [&empty, &small, &large] {
+        assert_eq!(connections(statements).len(), 1, "{statements:?}");
+    }
+
+    // The page, by role: only the member and the owner may be assigned Work Items (FR-VIEW-110).
+    env.create(&env.member.caller, &new_wi("task", None))
+        .await
+        .expect("a Task without an assignee");
+    let (of_viewer, _) = read_overview(&env, &env.viewer).await;
+    assert_eq!(of_viewer.my_work, None);
+    let client = env.server.client();
+    for (actor, my_work) in [
+        (&env.member, true),
+        (&env.owner, true),
+        (&env.viewer, false),
+        (&env.admin, false),
+    ] {
+        let answer = client
+            .web(Method::GET, &format!("/projects/{PROJECT}"), &actor.session)
+            .send()
+            .await
+            .expect("the WEBSITE");
+        assert_eq!(answer.status().as_u16(), 200);
+        let html = answer.text().await.expect("a body");
+        assert_eq!(html.contains("id=\"my-work\""), my_work, "{}", actor.id);
+        for block in ["totals", "current-sprint", "open-issues"] {
+            assert!(html.contains(&format!("id=\"{block}\"")), "{block}");
+        }
+    }
     env.stop().await;
 }
 

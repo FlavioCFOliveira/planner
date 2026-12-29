@@ -19,9 +19,10 @@ use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, ActivityShow, AppliedFilter, BoardColumnSummary, BoardTagOption,
     BoardTagOptions, BulkEditFields, BulkEditParents, CardPlacesView, CreationOptions, EmptyList,
-    FilterField, FilterOp, FilterValue, GanttRow, GanttView, LinkRole, PlanningItems,
-    PlanningTarget, ProjectContext, UserCard, WorkItemCandidates, WorkItemPageView,
-    WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemTree,
+    FilterField, FilterOp, FilterValue, GanttRow, GanttView, LinkRole, MyWork, OpenIssues,
+    OverviewSprint, PlanningItems, PlanningTarget, ProjectContext, ProjectOverview, SpecialValue,
+    SprintTime, UnassignedWork, UserCard, Velocity, WorkItemCandidates, WorkItemPageView,
+    WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemTotals,
 };
 use planner_domain::entities::{AuditChange, AuditValue, Tag};
 use planner_domain::enums::{BoardColumnKind, WorkItemKind};
@@ -2819,21 +2820,8 @@ fn the_tag_form_offers_the_colour_well_and_no_colour() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Overview Work Item tree (FR-VIEW-019…027; architecture.md, Overview Work Item tree;
-// testing.md, Overview tree)
+// The blocks of the Overview page (FR-VIEW-106 to FR-VIEW-121; architecture.md, Overview page)
 // ---------------------------------------------------------------------------------------------
-
-/// A rendered tree node: id from its link, nesting depth, whether it is a `<details>` and
-/// whether that is `open`, the progress text and the bar width.
-#[derive(Debug, PartialEq, Eq)]
-struct RenderedNode {
-    id: u32,
-    depth: u8,
-    details: bool,
-    open: bool,
-    progress: Option<String>,
-    width: Option<String>,
-}
 
 /// The element children of `node`.
 fn element_children(node: &markup5ever_rcdom::Handle) -> Vec<markup5ever_rcdom::Handle> {
@@ -2852,252 +2840,777 @@ fn child_named(node: &markup5ever_rcdom::Handle, name: &str) -> markup5ever_rcdo
         .unwrap_or_else(|| panic!("no <{name}> child"))
 }
 
-/// The node content (`summary` or `span.planner-tree-node`) as a [`RenderedNode`]; checks that
-/// it holds phrasing content only (`span`, `a`).
-fn rendered(
-    content: &markup5ever_rcdom::Handle,
-    depth: u8,
-    details: Option<&markup5ever_rcdom::Handle>,
-) -> RenderedNode {
-    let mut link = None;
-    let mut progress = None;
-    let mut width = None;
-    html::walk(content, &mut |n| {
-        let Some(name) = html::tag(n) else { return };
-        if std::ptr::eq(n.as_ref(), content.as_ref()) {
-            return;
-        }
-        assert!(
-            name == "span" || name == "a",
-            "only phrasing content in a node: <{name}>"
-        );
-        let class = attr(n, "class").unwrap_or_default();
-        if name == "a" {
-            link = attr(n, "href");
-        } else if class == "planner-tree-progress" {
-            let label = element_children(n).into_iter().next().expect("label");
-            progress = Some(text(&label));
-        } else if class == "progress-bar" {
-            width = attr(n, "style");
+/// True when `node` has the class `class`.
+fn has_class(node: &Node, class: &str) -> bool {
+    attr(node, "class").is_some_and(|c| c.split_ascii_whitespace().any(|c| c == class))
+}
+
+/// The elements under `node`, itself included, that `wanted` accepts, in document order.
+fn all_in(node: &Node, wanted: impl Fn(&Node) -> bool) -> Vec<Node> {
+    let mut out = Vec::new();
+    html::walk(node, &mut |n| {
+        if html::tag(n).is_some() && wanted(n) {
+            out.push(n.clone());
         }
     });
-    let link = link.expect("title link");
-    RenderedNode {
-        id: link
-            .rsplit('/')
-            .next()
-            .and_then(|id| id.parse().ok())
-            .expect("id"),
-        depth,
-        details: details.is_some(),
-        open: details.is_some_and(|d| attr(d, "open").is_some()),
-        progress,
-        width,
-    }
+    out
 }
 
-/// The nodes of the list `ul` in document order, `depth` being the list's; the "No parent"
-/// group item is returned apart, with its `open` state and its nodes.
-fn rendered_list(
-    ul: &markup5ever_rcdom::Handle,
-    depth: u8,
-    out: &mut Vec<RenderedNode>,
-    group: &mut Option<(bool, Vec<RenderedNode>)>,
-) {
-    for li in element_children(ul) {
-        assert_eq!(html::tag(&li).as_deref(), Some("li"));
-        let inner = element_children(&li);
-        assert_eq!(inner.len(), 1, "one element per item");
-        let item = &inner[0];
-        match html::tag(item).as_deref() {
-            Some("details") => {
-                let summary = child_named(item, "summary");
-                let nested = child_named(item, "ul");
-                if depth == 0 && text(&summary) == "No parent" {
-                    assert!(group.is_none(), "one group");
-                    let mut nodes = Vec::new();
-                    rendered_list(&nested, 0, &mut nodes, &mut None);
-                    *group = Some((attr(item, "open").is_some(), nodes));
-                    continue;
-                }
-                out.push(rendered(&summary, depth, Some(item)));
-                rendered_list(&nested, depth + 1, out, group);
-            }
-            Some("span") => {
-                assert_eq!(attr(item, "class").as_deref(), Some("planner-tree-node"));
-                out.push(rendered(item, depth, None));
-            }
-            other => panic!("unexpected tree item {other:?}"),
-        }
-    }
-}
-
-/// What a list of the tree must render as (architecture.md, Overview Work Item tree).
-fn expected_nodes(
-    nodes: &[planner_business_contracts::dto::WorkItemTreeNode],
-    roots: bool,
-) -> Vec<RenderedNode> {
-    nodes
+/// The addresses of the links to the Work Item list under `node`.
+fn list_links(node: &Node) -> Vec<String> {
+    all_in(node, |n| html::tag(n).as_deref() == Some("a"))
         .iter()
-        .enumerate()
-        .map(|(i, node)| {
-            let details = nodes.get(i + 1).is_some_and(|n| n.depth == node.depth + 1);
-            RenderedNode {
-                id: node.id.get(),
-                depth: node.depth,
-                details,
-                open: details && roots && node.depth == 0,
-                progress: node.progress.map(|p| format!("{}/{}", p.closed, p.total)),
-                width: node
-                    .progress
-                    .map(|p| format!("width:{}%", u64::from(p.closed) * 100 / u64::from(p.total))),
-            }
+        .filter_map(|a| attr(a, "href"))
+        .filter(|href| href.contains("/workitems?"))
+        .collect()
+}
+
+/// The Overview page of the typical world with `overview`, seen as `project`, against its snapshot.
+fn overview_page(name: &str, project: &ProjectContext, overview: &ProjectOverview) -> Dom {
+    let w = world(Variant::Typical);
+    check(
+        name,
+        &ProjectPage {
+            caller: &w.caller,
+            project,
+            settings: &w.settings,
+            overview,
+        },
+    )
+}
+
+/// A block of a page, with the page: a document that is dropped takes the children of its nodes with it.
+struct Block {
+    node: Node,
+    _page: Dom,
+}
+
+impl std::ops::Deref for Block {
+    type Target = Node;
+
+    fn deref(&self) -> &Node {
+        &self.node
+    }
+}
+
+/// The block `id` of `page`.
+fn block_of(page: Dom, id: &str) -> Block {
+    Block {
+        node: by_id(&page, id),
+        _page: page,
+    }
+}
+
+/// The `h2` headings of the content, in document order.
+fn block_titles(dom: &Dom) -> Vec<String> {
+    let page = with_class(dom, "planner-overview");
+    assert_eq!(page.len(), 1);
+    all_in(&page[0], |n| html::tag(n).as_deref() == Some("h2"))
+        .iter()
+        .map(words)
+        .collect()
+}
+
+/// Each column of the page as its class and the titles of its blocks.
+fn columns(dom: &Dom) -> Vec<(String, Vec<String>)> {
+    element_children(&with_class(dom, "planner-overview")[0])
+        .iter()
+        .map(|column| {
+            let titles = all_in(column, |n| html::tag(n).as_deref() == Some("h2"));
+            (
+                attr(column, "class").unwrap_or_default(),
+                titles.iter().map(words).collect(),
+            )
         })
         .collect()
 }
 
-/// Renders the Overview page of `tree` and checks its tree against the view model; returns the
-/// parsed page.
-fn overview_case(name: &str, tree: &WorkItemTree, snapshot: bool) -> Dom {
-    let w = world(Variant::Typical);
-    let page = ProjectPage {
-        caller: &w.caller,
-        project: &w.project,
-        settings: &w.settings,
-        tree,
+/// The address of the list under the canonical form of `tokens`.
+fn list_address(tokens: Vec<planner_business_contracts::dto::AppliedToken>) -> String {
+    let filter = AppliedFilter {
+        tokens,
+        ..AppliedFilter::default()
     };
-    let dom = if snapshot {
-        check(name, &page)
-    } else {
-        render(name, &page)
-    };
-    let lists = with_class(&dom, "planner-tree");
-    let empty = tree.roots.is_empty() && tree.no_parent.is_empty();
-    let messages: Vec<String> = with_class(&dom, "empty-title").iter().map(text).collect();
-    if empty {
-        assert_eq!(lists.len(), 0, "{name}: no list when empty");
-        assert_eq!(messages, ["No open Work Items"], "FR-VIEW-027");
-        return dom;
-    }
-    assert_eq!(messages, Vec::<String>::new(), "{name}: no empty state");
-    assert_eq!(lists.len(), 1, "{name}: one tree");
-    let mut roots = Vec::new();
-    let mut group = None;
-    rendered_list(&lists[0], 0, &mut roots, &mut group);
-    assert_eq!(roots, expected_nodes(&tree.roots, true), "{name}: roots");
-    match group {
-        None => assert!(tree.no_parent.is_empty(), "{name}: group missing"),
-        Some((open, nodes)) => {
-            assert!(open, "{name}: FR-VIEW-026 the group is expanded");
-            assert_eq!(
-                nodes,
-                expected_nodes(&tree.no_parent, false),
-                "{name}: group"
-            );
-        }
-    }
-    dom
+    format!(
+        "/projects/demo/workitems?{}",
+        planner_web::filter::canonical_query(&filter)
+    )
 }
 
+/// The token `field=value` of a special value.
+fn special(
+    field: FilterField,
+    value: SpecialValue,
+) -> planner_business_contracts::dto::AppliedToken {
+    common::token(field, FilterOp::Is, vec![FilterValue::Special(value)])
+}
+
+fn open_state() -> planner_business_contracts::dto::AppliedToken {
+    common::token(
+        FilterField::State,
+        FilterOp::Is,
+        vec![FilterValue::State(WorkItemState::Open)],
+    )
+}
+
+/// FR-VIEW-106: the document order is the reading order, and the columns of a wide screen never
+/// leave one empty, with My work or without it.
 #[test]
-fn overview_tree_fixtures_render_the_view_model() {
-    for variant in Variant::ALL {
-        overview_case(
-            &format!("overview_tree_{variant:?}"),
-            &world(variant).tree,
-            false,
+fn the_overview_blocks_are_in_order_in_two_columns() {
+    let w = world(Variant::Typical);
+    let dom = overview_page("overview_with_my_work", &w.project, &w.overview);
+    let titles = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        columns(&dom),
+        [
+            ("col-12".to_owned(), titles(&["Totals"])),
+            ("col-lg-8".to_owned(), titles(&["My work"])),
+            (
+                "col-lg-4".to_owned(),
+                titles(&["Current Sprint", "Open Issues", "Description"])
+            ),
+        ]
+    );
+    // The headings of the rows and of the Sprint are one level below those of the blocks.
+    assert_eq!(elements(&dom, "h1").len(), 1);
+    assert!(elements(&dom, "h4").is_empty());
+
+    let without = ProjectOverview {
+        my_work: None,
+        ..w.overview.clone()
+    };
+    let dom = overview_page("overview_without_my_work", &w.project, &without);
+    assert_eq!(
+        columns(&dom),
+        [
+            ("col-12".to_owned(), titles(&["Totals"])),
+            (
+                "col-lg-8".to_owned(),
+                titles(&["Current Sprint", "Open Issues"])
+            ),
+            ("col-lg-4".to_owned(), titles(&["Description"])),
+        ]
+    );
+    assert_eq!(block_titles(&dom).len(), 4, "no title of My work");
+    assert!(!block_titles(&dom).contains(&"My work".to_owned()));
+}
+
+/// The page takes the whole of `main` (U, 2026-12-29): it has no page header, its heading is there for
+/// assistive technology, and its body has the full width and is what the stylesheet stretches to the
+/// bottom.
+#[test]
+fn the_overview_takes_the_whole_content_area() {
+    let w = world(Variant::Typical);
+    for my_work in [w.overview.my_work.clone(), None] {
+        let dom = render(
+            "overview",
+            &ProjectPage {
+                caller: &w.caller,
+                project: &w.project,
+                settings: &w.settings,
+                overview: &ProjectOverview {
+                    my_work,
+                    ..w.overview.clone()
+                },
+            },
+        );
+        let main = by_id(&dom, "content");
+        assert!(all_in(&main, |n| has_class(n, "container-xl")).is_empty());
+        let containers = with_class(&dom, "container-fluid");
+        assert_eq!(containers.len(), 1);
+        assert!(inside(&containers[0], &with_class(&dom, "page-body")[0]));
+        assert!(has_class(&containers[0], "planner-fill"));
+        assert!(inside(
+            &with_class(&dom, "planner-overview")[0],
+            &containers[0]
+        ));
+        assert!(with_class(&dom, "page-header").is_empty());
+        assert_eq!(element_children(&main).len(), 1, "only the page body");
+        let headings = elements(&dom, "h1");
+        assert_eq!(headings.len(), 1);
+        assert_eq!(text(&headings[0]), w.project.name.as_str());
+        assert_eq!(
+            attr(&headings[0], "class").as_deref(),
+            Some("visually-hidden")
+        );
+        assert!(inside(&headings[0], &containers[0]));
+    }
+    let css = include_str!("../assets/css/planner.css");
+    assert!(css.contains("@media screen and (min-width: 992px) {\n  .planner-fill {"));
+}
+
+/// The card of the totals whose label is `label`, in a page of the typical world with `totals`.
+fn total_card(totals: &WorkItemTotals, label: &str) -> Block {
+    let w = world(Variant::Typical);
+    let overview = ProjectOverview {
+        totals: totals.clone(),
+        ..w.overview.clone()
+    };
+    let page = render(
+        label,
+        &ProjectPage {
+            caller: &w.caller,
+            project: &w.project,
+            settings: &w.settings,
+            overview: &overview,
+        },
+    );
+    let cards = all_in(&by_id(&page, "totals"), |n| has_class(n, "card-body"));
+    assert_eq!(cards.len(), 4);
+    let node = cards
+        .into_iter()
+        .find(|card| words(&child_named(card, "h3")) == label)
+        .expect("the card");
+    Block { node, _page: page }
+}
+
+/// FR-VIEW-116 to FR-VIEW-121: the four cards in order, each number with its line, and a label opens
+/// the list with exactly the Work Items counted.
+#[test]
+fn the_totals_show_the_numbers_of_the_output() {
+    let totals = common::typical_totals();
+    let kinds = common::token(
+        FilterField::Kind,
+        FilterOp::IsOneOf,
+        totals
+            .backlog_kinds
+            .iter()
+            .map(|kind| FilterValue::Kind(*kind))
+            .collect(),
+    );
+    let closed = common::token(
+        FilterField::State,
+        FilterOp::Is,
+        vec![FilterValue::State(WorkItemState::Closed)],
+    );
+    for (label, said, link) in [
+        (
+            "Open tasks",
+            "Open tasks 16 Work Items: 6 ongoing, 2 blocked",
+            Some(vec![open_state()]),
+        ),
+        (
+            "Completed",
+            "Completed 8 8 of 24 Work Items33%33% Complete",
+            Some(vec![closed]),
+        ),
+        (
+            "Backlog",
+            "Backlog 3 Work Items in no Sprint",
+            Some(vec![
+                special(FilterField::Sprint, SpecialValue::None),
+                kinds,
+                open_state(),
+            ]),
+        ),
+        (
+            "Average velocity",
+            "Average velocity1.4 Work Items per day, last 3 closed Sprints",
+            None,
+        ),
+    ] {
+        let card = total_card(&totals, label);
+        assert_eq!(words(&card), said, "{label}");
+        let link: Vec<String> = link.map(list_address).into_iter().collect();
+        assert_eq!(list_links(&card), link, "{label}");
+    }
+    let one = WorkItemTotals {
+        velocity: Some(Velocity {
+            tenths: 5,
+            sprints: 1,
+        }),
+        ..totals
+    };
+    assert_eq!(
+        words(&total_card(&one, "Average velocity")),
+        "Average velocity0.5 Work Items per day, last 1 closed Sprint"
+    );
+    // The labels are in the order of the cards, below the only `h2` of the block.
+    let w = world(Variant::Typical);
+    let page = overview_page("overview_totals", &w.project, &w.overview);
+    let labels: Vec<String> = all_in(&by_id(&page, "totals"), |n| {
+        html::tag(n).as_deref() == Some("h3")
+    })
+    .iter()
+    .map(words)
+    .collect();
+    assert_eq!(
+        labels,
+        ["Open tasks", "Completed", "Backlog", "Average velocity"]
+    );
+}
+
+/// FR-VIEW-117 to FR-VIEW-121: without a Work Item, the numbers are 0, with no percentage, bar or
+/// donut, and the velocity without a closed Sprint is a mark that is read out in words.
+#[test]
+fn the_totals_of_a_project_without_work() {
+    let totals = common::no_totals();
+    for (label, said) in [
+        (
+            "Open tasks",
+            "Open tasks 0 Work Items: 0 ongoing, 0 blocked",
+        ),
+        ("Completed", "Completed 0 0 of 0 Work Items"),
+        ("Backlog", "Backlog 0 Work Items in no Sprint"),
+        (
+            "Average velocity",
+            "Average velocity–no value No closed Sprint yet",
+        ),
+    ] {
+        let card = total_card(&totals, label);
+        assert_eq!(words(&card), said, "{label}");
+        let drawn = all_in(&card, |n| {
+            html::tag(n).as_deref() == Some("svg") || has_class(n, "progress")
+        });
+        assert!(drawn.is_empty(), "{label}");
+    }
+}
+
+/// FR-VIEW-121: a slice for each kind, with the start and the length of the output, the
+/// class of the kind, which has one colour in the stylesheet, and a tooltip of its own that says its
+/// kind and its count. The accessible name says all of them, and no slice is a tab stop.
+#[test]
+fn a_donut_has_one_slice_for_each_kind() {
+    let totals = WorkItemTotals {
+        completed: common::kind_counts(&[(WorkItemKind::Task, 209), (WorkItemKind::Spike, 1)]),
+        ..common::maximal_totals()
+    };
+    let css = include_str!("../assets/css/planner.css");
+    for (label, counts) in [
+        ("Open tasks", &totals.open),
+        ("Completed", &totals.completed),
+        ("Backlog", &totals.backlog),
+    ] {
+        let card = total_card(&totals, label);
+        let donut = all_in(&card, |n| html::tag(n).as_deref() == Some("svg"));
+        assert_eq!(donut.len(), 1, "{label}");
+        assert_eq!(attr(&donut[0], "role").as_deref(), Some("img"));
+        assert_eq!(attr(&donut[0], "style"), None);
+        let slices = all_in(&donut[0], |n| html::tag(n).as_deref() == Some("circle"));
+        assert_eq!(slices.len(), counts.kinds.len(), "{label}");
+        let said: Vec<String> = (counts.kinds.iter())
+            .map(|k| format!("{} {}", k.kind.as_str(), k.count))
+            .collect();
+        assert_eq!(
+            attr(&donut[0], "aria-label"),
+            Some(format!("{label} by kind: {}", said.join(", ")))
+        );
+        let native = all_in(&donut[0], |n| {
+            html::tag(n).as_deref() == Some("title") || attr(n, "title").is_some()
+        });
+        assert!(native.is_empty(), "a second tooltip, of the browser");
+        assert!(all_in(&donut[0], |n| attr(n, "tabindex").is_some()).is_empty());
+        let parted = all_in(&donut[0], |n| html::tag(n).as_deref() == Some("path"));
+        assert_eq!(parted.len(), slices.len(), "a line where each slice starts");
+        for (line, k) in parted.iter().zip(&counts.kinds) {
+            let turn = t::overview::turn(&k.start);
+            assert_eq!(
+                attr(line, "transform"),
+                Some(format!("rotate({turn} 32 32)"))
+            );
+        }
+        for (slice, k) in slices.iter().zip(&counts.kinds) {
+            let kind = k.kind.as_str();
+            assert_eq!(attr(slice, "class"), Some(format!("is-{kind}")));
+            assert_eq!(
+                attr(slice, "stroke-dasharray"),
+                Some(format!("{} 1000", k.length))
+            );
+            assert_eq!(attr(slice, "pathLength").as_deref(), Some("1000"));
+            assert_eq!(
+                attr(slice, "stroke-dashoffset"),
+                Some(format!("-{}", k.start))
+            );
+            for (name, value) in [
+                ("data-bs-toggle", "tooltip"),
+                ("data-bs-title", &format!("{kind}: {}", k.count)),
+                ("data-bs-delay", "0"),
+                ("data-bs-animation", "false"),
+                ("data-bs-custom-class", "planner-donut-tip"),
+            ] {
+                assert_eq!(attr(slice, name).as_deref(), Some(value), "{name}");
+            }
+            assert!(css.contains(&format!(".planner-donut .is-{kind} {{")));
+        }
+    }
+}
+
+/// FR-VIEW-109: the totals of the header are of all the work, the states are in words, and a row
+/// shows neither its state nor its assignee, nor its tags, which the Work Item list shows.
+#[test]
+fn my_work_shows_its_totals_and_its_rows() {
+    let w = world(Variant::Typical);
+    let shown = |work: MyWork| {
+        let overview = ProjectOverview {
+            my_work: Some(work),
+            ..w.overview.clone()
+        };
+        let dom = render(
+            "my_work",
+            &ProjectPage {
+                caller: &w.caller,
+                project: &w.project,
+                settings: &w.settings,
+                overview: &overview,
+            },
+        );
+        block_of(dom, "my-work")
+    };
+    let mut rows = w.overview.my_work.clone().expect("My work").rows;
+    rows[0].open_blockers = 2;
+    rows[0].overdue = true;
+    rows[1].open_blockers = 1;
+    let block = shown(MyWork {
+        rows: rows.clone(),
+        total: 12,
+        overdue: 4,
+        unassigned: None,
+    });
+    let badges: Vec<String> = all_in(&block, |n| has_class(n, "badge"))
+        .iter()
+        .map(words)
+        .collect();
+    assert_eq!(badges[..2], ["12 open", "4 overdue"]);
+    let bodies: Vec<String> = all_in(&block, |n| has_class(n, "wi-row-body"))
+        .iter()
+        .map(words)
+        .collect();
+    assert_eq!(bodies.len(), rows.len());
+    assert!(bodies[0].contains(" overdue"), "{}", bodies[0]);
+    assert!(
+        bodies[0].ends_with("Blocked by 2 open Issues"),
+        "{}",
+        bodies[0]
+    );
+    assert!(
+        bodies[1].ends_with("Blocked by 1 open Issue"),
+        "{}",
+        bodies[1]
+    );
+    assert!(!bodies.iter().any(|b| b.contains("ssignee")), "{bodies:?}");
+    // The rows are a list, and none of them opens the drawer.
+    let items = all_in(&block, |n| has_class(n, "wi-row"));
+    assert!(items.iter().all(|li| attr(li, "data-wiid").is_none()));
+    // No tag of a tagged Work Item, and no link to the list but the one to all of the work.
+    let tag_nodes = |n: &Node| {
+        has_class(n, "wi-row-tags")
+            || has_class(n, "planner-tag")
+            || attr(n, "data-card-tag").is_some()
+    };
+    assert_eq!(rows[0].tags.len(), 2);
+    assert!(all_in(&block, tag_nodes).is_empty());
+    for tag in &rows[0].tags {
+        assert!(!bodies[0].contains(tag.name.as_str()), "{}", bodies[0]);
+    }
+    assert_eq!(
+        list_links(&block),
+        [list_address(vec![
+            special(FilterField::Assignee, SpecialValue::Me),
+            open_state()
+        ])]
+    );
+    let listed = row_dom(&rows[0], false);
+    assert_eq!(with_class(&listed, "wi-row-tags").len(), 1);
+    assert_eq!(
+        with_any_attr(&listed, "data-card-tag").len(),
+        rows[0].tags.len()
+    );
+
+    // No overdue one: no such count.
+    let block = shown(MyWork {
+        overdue: 0,
+        ..common::my_work(vec![common::row(common::Wi::minimal(1, "One").build())])
+    });
+    assert_eq!(
+        all_in(&block, |n| has_class(n, "badge"))
+            .iter()
+            .map(words)
+            .collect::<Vec<_>>(),
+        ["1 open"]
+    );
+}
+
+/// FR-VIEW-110: without work, the message and the one link that the business layer names, and no
+/// link to all of the work.
+#[test]
+fn an_empty_my_work_offers_what_has_no_assignee() {
+    let w = world(Variant::Typical);
+    let none = special(FilterField::Assignee, SpecialValue::None);
+    for (name, unassigned, links) in [
+        (
+            "overview_my_work_empty_sprint",
+            Some(UnassignedWork::CurrentSprint),
+            vec![list_address(vec![
+                none.clone(),
+                special(FilterField::Sprint, SpecialValue::Current),
+                open_state(),
+            ])],
+        ),
+        (
+            "overview_my_work_empty_project",
+            Some(UnassignedWork::Project),
+            vec![list_address(vec![none, open_state()])],
+        ),
+        ("overview_my_work_empty", None, Vec::new()),
+    ] {
+        let overview = ProjectOverview {
+            my_work: Some(MyWork {
+                unassigned,
+                ..MyWork::default()
+            }),
+            ..w.overview.clone()
+        };
+        let block = block_of(overview_page(name, &w.project, &overview), "my-work");
+        assert!(words(&block).contains("No open Work Items assigned to you"));
+        assert_eq!(list_links(&block), links, "{name}");
+    }
+}
+
+/// FR-VIEW-111 to FR-VIEW-113: each case of the block.
+#[test]
+fn the_current_sprint_block_has_one_form_for_each_case() {
+    let w = world(Variant::Typical);
+    let OverviewSprint::Active(active) = &w.overview.sprint else {
+        panic!("the typical world has an active Sprint");
+    };
+    let block = |name: &str, sprint: OverviewSprint| {
+        let overview = ProjectOverview {
+            sprint,
+            ..w.overview.clone()
+        };
+        block_of(overview_page(name, &w.project, &overview), "current-sprint")
+    };
+    let unassigned = list_address(vec![
+        special(FilterField::Assignee, SpecialValue::None),
+        special(FilterField::Sprint, SpecialValue::Current),
+        open_state(),
+    ]);
+    // The words of the time left, singular and plural.
+    for (name, time, said) in [
+        ("overview_sprint_left_1", SprintTime::Left(1), "1 day left"),
+        ("overview_sprint_left_2", SprintTime::Left(2), "2 days left"),
+        ("overview_sprint_today", SprintTime::EndsToday, "ends today"),
+        (
+            "overview_sprint_ended_1",
+            SprintTime::EndedAgo(1),
+            "ended 1 day ago",
+        ),
+        (
+            "overview_sprint_ended_2",
+            SprintTime::EndedAgo(2),
+            "ended 2 days ago",
+        ),
+    ] {
+        let mut sprint = active.clone();
+        sprint.time = time;
+        let block = block(name, OverviewSprint::Active(sprint));
+        let shown = words(&block);
+        let time = all_in(&block, |n| words(n) == said);
+        assert_eq!(time.len(), 1, "{name}: {shown}");
+        assert!(shown.contains("2/5 closed40%"), "{name}: {shown}");
+        assert!(
+            shown.ends_with("Unstarted1 Ongoing2 Completed2"),
+            "{name}: {shown}"
+        );
+        assert_eq!(list_links(&block), [unassigned.as_str()], "{name}");
+    }
+    // A Sprint without Work Items and without a goal: 0/0, no percentage, no bar, no link.
+    let mut bare = active.clone();
+    bare.sprint = common::sprint(
+        2,
+        "Sprint 2",
+        None,
+        common::date(2026, 11, 30),
+        common::date(2026, 12, 13),
+        planner_domain::enums::SprintState::Active,
+    );
+    bare.progress = None;
+    (bare.unstarted, bare.ongoing, bare.completed) = (0, 0, 0);
+    let node = block("overview_sprint_without_work", OverviewSprint::Active(bare));
+    let shown = words(&node);
+    assert!(
+        shown.contains("0/0 closed") && !shown.contains('%'),
+        "{shown}"
+    );
+    assert!(
+        all_in(&node, |n| has_class(n, "progress-bar")
+            || has_class(n, "planner-long"))
+        .is_empty()
+    );
+    assert_eq!(list_links(&node), Vec::<String>::new());
+    // No active Sprint: the next one, or the list.
+    let next = common::sprint(
+        3,
+        "Sprint 3",
+        None,
+        common::date(2026, 12, 14),
+        common::date(2026, 12, 27),
+        planner_domain::enums::SprintState::Planned,
+    );
+    for (name, sprint, said, href) in [
+        (
+            "overview_sprint_next",
+            OverviewSprint::Next(next),
+            "Current Sprint No active Sprint Next: Sprint 3 2026-12-14 to 2026-12-27",
+            "/projects/demo/sprints/3",
+        ),
+        (
+            "overview_sprint_none",
+            OverviewSprint::None,
+            "Current Sprint No active Sprint View the Sprints",
+            "/projects/demo/sprints",
+        ),
+    ] {
+        let node = block(name, sprint);
+        assert_eq!(words(&node), said, "{name}");
+        let links = all_in(&node, |n| html::tag(n).as_deref() == Some("a"));
+        assert_eq!(links.len(), 1, "{name}");
+        assert_eq!(attr(&links[0], "href").as_deref(), Some(href), "{name}");
+    }
+}
+
+/// FR-VIEW-114: the total is of all of them, the assignee only of those with one, and the link to
+/// all of them only with at least one.
+#[test]
+fn the_open_issues_block_lists_the_first_ones() {
+    let w = world(Variant::Typical);
+    let page = |name: &str, issues: OpenIssues| {
+        let overview = ProjectOverview {
+            issues,
+            ..w.overview.clone()
+        };
+        block_of(overview_page(name, &w.project, &overview), "open-issues")
+    };
+    let block = page(
+        "overview_issues_more",
+        OpenIssues {
+            total: 7,
+            ..w.overview.issues.clone()
+        },
+    );
+    assert!(words(&block).starts_with("Open Issues 7 #20 "));
+    let items: Vec<String> = all_in(&block, |n| has_class(n, "list-group-item"))
+        .iter()
+        .map(words)
+        .collect();
+    assert!(items[0].contains("Assignee "), "{items:?}");
+    assert!(!items[1].contains("ssignee"), "{items:?}");
+    let issue = common::token(
+        FilterField::Kind,
+        FilterOp::Is,
+        vec![FilterValue::Kind(WorkItemKind::Issue)],
+    );
+    assert_eq!(
+        list_links(&block),
+        [format!(
+            "{}&order=asc",
+            list_address(vec![issue, open_state()])
+        )]
+    );
+    let block = page("overview_issues_none", OpenIssues::default());
+    assert_eq!(words(&block), "Open Issues 0 No open Issues");
+    assert_eq!(list_links(&block), Vec::<String>::new());
+}
+
+/// FR-VIEW-111, FR-VIEW-115: the whole goal and the whole description are in the page, each with a
+/// native control, and the stylesheet shows the first 3 and 6 lines.
+#[test]
+fn a_long_goal_and_a_long_description_are_whole_in_the_page() {
+    let w = world(Variant::Maximal);
+    let dom = render(
+        "long texts",
+        &ProjectPage {
+            caller: &w.caller,
+            project: &w.project,
+            settings: &w.settings,
+            overview: &w.overview,
+        },
+    );
+    let OverviewSprint::Active(active) = &w.overview.sprint else {
+        panic!("the maximal world has an active Sprint");
+    };
+    let goal = active.sprint.goal().expect("a goal").as_str();
+    let desc = w.settings.desc.as_ref().expect("a description").as_str();
+    let long = with_class(&dom, "planner-long");
+    let shown: Vec<(bool, String, String)> = long
+        .iter()
+        .map(|n| {
+            let details = child_named(n, "details");
+            assert!(attr(&details, "open").is_none());
+            (
+                has_class(n, "planner-long-3"),
+                text(&all_in(n, |n| has_class(n, "desc"))[0]),
+                words(&child_named(&details, "summary")),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (true, goal.to_owned(), "Full goal".to_owned()),
+            (false, desc.to_owned(), "Full description".to_owned()),
+        ]
+    );
+    let css = include_str!("../assets/css/planner.css");
+    for lines in [3, 6] {
+        assert!(
+            css.contains(&format!(
+                ".planner-long-{lines} > .desc {{\n  -webkit-line-clamp: {lines};"
+            )),
+            "{lines} lines"
         );
     }
 }
 
+/// FR-PRJ-010, FR-VIEW-107 (U, 2026-12-29): an administrator without a role edits the description
+/// and has no My work; one who is `owner` has both.
 #[test]
-fn overview_tree_volume_of_10000_nodes() {
-    let volume = common::volume::Volume::new();
-    assert_eq!(
-        volume.tree.roots.len() + volume.tree.no_parent.len(),
-        10_000
-    );
-    overview_case("overview_tree_10000", &volume.tree, false);
-}
-
-#[test]
-fn overview_scenarios_fr_view_022_to_027() {
-    use planner_domain::enums::WorkItemKind::{Defect, Epic, Feature, Spike, Task, UserStory};
-    let node = common::tree_node;
-    // Epic #1 > Feature #2 > User Story #3 > Tasks #5, #6 (closed #4 counted): #2 and #3
-    // collapsed, #1 expanded, no group.
-    let dom = overview_case(
-        "overview_fr_view_025_epic",
-        &WorkItemTree {
-            roots: vec![
-                node(1, Epic, "Epic", 0, Some((1, 3))),
-                node(2, Feature, "Feature", 1, Some((1, 3))),
-                node(3, UserStory, "Story", 2, Some((1, 3))),
-                node(5, Task, "T5", 3, None),
-                node(6, Task, "T6", 3, None),
-            ],
-            no_parent: Vec::new(),
-        },
-        true,
-    );
-    let bars = with_class(&dom, "progress-bar");
-    assert_eq!(bars.len(), 3);
-    for bar in &bars {
-        assert_eq!(attr(bar, "style").as_deref(), Some("width:33%"));
-        assert_eq!(attr(bar, "aria-valuenow").as_deref(), Some("33"));
-        assert_eq!(attr(bar, "aria-label").as_deref(), Some("33% Complete"));
+fn the_overview_of_an_administrator() {
+    let w = world(Variant::Typical);
+    let mut caller = w.caller.clone();
+    caller.ctx.is_admin = true;
+    for (name, role, my_work) in [
+        ("overview_administrator", None, None),
+        (
+            "overview_administrator_owner",
+            Some(planner_domain::enums::Role::Owner),
+            w.overview.my_work.clone(),
+        ),
+    ] {
+        let has_work = my_work.is_some();
+        let project = ProjectContext {
+            role,
+            can_write: true,
+            can_manage_settings: true,
+            ..w.project.clone()
+        };
+        let overview = ProjectOverview {
+            my_work,
+            ..w.overview.clone()
+        };
+        let dom = check(
+            name,
+            &ProjectPage {
+                caller: &caller,
+                project: &project,
+                settings: &w.settings,
+                overview: &overview,
+            },
+        );
+        assert_eq!(
+            block_titles(&dom).len(),
+            4 + usize::from(has_work),
+            "{name}"
+        );
+        assert!(
+            controls(&dom).contains("hx-get /projects/demo/edit"),
+            "{name}"
+        );
+        assert_eq!(
+            with_attr(&dom, "id", "my-work").len(),
+            usize::from(has_work)
+        );
     }
-    let badges: Vec<String> = with_class(&dom, "badge")
-        .iter()
-        .map(text)
-        .filter(|b| b != "member")
-        .collect();
-    assert!(
-        badges.starts_with(&[
-            "epic".to_owned(),
-            "feature".to_owned(),
-            "userstory".to_owned(),
-            "task".to_owned(),
-            "task".to_owned()
-        ]),
-        "{badges:?}"
-    );
-    // A User Story whose Tasks are all closed: full bar, no child, not collapsible; a Spike
-    // without Task: no progress; the group after the roots.
-    let dom = overview_case(
-        "overview_fr_view_022_group",
-        &WorkItemTree {
-            roots: vec![
-                node(10, Defect, "Defect", 0, Some((1, 2))),
-                node(11, Task, "T11", 1, None),
-                node(13, Spike, "Spike", 0, None),
-            ],
-            no_parent: vec![
-                node(30, Feature, "Feature", 0, None),
-                node(31, UserStory, "Story", 1, None),
-                node(40, UserStory, "Done story", 0, Some((2, 2))),
-                node(33, Task, "Task", 0, None),
-            ],
-        },
-        true,
-    );
-    let widths: Vec<String> = with_class(&dom, "progress-bar")
-        .iter()
-        .filter_map(|b| attr(b, "style"))
-        .collect();
-    assert_eq!(widths, ["width:50%", "width:100%"]);
-    let summaries: Vec<String> = elements(&dom, "summary").iter().map(text).collect();
-    assert_eq!(
-        summaries.iter().position(|s| s == "No parent"),
-        Some(1),
-        "the group follows the root nodes (#10 is the only collapsible root)"
-    );
-    // FR-VIEW-027.
-    overview_case(
-        "overview_fr_view_027_empty",
-        &WorkItemTree::default(),
-        false,
-    );
 }
 
 // ---------------------------------------------------------------------------------------------

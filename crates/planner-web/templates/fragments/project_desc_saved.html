@@ -1,0 +1,4 @@
+{%- extends "fragments/project_desc.html" -%}
+{#- The description block as the answer to a save. It replaces the form that had the focus, and htmx
+    gives the focus to the `autofocus` of what it brings: "Edit description". -#}
+{%- block focus +%} autofocus{% endblock -%}

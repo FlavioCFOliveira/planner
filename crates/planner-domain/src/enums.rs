@@ -119,23 +119,6 @@ impl WorkItemKind {
             .any(|parent| self.may_have_parent_of(parent))
     }
 
-    /// The most ancestors a Work Item of this kind can have under BR-WI-014.
-    #[must_use]
-    pub const fn longest_parent_chain(self) -> u8 {
-        let mut longest = 0;
-        let mut i = 0;
-        while i < Self::ALL.len() {
-            if self.may_have_parent_of(Self::ALL[i]) {
-                let links = 1 + Self::ALL[i].longest_parent_chain();
-                if links > longest {
-                    longest = links;
-                }
-            }
-            i += 1;
-        }
-        longest
-    }
-
     /// Whether a Work Item of this kind may block others: an Issue (FR-WI-009).
     #[must_use]
     pub const fn may_block(self) -> bool {

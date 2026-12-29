@@ -29,6 +29,14 @@ The user responsible for a Work Item, recorded by user `id` in the Work Item's o
 
 An append-only record of the state-changing operations performed by users. Each project has one; the central `planner` database has one for platform-level operations. See [audit-log.md](audit-log.md).
 
+### Average velocity
+
+The mean, over the last closed Sprints of a project, at most five, of the closed Work Items of each Sprint per day of its planned dates. See [project-views.md](project-views.md#totals) (FR-VIEW-120).
+
+### Backlog
+
+The open Work Items of a project that are assigned to no Sprint and whose type may be assigned to one, so neither Epics nor Features. See [project-views.md](project-views.md#totals) (FR-VIEW-119).
+
 ### Blocking
 
 The many-to-many relationship by which an open Issue prevents another Work Item, including another Issue, from being closed. See [work-items.md](work-items.md#issue-blocking).
@@ -165,6 +173,10 @@ The value the WEBSITE displays, with a means to copy it, after the user authoris
 
 A field whose value an audit log entry does not record, only its name, when it changes; the list is in FR-AUD-019. See [audit-log.md](audit-log.md#change-details).
 
+### My work
+
+The block of the Overview page that holds the open Work Items of the project, of every type, whose assignee is the signed-in user: the overdue ones first, then those of the `active` Sprint, then the others. See [project-views.md](project-views.md#my-work).
+
 ### Offset
 
 The number of elements that a request for a paged list skips from the start of the list, in the order of the list and after its filter. See [overview.md](overview.md#paged-lists).
@@ -173,9 +185,13 @@ The number of elements that a request for a paged list skips from the start of t
 
 The state of a Work Item whose `closeddt` is empty.
 
+### Overdue
+
+Said of an open Work Item whose `planend` is earlier than the current UTC date. See [kanban-boards.md](kanban-boards.md) (FR-KBN-040).
+
 ### Overview page
 
-The home page of a project on the WEBSITE, which shows the Work Item tree. It is distinct from the WEBSITE home. See [project-views.md](project-views.md#overview-page).
+The home page of a project on the WEBSITE. It shows the totals of the project's Work Items, My work, the current Sprint, the open Issues and the project's description. It is distinct from the WEBSITE home. See [project-views.md](project-views.md#overview-page).
 
 ### Page size
 
@@ -316,10 +332,6 @@ An optional, advisory maximum number of cards set by an `owner` for a tag column
 ### Work Item (WI)
 
 The central entity of planner. Every Work Item has a type (`kind`) and the base data structure. See [work-items.md](work-items.md).
-
-### Work Item tree
-
-The presentation, on the Overview page, of a project's open Work Items, Issues excepted, arranged by the hierarchy, with the progress of their descendant Tasks. See [project-views.md](project-views.md#overview-page).
 
 ### Work log
 
