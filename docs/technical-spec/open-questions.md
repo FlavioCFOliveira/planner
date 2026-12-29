@@ -9,7 +9,7 @@ related: [README.md, business-outputs.md, web-api.md, security.md, cli.md, datab
 
 ## Overview
 
-Nothing here is decided. When an item is decided, the decision goes into the affected file and the item is removed. Numbers are never reused: TOQ-001 to TOQ-027 were resolved on 2026-11-23 and removed; TOQ-028 to TOQ-031 were resolved on 2026-11-30 and removed; TOQ-032 to TOQ-040 were resolved on 2026-12-01 and removed; TOQ-041 and TOQ-042 were resolved on 2026-12-02 and removed; TOQ-043 to TOQ-045 were resolved on 2026-12-03 and removed; TOQ-046, TOQ-047 and TOQ-049 were resolved on 2026-12-04 and removed; TOQ-050 to TOQ-053 were resolved by the user on 2026-12-07 (option a of each) and removed: [web-api.md](web-api.md#website-routes) (Start date-time), [web-api.md](web-api.md#audit-entries), [domain-model.md](domain-model.md#change-capture), [web-api.md](web-api.md#work-item-filter); TOQ-058 was resolved by the user on 2026-12-27 (option a: the CLI honours `SSL_CERT_FILE` and `SSL_CERT_DIR` on macOS) and removed: [cli.md](cli.md#configuration-and-credentials) (Server certificate).
+Nothing here is decided. When an item is decided, the decision goes into the affected file and the item is removed. Numbers are never reused: TOQ-001 to TOQ-027 were resolved on 2026-11-23 and removed; TOQ-028 to TOQ-031 were resolved on 2026-11-30 and removed; TOQ-032 to TOQ-040 were resolved on 2026-12-01 and removed; TOQ-041 and TOQ-042 were resolved on 2026-12-02 and removed; TOQ-043 to TOQ-045 were resolved on 2026-12-03 and removed; TOQ-046, TOQ-047 and TOQ-049 were resolved on 2026-12-04 and removed; TOQ-050 to TOQ-053 were resolved by the user on 2026-12-07 (option a of each) and removed: [web-api.md](web-api.md#website-routes) (Start date-time), [web-api.md](web-api.md#audit-entries), [domain-model.md](domain-model.md#change-capture), [web-api.md](web-api.md#work-item-filter); TOQ-058 was resolved by the user on 2026-12-27 (option a: the CLI honours `SSL_CERT_FILE` and `SSL_CERT_DIR` on macOS) and removed: [cli.md](cli.md#configuration-and-credentials) (Server certificate); TOQ-062 was resolved by the coordinator on 2026-12-29 (option a: the draft of a comment also keeps the page size) and removed: [architecture.md](architecture.md#drafts) (Value, Shown again).
 
 ## Open
 
@@ -114,3 +114,19 @@ May the stored positions of a column have gaps after a reorder? For the user to 
 ### TOQ-061: A request cancelled while its transaction begins
 
 Reported by the independent review of rmp #303, from the source of sqlx 0.9.1, and not reproduced: when a request is cancelled during `BEGIN`, its connection may go back to the pool with the transaction open. It does not depend on this work: `begin` and `begin_read_committed` are alike in it. To settle: reproduce it with a request dropped at that moment, then choose between a check when a connection is acquired, a correction in sqlx, or running the operation in a task that a cancelled request does not stop.
+
+### TOQ-063: Unverified claims of rmp #307
+
+Claims on the page size that are checked or measured only in part; what is open needs a local test.
+
+| Claim | Where | Check |
+|-------|-------|-------|
+| The menu of the page size control is shown whole in the Work Item list, by the `:has()` rule of `planner.css`, and in the drawer | [architecture.md](architecture.md#pagination-block), Menu | Browser check ([testing.md](testing.md#pagination-tests)) in Firefox and Safari |
+| A page of 1,000 rows is read, rendered and shown in an acceptable time and size; no requirement sets a target for a list (NFR-PERF-004) | [web-api.md](web-api.md#cost-of-an-offset) | Measurement on each list other than the Work Item list, the comments with many authors and the boards with many tags first |
+
+Verification (rmp #308, 2026-12-29):
+
+| Claim | Result | Evidence |
+|-------|--------|----------|
+| Menu shown whole | Confirmed in headless Chrome at 320, 768 and 1440 px, with 0 and 1 rows, and in the drawer. Other browsers: open | Browser check of rmp #308 |
+| Page of 1,000 rows | Measured for the Work Item list, single runs of a debug build. Other lists: open | [web-api.md](web-api.md#cost-of-an-offset); `planner-server/tests/board_read.rs` `nfr_perf_003_a_page_of_1000_rows` |
