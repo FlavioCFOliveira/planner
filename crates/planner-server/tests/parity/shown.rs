@@ -185,7 +185,11 @@ fn total(html: &str) -> String {
             found.push(stated.to_owned());
         }
     };
-    add(between(html, "<p class=\"m-0 text-secondary\">", " record"));
+    add(between(
+        html,
+        "<p class=\"m-0 me-auto text-secondary\">",
+        " record",
+    ));
     if let Some(states) = between(html, "data-wi-states>", "</nav>") {
         let shown = between(states, "aria-current=\"page\"", "</a>");
         add(Some(

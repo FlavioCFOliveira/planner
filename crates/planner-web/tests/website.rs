@@ -26,8 +26,8 @@ use harness::{
 };
 use planner_business_contracts::dto::{
     ActivityShow, ColumnCardsView, ListOrder, LoginCallbackInput, LoginRedirect, LoginSession,
-    NewTagInput, PageInput, PlanningItems, PlanningTarget, ProjectSwitcher, ResultPage, TagPatch,
-    UserInput,
+    NewTagInput, PageInput, PhotoVersion, PlanningItems, PlanningTarget, ProjectSwitcher,
+    ResultPage, TagPatch, UserInput,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
@@ -395,20 +395,116 @@ async fn the_user_photo_is_webp_or_a_bare_404() {
     assert_eq!(response.header("content-type"), Some("image/webp"));
     assert_eq!(&response.body[..], b"RIFF....WEBP");
     assert_csp(&response, "photo");
+    // FR-IDN-034: this address stays the same when the photo changes.
+    assert_eq!(
+        response.header("cache-control"),
+        Some("private, no-cache"),
+        "without its version"
+    );
+    // With a version, whichever: the current photo, which the browser keeps.
+    for version in ["9f86d081884c7d65", "0000000000000000"] {
+        let uri = format!("/users/3/photo?v={version}");
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_eq!(response.status, StatusCode::OK, "{uri}");
+        assert_eq!(&response.body[..], b"RIFF....WEBP", "{uri}");
+        assert_eq!(
+            response.header("cache-control"),
+            Some("private, max-age=31536000, immutable"),
+            "{uri}"
+        );
+    }
+    let calls = app.services.identity().user_photo.calls().len();
+    for query in ["w=1", "v=1&w=1", "v=1&v=1"] {
+        let uri = format!("/users/3/photo?{query}");
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_html(&response, StatusCode::BAD_REQUEST, &uri);
+        assert!(response.text().contains("INVALID_REQUEST"), "{uri}");
+    }
+    assert_eq!(app.services.identity().user_photo.calls().len(), calls);
 
     // FR-IDN-032: IDN_NO_PHOTO is an empty 404 on the WEBSITE route, never the error page.
-    app.services.identity().user_photo.push_err(
-        BusinessError::new(
-            ErrorKind::NotFound,
-            Code::IdnNoPhoto,
-            "The user has no photo.",
-        )
-        .with_requirement("FR-IDN-032"),
-    );
-    let response = app.send(Req::get("/users/3/photo").session()).await;
-    assert_eq!(response.status, StatusCode::NOT_FOUND);
-    assert!(response.body.is_empty(), "{:?}", response.body);
-    assert_csp(&response, "photo 404");
+    for uri in ["/users/3/photo", "/users/3/photo?v=9f86d081884c7d65"] {
+        app.services.identity().user_photo.push_err(
+            BusinessError::new(
+                ErrorKind::NotFound,
+                Code::IdnNoPhoto,
+                "The user has no photo.",
+            )
+            .with_requirement("FR-IDN-032"),
+        );
+        let response = app.send(Req::get(uri).session()).await;
+        assert_eq!(response.status, StatusCode::NOT_FOUND, "{uri}");
+        assert!(response.body.is_empty(), "{:?}", response.body);
+        assert_csp(&response, "photo 404");
+        assert_eq!(response.header("cache-control"), Some("no-store"), "{uri}");
+    }
+}
+
+/// FR-IDN-034: the answer to each of the four writes of a photo replaces the avatar of the header out
+/// of band when the profile is that of the session user, in the version that the write gave, not in
+/// the one that the request arrived with; and never for another user.
+#[tokio::test]
+async fn fr_idn_034_a_photo_write_updates_the_header_of_its_own_user_only() {
+    let world = common::World::new(common::Variant::Typical);
+    let me = world.caller.user.id.get();
+    let other = me + 1;
+    let before = common::photo_version();
+    let after = "0123456789abcdef";
+    assert_eq!(world.caller.photo.as_ref(), Some(&before));
+    for (path, user) in [
+        ("/profile/photo".to_owned(), me),
+        (format!("/admin/users/{me}/photo"), me),
+        (format!("/admin/users/{other}/photo"), other),
+    ] {
+        for method in [Method::PUT, Method::DELETE] {
+            let what = format!("{method} {path}");
+            let put = method == Method::PUT;
+            let mut profile = common::profile(user, Some("Ana"), None, None, false);
+            profile.photo = put.then(|| PhotoVersion::new(after.to_owned()));
+            let app = App::scripted();
+            let identity = app.services.identity();
+            match (path.starts_with("/profile"), put) {
+                (true, true) => identity.set_own_photo.push_ok(profile),
+                (true, false) => identity.remove_own_photo.push_ok(profile),
+                (false, true) => identity.set_user_photo.push_ok(profile),
+                (false, false) => identity.remove_user_photo.push_ok(profile),
+            }
+            let request = Req::new(method, &path)
+                .web_write()
+                .header("x-csrf-token", CSRF);
+            let request = if put {
+                request.photo(b"x", None)
+            } else {
+                request
+            };
+            let response = app.send(request).await;
+            assert_html(&response, StatusCode::OK, &what);
+            let text = response.text();
+            assert!(text.contains(r#"class="card mb-3 photo""#), "{what}");
+            assert!(!text.contains(before.as_str()), "{what}: {text}");
+            let image = format!(r#"style="background-image: url(/users/{user}/photo?v={after})""#);
+            let avatar = format!(
+                r#"<span class="avatar avatar-sm" id="header-avatar" hx-swap-oob="outerHTML" data-photo="/users/{user}/photo?v=""#
+            );
+            let own = user == me;
+            assert_eq!(text.contains("header-avatar"), own, "{what}: {text}");
+            assert_eq!(text.contains("hx-swap-oob"), own, "{what}: {text}");
+            assert_eq!(
+                text.matches(&image).count(),
+                usize::from(put) + usize::from(put && own),
+                "{what}: {text}"
+            );
+            if own {
+                let icon = r#"<span class="icon ti ti-user" aria-hidden="true""#;
+                let rest = if put {
+                    format!(r#" data-version="{after}" {image}>{icon} hidden></span></span>"#)
+                } else {
+                    format!(r#" data-version="">{icon}></span></span>"#)
+                };
+                assert!(text.contains(&format!("{avatar}{rest}")), "{what}: {text}");
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -546,7 +642,7 @@ fn attribute(name: &str, address: &str) -> String {
     format!("{name}=\"{}\"", address.replace('&', "&#38;"))
 }
 
-/// FR-PLT-030: page 2 of every list reads the records from the 51st in the order of the
+/// FR-PLT-030: page 2 of every list is asked for by its number, in the order of the
 /// address, and its links keep the parameters of the list, page 1 carrying no `page`; an htmx
 /// request gets the same full page.
 #[tokio::test]
@@ -567,7 +663,8 @@ async fn fr_plt_030_page_2_of_every_list() {
                 list_input(&app, path),
                 PageInput {
                     limit: None,
-                    offset: Some("50".to_owned()),
+                    offset: None,
+                    page: Some(2),
                     order: (!order.is_empty()).then(|| "desc".to_owned()),
                 },
                 "{uri}"
@@ -588,6 +685,243 @@ async fn fr_plt_030_page_2_of_every_list() {
                 assert!(text.contains(&link), "{uri}: {link}: {text}");
             }
         }
+    }
+}
+
+/// FR-PLT-024, FR-PLT-039, FR-PLT-040 (web-api.md List pages, Size in addresses): every list takes a
+/// `limit` and passes it on as given; its links carry the one that the business layer applied, beside
+/// what they kept already, and the link of a size opens the first page with it; a page beyond the last
+/// for that size is answered with the last one, at the same size.
+#[tokio::test]
+async fn fr_plt_040_every_list_keeps_the_page_size_of_its_address() {
+    for (path, kept) in LIST_PAGES {
+        for order in ["", "order=desc"] {
+            let app = App::scripted();
+            list_of(&app, path, 120, desc_when(!order.is_empty()));
+            let uri = with_query(path, &[kept, order, "limit=50", "page=2"]);
+            let response = app.send(Req::get(&uri).session()).await;
+            assert_html(&response, StatusCode::OK, &uri);
+            let input = list_input(&app, path);
+            assert_eq!(input.limit.as_deref(), Some("50"), "{uri}");
+            assert_eq!(page_read(&input), 2, "{uri}");
+            let text = response.text();
+            for (label, page) in [
+                ("Page 1", ""),
+                ("Page 2", "page=2"),
+                ("Next page", "page=3"),
+            ] {
+                let address = with_query(path, &[kept, order, "limit=50", page]);
+                let link = format!("{} aria-label=\"{label}\"", attribute("href", &address));
+                assert!(text.contains(&link), "{uri}: {link}: {text}");
+            }
+            for size in ["limit=50", "limit=100", "limit=500", "limit=1000"] {
+                let address = with_query(path, &[kept, order, size]);
+                let link = format!("data-page-size {}", attribute("href", &address));
+                assert!(text.contains(&link), "{uri}: {link}: {text}");
+            }
+        }
+        // As given to the business layer, as applied in the addresses.
+        let app = App::scripted();
+        list_of(&app, path, 120, None);
+        let uri = with_query(path, &[kept, "limit=050", "page=9"]);
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_eq!(response.status, StatusCode::SEE_OTHER, "{uri}");
+        assert_eq!(
+            list_input(&app, path).limit.as_deref(),
+            Some("050"),
+            "{uri}"
+        );
+        assert_eq!(
+            response.header("location"),
+            Some(with_query(path, &[kept, "limit=50", "page=3"]).as_str()),
+            "{uri}"
+        );
+    }
+}
+
+/// FR-PLT-040: the page sizes of the children and of the activity are asked for, kept and corrected on
+/// their own.
+#[tokio::test]
+async fn fr_plt_040_the_item_page_has_two_page_sizes() {
+    let item = "/projects/demo/workitems/10";
+    let limits = |app: &App| {
+        let items = app.services.work_items();
+        (
+            items.list_work_item_rows.calls()[0].2.page.limit.clone(),
+            items.work_item_activity.calls()[0].3.page.limit.clone(),
+        )
+    };
+    let some = |limit: &str| Some(limit.to_owned());
+    for (query, want) in [
+        ("", (None, None)),
+        ("children_limit=50", (some("50"), None)),
+        ("activity_limit=1000", (None, some("1000"))),
+        (
+            "children_limit=1&activity_limit=75",
+            (some("1"), some("75")),
+        ),
+    ] {
+        let app = App::scripted();
+        let uri = format!("{item}?{query}");
+        let response = app.send(Req::get(&uri).session()).await;
+        assert_html(&response, StatusCode::OK, &uri);
+        assert_eq!(limits(&app), want, "{query}");
+    }
+    let app = App::scripted();
+    item_lists(&app, 120, 51);
+    let query =
+        "children_limit=50&children_page=9&activity=comments&activity_limit=50&activity_page=9";
+    let response = app
+        .send(Req::get(&format!("{item}?{query}")).session())
+        .await;
+    assert_eq!(response.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        response.header("location"),
+        Some(
+            format!(
+                "{item}?children_limit=50&children_page=3&activity=comments&activity_limit=50&activity_page=2"
+            )
+            .as_str()
+        )
+    );
+    // A size that a list refuses is refused by the business layer, and named.
+    for name in ["children_limit", "activity_limit"] {
+        for value in ["0", "1001", "-1", "abc", "1.5", ""] {
+            let app = App::scripted();
+            let uri = format!("{item}?{name}={value}");
+            let response = app.send(Req::get(&uri).session()).await;
+            assert_html(&response, StatusCode::BAD_REQUEST, &uri);
+            let text = response.text();
+            assert!(text.contains("data-code=\"VALIDATION_FAILED\""), "{uri}");
+            assert!(text.contains("data-field=\"limit\""), "{uri}: {text}");
+            assert_no_operation(&app.services, &uri);
+        }
+    }
+}
+
+/// The write of a comment at `uri`, sent from the page `current`: the drawer of a board, or an item page.
+fn write_comment(method: &Method, uri: &str, current: &str) -> Req {
+    let request = Req::new(method.clone(), uri)
+        .web_write()
+        .header("x-csrf-token", CSRF)
+        .header("hx-current-url", &format!("{ORIGIN}{current}"));
+    if *method == Method::POST {
+        let place = if current.contains("boards") {
+            "drawer=1"
+        } else {
+            "place=page"
+        };
+        request.form(format!("kind=note&text=T&{place}"))
+    } else {
+        request
+    }
+}
+
+/// FR-PLT-040, FR-VIEW-084 (web-api.md List pages, Writes): the answer to a comment written keeps the
+/// page size: on the item page both, in the drawer that of the section.
+#[tokio::test]
+async fn fr_plt_040_a_comment_written_keeps_the_page_size() {
+    let item = "/projects/demo/workitems/10";
+    let shown =
+        format!("{item}?children_limit=500&children_page=2&activity_limit=50&activity_page=2");
+    for (method, uri, address) in [
+        (
+            Method::POST,
+            format!("{item}/comments"),
+            format!("{item}?children_limit=500&children_page=2&activity_limit=50"),
+        ),
+        (
+            Method::DELETE,
+            "/projects/demo/comments/1?place=page".to_owned(),
+            shown.clone(),
+        ),
+    ] {
+        let app = App::scripted();
+        app.services
+            .work_items()
+            .work_item_activity
+            .push_ok(activity_of(120));
+        let response = app.send(write_comment(&method, &uri, &shown)).await;
+        assert_html(&response, StatusCode::OK, &uri);
+        assert_eq!(response.header("hx-replace-url"), Some(address.as_str()));
+        let read = &app.services.work_items().work_item_activity.calls()[0].3;
+        assert_eq!(read.page.limit.as_deref(), Some("50"), "{uri}");
+    }
+    let board = "/projects/demo/boards/1";
+    for (method, uri) in [
+        (Method::POST, format!("{item}/comments?limit=50")),
+        (
+            Method::DELETE,
+            "/projects/demo/comments/1?limit=50&page=3&drawer=1".to_owned(),
+        ),
+    ] {
+        let app = App::scripted();
+        let w = common::World::new(common::Variant::Typical);
+        for _ in 0..2 {
+            let page = common::paged(w.comments.items.clone(), 120, 1);
+            let list = common::comment_list(page);
+            app.services.comments().list_comments.push_ok(list);
+        }
+        let response = app.send(write_comment(&method, &uri, board)).await;
+        assert_html(&response, StatusCode::OK, &uri);
+        let calls = app.services.comments().list_comments.calls();
+        assert!(
+            calls
+                .iter()
+                .all(|call| call.3.limit.as_deref() == Some("50")),
+            "{uri}"
+        );
+        let text = response.text();
+        assert!(text.contains("aria-label=\"Page 3\" aria-current=\"page\""));
+        for (name, address) in [
+            ("hx-get", format!("{item}/comments?limit=50&page=2")),
+            (
+                "hx-delete",
+                "/projects/demo/comments/1?limit=50&page=3&drawer=1".to_owned(),
+            ),
+        ] {
+            assert!(
+                text.contains(&attribute(name, &address)),
+                "{address}: {text}"
+            );
+        }
+        assert_eq!(response.header("hx-replace-url"), None);
+    }
+}
+
+/// FR-PLT-024, FR-PLT-040: a page size that a list refuses, in the address of the write or in that of the
+/// page it comes from, refuses the write before anything changes.
+#[tokio::test]
+async fn fr_plt_024_a_comment_with_a_refused_page_size_writes_nothing() {
+    let item = "/projects/demo/workitems/10";
+    let board = "/projects/demo/boards/1";
+    for (method, uri, current) in [
+        (
+            Method::POST,
+            format!("{item}/comments?limit=0"),
+            board.to_owned(),
+        ),
+        (
+            Method::DELETE,
+            "/projects/demo/comments/1?limit=1001&drawer=1".to_owned(),
+            board.to_owned(),
+        ),
+        (
+            Method::POST,
+            format!("{item}/comments"),
+            format!("{item}?activity_limit=x"),
+        ),
+        (
+            Method::DELETE,
+            "/projects/demo/comments/1?place=page".to_owned(),
+            format!("{item}?children_limit=0"),
+        ),
+    ] {
+        let app = App::scripted();
+        let response = app.send(write_comment(&method, &uri, &current)).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{uri} {current}");
+        assert!(response.text().contains("VALIDATION_FAILED"), "{uri}");
+        assert_no_operation(&app.services, &uri);
     }
 }
 
@@ -642,8 +976,7 @@ async fn a_malformed_page_is_refused_before_any_operation() {
 }
 
 /// FR-PLT-032: a page beyond the last, however large, is answered with 303 to the last page of
-/// the same list, or to its address without the parameter when the list is empty. An offset is
-/// computed in 64 bits.
+/// the same list, or to its address without the parameter when the list is empty.
 #[tokio::test]
 async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
     for (path, kept) in LIST_PAGES {
@@ -666,11 +999,7 @@ async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
             );
             assert!(response.body.is_empty(), "{uri}");
             if page.len() > 9 {
-                assert_eq!(
-                    list_input(&app, path).offset.as_deref(),
-                    Some("214748364700"),
-                    "{uri}"
-                );
+                assert_eq!(list_input(&app, path).page, Some(u32::MAX), "{uri}");
             }
         }
         // The first page of an empty list is a page.
@@ -684,7 +1013,7 @@ async fn fr_plt_032_a_page_beyond_the_last_redirects_to_the_last() {
 }
 
 /// FR-VIEW-048, FR-PLT-030 (web-api.md Work Item filter, Canonical form): the canonical address
-/// of the list is the filter, then `order`, then `page` above 1; any other form, a page beyond
+/// of the list is the filter, then `order`, then `limit`, then `page` above 1; any other form, a page beyond
 /// the last included, is one 303 to it, and the filter bar carries no page.
 #[tokio::test]
 async fn the_work_item_list_has_one_canonical_address_per_page() {
@@ -710,6 +1039,18 @@ async fn the_work_item_list_has_one_canonical_address_per_page() {
         ("sprint=3&page=", Some("?sprint=3")),
         ("sprint=3&page=002", Some("?sprint=3&page=2")),
         ("page=9&sprint=3", Some("?sprint=3&page=3")),
+        // The page size comes after the order, 100 written too (FR-PLT-040).
+        ("sprint=3&limit=50", None),
+        ("sprint=3&order=desc&limit=50&page=2", None),
+        (
+            "limit=50&page=2&sprint=3&order=desc",
+            Some("?sprint=3&order=desc&limit=50&page=2"),
+        ),
+        ("sprint=3&limit=0050", Some("?sprint=3&limit=50")),
+        (
+            "limit=50&page=9&sprint=3",
+            Some("?sprint=3&limit=50&page=3"),
+        ),
         // The filter form sends the order with the tokens and an empty text (FR-VIEW-054).
         ("order=desc&sprint=3&search=", Some("?sprint=3&order=desc")),
     ] {
@@ -776,8 +1117,8 @@ fn activity_of(total: u32) -> planner_business_contracts::dto::WorkItemActivityV
     view
 }
 
-/// What each read of the activity asked for: the choice, the order and the offset.
-fn activity_reads(app: &App) -> Vec<(ActivityShow, String, String)> {
+/// What each read of the activity asked for: the choice, the order and the page.
+fn activity_reads(app: &App) -> Vec<(ActivityShow, String, u32)> {
     app.services
         .work_items()
         .work_item_activity
@@ -788,15 +1129,21 @@ fn activity_reads(app: &App) -> Vec<(ActivityShow, String, String)> {
             (
                 input.show,
                 input.page.order.clone().expect("an order"),
-                input.page.offset.clone().expect("an offset"),
+                page_read(&input.page),
             )
         })
         .collect()
 }
 
+/// The page that a read asked for, by its number alone: the business layer finds the offset.
+fn page_read(input: &PageInput) -> u32 {
+    assert_eq!(input.offset, None, "the WEBSITE computes no offset");
+    input.page.unwrap_or(1)
+}
+
 /// One read of [`activity_reads`].
-fn read(show: ActivityShow, order: &str, offset: &str) -> (ActivityShow, String, String) {
-    (show, order.to_owned(), offset.to_owned())
+fn read(show: ActivityShow, order: &str, page: u32) -> (ActivityShow, String, u32) {
+    (show, order.to_owned(), page)
 }
 
 /// FR-PLT-030, FR-PLT-032, FR-VIEW-083: the item page shows a page of the children and one of the
@@ -815,7 +1162,8 @@ async fn fr_plt_030_the_item_page_pages_children_and_activity_independently() {
         children.page,
         PageInput {
             limit: None,
-            offset: Some("50".to_owned()),
+            offset: None,
+            page: Some(2),
             order: None,
         }
     );
@@ -825,7 +1173,7 @@ async fn fr_plt_030_the_item_page_pages_children_and_activity_independently() {
     );
     assert_eq!(
         activity_reads(&app),
-        [read(ActivityShow::Comments, "asc", "100")]
+        [read(ActivityShow::Comments, "asc", 3)]
     );
     let text = response.text();
     for address in [
@@ -873,20 +1221,17 @@ async fn fr_plt_030_the_item_page_pages_children_and_activity_independently() {
 #[tokio::test]
 async fn fr_view_083_the_address_of_the_activity() {
     for (query, want) in [
-        ("", read(ActivityShow::All, "desc", "0")),
+        ("", read(ActivityShow::All, "desc", 1)),
         (
             "activity=&activity_order=",
-            read(ActivityShow::All, "desc", "0"),
+            read(ActivityShow::All, "desc", 1),
         ),
-        (
-            "activity=comments",
-            read(ActivityShow::Comments, "desc", "0"),
-        ),
+        ("activity=comments", read(ActivityShow::Comments, "desc", 1)),
         (
             "activity=history&activity_order=asc",
-            read(ActivityShow::History, "asc", "0"),
+            read(ActivityShow::History, "asc", 1),
         ),
-        ("activity_page=2", read(ActivityShow::All, "desc", "50")),
+        ("activity_page=2", read(ActivityShow::All, "desc", 2)),
     ] {
         let app = App::scripted();
         let uri = format!("/projects/demo/workitems/10?{query}");
@@ -1046,14 +1391,14 @@ async fn a_write_in_a_list_reloads_the_page_shown() {
     }
 }
 
-/// The offsets of the reads of the comments, in order.
-fn comment_offsets(app: &App) -> Vec<String> {
+/// The pages of the reads of the comments, in order.
+fn comment_pages(app: &App) -> Vec<u32> {
     app.services
         .comments()
         .list_comments
         .calls()
         .iter()
-        .map(|call| call.3.offset.clone().expect("an offset"))
+        .map(|call| page_read(&call.3))
         .collect()
 }
 
@@ -1073,27 +1418,27 @@ async fn a_comment_created_on_the_page_answers_the_activity_and_the_address() {
     for (query, reads, address) in [
         (
             "?children_page=2&activity_page=2",
-            vec![read(ActivityShow::All, "desc", "0")],
+            vec![read(ActivityShow::All, "desc", 1)],
             "?children_page=2",
         ),
         (
             "?children_page=2&activity=comments&activity_order=asc#activity",
             vec![
-                read(ActivityShow::Comments, "asc", "0"),
-                read(ActivityShow::Comments, "asc", "50"),
+                read(ActivityShow::Comments, "asc", 1),
+                read(ActivityShow::Comments, "asc", 2),
             ],
             "?children_page=2&activity=comments&activity_order=asc&activity_page=2",
         ),
         // The history holds no comment.
         (
             "?activity=history",
-            vec![read(ActivityShow::All, "desc", "0")],
+            vec![read(ActivityShow::All, "desc", 1)],
             "",
         ),
         // A malformed parameter of the address is its default.
         (
             "?children_page=x&activity=other",
-            vec![read(ActivityShow::All, "desc", "0")],
+            vec![read(ActivityShow::All, "desc", 1)],
             "",
         ),
     ] {
@@ -1126,7 +1471,7 @@ async fn a_comment_created_on_the_page_answers_the_activity_and_the_address() {
         let response = app.send(create(&current)).await;
         assert_eq!(
             activity_reads(&app),
-            [read(ActivityShow::All, "desc", "0")],
+            [read(ActivityShow::All, "desc", 1)],
             "one page: one read"
         );
         assert_eq!(response.header("hx-replace-url"), Some(item), "{current}");
@@ -1139,11 +1484,11 @@ async fn a_comment_created_on_the_page_answers_the_activity_and_the_address() {
 async fn a_comment_deleted_on_the_page_answers_the_page_shown() {
     let item = "/projects/demo/workitems/10";
     for (order, param) in [("desc", ""), ("asc", "activity_order=asc&")] {
-        for (total, offsets, address) in [
-            (120, &["50"][..], format!("{item}?{param}activity_page=2")),
+        for (total, pages, address) in [
+            (120, &[2][..], format!("{item}?{param}activity_page=2")),
             (
                 50,
-                &["50", "0"],
+                &[2, 1],
                 format!("{item}?{param}")
                     .trim_end_matches(['?', '&'])
                     .to_owned(),
@@ -1171,9 +1516,9 @@ async fn a_comment_deleted_on_the_page_answers_the_page_shown() {
             assert_html(&response, StatusCode::OK, &what);
             assert_eq!(
                 activity_reads(&app),
-                offsets
+                pages
                     .iter()
-                    .map(|offset| read(ActivityShow::All, order, offset))
+                    .map(|page| read(ActivityShow::All, order, *page))
                     .collect::<Vec<_>>(),
                 "{what}"
             );
@@ -1263,7 +1608,7 @@ async fn a_comment_write_in_the_drawer_answers_its_comments() {
         )
         .await;
     assert_html(&response, StatusCode::OK, "drawer");
-    assert_eq!(comment_offsets(&app), ["0", "50"]);
+    assert_eq!(comment_pages(&app), [1, 2]);
     assert_eq!(response.header("hx-replace-url"), None);
     let text = response.text();
     assert!(text.contains("id=\"comments\""), "{text}");
@@ -1286,7 +1631,7 @@ async fn a_comment_write_in_the_drawer_answers_its_comments() {
     app.services.comments().list_comments.push_ok(comments(50));
     let response = app.send(delete("page=2&drawer=1")).await;
     assert_html(&response, StatusCode::OK, "delete");
-    assert_eq!(comment_offsets(&app), ["50", "0"]);
+    assert_eq!(comment_pages(&app), [2, 1]);
     assert_eq!(response.header("hx-replace-url"), None);
     assert!(response.text().contains(">50 records, 1 page</p>"));
     // A malformed page deletes nothing.
@@ -1315,7 +1660,7 @@ async fn the_drawer_pages_the_comments_in_place() {
         )
         .await;
     assert_html(&response, StatusCode::OK, "page 9 of 3");
-    assert_eq!(comment_offsets(&app), ["400", "100"]);
+    assert_eq!(comment_pages(&app), [9, 3]);
     let text = response.text();
     assert!(
         text.contains("aria-label=\"Page 3\" aria-current=\"page\""),
@@ -3299,9 +3644,9 @@ async fn a_number_field_that_does_not_parse_is_invalid_request() {
         assert!(response.text().contains("INVALID_REQUEST"));
         assert_no_operation(&app.services, "");
     }
-    // A list page takes no `limit`, nor any other name (D24 of the layer audit), and gives none: the
-    // page size is the business layer's.
-    for query in ["limit=10", "bogus=1", "page=1&page=2"] {
+    // A list page takes no name it does not have (D24 of the layer audit), an `offset` included, and
+    // none twice; without a `limit` it gives none: the default is the business layer's.
+    for query in ["offset=10", "bogus=1", "page=1&page=2", "limit=1&limit=2"] {
         let app = App::scripted();
         let response = app
             .send(Req::get(&format!("/admin/projects?{query}")).session())
@@ -6549,27 +6894,31 @@ async fn every_route_refuses_a_parameter_given_twice() {
                 | "/projects/{p}/tag-search",
             ) => &["q"],
             ("GET", "/projects/{p}/workitems/new") => &["parent"],
+            ("GET", "/users/{id}/photo") => &["v"],
             ("GET", "/projects/{p}/workitems/{id}") => &[
+                "children_limit",
                 "children_page",
                 "activity",
                 "activity_order",
+                "activity_limit",
                 "activity_page",
             ],
             ("GET", "/projects/{p}/workitems/{id}/panel/{section}") => &["edit", "place"],
             (_, "/projects/{p}/workitems/{id}/blocks/{blocked_id}") => &["shown", "place"],
             ("GET", "/projects/{p}/workitems/{id}/links/search") => &["role", "q"],
-            ("GET", "/projects/{p}/workitems/{id}/comments/new") => &["drawer"],
+            ("GET", "/projects/{p}/workitems/{id}/comments/new") => &["limit", "drawer"],
+            ("POST", "/projects/{p}/workitems/{id}/comments") => &["limit"],
             (_, "/projects/{p}/comments/{id}" | "/projects/{p}/comments/{id}/edit") => {
-                &["page", "drawer", "place"]
+                &["page", "limit", "drawer", "place"]
             }
-            ("GET", "/projects/{p}/boards") => &["all", "page", "order"],
+            ("GET", "/projects/{p}/boards") => &["all", "page", "limit", "order"],
             ("GET", "/projects/{p}/boards/switcher") => &["q", "current"],
             ("GET", "/projects/{p}/boards/{id}/columns/{column_id}/cards") => &["offset"],
             ("GET", "/projects/{p}/gantt") => &["sprint", "release"],
             ("GET", "/projects/{p}/filter-values") => &["view", "field", "op", "q"],
             ("DELETE", "/projects/{p}/workitems/{id}")
             | (_, "/projects/{p}/workitems/{id}/tags/{tag_id}") => &["place", "drawer"],
-            _ => &["page", "order"],
+            _ => &["page", "limit", "order"],
         }
     };
     for (method, path) in QUERY_ROUTES {
@@ -6626,6 +6975,22 @@ async fn every_address_of_the_website_is_taken() {
             "/projects/demo/workitems/10/comments/new?drawer=1",
         ),
         (Method::GET, "/projects/demo/workitems/10/comments?page=1"),
+        (
+            Method::GET,
+            "/projects/demo/workitems/10/comments?limit=50&page=2",
+        ),
+        (
+            Method::GET,
+            "/projects/demo/workitems/10/comments/new?limit=50&drawer=1",
+        ),
+        (
+            Method::GET,
+            "/projects/demo/comments/1/edit?limit=50&page=2&drawer=1",
+        ),
+        (
+            Method::DELETE,
+            "/projects/demo/comments/1?limit=50&page=2&drawer=1",
+        ),
         (Method::GET, "/projects/demo/comments/1/edit?drawer=1"),
         (
             Method::GET,
@@ -6864,11 +7229,11 @@ fn write_from(method: Method, path: &str, current: &str) -> Req {
 }
 
 /// FR-VIEW-060, FR-VIEW-057: every write from the drawer opened on the list appends the body of
-/// the row, whose tag links keep the filter and the order of the list; no board is read.
+/// the row, whose tag links keep the filter, the order and the page size of the list; no board is read.
 #[tokio::test]
 async fn fr_view_060_a_write_from_the_list_updates_the_row() {
     use planner_business_contracts::dto::{FilterMode, FilterView};
-    let current = format!("{ORIGIN}{NAV_LIST}&page=2");
+    let current = format!("{ORIGIN}{NAV_LIST}&limit=50&page=2");
     for (method, path, form) in [
         (Method::PATCH, "", Some("title=T&section=main&drawer=1")),
         (Method::PATCH, "", Some("sprint=2&drawer=1")),
@@ -6892,7 +7257,7 @@ async fn fr_view_060_a_write_from_the_list_updates_the_row() {
         assert!(
             text.contains(&attribute(
                 "href",
-                "/projects/demo/workitems?tag=bug&state=open&order=desc"
+                "/projects/demo/workitems?tag=bug&state=open&order=desc&limit=50"
             )),
             "{what}: {text}"
         );

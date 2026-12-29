@@ -18,7 +18,7 @@ use planner_domain::values::Color;
 
 use super::filters::{self, DateTimeText};
 use super::layout::PageCaller;
-use super::pagination::{ListAddress, ListAt, PageBlock};
+use super::pagination::{ListAddress, ListAt, ListOrder, PageBlock};
 
 /// The entity kind of an audit entry, with the label of its readable description (LA30).
 pub trait AuditEntityLabel: Copy {
@@ -221,7 +221,7 @@ pub struct AuditPage<'a, E: AuditEntityLabel> {
     pub project: Option<&'a ProjectContext>,
     /// The page of entries shown.
     pub page: &'a ResultPage<AuditEntryView<E>>,
-    /// The page shown and its order.
+    /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
@@ -232,10 +232,22 @@ impl<E: AuditEntityLabel> AuditPage<'_, E> {
         AuditUrl(self.project)
     }
 
+    /// The first page of the log in the order `order`, with the page size of the address
+    /// (FR-PLT-040).
+    #[must_use]
+    pub const fn in_order(&self, order: ListOrder) -> ListAddress<AuditUrl<'_>, &'static str> {
+        ListAddress {
+            path: self.url(),
+            query: "",
+            order: Some(order),
+            limit: self.at.limit,
+        }
+    }
+
     /// The pagination block of the log, whose links keep the order (FR-PLT-027).
     #[must_use]
     pub const fn block(&self) -> PageBlock<ListAddress<AuditUrl<'_>, &'static str>> {
-        PageBlock::list(self.url(), "", self.at, self.page.total)
+        PageBlock::list(self.url(), "", self.at, self.page)
     }
 }
 

@@ -70,6 +70,7 @@ async fn list_work_items<S: IServices>(
         page: PageInput {
             limit: page.limit,
             offset: page.offset,
+            page: None,
             order: page.order,
         },
     };

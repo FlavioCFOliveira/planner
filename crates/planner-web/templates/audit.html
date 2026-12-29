@@ -12,8 +12,8 @@
 </div>
 <div class="col-auto ms-auto d-print-none">
 <div class="btn-group" role="group" aria-label="Order">
-<a class="btn" href="{{ self.url() }}?order=asc">Oldest first</a>
-<a class="btn" href="{{ self.url() }}?order=desc">Newest first</a>
+<a class="btn" href="{{ self.in_order(crate::templates::pagination::ListOrder::Asc) }}">Oldest first</a>
+<a class="btn" href="{{ self.in_order(crate::templates::pagination::ListOrder::Desc) }}">Newest first</a>
 </div>
 </div>
 </div>

@@ -25,7 +25,7 @@ use planner_domain::values::{DeviceId, ProjectName};
 use super::comments::CommentsAt;
 use super::filters::{self, UserName, user_name};
 use super::pagination::{ListOrder, PageAddress, PageBlock, Swap};
-use super::work_items::ItemUrl;
+use super::work_items::{ChildrenAt, ItemUrl};
 
 /// The parameter of what the activity shows (FR-VIEW-083).
 pub const ACTIVITY: &str = "activity";
@@ -35,6 +35,9 @@ pub const ACTIVITY_ORDER: &str = "activity_order";
 
 /// The parameter of the page of the activity (FR-VIEW-083, FR-PLT-030).
 pub const ACTIVITY_PAGE: &str = "activity_page";
+
+/// The parameter of the page size of the activity (FR-VIEW-083, FR-PLT-040).
+pub const ACTIVITY_LIMIT: &str = "activity_limit";
 
 /// The value of [`ACTIVITY`] for `show`; `None` for the default, which no address carries.
 #[must_use]
@@ -53,6 +56,8 @@ pub struct ActivityAt {
     pub show: ActivityShow,
     /// Newest first (`Desc`) unless the address says otherwise (FR-VIEW-082).
     pub order: ListOrder,
+    /// The page size, when the address carries one.
+    pub limit: Option<u16>,
     /// The page, 1-based.
     pub page: u32,
 }
@@ -62,6 +67,7 @@ impl ActivityAt {
     pub const FIRST: Self = Self {
         show: ActivityShow::All,
         order: ListOrder::Desc,
+        limit: None,
         page: 1,
     };
 
@@ -596,26 +602,27 @@ pub struct ShowLink<'a> {
 pub struct Activity<'a> {
     project: &'a ProjectName,
     wiid: WorkItemId,
-    children_page: u32,
+    children: ChildrenAt,
     /// What is shown.
     pub at: ActivityAt,
     /// The items of the page.
     pub rows: Vec<ActivityRow<'a>>,
     total: u32,
+    limit: u16,
     comments: u32,
     changes: u32,
     all: u32,
 }
 
 impl<'a> Activity<'a> {
-    /// The page `at` of the activity `view` of the Work Item `wiid`, beside the page
-    /// `children_page` of its children.
+    /// The page `at` of the activity `view` of the Work Item `wiid`, beside the part
+    /// `children` of its children.
     #[must_use]
     pub fn new(
         project: &'a ProjectName,
         wiid: WorkItemId,
         view: &'a WorkItemActivityView,
-        children_page: u32,
+        children: ChildrenAt,
         at: ActivityAt,
     ) -> Self {
         let rows = view
@@ -636,10 +643,11 @@ impl<'a> Activity<'a> {
         Self {
             project,
             wiid,
-            children_page,
+            children,
             at,
             rows,
             total: view.page.total,
+            limit: view.page.limit,
             comments: view.comments,
             changes: view.changes,
             all: view.all,
@@ -651,7 +659,7 @@ impl<'a> Activity<'a> {
         ItemUrl {
             project: self.project.as_str(),
             wiid: self.wiid.get(),
-            children_page: self.children_page,
+            children: self.children,
             activity,
         }
     }
@@ -729,7 +737,7 @@ impl<'a> Activity<'a> {
     #[must_use]
     pub const fn comments_at(&self) -> CommentsAt {
         CommentsAt::Page {
-            children_page: self.children_page,
+            children: self.children,
             activity: self.at,
         }
     }
@@ -749,6 +757,7 @@ impl<'a> Activity<'a> {
             label: "Activity pagination",
             total: self.total,
             page: self.at.page,
+            limit: self.limit,
             address: ActivityAddress { item, anchor: true },
             swap: Some(Swap {
                 address: ActivityAddress {
@@ -781,6 +790,11 @@ impl PageAddress for ActivityAddress<'_> {
             f.write_str("#activity")?;
         }
         Ok(())
+    }
+
+    fn with_limit(mut self, limit: u16) -> Self {
+        self.item.activity.limit = Some(limit);
+        self
     }
 }
 

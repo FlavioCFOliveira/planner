@@ -2,13 +2,14 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AdminUserView, CommentView, ProfileView, Progress, UserCard, UserRef,
+    AdminUserView, CommentView, PhotoVersion, ProfileView, Progress, UserCard, UserRef,
 };
 use planner_data::repositories::UserFound;
 use planner_domain::entities::{Comment, User};
 use planner_domain::values::Name200;
 
 use crate::internal::permission::EffectivePermission;
+use crate::internal::secrets::sha256;
 
 /// What precedes the id of a user without a name to display, wherever users are ordered or
 /// matched by that name (FR-IDN-030).
@@ -63,6 +64,19 @@ pub fn admin_user_view(user: &User) -> AdminUserView {
     }
 }
 
+/// The version of the photo of `user`, `None` without one (FR-IDN-034): the first 16 hexadecimal
+/// digits of the SHA-256 of its key. Each upload has a new random key, so a new version; the key
+/// itself, the name of the file, cannot be read from it.
+#[must_use]
+pub fn photo_version(user: &User) -> Option<PhotoVersion> {
+    user.photo.as_ref().map(|key| {
+        let start = sha256(key.as_bytes())[..8]
+            .iter()
+            .fold(0_u64, |start, byte| start << 8 | u64::from(*byte));
+        PhotoVersion::new(format!("{start:016x}"))
+    })
+}
+
 /// The profile of `user`, without its `IdP` subject (FR-IDN-006, FR-IDN-007, FR-IDN-027).
 #[must_use]
 pub fn profile_view(user: &User) -> ProfileView {
@@ -71,7 +85,7 @@ pub fn profile_view(user: &User) -> ProfileView {
         name: user.name().map(str::to_owned),
         email: user.email().map(str::to_owned),
         displayname: user.displayname.clone(),
-        has_photo: user.photo.is_some(),
+        photo: photo_version(user),
     }
 }
 

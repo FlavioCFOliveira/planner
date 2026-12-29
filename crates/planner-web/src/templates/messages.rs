@@ -1327,13 +1327,13 @@ mod tests {
             "OUT_OF_RANGE",
             "limit",
             Some("FR-PLT-024"),
-            "Enter a whole number from 1 to 200.",
+            "Enter a whole number from 1 to 1000.",
         ),
         (
             "MALFORMED",
             "limit",
             Some("FR-PLT-024"),
-            "Enter a whole number from 1 to 200.",
+            "Enter a whole number from 1 to 1000.",
         ),
         (
             "OUT_OF_RANGE",

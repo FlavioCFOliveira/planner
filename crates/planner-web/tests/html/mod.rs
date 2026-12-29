@@ -272,7 +272,8 @@ fn check_token(input: &Handle, csrf: &str, out: &mut Vec<String>) {
 
 /// True when `value` is a typed value of a `style` attribute (security.md SE7, `style`
 /// attribute values): a number or percentage (`42`, `42%`, `1.5rem`), a `Color` (`#RRGGBB`,
-/// FR-TAG-013), the server-built photo URL of a user id (`url(/users/<id>/photo)`), or a
+/// FR-TAG-013), the server-built photo URL of a user id (`url(/users/<id>/photo)`,
+/// with `?v=` and hexadecimal digits when it names the version, FR-IDN-034), or a
 /// border of a length, `solid` and a `Color`.
 fn typed_style_value(value: &str) -> bool {
     let number = |v: &str| {
@@ -287,8 +288,19 @@ fn typed_style_value(value: &str) -> bool {
     };
     let photo = |v: &str| {
         v.strip_prefix("url(/users/")
-            .and_then(|rest| rest.strip_suffix("/photo)"))
-            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .and_then(|rest| rest.split_once("/photo"))
+            .is_some_and(|(id, query)| {
+                !id.is_empty()
+                    && id.bytes().all(|b| b.is_ascii_digit())
+                    && (query.is_empty()
+                        || query.strip_prefix("?v=").is_some_and(|version| {
+                            !version.is_empty()
+                                && version
+                                    .bytes()
+                                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                        }))
+            })
     };
     // The tag-colour top border of a board column: `<length> solid #RRGGBB` (architecture.md,
     // Board page, Columns).

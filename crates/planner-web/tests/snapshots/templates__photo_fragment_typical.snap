@@ -8,7 +8,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="card-body">
 <div class="row align-items-center g-3">
-<div class="col-auto"><span class="avatar avatar-xl" style="background-image: url(/users/2/photo)" role="img" aria-label="Photo"></span></div>
+<div class="col-auto"><span class="avatar avatar-xl" style="background-image: url(/users/2/photo?v=9f86d081884c7d65)" role="img" aria-label="Photo"></span></div>
 <div class="col">
 <form novalidate hx-put="/profile/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
@@ -39,4 +39,4 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div></div></div></div>
-</section>
+</section><span class="avatar avatar-sm" id="header-avatar" hx-swap-oob="outerHTML" data-photo="/users/2/photo?v=" data-version="9f86d081884c7d65" style="background-image: url(/users/2/photo?v=9f86d081884c7d65)"><span class="icon ti ti-user" aria-hidden="true" hidden></span></span>

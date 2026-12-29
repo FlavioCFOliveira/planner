@@ -3,7 +3,7 @@
 //! Pagination; FR-PLT-023 to FR-PLT-026).
 //!
 //! The parameters are carried as the text given. Parsing them and applying their bounds
-//! (`limit` 1 to 200, default 50; `offset` at least 0, default 0; `order` `asc` or `desc`) is
+//! (`limit` 1 to 1000, default 100, or 50 for the cards of a board column; `offset` at least 0, default 0; `order` `asc` or `desc`) is
 //! business validation: a refused value is `VALIDATION_FAILED` with the value as given, not a
 //! deserialisation failure (LA10). An unknown parameter, `after` included, or a repeated one
 //! does not deserialise, and planner-web refuses it with 400 `INVALID_REQUEST`.
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageQuery {
-    /// The greatest number of items to return, as given; absent means the default, 50.
+    /// The greatest number of items to return, as given; absent means the default, 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<String>,
     /// The number of items to skip from the start of the list, as given; absent means 0.

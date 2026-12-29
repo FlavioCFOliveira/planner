@@ -35,7 +35,7 @@ macro_rules! every_template {
             profile_page, true => |w| t::identity::ProfilePage { caller: &w.caller, profile: &w.profile, base: w.profile_path };
             profile_fragment, true => |w| t::identity::ProfileFragment { profile: &w.profile, base: w.profile_path };
             profile_form, true => |w| t::identity::ProfileForm { profile: &w.profile, base: w.profile_path, csrf_token: $crate::common::CSRF };
-            photo_fragment, false => |w| t::identity::PhotoFragment { profile: &w.profile, base: w.profile_path, csrf_token: $crate::common::CSRF };
+            photo_fragment, false => |w| t::identity::PhotoFragment { profile: &w.profile, base: w.profile_path, csrf_token: $crate::common::CSRF, own: w.profile.user.id == w.caller.user.id };
             user_card, false => |w| t::identity::UserCardFragment { card: &w.user_card };
             projects, true => |w| t::projects::Projects { caller: &w.caller, projects: &w.projects.items };
             project_rows, false => |w| t::projects::ProjectRows { projects: &w.projects.items };
@@ -64,13 +64,13 @@ macro_rules! every_template {
             wi_bulk_fields, false => |w| t::work_items::WorkItemBulkFields { fields: &w.bulk_fields };
             wi_bulk_parents, true => |w| t::work_items::WorkItemBulkParents { found: &w.parents };
             wi_bulk_result, true => |w| t::work_items::WorkItemBulkResult { project: &w.project.name, result: &w.bulk_result, request_id: $crate::common::REQUEST_ID };
-            wi_row_body, true => |w| t::work_items::WorkItemRowBody { project: &w.project, row: &w.wi_row, filter: &w.wi_filter, order: w.order, oob: true, place: t::work_items::RowPlace::LIST };
+            wi_row_body, true => |w| t::work_items::WorkItemRowBody { project: &w.project, row: &w.wi_row, filter: &w.wi_filter, order: w.order, limit: None, oob: true, place: t::work_items::RowPlace::LIST };
             wi_detail, true => |w| t::work_items::WorkItemDetailPage {
                 caller: &w.caller,
                 project: &w.project,
                 page: &w.page,
                 children: &w.children,
-                children_page: $crate::common::number(&w.children),
+                children_at: $crate::common::children_at(&w.children),
                 activity: $crate::common::activity(w),
                 choices: $crate::common::panel_choices(w),
             };
@@ -128,12 +128,12 @@ macro_rules! every_template {
                 csrf_token: $crate::common::CSRF,
             };
             wi_panel_tags, false => |w| t::work_items::WorkItemPanelTags { tags: &w.panel.detail.tags };
-            comments_drawer, true => |w| t::comments::Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments, number: $crate::common::number(&w.comments) };
+            comments_drawer, true => |w| t::comments::Comments { project: &w.project, wiid: w.detail.item.id, page: &w.comments, number: $crate::common::number(&w.comments), limit: None };
             comment, true => |w| t::comments::CommentFragment { project: &w.project, view: &w.comment_view, at: $crate::common::activity(w).comments_at(), photo: w.variant == $crate::common::Variant::Typical };
-            comment_drawer, true => |w| t::comments::CommentFragment { project: &w.project, view: &w.comment_view, at: t::comments::CommentsAt::Drawer { page: $crate::common::number(&w.comments) }, photo: false };
-            comment_form, false => |w| t::comments::CommentForm { project: &w.project, wiid: w.detail.item.id, drawer: false, csrf_token: $crate::common::CSRF };
-            comment_form_drawer, false => |w| t::comments::CommentForm { project: &w.project, wiid: w.detail.item.id, drawer: true, csrf_token: $crate::common::CSRF };
-            comment_edit_drawer, true => |w| t::comments::CommentEdit { project: &w.project, view: &w.comment_view, at: t::comments::CommentsAt::Drawer { page: $crate::common::number(&w.comments) }, csrf_token: $crate::common::CSRF };
+            comment_drawer, true => |w| t::comments::CommentFragment { project: &w.project, view: &w.comment_view, at: t::comments::CommentsAt::Drawer { page: $crate::common::number(&w.comments), limit: None }, photo: false };
+            comment_form, false => |w| t::comments::CommentForm { project: &w.project, wiid: w.detail.item.id, drawer: false, limit: None, csrf_token: $crate::common::CSRF };
+            comment_form_drawer, false => |w| t::comments::CommentForm { project: &w.project, wiid: w.detail.item.id, drawer: true, limit: None, csrf_token: $crate::common::CSRF };
+            comment_edit_drawer, true => |w| t::comments::CommentEdit { project: &w.project, view: &w.comment_view, at: t::comments::CommentsAt::Drawer { page: $crate::common::number(&w.comments), limit: None }, csrf_token: $crate::common::CSRF };
             comment_edit, true => |w| t::comments::CommentEdit { project: &w.project, view: &w.comment_view, at: $crate::common::activity(w).comments_at(), csrf_token: $crate::common::CSRF };
             boards, true => |w| t::boards::BoardsPage { caller: &w.caller, project: &w.project, page: &w.boards, at: $crate::common::at(&w.boards, w.order) };
             board, true => |w| t::boards::BoardPage {

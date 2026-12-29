@@ -34,7 +34,7 @@ pub struct AdminProjectsPage<'a> {
     pub caller: &'a PageCaller,
     /// The page shown of projects.
     pub page: &'a ResultPage<ReadableProject>,
-    /// The page shown and its order.
+    /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
@@ -42,7 +42,7 @@ impl AdminProjectsPage<'_> {
     /// The pagination block of the list (FR-PLT-027).
     #[must_use]
     pub const fn block(&self) -> PageBlock<ListAddress<&'static str, &'static str>> {
-        PageBlock::list("/admin/projects", "", self.at, self.page.total)
+        PageBlock::list("/admin/projects", "", self.at, self.page)
     }
 }
 
@@ -67,7 +67,7 @@ pub struct AdminUsersPage<'a> {
     pub caller: &'a PageCaller,
     /// The page shown of users.
     pub page: &'a ResultPage<AdminUserView>,
-    /// The page shown and its order.
+    /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
@@ -75,7 +75,7 @@ impl AdminUsersPage<'_> {
     /// The pagination block of the list (FR-PLT-027).
     #[must_use]
     pub const fn block(&self) -> PageBlock<ListAddress<&'static str, &'static str>> {
-        PageBlock::list("/admin/users", "", self.at, self.page.total)
+        PageBlock::list("/admin/users", "", self.at, self.page)
     }
 }
 

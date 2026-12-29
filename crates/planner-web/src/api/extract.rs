@@ -135,6 +135,7 @@ pub fn page_input(query: PageQuery) -> PageInput {
     PageInput {
         limit: query.limit,
         offset: query.offset,
+        page: None,
         order: query.order,
     }
 }

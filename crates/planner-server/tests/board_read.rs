@@ -36,6 +36,7 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use rules_support::{Env, PROJECT, new_wi};
+use support::Method;
 
 /// The statements the runtime account ran while `read` ran: (`thread_id`, `command_type`), in
 /// log order.
@@ -393,6 +394,121 @@ async fn nfr_perf_003_the_list_rows_cost_the_same_statements_for_3_or_50_rows() 
         1,
         "one pool connection: {large:?}"
     );
+    env.stop().await;
+}
+
+/// FR-PLT-024, FR-PLT-039, NFR-PERF-003: of 1,200 Work Items, the first 100 without a limit and 1,000
+/// at most, on both interfaces, the same ones. The largest page costs the statements of a page of 3 and
+/// no on-disk temporary table. The times and the sizes are printed, not bounded: no requirement sets a
+/// target (NFR-PERF-004).
+#[tokio::test(flavor = "multi_thread")]
+async fn nfr_perf_003_a_page_of_1000_rows() {
+    let env = Env::start().await;
+    let label = tag(&env, "label").await;
+    let mut ids = Vec::with_capacity(1_200);
+    for _ in 0..1_200 {
+        let input = NewWorkItemInput {
+            assignee: Some(UserInput::from(env.member.id)),
+            tags: vec![u32::from(label).to_string()],
+            ..new_wi("task", None)
+        };
+        let id = env
+            .create(&env.member.caller, &input)
+            .await
+            .expect("create");
+        ids.push(id);
+    }
+    let (few, small) = read_rows(&env, 3).await;
+    let (full, large) = read_rows(&env, 1_000).await;
+    assert_eq!((few.page.items.len(), few.page.total), (3, 1_200));
+    let shown: Vec<u32> = full.page.items.iter().map(|r| r.item.id.get()).collect();
+    assert_eq!(shown, ids[..1_000]);
+    assert!(
+        full.page
+            .items
+            .iter()
+            .all(|row| row.tags.len() == 1 && row.assignee.is_some())
+    );
+    assert_eq!(executes(&large), executes(&small), "{}", executes(&large));
+
+    let before = disk_temporary_tables(&env).await;
+    let input = |limit: usize| WorkItemListInput {
+        page: PageInput {
+            limit: Some(limit.to_string()),
+            ..PageInput::default()
+        },
+        ..WorkItemListInput::default()
+    };
+    for limit in [100, 999, 1_000] {
+        let start = std::time::Instant::now();
+        env.services()
+            .work_items()
+            .list_work_item_rows(&env.member.caller, PROJECT, &input(limit))
+            .await
+            .expect("list rows");
+        println!("business, {limit} rows: {:?}", start.elapsed());
+    }
+    assert_eq!(disk_temporary_tables(&env).await - before, 0);
+
+    let client = env.server.client();
+    let token = env.token(env.member.id).await;
+    let path = format!("/projects/{PROJECT}/workitems");
+    for (query, count) in [("", 100), ("?limit=1000", 1_000)] {
+        let start = std::time::Instant::now();
+        let answer = client
+            .api(Method::GET, &format!("/api/v1{path}{query}"), &token)
+            .send()
+            .await
+            .expect("the WEB API");
+        assert_eq!(answer.status().as_u16(), 200);
+        let body = answer.text().await.expect("a body");
+        println!(
+            "WEB API, {count}: {:?}, {} bytes",
+            start.elapsed(),
+            body.len()
+        );
+        let body: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+        assert_eq!(
+            (&body["total"], &body["limit"]),
+            (&1_200.into(), &count.into())
+        );
+        let of_api: Vec<u64> = body["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["id"].as_u64().expect("an id"))
+            .collect();
+        assert_eq!(of_api.len(), count);
+
+        let start = std::time::Instant::now();
+        let answer = client
+            .web(Method::GET, &format!("{path}{query}"), &env.member.session)
+            .send()
+            .await
+            .expect("the WEBSITE");
+        assert_eq!(answer.status().as_u16(), 200);
+        let html = answer.text().await.expect("a body");
+        println!(
+            "WEBSITE, {count}: {:?}, {} bytes",
+            start.elapsed(),
+            html.len()
+        );
+        let of_website: Vec<u64> = html
+            .split("<li class=\"wi-row\" data-wiid=\"")
+            .skip(1)
+            .map(|row| {
+                let id = row.split('"').next().expect("the end of the id");
+                id.parse().expect("an id")
+            })
+            .collect();
+        assert_eq!(of_website, of_api);
+    }
+    let refused = client
+        .api(Method::GET, &format!("/api/v1{path}?limit=1001"), &token)
+        .send()
+        .await
+        .expect("the WEB API");
+    assert_eq!(refused.status().as_u16(), 400);
     env.stop().await;
 }
 

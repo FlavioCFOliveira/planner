@@ -9,11 +9,9 @@
 
 use std::fmt::{self, Write as _};
 
-use crate::filter::QueryText;
+use planner_business_contracts::dto::{PAGE_SIZES, ResultPage};
 
-/// The records shown on a page of every list (web-api.md List pages, Page size): the number the
-/// business layer returns when no `limit` is given, which no page gives.
-pub use planner_business_contracts::dto::DEFAULT_PAGE_LIMIT as PAGE_SIZE;
+use crate::filter::QueryText;
 
 /// The order of a list, as the business layer read it, kept by the page links (web-api.md
 /// Pagination, `order`).
@@ -22,57 +20,64 @@ pub use planner_business_contracts::dto::ListOrder;
 /// The entries the page control shows at most (architecture.md Pagination block, Page numbers).
 const ENTRIES: u32 = 7;
 
-/// The number of pages of a list of `total` records, 0 when it is empty (FR-PLT-029).
-#[must_use]
-pub const fn page_count(total: u32) -> u32 {
-    total.div_ceil(PAGE_SIZE as u32)
-}
+/// The entries of the menu of the page sizes at most: those offered and the one applied.
+const SIZES: usize = PAGE_SIZES.len() + 1;
 
-/// The number of records before the page `page`, 1-based, in 64 bits.
+/// The number of pages of a list of `total` records, `limit` of them on each, 0 when it is empty
+/// (FR-PLT-029). `limit` is the one applied, [`ResultPage::limit`], which is at least 1.
 #[must_use]
-pub const fn page_offset(page: u32) -> u64 {
-    // Lossless widenings: `From` is not callable in a `const fn`.
-    page.saturating_sub(1) as u64 * PAGE_SIZE as u64
+pub const fn page_count(total: u32, limit: u16) -> u32 {
+    // Lossless widening: `From` is not callable in a `const fn`.
+    let limit = limit as u32;
+    total.div_ceil(if limit == 0 { 1 } else { limit })
 }
 
 /// The page to show in place of `page` when it is beyond the last page of a list of `total`
-/// records: the last page, or page 1 of an empty list (FR-PLT-032). `None` when `page` exists,
-/// as page 1 always does.
+/// records, `limit` of them on each: the last page, or page 1 of an empty list (FR-PLT-032).
+/// `None` when `page` exists, as page 1 always does.
 #[must_use]
-pub const fn beyond(page: u32, total: u32) -> Option<u32> {
-    if page <= 1 || page_offset(page) < total as u64 {
+pub const fn beyond(page: u32, total: u32, limit: u16) -> Option<u32> {
+    let last = page_count(total, limit);
+    if page <= 1 || page <= last {
         return None;
     }
-    let last = page_count(total);
     Some(if last == 0 { 1 } else { last })
 }
 
-/// The place in a list that an address states: the page, 1-based, and the order when given.
+/// The place in a list that an address states: the page, 1-based, and the order and the page size
+/// when given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListAt {
     /// The page shown.
     pub page: u32,
     /// The order, when the address carries one.
     pub order: Option<ListOrder>,
+    /// The page size, when the address carries one (FR-PLT-040).
+    pub limit: Option<u16>,
 }
 
 impl ListAt {
-    /// The first page, in the default order.
+    /// The first page, in the default order and with the default size.
     pub const FIRST: Self = Self {
         page: 1,
         order: None,
+        limit: None,
     };
 }
 
 /// The addresses of the pages of one list.
-pub trait PageAddress {
-    /// Writes the address of the page `page`, 1-based; the first page carries no page
-    /// parameter.
+pub trait PageAddress: Copy {
+    /// Writes the address of the page `page`, 1-based, with the page size that the address
+    /// carries; the first page carries no page parameter.
     ///
     /// # Errors
     ///
     /// The error of the formatter.
     fn write(&self, page: u32, f: &mut fmt::Formatter<'_>) -> fmt::Result;
+
+    /// The addresses of the same list with the page size `limit`, chosen by the user (FR-PLT-040).
+    #[must_use]
+    fn with_limit(self, limit: u16) -> Self;
 }
 
 /// The separator of the next pair of a query string: `?`, then `&`.
@@ -92,29 +97,31 @@ impl Separator {
     }
 }
 
-/// Writes `path`, then the pairs `(name, page)` whose page is above 1, in order.
+/// Writes the size and the page of one list, each with its parameter: `limit` when the address
+/// carries one, then `page` above 1 (web-api.md List pages, Size in addresses).
 ///
 /// # Errors
 ///
 /// The error of the formatter.
-pub fn write_pages(
+pub(super) fn write_place(
     f: &mut fmt::Formatter<'_>,
-    path: impl fmt::Display,
-    pages: &[(&str, u32)],
+    separator: &mut Separator,
+    (limit_name, limit): (&str, Option<u16>),
+    (page_name, page): (&str, u32),
 ) -> fmt::Result {
-    write!(f, "{path}")?;
-    let mut separator = Separator::new();
-    for (name, page) in pages {
-        if *page > 1 {
-            separator.write(f)?;
-            write!(f, "{name}={page}")?;
-        }
+    if let Some(limit) = limit {
+        separator.write(f)?;
+        write!(f, "{limit_name}={limit}")?;
+    }
+    if page > 1 {
+        separator.write(f)?;
+        write!(f, "{page_name}={page}")?;
     }
     Ok(())
 }
 
-/// The address of a list shown on its own page: `path?<query>&order=<order>&page=<page>`, each
-/// part only when present (web-api.md List pages and Work Item filter, Canonical form).
+/// The address of a list shown on its own page:
+/// `path?<query>&order=<order>&limit=<limit>&page=<page>`, each part only when present (web-api.md List pages and Work Item filter, Canonical form).
 #[derive(Debug, Clone, Copy)]
 pub struct ListAddress<P, Q> {
     /// The path of the list page.
@@ -124,9 +131,11 @@ pub struct ListAddress<P, Q> {
     pub query: Q,
     /// The order the address carries.
     pub order: Option<ListOrder>,
+    /// The page size the address carries.
+    pub limit: Option<u16>,
 }
 
-impl<P: fmt::Display, Q: QueryText> PageAddress for ListAddress<P, Q> {
+impl<P: fmt::Display + Copy, Q: QueryText + Copy> PageAddress for ListAddress<P, Q> {
     fn write(&self, page: u32, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.path)?;
         let mut separator = Separator::new();
@@ -138,16 +147,19 @@ impl<P: fmt::Display, Q: QueryText> PageAddress for ListAddress<P, Q> {
             separator.write(f)?;
             write!(f, "order={}", order.as_param())?;
         }
-        if page > 1 {
-            separator.write(f)?;
-            write!(f, "page={page}")?;
+        write_place(f, &mut separator, ("limit", self.limit), ("page", page))
+    }
+
+    fn with_limit(self, limit: u16) -> Self {
+        Self {
+            limit: Some(limit),
+            ..self
         }
-        Ok(())
     }
 }
 
 /// The address of the first page of the list.
-impl<P: fmt::Display, Q: QueryText> fmt::Display for ListAddress<P, Q> {
+impl<P: fmt::Display + Copy, Q: QueryText + Copy> fmt::Display for ListAddress<P, Q> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.write(1, f)
     }
@@ -155,18 +167,18 @@ impl<P: fmt::Display, Q: QueryText> fmt::Display for ListAddress<P, Q> {
 
 /// The address of one page of a list, as a [`fmt::Display`].
 #[derive(Debug, Clone, Copy)]
-pub struct Href<'a, A> {
-    address: &'a A,
+pub struct Href<A> {
+    address: A,
     page: u32,
 }
 
 /// The address of the page `page` under `address`.
 #[must_use]
-pub const fn href<A: PageAddress>(address: &A, page: u32) -> Href<'_, A> {
+pub const fn href<A: PageAddress>(address: A, page: u32) -> Href<A> {
     Href { address, page }
 }
 
-impl<A: PageAddress> fmt::Display for Href<'_, A> {
+impl<A: PageAddress> fmt::Display for Href<A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.address.write(self.page, f)
     }
@@ -190,13 +202,15 @@ pub struct PageBlock<A> {
     pub total: u32,
     /// The page shown, 1-based.
     pub page: u32,
+    /// The records of a page: the limit applied to the list, [`ResultPage::limit`].
+    pub limit: u16,
     /// The addresses of the pages.
     pub address: A,
     /// The section the links replace in place; `None` for plain links.
     pub swap: Option<Swap<A>>,
 }
 
-/// How the page links of a block replace the section that holds the list, instead of loading the
+/// How the page and size links of a block replace the section that holds the list, instead of loading the
 /// page (web-api.md List pages, Drawer; FR-VIEW-083).
 #[derive(Debug, Clone, Copy)]
 pub struct Swap<A> {
@@ -209,19 +223,21 @@ pub struct Swap<A> {
     pub from_page: bool,
 }
 
-impl<P: fmt::Display, Q: QueryText> PageBlock<ListAddress<P, Q>> {
-    /// The block of a list shown on its own page, at `path`, whose links keep `query` and the
-    /// order of `at`.
+impl<P: fmt::Display + Copy, Q: QueryText + Copy> PageBlock<ListAddress<P, Q>> {
+    /// The block of the list of which `shown` is a page, on its own page at `path`, whose links
+    /// keep `query` and the order and the page size of `at`.
     #[must_use]
-    pub const fn list(path: P, query: Q, at: ListAt, total: u32) -> Self {
+    pub const fn list<T>(path: P, query: Q, at: ListAt, shown: &ResultPage<T>) -> Self {
         Self {
             label: "Pagination",
-            total,
+            total: shown.total,
             page: at.page,
+            limit: shown.limit,
             address: ListAddress {
                 path,
                 query,
                 order: at.order,
+                limit: at.limit,
             },
             swap: None,
         }
@@ -232,13 +248,16 @@ impl<A: PageAddress> PageBlock<A> {
     /// The number of pages, 0 for an empty list.
     #[must_use]
     pub const fn pages(&self) -> u32 {
-        page_count(self.total)
+        page_count(self.total, self.limit)
     }
 
-    /// The summary: `120 records, 3 pages`, each noun singular for 1 only.
+    /// The summary: `120 records, 2 pages`, each noun singular for 1 only.
     #[must_use]
     pub const fn summary(&self) -> Summary {
-        Summary { total: self.total }
+        Summary {
+            total: self.total,
+            pages: self.pages(),
+        }
     }
 
     /// The previous page; `None` on the first page and for an empty list (FR-PLT-031).
@@ -301,20 +320,50 @@ impl<A: PageAddress> PageBlock<A> {
         entries.map(Some)
     }
 
+    /// The page sizes of the menu, ascending: those offered, and the one applied when it is
+    /// another (FR-PLT-039).
+    #[must_use]
+    pub fn sizes(&self) -> [Option<u16>; SIZES] {
+        let mut sizes = [self.limit; SIZES];
+        sizes[1..].copy_from_slice(&PAGE_SIZES);
+        sizes.sort_unstable();
+        std::array::from_fn(|i| (i == 0 || sizes[i] != sizes[i - 1]).then_some(sizes[i]))
+    }
+
     /// The address of the page `page`.
     #[must_use]
-    pub const fn href(&self, page: &u32) -> Href<'_, A> {
-        href(&self.address, *page)
+    pub const fn href(&self, page: &u32) -> Href<A> {
+        href(self.address, *page)
+    }
+
+    /// The address of the first page with the page size `limit` (FR-PLT-040).
+    #[must_use]
+    pub fn size_href(&self, limit: &u16) -> Href<A> {
+        href(self.address.with_limit(*limit), 1)
     }
 
     /// What a link to the page `page` requests to replace the section in place.
     #[must_use]
-    pub fn swap_href(&self, page: &u32) -> Option<Swap<Href<'_, A>>> {
-        self.swap.as_ref().map(|swap| Swap {
-            address: href(&swap.address, *page),
-            target: swap.target,
-            from_page: swap.from_page,
-        })
+    pub fn swap_href(&self, page: &u32) -> Option<Swap<Href<A>>> {
+        self.swap.map(|swap| swap.to(href(swap.address, *page)))
+    }
+
+    /// What the link of the page size `limit` requests to replace the section in place.
+    #[must_use]
+    pub fn swap_size_href(&self, limit: &u16) -> Option<Swap<Href<A>>> {
+        self.swap
+            .map(|swap| swap.to(href(swap.address.with_limit(*limit), 1)))
+    }
+}
+
+impl<A> Swap<A> {
+    /// The same replacement, from the address `address`.
+    fn to<B>(self, address: B) -> Swap<B> {
+        Swap {
+            address,
+            target: self.target,
+            from_page: self.from_page,
+        }
     }
 }
 
@@ -322,12 +371,13 @@ impl<A: PageAddress> PageBlock<A> {
 #[derive(Debug, Clone, Copy)]
 pub struct Summary {
     total: u32,
+    pages: u32,
 }
 
 impl fmt::Display for Summary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let plural = |n: u32| if n == 1 { "" } else { "s" };
-        let (total, pages) = (self.total, page_count(self.total));
+        let Self { total, pages } = *self;
         write!(
             f,
             "{total} record{}, {pages} page{}",
@@ -341,12 +391,34 @@ impl fmt::Display for Summary {
 mod tests {
     use super::*;
 
+    /// The records of a page in these tests: a size of its own, so that no other one is assumed.
+    const SIZE: u16 = 50;
+
+    fn sized(
+        page: u32,
+        total: u32,
+        limit: u16,
+    ) -> PageBlock<ListAddress<&'static str, &'static str>> {
+        let shown = ResultPage::<()> {
+            items: Vec::new(),
+            total,
+            limit,
+            offset: 0,
+            order: None,
+        };
+        let at = ListAt {
+            page,
+            ..ListAt::FIRST
+        };
+        PageBlock::list("/x", "", at, &shown)
+    }
+
     fn block(page: u32, total: u32) -> PageBlock<ListAddress<&'static str, &'static str>> {
-        PageBlock::list("/x", "", ListAt { page, order: None }, total)
+        sized(page, total, SIZE)
     }
 
     fn entries(page: u32, pages: u32) -> Vec<PageEntry> {
-        block(page, pages * u32::from(PAGE_SIZE))
+        block(page, pages * u32::from(SIZE))
             .entries()
             .into_iter()
             .flatten()
@@ -442,30 +514,58 @@ mod tests {
             (u32::MAX, 120, Some(3)),
             (u32::MAX, u32::MAX, Some(85_899_346)),
         ] {
-            assert_eq!(beyond(page, total), want, "page {page} of {total} records");
+            let found = beyond(page, total, SIZE);
+            assert_eq!(found, want, "page {page} of {total} records");
         }
-        assert_eq!(page_offset(u32::MAX), 214_748_364_700);
+        // The same page exists or not by the size applied.
+        assert_eq!(beyond(2, 120, 100), None);
+        assert_eq!(beyond(2, 120, 1_000), Some(1));
+        assert_eq!(beyond(u32::MAX, u32::MAX, 1), None);
+    }
+
+    /// FR-PLT-029, FR-PLT-039: the pages follow the size applied, and the menu holds it.
+    #[test]
+    fn the_sizes_of_the_menu_and_the_pages_of_each() {
+        for (limit, pages, want) in [
+            (50, 24, &[50, 100, 500, 1_000][..]),
+            (100, 12, &[50, 100, 500, 1_000]),
+            (1_000, 2, &[50, 100, 500, 1_000]),
+            (1, 1_200, &[1, 50, 100, 500, 1_000]),
+            (75, 16, &[50, 75, 100, 500, 1_000]),
+            (999, 2, &[50, 100, 500, 999, 1_000]),
+        ] {
+            let block = sized(1, 1_200, limit);
+            assert_eq!(block.pages(), pages, "{limit}");
+            let sizes: Vec<u16> = block.sizes().into_iter().flatten().collect();
+            assert_eq!(sizes, want, "{limit}");
+        }
     }
 
     #[test]
     fn an_address_keeps_its_parameters_in_canonical_order() {
-        let at = |query, order, page| {
-            href(
-                &ListAddress {
-                    path: "/p",
-                    query,
-                    order,
-                },
-                page,
-            )
-            .to_string()
+        let address = |query, order| ListAddress {
+            path: "/p",
+            query,
+            order,
+            limit: None,
         };
+        let at = |query, order, page| href(address(query, order), page).to_string();
         assert_eq!(at("", None, 1), "/p");
         assert_eq!(at("", None, 2), "/p?page=2");
         assert_eq!(at("", Some(ListOrder::Desc), 1), "/p?order=desc");
         assert_eq!(
             at("all=1", Some(ListOrder::Asc), 3),
             "/p?all=1&order=asc&page=3"
+        );
+        let sized = address("all=1", Some(ListOrder::Asc)).with_limit(100);
+        assert_eq!(
+            href(sized, 3).to_string(),
+            "/p?all=1&order=asc&limit=100&page=3"
+        );
+        assert_eq!(sized.to_string(), "/p?all=1&order=asc&limit=100");
+        assert_eq!(
+            href(sized.with_limit(50), 1).to_string(),
+            "/p?all=1&order=asc&limit=50"
         );
     }
 }

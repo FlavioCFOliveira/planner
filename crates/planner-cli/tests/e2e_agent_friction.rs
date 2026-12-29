@@ -203,7 +203,7 @@ mod e2e {
             (["--state", "all"], "state", "all", "MALFORMED"),
             (["--parent", "x"], "parent", "x", "MALFORMED"),
             (["--limit", "0"], "limit", "0", "OUT_OF_RANGE"),
-            (["--limit", "201"], "limit", "201", "OUT_OF_RANGE"),
+            (["--limit", "1001"], "limit", "1001", "OUT_OF_RANGE"),
             (["--limit", "many"], "limit", "many", "MALFORMED"),
             (["--offset", "-1"], "offset", "-1", "OUT_OF_RANGE"),
             (["--offset", "1.5"], "offset", "1.5", "MALFORMED"),

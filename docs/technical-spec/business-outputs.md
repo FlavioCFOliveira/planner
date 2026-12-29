@@ -23,7 +23,8 @@ The output types of `planner-business-contracts` that the WEBSITE renders ([laye
 // planner-business-contracts::dto
 pub struct ResultPage<T> { pub items: Vec<T>, pub total: u32, pub limit: u16, pub offset: u64,
                            pub order: Option<ListOrder> }
-pub struct PageInput     { pub limit: Option<String>, pub offset: Option<String>, pub order: Option<String> }
+pub struct PageInput     { pub limit: Option<String>, pub offset: Option<String>, pub page: Option<u32>,
+                           pub order: Option<String> }
 pub struct UserRef          { pub id: UserId, pub display: Option<String> }
 pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 ```
@@ -31,9 +32,10 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
 | `ResultPage` | `items`, `total` | One page of a list and the number of elements of the whole list under its filter ([web-api.md](web-api.md#pagination) W3). Distinct from `planner_data::Page`, which the application layer cannot name. Every list output, present or future, is a `ResultPage` (U, 2026-12-27), except the board read, the Gantt view model, the planning items of a Sprint or a Release, the Work Item tree, the user searches, the filter options, the tag options and the switchers. | FR-PLT-025; [layered-architecture.md](layered-architecture.md#dependency-rules) |
-| `ResultPage` | `order` | The order that the request gives, as read; `None` when it gives none. The addresses of the other pages carry it, so the application reads none. For the links drawn again into a list already shown, `IWorkItemService::list_order` reads the text of its address, and no data. (P, rmp #302) | FR-PLT-030; [web-api.md](web-api.md#pagination) |
-| | `limit`, `offset` | The values applied, defaults included. | [web-api.md](web-api.md#pagination) W3 |
-| `PageInput` | `limit`, `offset`, `order` | The page parameters as text, `None` when absent; parsed and refused by the business layer (`internal/input.rs`, one function `page_request` for every list). | FR-PLT-024; LA10 |
+| `ResultPage` | `order` | The order that the request gives, as read; `None` when it gives none. The addresses of the other pages carry it, so the application reads none. For the links drawn again into a list already shown, `IWorkItemService::list_order` reads the text of its address, and no data. (P, rmp #302) `IWorkItemService::page_limit(Option<&str>) -> Result<Option<u16>, BusinessError>` does the same for a page size: `None` without a text, and the refusal of a list for a text that a list refuses (coordinator, 2026-12-29, rmp #308). | FR-PLT-030; [web-api.md](web-api.md#pagination) |
+| | `limit`, `offset` | The values applied, defaults included. The WEBSITE derives from `limit` the number of pages and the current value of the page size control (coordinator, 2026-12-29, rmp #307). | [web-api.md](web-api.md#pagination) W3 |
+| `PageInput` | `limit`, `offset`, `order` | The page parameters as text, `None` when absent; parsed and refused by the business layer (`internal/input.rs`, one function `page_request` for every list but the cards of a column, which have `card_page_request`). | FR-PLT-024; LA10 |
+| | `page` | The 1-based number of the page that a WEBSITE address states, `None` for page 1 and on the WEB API, which gives `offset`; the applications give one or the other. The business layer computes the offset from it and the limit applied, and adds `offset` when both are given. (coordinator, 2026-12-29, rmp #307) | FR-PLT-030, FR-PLT-040; [web-api.md](web-api.md#list-pages) |
 | `UserRef` | `id` | The user `id`. | FR-IDN-025, FR-IDN-026 |
 | | `display` | `displayname`, else `name`; `None` when the profile has neither, which means the user has no name: the WEBSITE renders `User #<id>` (LA32), the WEB API and the CLI return the absent value. | FR-IDN-021, FR-IDN-023, FR-IDN-030, FR-IDN-031; [web-api.md](web-api.md#representation) Users |
 | `UserSearchResult` | `items`, `more` | The first 20 matches in order (a user without a name ordered as `User #<id>`); `more` when a 21st exists. Serves the project search and the administrator search. | FR-ACC-019, FR-ACC-020, FR-ACC-021; [web-api.md](web-api.md#user-search) |
@@ -41,7 +43,9 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 ## Caller and projects
 
 ```rust
-pub struct CallerContext   { pub user: UserRef, pub is_admin: bool, pub csrf_token: String }
+pub struct PhotoVersion(String);              // read with as_str()
+pub struct CallerContext   { pub user: UserRef, pub photo: Option<PhotoVersion>, pub is_admin: bool,
+                             pub csrf_token: String }
 pub struct ProjectContext  { pub name: ProjectName, pub role: Option<Role>,
                              pub can_write: bool, pub can_manage_settings: bool }
 pub struct ReadableProject { pub name: ProjectName, pub role: Option<Role> }
@@ -52,6 +56,7 @@ pub struct ProjectMember   { pub user: UserRef, pub email: Option<String>, pub r
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
 | `CallerContext` | `user` | The session user, for the layout header. | FR-IDN-021 |
+| | `photo` | The version of the session user's photo, for the header avatar ([architecture.md](architecture.md#user-menu)): a short opaque text, which changes with each upload ([architecture.md](architecture.md#user-photo-storage), Version); `None` without a photo. The key, which names the file, is never exposed. Read from the user row that the session authentication already reads: no further query. (coordinator, 2026-12-29, rmp #309) | FR-IDN-034 |
 | | `is_admin` | Shows the administrator navigation and pages. | FR-ACC-007 |
 | | (layout header) | Links to `/profile` and `/tokens` for the signed-in user, and to the administration pages when `is_admin` is set ([web-api.md](web-api.md#website-routes)). | FR-IDN-007, FR-AUTH-044, FR-ACC-007; U (2026-12-01) |
 | | `csrf_token` | The session's synchronizer token, base64url, for the forms and the `hx-headers:inherited` attribute. Returned by the Authentication unit with the session `Caller`. | [security.md](security.md#csrf) step 2 |
@@ -275,7 +280,7 @@ pub struct RememberedBoard { pub board: BoardId, pub filter: AppliedFilter }
 | `id`, `name` | The board. | FR-KBN-001, FR-KBN-022 |
 | `columns` | In board order: `open`, the tag columns by position, `closed`. | FR-KBN-002, FR-KBN-023 |
 | `BoardColumnView::tag` | The tag that defines a tag column; `None` for `open` and `closed`. | FR-KBN-003 |
-| `cards` | The column's first page in card order, under the filter; `total` = `count`. A following page is the `ColumnCardsView` of `IBoardService::column_cards`: the page, the applied filter and the right to move cards, so the WEBSITE resolves no filter a second time (P, rmp #295). Input `BoardReadInput { filter: FilterInput, recent: Vec<u16> }` and `CardPageInput { filter: FilterInput, limit, offset }` (text, as `PageInput`), mode `Request`, view `Board` ([Work Item filter](#work-item-filter)). (P, rmp #223) | FR-KBN-004…006, FR-KBN-015, FR-KBN-034; [web-api.md](web-api.md#board-column-pages) |
+| `cards` | The column's first page in card order, under the filter; `total` = `count`. A following page is the `ColumnCardsView` of `IBoardService::column_cards`: the page, the applied filter and the right to move cards, so the WEBSITE resolves no filter a second time (P, rmp #295). Input `BoardReadInput { filter: FilterInput, recent: Vec<u16> }` and `CardPageInput { filter: FilterInput, limit, offset }` (text, as `PageInput`; read by `card_page_request` of `internal/input.rs`; without `limit`, `DEFAULT_CARD_LIMIT`, 50 cards, as in the board read: FR-PLT-033), mode `Request`, view `Board` ([Work Item filter](#work-item-filter)). (P, rmp #223) | FR-KBN-004…006, FR-KBN-015, FR-KBN-034; [web-api.md](web-api.md#board-column-pages) |
 | `filter` | The applied filter, for the filter bar and every URL of the page. | FR-KBN-034, FR-VIEW-047, FR-VIEW-048 |
 | `BoardColumnView::count` | The column's cards under the filter, every page counted: `IBoardCardRepository::count_by_column` for all the board's columns in one statement; for one following card page, for that column. With a filter, the count of `closed` is that of the closed Work Items that satisfy it (FR-KBN-006), by `IWorkItemRepository::count_view`, and its cards are not read (P, rmp #304). | FR-KBN-035 |
 | `wip_limit`, `wip_exceeded` | The tag column's limit, `None` for none and for `open` and `closed`; `count` > limit, `false` without one. | FR-KBN-036, FR-KBN-037 |
@@ -494,7 +499,7 @@ User list: `ResultPage<AdminUserView>` (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-I
 ```rust
 pub struct UserCard    { pub user: UserRef, pub has_photo: bool }
 pub struct ProfileView { pub user: UserRef, pub name: Option<String>, pub email: Option<String>,
-                         pub displayname: Option<Name200>, pub has_photo: bool }
+                         pub displayname: Option<Name200>, pub photo: Option<PhotoVersion> }
 ```
 
 | Type | Field | Content | Source |
@@ -502,7 +507,7 @@ pub struct ProfileView { pub user: UserRef, pub name: Option<String>, pub email:
 | `UserCard` | `user`, `has_photo` | The user card of `/users/{id}`: the name to display, and whether the user has a photo to show from `/users/{id}/photo`. | FR-IDN-006, FR-IDN-021, FR-IDN-030, FR-AUTH-027 |
 | `ProfileView` | `user` | The user `id` and name to display; the page title uses the name to display, or `User #<id>` (LA32). | FR-IDN-021, FR-IDN-030 |
 | | `name`, `email`, `displayname` | The profile fields the page shows and edits, at `/profile` (own) or `/admin/users/{id}` (administrator). It does not carry the domain `User`, whose IdP subject must not be exposed. (U, 2026-12-01) | FR-IDN-006, FR-IDN-007, FR-IDN-022, FR-IDN-027 |
-| | `has_photo` | True when the profile has a photo; the photo and its "Remove photo" control are shown only then. | FR-IDN-006, FR-IDN-007 |
+| | `photo` | The version of the profile's photo, as [`CallerContext`](#caller-and-projects) `photo`; `None` without a photo. The photo and its "Remove photo" control are shown only when it is set. (coordinator, 2026-12-29, rmp #309) | FR-IDN-006, FR-IDN-007, FR-IDN-034 |
 
 (U, 2026-12-01)
 

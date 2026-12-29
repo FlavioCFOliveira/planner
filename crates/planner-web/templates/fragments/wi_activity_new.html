@@ -6,6 +6,7 @@
 <a href="{{ all }}"{% call m::activity_swap(all) %}{% endcall %}>Show all activity to comment</a>
 {%- else %}
 {%- let drawer = false %}
+{%- let limit = crate::templates::work_items::NO_LIMIT %}
 {% include "fragments/comment_form.html" %}
 {%- endif %}
 </div>

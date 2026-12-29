@@ -70,7 +70,8 @@ macro_rules! codes {
 
 codes! {
     // Status mapping (web-api.md).
-    /// A field rule refused by the business layer's validation, including `limit` above 200
+    /// A field rule refused by the business layer's validation, including `limit` above
+    /// [`MAX_PAGE_LIMIT`](crate::dto::MAX_PAGE_LIMIT)
     /// (web-api.md Status mapping, Pagination).
     ValidationFailed => "VALIDATION_FAILED",
     /// A photo over the decoder limits, `image::Limits` (FR-IDN-006): a refusal of the input,
@@ -283,7 +284,7 @@ pub enum FieldCode {
     /// Not of the form the type requires (character set, pattern, colour, e-mail, date or
     /// date-time format).
     Malformed,
-    /// A number or position outside the allowed range, including a `limit` outside 1–200 and a
+    /// A number or position outside the allowed range, including a `limit` outside its range and a
     /// negative `offset` (FR-PLT-024); a date outside those accepted, with `accepted`
     /// (FR-PLT-037).
     OutOfRange,

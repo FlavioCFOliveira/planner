@@ -43,7 +43,9 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_testkit::fixtures::database_exists;
-use rules_support::{Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, named};
+use rules_support::{
+    Actor, Env, PROJECT, assert_code, assert_field, assert_problem, json, keys, named,
+};
 use serde_json::{Value, json};
 use support::{Method, NewToken, NewUser, TokenFixture};
 
@@ -379,6 +381,7 @@ async fn fr_acc_007_011_013_016_fr_idn_020_administrators() {
             &PageInput {
                 limit: Some("200".to_owned()),
                 offset: None,
+                page: None,
                 order: Some("desc".to_owned()),
             },
         )
@@ -1631,6 +1634,105 @@ async fn fr_auth_008_024_046_br_auth_001_002_token_permissions() {
 }
 
 // ---- users ---------------------------------------------------------------------------------
+
+/// Sends a photo, or its removal, to `path` as `actor`, and returns the answer.
+async fn change_photo(env: &Env, actor: &Actor, method: Method, path: &str) -> String {
+    let put = method == Method::PUT;
+    let mut request = env
+        .server
+        .client()
+        .web(method, path, &actor.session)
+        .header("hx-request", "true");
+    if put {
+        let mut body = b"--part\r\nContent-Disposition: form-data; name=\"photo\"; \
+            filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\n"
+            .to_vec();
+        body.extend(TWO_PIXEL_PNG);
+        body.extend(b"\r\n--part--\r\n");
+        request = request
+            .header("content-type", "multipart/form-data; boundary=part")
+            .body(body);
+    }
+    let response = request.send().await.expect("an answer");
+    let status = response.status().as_u16();
+    let text = response.text().await.expect("a body");
+    assert_eq!(status, 200, "{path}: {text}");
+    text
+}
+
+/// The address of the photo that the avatar of the header shows in `html`: `None` for the icon.
+fn header_photo(html: &str) -> Option<String> {
+    let avatar = html
+        .split_once("id=\"header-avatar\"")
+        .expect("the avatar of the header")
+        .1;
+    let tag = avatar.split_once('>').expect("the end of the tag").0;
+    let url = tag.split_once("url(")?.1;
+    Some(url.split_once(')').expect("the end of url()").0.to_owned())
+}
+
+/// FR-IDN-034: with a real store, the header follows each change of the user's own photo, in the
+/// profile and in the user administration, in the answer and on the next page; every upload has a new
+/// address; the change of another user's photo leaves the header out of the answer, and shows on the
+/// next page of that user.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_idn_034_the_header_follows_the_photo_of_the_user() {
+    let env = Env::start().await;
+    let next_page = async |actor: &Actor| {
+        let response = env
+            .server
+            .client()
+            .web(Method::GET, "/tokens", &actor.session)
+            .send()
+            .await
+            .expect("GET /tokens");
+        assert_eq!(response.status().as_u16(), 200);
+        header_photo(&response.text().await.expect("a page"))
+    };
+    let admin = &env.admin;
+    let own = format!("/admin/users/{}/photo", admin.id);
+    let mut seen = Vec::new();
+    assert_eq!(next_page(admin).await, None);
+    for path in ["/profile/photo", own.as_str()] {
+        for _ in 0..2 {
+            let answer = change_photo(&env, admin, Method::PUT, path).await;
+            let address = header_photo(&answer).expect("a photo");
+            assert!(
+                address.starts_with(&format!("/users/{}/photo?v=", admin.id)),
+                "{address}"
+            );
+            assert_eq!(
+                answer.matches(&address).count(),
+                2,
+                "the block and the header"
+            );
+            assert_eq!(next_page(admin).await.as_ref(), Some(&address));
+            assert!(!seen.contains(&address), "{address} again");
+            let response = env
+                .server
+                .client()
+                .web(Method::GET, &address, &admin.session)
+                .send()
+                .await
+                .expect("GET photo");
+            assert_eq!(response.status().as_u16(), 200, "{address}");
+            seen.push(address);
+        }
+        let answer = change_photo(&env, admin, Method::DELETE, path).await;
+        assert_eq!(header_photo(&answer), None);
+        assert_eq!(next_page(admin).await, None);
+    }
+
+    let theirs = format!("/admin/users/{}/photo", env.member.id);
+    let answer = change_photo(&env, admin, Method::PUT, &theirs).await;
+    assert!(!answer.contains("header-avatar"), "{answer}");
+    assert_eq!(next_page(admin).await, None);
+    assert!(next_page(&env.member).await.is_some());
+    let answer = change_photo(&env, admin, Method::DELETE, &theirs).await;
+    assert!(!answer.contains("header-avatar"), "{answer}");
+    assert_eq!(next_page(&env.member).await, None);
+    env.stop().await;
+}
 
 /// FR-AUTH-027, FR-IDN-021, FR-IDN-031: a token covering only the project reads any user's name
 /// to display: `displayname` (`ana`), else `name` (`Ana Silva`), else `null` with no substitute;

@@ -25,9 +25,7 @@ expression: "html::normalise(&out)"
 <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</span></a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable"><a class="dropdown-item active" aria-current="true" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a><a class="dropdown-item" href="/projects/demo">demo</a><div class="dropdown-divider"></div><a class="dropdown-item" href="/projects">All projects</a>
 </div>
-</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
-<span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span>
-<div class="d-none d-xl-block ps-2">
+</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu"><span class="avatar avatar-sm" id="header-avatar" data-photo="/users/1/photo?v=" data-version="9f86d081884c7d65" style="background-image: url(/users/1/photo?v=9f86d081884c7d65)"><span class="icon ti ti-user" aria-hidden="true" hidden></span></span><div class="d-none d-xl-block ps-2">
 <div><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></div><div class="mt-1 small text-secondary">Administrator</div></div>
 </a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
@@ -101,7 +99,7 @@ expression: "html::normalise(&out)"
 </div>
 <div class="card-body">
 <div class="row align-items-center g-3">
-<div class="col-auto"><span class="avatar avatar-xl" style="background-image: url(/users/9/photo)" role="img" aria-label="Photo"></span></div>
+<div class="col-auto"><span class="avatar avatar-xl" style="background-image: url(/users/9/photo?v=9f86d081884c7d65)" role="img" aria-label="Photo"></span></div>
 <div class="col">
 <form novalidate hx-put="/admin/users/16777215/photo" enctype="multipart/form-data" hx-target="closest .photo" hx-swap="outerHTML">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">

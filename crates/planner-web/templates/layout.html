@@ -73,8 +73,9 @@
 {%- endif %}
 <div class="nav-item dropdown">
 {%- let session_user = caller.user %}
+{%- let session_photo = caller.photo %}
 <a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
-<span class="avatar avatar-sm">{% call m::icon("user", "") %}{% endcall %}</span>
+{% call m::header_avatar(session_user.id, session_photo, false) %}{% endcall %}
 <div class="d-none d-xl-block ps-2">
 <div>{% call m::user(session_user) %}{% endcall %}</div>
 {%- if caller.is_admin %}

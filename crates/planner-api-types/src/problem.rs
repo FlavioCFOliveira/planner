@@ -350,7 +350,7 @@ mod tests {
                     field: "limit".to_owned(),
                     code: "OUT_OF_RANGE".to_owned(),
                     requirement: "FR-PLT-024".to_owned(),
-                    value: Some("201".to_owned()),
+                    value: Some("1001".to_owned()),
                     work_items: None,
                     duplicates: None,
                     limit: None,
@@ -361,7 +361,7 @@ mod tests {
         };
         let json = serde_json::to_string(&problem).unwrap();
         assert!(json.ends_with(
-            r#""errors":[{"field":"limit","code":"OUT_OF_RANGE","requirement":"FR-PLT-024","value":"201"}]}"#
+            r#""errors":[{"field":"limit","code":"OUT_OF_RANGE","requirement":"FR-PLT-024","value":"1001"}]}"#
         ));
         assert_eq!(serde_json::from_str::<Problem>(&json).unwrap(), problem);
     }

@@ -89,7 +89,7 @@ pub struct Members<'a> {
     pub project: &'a ProjectContext,
     /// The page shown of members.
     pub page: &'a ResultPage<ProjectMember>,
-    /// The page shown and its order.
+    /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
@@ -101,7 +101,7 @@ impl Members<'_> {
             project_url(&self.project.name, "/members"),
             "",
             self.at,
-            self.page.total,
+            self.page,
         )
     }
 }

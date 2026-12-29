@@ -52,10 +52,14 @@ pub const CARD_SIDES: [&str; 2] = ["before", "after"];
 pub const COLUMN_ENDS: [&str; 2] = ["start", "end"];
 
 /// The elements of a page when the request gives no `limit` (FR-PLT-024).
-pub const PAGE_LIMIT_DEFAULT: u16 = 50;
+pub const PAGE_LIMIT_DEFAULT: u16 = 100;
+
+/// The cards of a board column when the request gives no `limit`, and the first ones of a board
+/// (FR-PLT-033).
+pub const CARD_LIMIT_DEFAULT: u16 = 50;
 
 /// The largest `limit` (FR-PLT-024).
-pub const PAGE_LIMIT_MAX: u16 = 200;
+pub const PAGE_LIMIT_MAX: u16 = 1_000;
 
 /// The first date that a field accepts, in UTC (FR-PLT-037).
 pub const DATE_FIRST: &str = "1000-01-01";

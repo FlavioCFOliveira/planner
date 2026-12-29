@@ -4,7 +4,7 @@
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/projects/{p}/boards` | GET (`all`, `page`, `order`), POST (`name`, repeated `tag`) | page: boards (paged); a full-page `GET` with an empty query and a remembered board: 303 to it / 200 with `HX-Redirect: /projects/{p}/boards/{id}` |
+//! | `/projects/{p}/boards` | GET (`all`, `page`, `limit`, `order`), POST (`name`, repeated `tag`) | page: boards (paged); a full-page `GET` with an empty query and a remembered board: 303 to it / 200 with `HX-Redirect: /projects/{p}/boards/{id}` |
 //! | `/projects/{p}/boards/new` | GET | fragment: create form |
 //! | `/projects/{p}/boards/switcher` | GET (`q`, `current`, the filter) | fragment: the switcher's board items |
 //! | `/projects/{p}/boards/{id}` | GET (the filter), PATCH (`name`, `columns`, repeated `tag`, `base`, `base_name`, repeated `base_tag`), DELETE | page: `BoardView`, 303 to the canonical address, the remembered-board cookie on a 200 / 200 with `HX-Redirect` to the board as shown / 200 with `HX-Redirect: /projects/{p}/boards?all=1` |
@@ -189,10 +189,10 @@ pub(super) fn not_found<S: IServices>(web: &Web<S>, detail: &'static str) -> Web
     ))
 }
 
-/// `GET /projects/{p}/boards` (`all`, `page`, `order`): the boards page. A full-page request with
+/// `GET /projects/{p}/boards` (`all`, `page`, `limit`, `order`): the boards page. A full-page request with
 /// an empty query string answers 303 to the remembered board of the project, with its filter
 /// resolved leniently, when the cookie names one the caller may open; `all=1`, which every page
-/// link carries, or `page` never does (FR-KBN-057, FR-KBN-061, FR-KBN-063; security.md SE13). That
+/// and size link carries, `page` or `limit` never does (FR-KBN-057, FR-KBN-061, FR-KBN-063; security.md SE13). That
 /// read, which has the check and the refusal of the list, answers in its place or gives nothing.
 async fn boards<S: IServices>(
     mut web: Web<S>,
@@ -201,7 +201,7 @@ async fn boards<S: IServices>(
     uri: Uri,
     headers: HeaderMap,
 ) -> WebResult {
-    web.accept(&query, &["all", "page", "order"], &[])?;
+    web.accept(&query, &["all", "page", "limit", "order"], &[])?;
     let request = web.list_at(&query)?;
     if !web.htmx
         && uri.query().is_none_or(str::is_empty)

@@ -1393,12 +1393,12 @@ fn fr_view_040_a_tag_id_of_a_filter_is_sent_as_its_written_form() {
 
     fake.push(
         200,
-        &json!({"items": [tag(1, "bug", None)], "total": 201, "limit": 200, "offset": 0}),
+        &json!({"items": [tag(1, "bug", None)], "total": 1001, "limit": 1000, "offset": 0}),
     );
     fake.push(
         200,
-        &json!({"items": [tag(9, "status", Some("doing"))], "total": 201, "limit": 200,
-                "offset": 200}),
+        &json!({"items": [tag(9, "status", Some("doing"))], "total": 1001, "limit": 1000,
+                "offset": 1000}),
     );
     fake.push(200, &page);
     let filter = |id| {
@@ -1424,16 +1424,16 @@ fn fr_view_040_a_tag_id_of_a_filter_is_sent_as_its_written_form() {
     assert_eq!(
         targets,
         [
-            "/api/v1/projects/p1/tags?limit=200",
-            "/api/v1/projects/p1/tags?limit=200&offset=200",
+            "/api/v1/projects/p1/tags?limit=1000",
+            "/api/v1/projects/p1/tags?limit=1000&offset=1000",
             "/api/v1/projects/p1/workitems?tag=bug&or%5Btag%5D=status%3A%3Adoing",
         ]
     );
 
-    // No match. A total of exactly one page (`offset` + 200 ≥ `total`) ends the listing.
+    // No match. A total of exactly one page (`offset` + 1000 ≥ `total`) ends the listing.
     fake.push(
         200,
-        &json!({"items": [tag(3, "bug", None)], "total": 200, "limit": 200, "offset": 0}),
+        &json!({"items": [tag(3, "bug", None)], "total": 1000, "limit": 1000, "offset": 0}),
     );
     let out = sandbox.run(&filter("9"), &env);
     assert_eq!(out.status.code(), Some(5));

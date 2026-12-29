@@ -1810,6 +1810,10 @@ where
         order.and_then(input::list_order)
     }
 
+    fn page_limit(&self, limit: Option<&str>) -> Result<Option<u16>, BusinessError> {
+        input::page_limit(limit)
+    }
+
     async fn work_item_row(
         &self,
         caller: &Caller,

@@ -50,7 +50,7 @@ fn fr_plt_034_no_value_is_refused_before_the_request() {
         &["wi", "list", "--project", "p1", "--state", "OPEN"],
         &["wi", "list", "--project", "p1", "--offset", "-1"],
         &["wi", "list", "--project", "p1", "--limit", "-1"],
-        &["wi", "list", "--project", "p1", "--limit", "201"],
+        &["wi", "list", "--project", "p1", "--limit", "1001"],
         &["project", "list", "--limit", "x", "--order", "up"],
         &["wi", "show", "-1", "--project", "p1"],
         &["wi", "show", "abc", "--project", "p1"],
@@ -349,7 +349,13 @@ fn fr_cli_022_after_is_an_unknown_option_and_the_help_states_the_interval() {
             "{path:?}: {detail}"
         );
         let text = help(path);
-        for part in ["--limit <N>", "(default 50)", "--offset <N>", "(default 0)"] {
+        // The cards of a column have a default of their own (FR-PLT-033).
+        let default = if path == ["board", "cards"] {
+            "from 1 to 1000 (default 50)"
+        } else {
+            "from 1 to 1000 (default 100)"
+        };
+        for part in ["--limit <N>", default, "--offset <N>", "(default 0)"] {
             assert!(text.contains(part), "{path:?}: {part}: {text}");
         }
         assert!(!text.contains("--after"), "{path:?}: {text}");

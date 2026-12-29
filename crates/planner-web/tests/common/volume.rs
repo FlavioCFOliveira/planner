@@ -24,8 +24,8 @@ use planner_web::templates::layout::{PageCaller, SwitcherView};
 
 use super::{
     CSRF, Wi, audit_entry, axis, board, board_view, comment, date, datetime, datetime_ms, device,
-    gantt_release, gantt_row, gantt_sprint, history, name200, paged, project_name, span, tag,
-    tree_node, user, whole, wid,
+    gantt_release, gantt_row, gantt_sprint, history, name200, paged, photo_version, project_name,
+    span, tag, tree_node, user, whole, wid,
 };
 
 /// Days of the Gantt axis: two years.
@@ -131,6 +131,7 @@ impl Volume {
         Self {
             caller: PageCaller::new(CallerContext {
                 user: user(2, Some("Ana Silva")),
+                photo: Some(photo_version()),
                 is_admin: false,
                 csrf_token: CSRF.to_owned(),
             }),
@@ -401,12 +402,12 @@ macro_rules! for_each_page {
                 project: &v.project,
                 page: &v.page,
                 children: &v.children,
-                children_page: 1,
+                children_at: planner_web::templates::work_items::ChildrenAt::FIRST,
                 activity: planner_web::templates::activity::Activity::new(
                     &v.project.name,
                     v.page.panel.detail.item.id,
                     &v.activity,
-                    1,
+                    planner_web::templates::work_items::ChildrenAt::FIRST,
                     planner_web::templates::activity::ActivityAt::FIRST,
                 ),
                 choices: Some(planner_web::templates::work_items::PanelChoices {

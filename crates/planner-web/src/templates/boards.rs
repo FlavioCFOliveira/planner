@@ -191,7 +191,7 @@ pub struct BoardsPage<'a> {
     pub project: &'a ProjectContext,
     /// The page shown of the project's boards.
     pub page: &'a ResultPage<BoardSummary>,
-    /// The page shown and its order.
+    /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
@@ -204,7 +204,7 @@ impl BoardsPage<'_> {
             project_url(&self.project.name, "/boards"),
             "all=1",
             self.at,
-            self.page.total,
+            self.page,
         )
     }
 }

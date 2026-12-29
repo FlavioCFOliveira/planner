@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, IntervalArgs, PageArgs, ProjectArg, WorkItemFilterArgs};
+use crate::cmd::args::{self, CardIntervalArgs, PageArgs, ProjectArg, WorkItemFilterArgs};
 use crate::cmd::designators::{Id16, Id32, TagArg, WipLimit};
 use crate::exit::Exit;
 use crate::limits::{CARD_SIDE, COLUMN_END, COLUMN_SIDE, Choice};
@@ -39,15 +39,15 @@ pub enum BoardCommand {
     /// value, color, desc; null for open and closed), count (its cards under the filter, every
     /// page counted, FR-KBN-035), `wip_limit` (null without one, always null for open and
     /// closed), `wip_exceeded` (count > `wip_limit`, FR-KBN-037), and its
-    /// cards: the first {page-limit-default} in card order, as a page whose total is count. While total is above
-    /// {page-limit-default}, `planner board cards --column <ID> --offset {page-limit-default}` prints the following ones. Each card
+    /// cards: the first {card-limit-default} in card order, as a page whose total is count. While total is above
+    /// {card-limit-default}, `planner board cards --column <ID> --offset {card-limit-default}` prints the following ones. Each card
     /// carries its Work Item's `assignee` ({id, display} or null) and its tags. The filter options select the cards of every column, open and closed included
     /// (FR-KBN-034): see the `filter` convention of planner schema. `base` is the board's
     /// configuration, which board update takes back unchanged as --base.
     Show(Box<ShowArgs>),
     /// List the cards of one board column (a page), in card order.
     ///
-    /// board show already prints the first {page-limit-default} cards of each column: --offset {page-limit-default} continues after
+    /// board show already prints the first {card-limit-default} cards of each column: --offset {card-limit-default} continues after
     /// them. Pass the same filter options as that `board show`, since the offset counts the
     /// cards that satisfy the filter.
     Cards(Box<CardsArgs>),
@@ -197,7 +197,7 @@ pub struct CardsArgs {
     #[arg(long, value_name = "TEXT")]
     search: Vec<String>,
     #[command(flatten)]
-    interval: IntervalArgs,
+    interval: CardIntervalArgs,
 }
 
 /// `board wip-limit`: exactly one of --limit and --clear (C25).

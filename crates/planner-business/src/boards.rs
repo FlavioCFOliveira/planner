@@ -10,9 +10,9 @@ use planner_business_contracts::dto::{
     BoardCardView, BoardColumnSummary, BoardColumnView, BoardConfiguration, BoardPatch,
     BoardReadInput, BoardRef, BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions,
     BoardView, CardColumnView, CardMoveInput, CardPageInput, CardPlace, CardPlacesView,
-    ColumnCardsView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CreationColumn, FilterInput,
-    FilterMode, FilterView, NewBoardInput, NewColumnInput, PageInput, RECENT_BOARDS, ReleaseOption,
-    RememberedBoard, ResultPage, WorkItemDetail,
+    ColumnCardsView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CreationColumn,
+    DEFAULT_CARD_LIMIT, FilterInput, FilterMode, FilterView, NewBoardInput, NewColumnInput,
+    PageInput, RECENT_BOARDS, ReleaseOption, RememberedBoard, ResultPage, WorkItemDetail,
 };
 use planner_business_contracts::error::{
     BusinessError, Code, ErrorExtension, ErrorKind, FieldCode, FieldError,
@@ -41,7 +41,7 @@ use crate::internal::clock::IClock;
 use crate::internal::designators;
 use crate::internal::filter::{self, LabelSearch};
 use crate::internal::input::{
-    DEFAULT_LIMIT, Fields, invalid_field, page_request, project_path, trimmed, wip_limit,
+    Fields, card_page_request, invalid_field, page_request, project_path, trimmed, wip_limit,
 };
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::{
@@ -639,7 +639,7 @@ where
     let mut users = BTreeMap::new();
     let request = PageRequest {
         offset: 0,
-        limit: DEFAULT_LIMIT,
+        limit: DEFAULT_CARD_LIMIT,
         order: planner_data::page::Order::Asc,
     };
     let mut columns = Vec::with_capacity(board.columns().len());
@@ -1989,11 +1989,7 @@ where
         column_id: u16,
         input: &CardPageInput,
     ) -> Result<ColumnCardsView, BusinessError> {
-        let request = page_request(&PageInput {
-            limit: input.limit.clone(),
-            offset: input.offset.clone(),
-            order: None,
-        })?;
+        let request = card_page_request(input)?;
         let name = project_path(project)?;
         let (central, clock, repositories) =
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);

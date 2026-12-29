@@ -25,9 +25,7 @@ expression: "html::normalise(&out)"
 <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">demo</span></a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable"><button type="button" class="dropdown-item active" aria-current="true">demo</button><a class="dropdown-item" href="/projects/ops/workitems">ops</a><a class="dropdown-item" href="/projects/website/workitems">website</a><div class="dropdown-divider"></div><a class="dropdown-item" href="/projects">All projects</a>
 </div>
-</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
-<span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span>
-<div class="d-none d-xl-block ps-2">
+</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu"><span class="avatar avatar-sm" id="header-avatar" data-photo="/users/2/photo?v=" data-version="9f86d081884c7d65" style="background-image: url(/users/2/photo?v=9f86d081884c7d65)"><span class="icon ti ti-user" aria-hidden="true" hidden></span></span><div class="d-none d-xl-block ps-2">
 <div><span class="user">Ana Silva</span></div></div>
 </a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">

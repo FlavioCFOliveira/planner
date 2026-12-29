@@ -21,7 +21,7 @@ pub struct TokensPage<'a> {
     pub caller: &'a PageCaller,
     /// The page shown of the caller's tokens.
     pub page: &'a ResultPage<TokenView>,
-    /// The page shown and its order.
+    /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
@@ -29,7 +29,7 @@ impl TokensPage<'_> {
     /// The pagination block of the list (FR-PLT-027).
     #[must_use]
     pub const fn block(&self) -> PageBlock<ListAddress<&'static str, &'static str>> {
-        PageBlock::list("/tokens", "", self.at, self.page.total)
+        PageBlock::list("/tokens", "", self.at, self.page)
     }
 }
 

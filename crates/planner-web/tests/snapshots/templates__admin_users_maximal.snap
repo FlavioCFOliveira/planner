@@ -25,9 +25,7 @@ expression: "html::normalise(&out)"
 <a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</span></a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable"><a class="dropdown-item active" aria-current="true" href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a><a class="dropdown-item" href="/projects/demo">demo</a><div class="dropdown-divider"></div><a class="dropdown-item" href="/projects">All projects</a>
 </div>
-</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu">
-<span class="avatar avatar-sm"><span class="icon ti ti-user" aria-hidden="true"></span></span>
-<div class="d-none d-xl-block ps-2">
+</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu"><span class="avatar avatar-sm" id="header-avatar" data-photo="/users/1/photo?v=" data-version="9f86d081884c7d65" style="background-image: url(/users/1/photo?v=9f86d081884c7d65)"><span class="icon ti ti-user" aria-hidden="true" hidden></span></span><div class="d-none d-xl-block ps-2">
 <div><span class="user">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;</span></div><div class="mt-1 small text-secondary">Administrator</div></div>
 </a>
 <div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
@@ -253,11 +251,15 @@ expression: "html::normalise(&out)"
 </td>
 </tr></tbody>
 </table>
-</div><div class="card-footer d-flex flex-wrap align-items-center gap-2">
-<p class="m-0 text-secondary">1000 records, 20 pages</p>
-<nav class="ms-auto" aria-label="Pagination">
+</div><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
+<p class="m-0 me-auto text-secondary">1000 records, 20 pages</p>
+<nav aria-label="Pagination">
 <ul class="pagination flex-wrap justify-content-end"><li class="page-item"><a class="page-link" href="/admin/users?order=desc&#38;page=9" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item"><a class="page-link" href="/admin/users?order=desc" aria-label="Page 1">1</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/admin/users?order=desc&#38;page=9" aria-label="Page 9">9</a></li><li class="page-item active"><a class="page-link" href="/admin/users?order=desc&#38;page=10" aria-label="Page 10" aria-current="page">10</a></li><li class="page-item"><a class="page-link" href="/admin/users?order=desc&#38;page=11" aria-label="Page 11">11</a></li><li class="page-item disabled"><span class="page-link disabled">&hellip;</span></li><li class="page-item"><a class="page-link" href="/admin/users?order=desc&#38;page=20" aria-label="Page 20">20</a></li><li class="page-item"><a class="page-link" href="/admin/users?order=desc&#38;page=11" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
 </nav>
+<div class="dropup">
+<button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="50 per page, Pagination">50 per page</button>
+<div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/admin/users?order=desc&#38;limit=50" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/admin/users?order=desc&#38;limit=100">100</a><a class="dropdown-item" data-page-size href="/admin/users?order=desc&#38;limit=500">500</a><a class="dropdown-item" data-page-size href="/admin/users?order=desc&#38;limit=1000">1000</a></div>
+</div>
 </div></div></div>
 </div>
 </main>

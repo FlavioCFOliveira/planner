@@ -15,8 +15,8 @@ use serde_json::{Map, Value, json};
 use crate::Cli;
 use crate::cmd;
 use crate::cmd::designators::{
-    FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, Id16, Id32, PageLimit,
-    PageOffset, TagArg, UserArg, WipLimit,
+    CardLimit, FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, Id16, Id32,
+    PageLimit, PageOffset, TagArg, UserArg, WipLimit,
 };
 use crate::exit::Exit;
 use crate::limits;
@@ -163,6 +163,7 @@ fn is_paged(command: &Command) -> bool {
     command.get_arguments().any(|arg| {
         let id = arg.get_value_parser().type_id();
         id == TypeId::of::<PageLimit>()
+            || id == TypeId::of::<CardLimit>()
             || id == TypeId::of::<PageOffset>()
             || arg.get_long() == Some("order")
     })
@@ -1509,6 +1510,9 @@ fn default_of(arg: &Arg, kind: &str) -> Value {
     if id == TypeId::of::<PageLimit>() {
         return json!(planner_api_types::limits::PAGE_LIMIT_DEFAULT);
     }
+    if id == TypeId::of::<CardLimit>() {
+        return json!(planner_api_types::limits::CARD_LIMIT_DEFAULT);
+    }
     if id == TypeId::of::<PageOffset>() {
         return json!(0);
     }
@@ -1550,7 +1554,7 @@ fn value_type(arg: &Arg) -> (&'static str, Option<(u64, Option<u64>)>) {
         ("string", None)
     } else if id == TypeId::of::<PathBuf>() {
         ("path", None)
-    } else if id == TypeId::of::<PageLimit>() {
+    } else if id == TypeId::of::<PageLimit>() || id == TypeId::of::<CardLimit>() {
         (
             "integer",
             Some((
@@ -1710,7 +1714,7 @@ fn conventions() -> Value {
         "stderr": stderr_convention(),
         "codes": "a command's codes lists every problem code it can produce, and its field_codes every errors[].code its VALIDATION_FAILED can carry; api_codes, token_codes and local_codes give each code's meaning, status and exit code (a code with several meanings, such as NOT_FOUND, TOKEN_INVALID, TOKEN_REVOKED, DEVICE_MISMATCH or INVALID_REQUEST, is in each catalogue that has one of them; planner schema <group> [<subcommand>] keeps in each catalogue only the meanings its commands can produce), and field_codes each field code's meaning",
         "groups": "a command's groups constrain its arguments: exactly_one means exactly one argument of the group must be given, at_most_one that at most one may be; each argument of an exactly_one group also carries required_one_of, the arguments of its group",
-        "pagination": "a Page<T> is {items: [T], total, limit, offset}; total counts every element of the list under its filter, whatever the page; limit and offset are the values applied; the number of pages is total / limit rounded up; for the next page pass --offset = offset + limit while that is below total; an --offset at or beyond total gives no items and is not an error; --limit is 1 to {page-limit-max} (default {page-limit-default}), --offset at least 0 (default 0); an element created or deleted between two calls can appear twice or not at all; board show prints the first {page-limit-default} cards of each column, board cards --column <ID> --offset {page-limit-default} the following ones",
+        "pagination": "a Page<T> is {items: [T], total, limit, offset}; total counts every element of the list under its filter, whatever the page; limit and offset are the values applied; the number of pages is total / limit rounded up; for the next page pass --offset = offset + limit while that is below total; an --offset at or beyond total gives no items and is not an error; --limit is 1 to {page-limit-max} (default {page-limit-default}), --offset at least 0 (default 0); an element created or deleted between two calls can appear twice or not at all; for board cards the default --limit is {card-limit-default}; board show prints the first {card-limit-default} cards of each column, board cards --column <ID> --offset {card-limit-default} the following ones",
         "bulk": "wi bulk-edit, and its short forms sprint assign, sprint unassign, release assign and release unassign, change up to {bulk-items-max} Work Items one by one: one that is refused does not stop the others, and a change that sets what is already so is accepted. Exit 0, the BulkResult on stdout: every Work Item was accepted. Exit 9, the failure object WORK_ITEMS_REFUSED on stderr with the members of BulkResult: at least one was refused; outcome some: those in changed stay changed; outcome none: nothing changed. The code of each entry of refused is one of the command's refused_codes, described in api_codes, whose status and exit are those of the command on one Work Item. Any refusal of the whole operation has its own code and exit, and nothing changed. A failure of the server in the middle (exit 7) carries bulk_progress: changed, unchanged, replaced_tags and refused so far, failed (the Work Item at which it failed: read it, since its change may have been made) and not_reached (unchanged). When the server gives no answer (exit 7), detail says that it is not known whether the changes were applied. Running it again with the same Work Items is safe: what is already so is accepted",
         "patch": "on update commands and on wi bulk-edit an omitted option leaves the field unchanged; --clear-<field> sets it to null",
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
@@ -1944,7 +1948,7 @@ fn shapes() -> Value {
             "count": "integer (the column's cards under the filter, every page counted; equal to cards.total)",
             "wip_limit": "integer|null (null without one and for open and closed)",
             "wip_exceeded": "boolean (count > wip_limit; false without one)",
-            "cards": "Page<Card> (the first {page-limit-default} cards; board cards --column <ID> --offset {page-limit-default} prints the following ones)",
+            "cards": "Page<Card> (the first {card-limit-default} cards; board cards --column <ID> --offset {card-limit-default} prints the following ones)",
         },
         "BoardView": {
             "id": "integer",
@@ -3729,10 +3733,11 @@ mod tests {
         }
     }
 
-    /// web-api.md W3: every page `--limit` is an integer from 1 to 200, default 50; `board
+    /// web-api.md W3: every page `--limit` is an integer from 1 to 1000, default 100, or 50 for
+    /// the cards of a column (FR-CLI-022); `board
     /// wip-limit --limit` is a WIP limit from 1 to 65,535 without default (C25).
     #[test]
-    fn every_limit_is_1_to_200() {
+    fn every_limit_is_1_to_1000() {
         let doc = document();
         let mut seen = 0;
         for command in doc["commands"].as_array().unwrap() {
@@ -3749,6 +3754,7 @@ mod tests {
                         (&json!("integer"), &json!(1), &json!(65_535), &Value::Null)
                     );
                 } else if arg["name"] == "--limit" {
+                    let cards = command["path"] == json!(["board", "cards"]);
                     assert_eq!(
                         (
                             &arg["type"],
@@ -3756,7 +3762,12 @@ mod tests {
                             &arg["maximum"],
                             &arg["default"]
                         ),
-                        (&json!("integer"), &json!(1), &json!(200), &json!(50)),
+                        (
+                            &json!("integer"),
+                            &json!(1),
+                            &json!(1_000),
+                            &json!(if cards { 50 } else { 100 })
+                        ),
                         "{}",
                         command["path"]
                     );

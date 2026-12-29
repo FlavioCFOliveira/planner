@@ -33,6 +33,7 @@ fn page() -> PageInput {
     PageInput {
         limit: Some("20".to_owned()),
         offset: Some("40".to_owned()),
+        page: None,
         order: Some("desc".to_owned()),
     }
 }

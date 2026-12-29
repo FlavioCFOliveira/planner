@@ -20,4 +20,4 @@ expression: "html::normalise(&out)"
 </div>
 </form>
 </div></div><p class="text-secondary mt-3 mb-0">No photo</p></div>
-</section>
+</section><span class="avatar avatar-sm" id="header-avatar" hx-swap-oob="outerHTML" data-photo="/users/1/photo?v=" data-version=""><span class="icon ti ti-user" aria-hidden="true"></span></span>

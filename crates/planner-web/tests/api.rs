@@ -680,12 +680,12 @@ async fn fr_plt_024_the_page_parameters_are_business_validation() {
         .push_err(BusinessError::validation(
             "One or more fields are invalid.",
             vec![
-                FieldError::new("limit", FieldCode::OutOfRange, "FR-PLT-024").with_value("201"),
+                FieldError::new("limit", FieldCode::OutOfRange, "FR-PLT-024").with_value("1001"),
                 FieldError::new("offset", FieldCode::Malformed, "FR-PLT-024").with_value(""),
             ],
         ));
     let response = app
-        .send(Req::get("/api/v1/projects?limit=201&order=sideways&offset=").bearer())
+        .send(Req::get("/api/v1/projects?limit=1001&order=sideways&offset=").bearer())
         .await;
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
     let problem = response.problem();
@@ -693,7 +693,7 @@ async fn fr_plt_024_the_page_parameters_are_business_validation() {
     assert_eq!(
         problem["errors"],
         serde_json::json!([
-            {"field": "limit", "code": "OUT_OF_RANGE", "requirement": "FR-PLT-024", "value": "201"},
+            {"field": "limit", "code": "OUT_OF_RANGE", "requirement": "FR-PLT-024", "value": "1001"},
             {"field": "offset", "code": "MALFORMED", "requirement": "FR-PLT-024", "value": ""},
         ])
     );
@@ -701,7 +701,8 @@ async fn fr_plt_024_the_page_parameters_are_business_validation() {
     assert_eq!(
         calls[0].1,
         PageInput {
-            limit: Some("201".to_owned()),
+            limit: Some("1001".to_owned()),
+            page: None,
             offset: Some(String::new()),
             order: Some("sideways".to_owned()),
         }
@@ -770,17 +771,17 @@ async fn fr_plt_025_every_list_answers_items_total_limit_and_offset() {
         .push_ok(planner_business_contracts::dto::ResultPage {
             items: Vec::new(),
             total: 120,
-            limit: 200,
+            limit: 1_000,
             offset: u64::MAX,
             order: None,
         });
     let body = app
-        .send(Req::get("/api/v1/projects?limit=200&offset=99999999999999999999").bearer())
+        .send(Req::get("/api/v1/projects?limit=1000&offset=99999999999999999999").bearer())
         .await
         .json();
     assert_eq!(
         body,
-        serde_json::json!({"items": [], "total": 120, "limit": 200, "offset": u64::MAX})
+        serde_json::json!({"items": [], "total": 120, "limit": 1000, "offset": u64::MAX})
     );
     // The switcher is a WEBSITE operation: no API request asks for it (FR-PRJ-023).
     assert_eq!(app.services.projects().project_switcher.call_count(), 0);
@@ -1893,6 +1894,11 @@ async fn fr_idn_032_no_photo_is_an_idn_no_photo_problem() {
         )
         .with_requirement("FR-IDN-032"),
     );
+    // FR-IDN-034: the version of a photo belongs to the addresses of the WEBSITE.
+    let versioned = "/api/v1/users/3/photo?v=9f86d081884c7d65";
+    let response = app.send(Req::get(versioned).bearer()).await;
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(app.services.identity().user_photo.calls().len(), 0);
     let response = app.send(Req::get("/api/v1/users/3/photo").bearer()).await;
     assert_eq!(response.status, StatusCode::NOT_FOUND);
     assert_eq!(

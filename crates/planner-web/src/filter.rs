@@ -21,7 +21,7 @@ pub const API_LIST_KEYS: &[&str] = &["limit", "offset", "order"];
 pub const API_CARD_KEYS: &[&str] = &["limit", "offset"];
 
 /// The page parameters of the Work Item list of the WEBSITE.
-pub const WEB_LIST_KEYS: &[&str] = &["page", "order"];
+pub const WEB_LIST_KEYS: &[&str] = &["page", "limit", "order"];
 
 /// The page parameters of a column's cards on the WEBSITE.
 pub const WEB_CARD_KEYS: &[&str] = &["offset"];
@@ -647,14 +647,10 @@ mod tests {
         let (filter, page) = split(pairs, WEB_LIST_KEYS).unwrap();
         assert_eq!(
             filter.pairs,
-            [
-                key("tag", "a"),
-                key("offset", "3"),
-                key("limit", "5"),
-                key("sprint", "1")
-            ]
+            [key("tag", "a"), key("offset", "3"), key("sprint", "1")]
         );
         assert_eq!(page.page.as_deref(), Some("2"));
+        assert_eq!(page.limit.as_deref(), Some("5"));
         // Present but empty is kept, and still counts as given.
         let twice = |query| split(query_pairs(Some(query)), API_CARD_KEYS);
         assert_eq!(twice("offset=").unwrap().1.offset.as_deref(), Some(""));

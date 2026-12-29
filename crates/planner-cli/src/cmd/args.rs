@@ -18,8 +18,8 @@ use serde::Serialize;
 
 use crate::client::ApiRequest;
 use crate::cmd::designators::{
-    FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, Id16, Id32, PageLimit,
-    PageOffset,
+    CardLimit, FilterParent, FilterRelease, FilterSprint, FilterTag, FilterUser, Id16, Id32,
+    PageLimit, PageOffset,
 };
 use crate::limits::{Choice, KIND, ORDER};
 use crate::output::{CliError, DetailRewrite, DetailText, ErrorCode};
@@ -47,6 +47,30 @@ pub struct IntervalArgs {
 }
 
 impl IntervalArgs {
+    /// Adds `limit` and `offset` to `request` when given.
+    #[must_use]
+    pub fn apply(&self, request: ApiRequest) -> ApiRequest {
+        request
+            .query_opt("limit", self.limit.as_ref())
+            .query_opt("offset", self.offset.as_ref())
+    }
+}
+
+/// The interval of the cards of a board column: as [`IntervalArgs`], with the default of the column
+/// (FR-PLT-033, FR-CLI-022).
+#[derive(Debug, Args)]
+pub struct CardIntervalArgs {
+    /// Page size: a whole number from 1 to {page-limit-max} (default {card-limit-default}).
+    #[arg(long, value_name = "N")]
+    limit: Option<CardLimit>,
+    /// Cards to skip from the start of the column: a whole number of at least 0 (default 0).
+    /// Next page: offset + limit of this one, while below total; at or beyond total the page
+    /// is empty (exit 0).
+    #[arg(long, value_name = "N")]
+    offset: Option<PageOffset>,
+}
+
+impl CardIntervalArgs {
     /// Adds `limit` and `offset` to `request` when given.
     #[must_use]
     pub fn apply(&self, request: ApiRequest) -> ApiRequest {

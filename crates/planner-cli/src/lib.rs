@@ -225,6 +225,7 @@ fn takes_a_number(arg: &clap::Arg) -> bool {
         TypeId::of::<d::Id16>(),
         TypeId::of::<d::Id32>(),
         TypeId::of::<d::PageLimit>(),
+        TypeId::of::<d::CardLimit>(),
         TypeId::of::<d::PageOffset>(),
         TypeId::of::<d::WipLimit>(),
         TypeId::of::<d::TagArg>(),

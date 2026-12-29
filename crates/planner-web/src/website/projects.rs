@@ -7,7 +7,7 @@
 //! | `/projects` | GET | page: the project list page, the caller's project list in name order, unpaged; "No projects" when it is empty (FR-PRJ-011, FR-PRJ-012) |
 //! | `/projects/{p}` | GET, PATCH (`desc`) | page: the Overview, project with `desc` and the Work Item tree / fragment: `desc` |
 //! | `/projects/{p}/edit` | GET | fragment: `desc` form |
-//! | `/projects/{p}/members` | GET (`page`, `order`), POST (`user`, `role`) | page: members (paged) / `HX-Refresh` |
+//! | `/projects/{p}/members` | GET (`page`, `limit`, `order`), POST (`user`, `role`) | page: members (paged) / `HX-Refresh` |
 //! | `/projects/{p}/members/{user_id}` | PATCH (`role`), DELETE | fragment: member row / `HX-Refresh` |
 //! | `/projects/{p}/user-search` | GET (`q`) | fragment: `UserSearchResult` |
 
@@ -155,7 +155,7 @@ async fn edit_settings<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -
     ))
 }
 
-/// `GET /projects/{p}/members`: the members page (`page`, `order`; web-api.md List pages).
+/// `GET /projects/{p}/members`: the members page (`page`, `limit`, `order`; web-api.md List pages).
 async fn members<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,

@@ -27,7 +27,7 @@ pub struct SprintsPage<'a> {
     pub project: &'a ProjectContext,
     /// The page shown of Sprints.
     pub page: &'a ResultPage<SprintView>,
-    /// The page shown and its order.
+    /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
@@ -39,7 +39,7 @@ impl SprintsPage<'_> {
             project_url(&self.project.name, "/sprints"),
             "",
             self.at,
-            self.page.total,
+            self.page,
         )
     }
 }
@@ -99,7 +99,7 @@ pub struct ReleasesPage<'a> {
     pub project: &'a ProjectContext,
     /// The page shown of Releases.
     pub page: &'a ResultPage<ReleaseView>,
-    /// The page shown and its order.
+    /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
@@ -111,7 +111,7 @@ impl ReleasesPage<'_> {
             project_url(&self.project.name, "/releases"),
             "",
             self.at,
-            self.page.total,
+            self.page,
         )
     }
 }

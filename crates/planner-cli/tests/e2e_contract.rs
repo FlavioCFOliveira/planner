@@ -215,7 +215,9 @@ mod local {
             if !args.contains_key("--offset") {
                 continue;
             }
-            for (name, default) in [("--limit", "50"), ("--offset", "0"), ("--order", "asc")] {
+            let cards = path[..] == ["board", "cards"];
+            let limit = ["100", "50"][usize::from(cards)];
+            for (name, default) in [("--limit", limit), ("--offset", "0"), ("--order", "asc")] {
                 if let Some(arg) = args.get_mut(name) {
                     assert_eq!(arg.default, None, "{path:?} {name}");
                     arg.default = Some(default.to_owned());
