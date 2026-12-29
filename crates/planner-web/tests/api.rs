@@ -748,8 +748,8 @@ async fn fr_plt_025_every_list_answers_items_total_limit_and_offset() {
             "workitems" => page(&s.work_items().list_work_items.calls()[0].2.page),
             "comments" => page(&s.comments().list_comments.calls()[0].3),
             "tags" => page(&s.tags().list_tags.calls()[0].2),
-            "sprints" => page(&s.sprints().list_sprints.calls()[0].2),
-            "releases" => page(&s.releases().list_releases.calls()[0].2),
+            "sprints" => page(&s.sprints().list_sprints.calls()[0].2.page),
+            "releases" => page(&s.releases().list_releases.calls()[0].2.page),
             "boards" => page(&s.boards().list_boards.calls()[0].2),
             "audit" => page(&s.audit().project_audit.calls()[0].2),
             _ => {
@@ -785,6 +785,108 @@ async fn fr_plt_025_every_list_answers_items_total_limit_and_offset() {
     );
     // The switcher is a WEBSITE operation: no API request asks for it (FR-PRJ-023).
     assert_eq!(app.services.projects().project_switcher.call_count(), 0);
+}
+
+/// FR-SPR-038, FR-SPR-039, FR-REL-031 (LA10): every parameter of the Sprint list and of the Release
+/// list but those of the page is the filter, which reaches the business layer as given, in the order
+/// of the request: a repeated one, an empty one and one of another name included.
+#[tokio::test]
+async fn fr_spr_038_the_filter_of_the_planning_lists_is_passed_on_as_given() {
+    let cases: [(&str, &[(&str, &str)]); 9] = [
+        ("", &[]),
+        ("state=closed", &[("state", "closed")]),
+        (
+            "search=%20%237%20&state=Planned",
+            &[("search", " #7 "), ("state", "Planned")],
+        ),
+        ("state=&search=", &[("state", ""), ("search", "")]),
+        (
+            "state=active&state=closed&search=a&search=b",
+            &[
+                ("state", "active"),
+                ("state", "closed"),
+                ("search", "a"),
+                ("search", "b"),
+            ],
+        ),
+        (
+            "state=active&state=active",
+            &[("state", "active"), ("state", "active")],
+        ),
+        ("not%5Bstate%5D=closed", &[("not[state]", "closed")]),
+        ("not%5Bsearch%5D=pay", &[("not[search]", "pay")]),
+        ("name=pay&after=1", &[("name", "pay"), ("after", "1")]),
+    ];
+    for list in ["sprints", "releases"] {
+        for (query, given) in cases {
+            let app = App::scripted();
+            let address = format!("/api/v1/projects/demo/{list}?limit=20&{query}&order=desc");
+            let response = app.send(Req::get(&address).bearer()).await;
+            assert_eq!(
+                response.status,
+                StatusCode::OK,
+                "{address}: {}",
+                response.text()
+            );
+            let s = &app.services;
+            let input = if list == "sprints" {
+                s.sprints().list_sprints.calls()[0].2.clone()
+            } else {
+                s.releases().list_releases.calls()[0].2.clone()
+            };
+            let pairs: Vec<(&str, &str)> = input
+                .filter
+                .pairs
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str()))
+                .collect();
+            assert_eq!(pairs, given, "{address}");
+            assert_eq!(
+                input.page,
+                PageInput {
+                    limit: Some("20".to_owned()),
+                    offset: None,
+                    page: None,
+                    order: Some("desc".to_owned()),
+                },
+                "{address}"
+            );
+        }
+    }
+}
+
+/// FR-SPR-039, FR-REL-031: a refused filter comes back as the business layer gives it, the field, the
+/// value and the detail included.
+#[tokio::test]
+async fn fr_spr_039_a_refused_filter_is_answered_as_business_gives_it() {
+    for (list, requirement) in [("sprints", "FR-SPR-039"), ("releases", "FR-REL-031")] {
+        let app = App::scripted();
+        let refusal = BusinessError::validation(
+            "The state is not one of the list.",
+            vec![FieldError::new("state", FieldCode::Malformed, requirement).with_value("Closed")],
+        );
+        if list == "sprints" {
+            app.services.sprints().list_sprints.push_err(refusal);
+        } else {
+            app.services.releases().list_releases.push_err(refusal);
+        }
+        let response = app
+            .send(Req::get(&format!("/api/v1/projects/demo/{list}?state=Closed")).bearer())
+            .await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{list}");
+        let problem = response.problem();
+        assert_eq!(problem["code"], "VALIDATION_FAILED", "{problem}");
+        assert_eq!(problem["detail"], "The state is not one of the list.");
+        assert_eq!(
+            problem["errors"],
+            serde_json::json!([{
+                "field": "state",
+                "code": "MALFORMED",
+                "requirement": requirement,
+                "value": "Closed"
+            }])
+        );
+    }
 }
 
 #[tokio::test]
@@ -2656,8 +2758,10 @@ async fn fr_kbn_084_a_column_write_answers_the_board() {
 /// parameters are the filter, the business layer refuses it.
 #[tokio::test]
 async fn every_route_refuses_a_parameter_it_does_not_have() {
-    const FILTERED: [&str; 3] = [
+    const FILTERED: [&str; 5] = [
         "/projects/{}/workitems",
+        "/projects/{}/sprints",
+        "/projects/{}/releases",
         "/projects/{}/boards/{}",
         "/projects/{}/boards/{}/columns/{}/cards",
     ];

@@ -1,7 +1,8 @@
 {%- import "macros.html" as m -%}
 {#- The project items of the layout menu (Tabler navbar items, `shared/components/navbar/NavbarMenu.astro`
     at `@tabler/core@1.8.0`); the including page sets `section`, the item marked active.
-    "Work Items" opens the list on the open Work Items, newest first (FR-VIEW-055). -#}
+    "Work Items" opens the list on the open Work Items, newest first (FR-VIEW-055); "Sprints" and
+    "Releases" open theirs on every state, newest first (FR-SPR-044, FR-REL-032). -#}
 <li class="nav-item{% if section == "overview" +%} active{% endif %}">
 <a class="nav-link" href="/projects/{{ project.name.as_str() }}"{% if section == "overview" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("home", "") %}{% endcall %}</span><span class="nav-link-title">Overview</span></a>
 </li>
@@ -15,10 +16,10 @@
 <a class="nav-link" href="/projects/{{ project.name.as_str() }}/gantt"{% if section == "gantt" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("chart-bar", "") %}{% endcall %}</span><span class="nav-link-title">Gantt</span></a>
 </li>
 <li class="nav-item{% if section == "sprints" +%} active{% endif %}">
-<a class="nav-link" href="/projects/{{ project.name.as_str() }}/sprints"{% if section == "sprints" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("run", "") %}{% endcall %}</span><span class="nav-link-title">Sprints</span></a>
+<a class="nav-link" href="/projects/{{ project.name.as_str() }}/sprints?order=desc"{% if section == "sprints" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("run", "") %}{% endcall %}</span><span class="nav-link-title">Sprints</span></a>
 </li>
 <li class="nav-item{% if section == "releases" +%} active{% endif %}">
-<a class="nav-link" href="/projects/{{ project.name.as_str() }}/releases"{% if section == "releases" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("package", "") %}{% endcall %}</span><span class="nav-link-title">Releases</span></a>
+<a class="nav-link" href="/projects/{{ project.name.as_str() }}/releases?order=desc"{% if section == "releases" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("package", "") %}{% endcall %}</span><span class="nav-link-title">Releases</span></a>
 </li>
 <li class="nav-item{% if section == "tags" +%} active{% endif %}">
 <a class="nav-link" href="/projects/{{ project.name.as_str() }}/tags"{% if section == "tags" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("tags", "") %}{% endcall %}</span><span class="nav-link-title">Tags</span></a>

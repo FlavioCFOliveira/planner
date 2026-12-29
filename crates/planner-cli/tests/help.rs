@@ -364,6 +364,37 @@ fn fr_cli_022_after_is_an_unknown_option_and_the_help_states_the_interval() {
     assert!(!cards.contains("--order"), "{cards}");
 }
 
+/// FR-CLI-027: the help of `sprint list` and of `release list` states both filter options, the values
+/// of `--state`, how `--search` matches, and that the two combine.
+#[test]
+fn fr_cli_027_the_help_of_the_planning_lists_states_the_filter() {
+    for (noun, states) in [
+        ("sprint", &["planned", "active", "closed"][..]),
+        ("release", &["unreleased", "released"]),
+    ] {
+        let text = help(&[noun, "list"]);
+        // The help is wrapped: its words are compared.
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for part in [
+            "--state <STATE>",
+            "--search <TEXT>",
+            "whose name contains this text, ignoring letter case but not accents",
+            "`#<id>` selects only the",
+            "so are two different ones (`SINGLE_VALUE`)",
+            "two different texts are refused (`SINGLE_VALUE`)",
+            "combine with AND",
+        ] {
+            assert!(words.contains(part), "{noun}: {part}: {text}");
+        }
+        for state in states {
+            assert!(
+                text.contains(&format!("- {state}:")),
+                "{noun}: {state}: {text}"
+            );
+        }
+    }
+}
+
 /// The help texts the agent-driven test asked for (FR-SPR-009, FR-REL-005, FR-CLS-002/003/006,
 /// FR-KBN-031, FR-WI-014, FR-AUTH-064).
 #[test]

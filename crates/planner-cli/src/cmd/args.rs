@@ -100,6 +100,18 @@ impl PageArgs {
     }
 }
 
+/// Adds the filter of `sprint list` and of `release list` to `request`, each value as given: `state`,
+/// then `search` (FR-CLI-027).
+#[must_use]
+pub fn planning_filter(request: ApiRequest, state: &[Choice], search: &[String]) -> ApiRequest {
+    let request = state
+        .iter()
+        .fold(request, |request, state| request.query("state", &state.0));
+    search
+        .iter()
+        .fold(request, |request, text| request.query("search", text))
+}
+
 /// The Sprint and Release filters of the Gantt chart (FR-VIEW-006): ids only.
 #[derive(Debug, Args)]
 pub struct FilterArgs {

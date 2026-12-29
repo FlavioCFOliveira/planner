@@ -18,11 +18,12 @@ use planner_business_contracts::dto::{
     ActivityInput, ActivityItem, ActivityShow, BoardBase, BoardPatch, BoardReadInput,
     BulkEditFields, BulkEditInput, BulkEditParents, CardColumnView, CardMoveInput, CardPageInput,
     CardPlace, CardPlacesView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch,
-    CreationOptions, FilterField, FilterInput, FilterOp, GanttFilterInput, KindCounts, LinkRole,
-    NewBoardInput, NewColumnInput, NewCommentInput, NewMemberInput, NewReleaseInput,
-    NewSprintInput, NewTagInput, NewWorkItemInput, OpenIssues, OverviewSprint, PageInput,
-    PlanningItem, PlanningItems, PlanningTarget, Progress, ProjectOverview, ReleaseInput,
-    ReleasePatch, SprintPatch, SprintTime, TagPatch, UnassignedWork, UserInput, WorkItemCandidates,
+    CreationOptions, EmptyPlanningList, FilterField, FilterInput, FilterOp, GanttFilterInput,
+    KindCounts, LinkRole, ListOrder, NewBoardInput, NewColumnInput, NewCommentInput,
+    NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, OpenIssues,
+    OverviewSprint, PageInput, PlanningItem, PlanningItems, PlanningListInput, PlanningTarget,
+    Progress, ProjectOverview, ReleaseInput, ReleaseListView, ReleasePatch, SprintListView,
+    SprintPatch, SprintTime, TagPatch, UnassignedWork, UserInput, WorkItemCandidates,
     WorkItemListInput, WorkItemPatch, WorkItemTotals,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
@@ -47,7 +48,8 @@ use planner_data::photo_store::{IPhotoStore as _, PhotoFileName};
 use planner_data::repositories::BoardCardFilter;
 use planner_domain::entities::{NewProject, Session};
 use planner_domain::enums::{
-    AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, Role, WorkItemKind,
+    AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, ReleaseState, Role,
+    SprintState, WorkItemKind,
 };
 use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId, UserId};
 use planner_domain::values::{PhotoKey, ProjectName, SessionIdHash};
@@ -1666,6 +1668,458 @@ async fn fr_view_049_rows_refusals() {
             Code::NotFound,
         );
     }
+}
+
+// =============================================================================================
+// The Sprint list and the Release list
+// =============================================================================================
+
+/// A request of the Sprint or the Release list: the pairs of the filter, and a page of 50.
+fn planning_input(filter: &[(&str, &str)]) -> PlanningListInput {
+    let WorkItemListInput { filter, page } = rows_input(filter, "50", "0");
+    PlanningListInput { filter, page }
+}
+
+/// The Sprint list, read by the viewer.
+async fn sprint_list(p: &Proj, input: &PlanningListInput) -> SprintListView {
+    p.w.sprints_unit()
+        .list_sprints(&p.viewer_c(), p.name, input)
+        .await
+        .expect("Sprints")
+}
+
+/// The Release list, read by the viewer.
+async fn release_list(p: &Proj, input: &PlanningListInput) -> ReleaseListView {
+    p.w.releases_unit()
+        .list_releases(&p.viewer_c(), p.name, input)
+        .await
+        .expect("Releases")
+}
+
+/// The ids of the page, its total and the counts `planned`, `active`, `closed` and `all`.
+fn sprint_figures(view: &SprintListView) -> (Vec<u16>, u32, [u32; 4]) {
+    (
+        view.page.items.iter().map(|v| v.sprint.id.get()).collect(),
+        view.page.total,
+        [view.planned, view.active, view.closed, view.all],
+    )
+}
+
+/// The ids of the page, its total and the counts `unreleased`, `released` and `all`.
+fn release_figures(view: &ReleaseListView) -> (Vec<u16>, u32, [u32; 3]) {
+    (
+        view.page.items.iter().map(|v| v.release.id.get()).collect(),
+        view.page.total,
+        [view.unreleased, view.released, view.all],
+    )
+}
+
+/// The closed `Alpha 1`, the active `Alpha 2`, the planned `Beta 1`, `Versão 1` and `50%_done`.
+async fn five_sprints(p: &Proj) -> [u16; 5] {
+    let mut ids = [0; 5];
+    for (id, name) in ids
+        .iter_mut()
+        .zip(["Alpha 1", "Alpha 2", "Beta 1", "Versão 1", "50%_done"])
+    {
+        *id = p.sprint(name, "2026-06-01", "2026-06-14").await;
+    }
+    let (unit, caller) = (p.w.sprints_unit(), p.member_c());
+    for (id, close) in [(ids[0], true), (ids[1], false)] {
+        unit.activate_sprint(&caller, p.name, id)
+            .await
+            .expect("activate");
+        if close {
+            unit.close_sprint(&caller, p.name, id).await.expect("close");
+        }
+    }
+    ids
+}
+
+/// The released `1.0.0`, and the unreleased `1.1.0`, `2.0.0` and `Versão`.
+async fn four_releases(p: &Proj) -> [u16; 4] {
+    let mut ids = [0; 4];
+    for (id, name) in ids.iter_mut().zip(["1.0.0", "1.1.0", "2.0.0", "Versão"]) {
+        *id = p.release(name, None).await;
+    }
+    let on = ReleaseInput {
+        releaseddt: Some("2026-06-15".into()),
+    };
+    p.w.releases_unit()
+        .release_release(&p.member_c(), p.name, ids[0], &on)
+        .await
+        .expect("release");
+    ids
+}
+
+/// BR-SPR-004, FR-SPR-038: the state and the free text, alone and together, the total of the
+/// filtered list, and the counts under the filter without its state.
+#[tokio::test]
+async fn br_spr_004_the_sprint_list_is_filtered_and_counted() {
+    let p = Proj::new().await;
+    let [alpha1, alpha2, beta, versao, done] = five_sprints(&p).await;
+    let by_id = format!("#{beta}");
+    let padded = format!(" #000{beta} ");
+    let every = vec![alpha1, alpha2, beta, versao, done];
+    for (filter, ids, counts) in [
+        (&[][..], every.clone(), [3, 1, 1, 5]),
+        (
+            &[("state", "planned")],
+            vec![beta, versao, done],
+            [3, 1, 1, 5],
+        ),
+        (&[("state", "active")], vec![alpha2], [3, 1, 1, 5]),
+        (&[("state", "closed")], vec![alpha1], [3, 1, 1, 5]),
+        // The same value given twice counts once, as in the Work Item list.
+        (
+            &[("state", "active"), ("state", "active")],
+            vec![alpha2],
+            [3, 1, 1, 5],
+        ),
+        (&[("search", " ALPHA ")], vec![alpha1, alpha2], [0, 1, 1, 2]),
+        (
+            &[("search", "alpha"), ("state", "active")],
+            vec![alpha2],
+            [0, 1, 1, 2],
+        ),
+        (
+            &[("state", "planned"), ("search", "alpha")],
+            vec![],
+            [0, 1, 1, 2],
+        ),
+        (&[("search", "vERSÃO")], vec![versao], [1, 0, 0, 1]),
+        (&[("search", "versao")], vec![], [0, 0, 0, 0]),
+        (&[("search", "%")], vec![done], [1, 0, 0, 1]),
+        (&[("search", "_")], vec![done], [1, 0, 0, 1]),
+        (&[("search", by_id.as_str())], vec![beta], [1, 0, 0, 1]),
+        (&[("search", padded.as_str())], vec![beta], [1, 0, 0, 1]),
+        (&[("search", "#99")], vec![], [0, 0, 0, 0]),
+        // Beyond the id range, and beyond 64 bits.
+        (&[("search", "#65536")], vec![], [0, 0, 0, 0]),
+        (
+            &[("search", "#99999999999999999999999")],
+            vec![],
+            [0, 0, 0, 0],
+        ),
+        // Not only digits: text.
+        (&[("search", "#1a")], vec![], [0, 0, 0, 0]),
+        (&[("search", " \t ")], every.clone(), [3, 1, 1, 5]),
+        (&[("search", "")], every.clone(), [3, 1, 1, 5]),
+    ] {
+        let view = sprint_list(&p, &planning_input(filter)).await;
+        let total = u32::try_from(ids.len()).expect("small");
+        assert_eq!(sprint_figures(&view), (ids, total, counts), "{filter:?}");
+        assert_eq!(
+            view.empty,
+            (total == 0).then_some(EmptyPlanningList::Filter),
+            "{filter:?}"
+        );
+    }
+    let applied = sprint_list(
+        &p,
+        &planning_input(&[("search", " ALPHA "), ("state", "closed")]),
+    )
+    .await;
+    assert_eq!(applied.state, Some(SprintState::Closed));
+    assert_eq!(applied.search.as_deref(), Some("ALPHA"));
+    let none = sprint_list(&p, &planning_input(&[("search", "  ")])).await;
+    assert_eq!((none.state, none.search), (None, None));
+}
+
+/// BR-REL-003, FR-REL-031: as the Sprint list, the state being derived from `releaseddt`.
+#[tokio::test]
+async fn br_rel_003_the_release_list_is_filtered_and_counted() {
+    let p = Proj::new().await;
+    let [one, one_one, two, versao] = four_releases(&p).await;
+    let by_id = format!("#{two}");
+    for (filter, ids, counts) in [
+        (&[][..], vec![one, one_one, two, versao], [3, 1, 4]),
+        (
+            &[("state", "unreleased")],
+            vec![one_one, two, versao],
+            [3, 1, 4],
+        ),
+        (&[("state", "released")], vec![one], [3, 1, 4]),
+        (&[("search", "1.")], vec![one, one_one], [1, 1, 2]),
+        (
+            &[("search", "1."), ("state", "unreleased")],
+            vec![one_one],
+            [1, 1, 2],
+        ),
+        (&[("search", "VERSÃO")], vec![versao], [1, 0, 1]),
+        (&[("search", "versao")], vec![], [0, 0, 0]),
+        (&[("search", by_id.as_str())], vec![two], [1, 0, 1]),
+        (&[("search", "#65536")], vec![], [0, 0, 0]),
+        (
+            &[("search", " ")],
+            vec![one, one_one, two, versao],
+            [3, 1, 4],
+        ),
+    ] {
+        let view = release_list(&p, &planning_input(filter)).await;
+        let total = u32::try_from(ids.len()).expect("small");
+        assert_eq!(release_figures(&view), (ids, total, counts), "{filter:?}");
+        assert_eq!(
+            view.empty,
+            (total == 0).then_some(EmptyPlanningList::Filter),
+            "{filter:?}"
+        );
+    }
+    let applied = release_list(
+        &p,
+        &planning_input(&[("state", "released"), ("search", " 1. ")]),
+    )
+    .await;
+    assert_eq!(applied.state, Some(ReleaseState::Released));
+    assert_eq!(applied.search.as_deref(), Some("1."));
+}
+
+/// FR-SPR-038, FR-REL-031: the pages of the filtered list in both orders; a page beyond the end is
+/// empty and keeps its total and the counts.
+#[tokio::test]
+async fn fr_spr_038_the_pages_of_a_filtered_list() {
+    let p = Proj::new().await;
+    let [_, _, beta, versao, done] = five_sprints(&p).await;
+    let [_, one_one, two, last] = four_releases(&p).await;
+    for (order, offset, sprints, releases) in [
+        (None, "0", vec![beta, versao], vec![one_one, two]),
+        (Some("asc"), "2", vec![done], vec![last]),
+        (Some("desc"), "0", vec![done, versao], vec![last, two]),
+        (Some("desc"), "2", vec![beta], vec![one_one]),
+        (Some("asc"), "4", vec![], vec![]),
+    ] {
+        let asked = |state: &str| {
+            let mut input = planning_input(&[("state", state)]);
+            input.page.limit = Some("2".to_owned());
+            input.page.offset = Some(offset.to_owned());
+            input.page.order = order.map(str::to_owned);
+            input
+        };
+        let empty = sprints.is_empty().then_some(EmptyPlanningList::Filter);
+        let view = sprint_list(&p, &asked("planned")).await;
+        assert_eq!(sprint_figures(&view), (sprints, 3, [3, 1, 1, 5]));
+        assert_eq!(view.empty, empty);
+        assert_eq!(view.page.limit, 2);
+        assert_eq!(view.page.order.map(ListOrder::as_param), order);
+        let view = release_list(&p, &asked("unreleased")).await;
+        assert_eq!(release_figures(&view), (releases, 3, [3, 1, 4]));
+        assert_eq!(view.empty, empty);
+    }
+}
+
+/// Why a list is empty: the project has none and no filter is given, or anything else.
+#[tokio::test]
+async fn fr_spr_038_why_a_planning_list_is_empty() {
+    use planner_business_contracts::dto::EmptyPlanningList::{Filter, Project};
+    let p = Proj::new().await;
+    for (filter, empty) in [
+        (&[][..], Project),
+        (&[("search", "  ")], Project),
+        (&[("search", "x")], Filter),
+    ] {
+        let input = planning_input(filter);
+        assert_eq!(sprint_list(&p, &input).await.empty, Some(empty));
+        assert_eq!(release_list(&p, &input).await.empty, Some(empty));
+    }
+    let planned = sprint_list(&p, &planning_input(&[("state", "planned")])).await;
+    assert_eq!(planned.empty, Some(Filter));
+    let unreleased = release_list(&p, &planning_input(&[("state", "unreleased")])).await;
+    assert_eq!(unreleased.empty, Some(Filter));
+
+    p.sprint("S", "2026-06-01", "2026-06-14").await;
+    p.release("R", None).await;
+    let mut input = planning_input(&[]);
+    assert_eq!(sprint_list(&p, &input).await.empty, None);
+    assert_eq!(release_list(&p, &input).await.empty, None);
+    // Beyond the end of a list that has items.
+    input.page.offset = Some("50".to_owned());
+    assert_eq!(sprint_list(&p, &input).await.empty, Some(Filter));
+    assert_eq!(release_list(&p, &input).await.empty, Some(Filter));
+}
+
+/// FR-SPR-039, FR-REL-031: a wrong, an empty or a second state, a second free text, another field
+/// and another operator are refused, each entry naming its key; the detail of a wrong state gives
+/// the values accepted.
+#[tokio::test]
+async fn fr_spr_039_the_refusals_of_the_planning_filter() {
+    let p = Proj::new().await;
+    let (sprints, releases) = (p.w.sprints_unit(), p.w.releases_unit());
+    let caller = p.viewer_c();
+    // The refusals of a request to both lists, as the field, the code and the value of each entry.
+    let refused = async |filter: &[(&str, &str)]| {
+        let input = planning_input(filter);
+        let errors = [
+            (
+                sprints
+                    .list_sprints(&caller, p.name, &input)
+                    .await
+                    .expect_err("refused"),
+                "FR-SPR-039",
+            ),
+            (
+                releases
+                    .list_releases(&caller, p.name, &input)
+                    .await
+                    .expect_err("refused"),
+                "FR-REL-031",
+            ),
+        ];
+        errors.map(|(error, requirement)| {
+            assert_eq!(error.code(), Code::ValidationFailed, "{filter:?}");
+            let entries: Vec<_> = error
+                .errors()
+                .iter()
+                .map(|e| {
+                    assert_eq!(e.requirement, requirement, "{filter:?}");
+                    (e.field.to_string(), e.code, e.value.clone())
+                })
+                .collect();
+            (entries, error.detail().to_owned())
+        })
+    };
+    let entry = |field: &str, code: FieldCode, value: Option<&str>| {
+        (field.to_owned(), code, value.map(str::to_owned))
+    };
+    let malformed = |value| entry("state", FieldCode::Malformed, Some(value));
+
+    // No list has these; ` active ` is not trimmed.
+    for state in ["Active", "Released", "open", "", " active ", "None"] {
+        let [(sprint, of_sprint), (release, of_release)] = refused(&[("state", state)]).await;
+        assert_eq!(sprint, [malformed(state)]);
+        assert_eq!(release, [malformed(state)]);
+        assert!(of_sprint.contains("planned, active, closed"), "{of_sprint}");
+        assert!(of_release.contains("unreleased, released"), "{of_release}");
+    }
+    // The states of one list are not those of the other.
+    assert_eq!(
+        refused(&[("state", "released"), ("state", "planned")])
+            .await
+            .map(|(entries, _)| entries),
+        [[malformed("released")], [malformed("planned")]]
+    );
+    for (filter, expected) in [
+        (
+            &[("search", "a"), ("search", "b")][..],
+            vec![entry("search", FieldCode::SingleValue, None)],
+        ),
+        (
+            &[("kind", "task"), ("colour", "x"), ("state", "open")],
+            vec![
+                entry("kind", FieldCode::UnknownField, None),
+                entry("colour", FieldCode::UnknownField, None),
+            ],
+        ),
+        (
+            &[("no_assignee", "true")],
+            vec![entry("no_assignee", FieldCode::UnknownField, None)],
+        ),
+        (
+            &[("not[state]", "active"), ("or[state]", "closed")],
+            vec![
+                entry("not[state]", FieldCode::OperatorNotAllowed, None),
+                entry("or[state]", FieldCode::OperatorNotAllowed, None),
+            ],
+        ),
+        (
+            &[("not[search]", "a")],
+            vec![entry("not[search]", FieldCode::UnknownField, None)],
+        ),
+    ] {
+        for (entries, _) in refused(filter).await {
+            assert_eq!(entries, expected, "{filter:?}");
+        }
+    }
+    let two =
+        |a, b| planning_input(&[("state", a), ("state", b), ("search", "x"), ("search", "y")]);
+    let single = |error: BusinessError| -> Vec<(String, FieldCode)> {
+        let entries = error.errors().iter();
+        entries.map(|e| (e.field.to_string(), e.code)).collect()
+    };
+    let expected = [
+        ("state".to_owned(), FieldCode::SingleValue),
+        ("search".to_owned(), FieldCode::SingleValue),
+    ];
+    let error = sprints
+        .list_sprints(&caller, p.name, &two("planned", "closed"))
+        .await
+        .expect_err("refused");
+    assert_eq!(single(error), expected);
+    let error = releases
+        .list_releases(&caller, p.name, &two("released", "unreleased"))
+        .await
+        .expect_err("refused");
+    assert_eq!(single(error), expected);
+}
+
+/// FR-SPR-038, FR-REL-031: whoever may consult the project reads the lists, and only a writer has
+/// the flags; the role is judged before the filter, and the page before both.
+#[tokio::test]
+async fn fr_spr_038_who_reads_the_planning_lists() {
+    let p = Proj::new().await;
+    p.sprint("S", "2026-06-01", "2026-06-14").await;
+    p.release("R", None).await;
+    let (sprints, releases) = (p.w.sprints_unit(), p.w.releases_unit());
+    let all = planning_input(&[]);
+    for (caller, writes) in [
+        (p.owner_c(), true),
+        (p.member_c(), true),
+        (p.viewer_c(), false),
+    ] {
+        let view = sprints
+            .list_sprints(&caller, p.name, &all)
+            .await
+            .expect("Sprints");
+        let item = &view.page.items[0];
+        assert_eq!(
+            [
+                item.can_edit,
+                item.can_activate,
+                item.can_close,
+                item.can_delete
+            ],
+            [writes, writes, false, writes]
+        );
+        let view = releases
+            .list_releases(&caller, p.name, &all)
+            .await
+            .expect("Releases");
+        let item = &view.page.items[0];
+        assert_eq!(
+            [item.can_edit, item.can_release, item.can_delete],
+            [writes; 3]
+        );
+    }
+    let wrong = planning_input(&[("state", "x")]);
+    let outsider = p.outsider_c();
+    assert_role_refusal(
+        sprints.list_sprints(&outsider, p.name, &wrong).await,
+        None,
+        Role::Viewer,
+    );
+    assert_role_refusal(
+        releases.list_releases(&outsider, p.name, &wrong).await,
+        None,
+        Role::Viewer,
+    );
+    assert_code(
+        sprints.list_sprints(&outsider, "nowhere", &all).await,
+        Code::NotFound,
+    );
+    assert_code(
+        releases.list_releases(&outsider, "nowhere", &all).await,
+        Code::NotFound,
+    );
+    let mut page = wrong;
+    page.page.limit = Some("0".to_owned());
+    assert_field(
+        sprints.list_sprints(&outsider, p.name, &page).await,
+        "limit",
+        FieldCode::OutOfRange,
+    );
+    assert_field(
+        releases.list_releases(&outsider, p.name, &page).await,
+        "limit",
+        FieldCode::OutOfRange,
+    );
 }
 
 impl Proj {

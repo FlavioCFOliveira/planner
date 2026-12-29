@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, BulkEditResult, NewReleaseInput, PageInput, ReleaseInput, ReleasePatch,
-    ReleaseView, ResultPage,
+    BulkAssignmentInput, BulkEditResult, FilterInput, NewReleaseInput, PlanningListInput,
+    ReleaseInput, ReleaseListView, ReleasePatch, ReleaseView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::releases::IReleaseService;
@@ -14,7 +14,7 @@ use planner_data::page::LockMode;
 use planner_data::repositories::{AssignedTo, ReleaseFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{EntityError, NewRelease, Release};
-use planner_domain::enums::{AuditAction, ProjectAuditEntity};
+use planner_domain::enums::{AuditAction, ProjectAuditEntity, ReleaseState};
 use planner_domain::ids::ReleaseId;
 use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200, ProjectName};
@@ -24,13 +24,16 @@ use crate::internal::bulk_edit::{self, Direction, Target};
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
-use crate::internal::input::{Fields, invalid_field, page_request, project_path, trimmed};
+use crate::internal::filter::PlanningFilter;
+use crate::internal::input::{
+    Fields, PageAsked, invalid_field, page_request, project_path, trimmed,
+};
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::releases;
 use crate::internal::refusal::{conflict, entity_refusal, from_op, has_items, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
-use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
+use crate::internal::unit::{ProjectDeps, check_read_in, check_write, result_page, write_audit};
 
 /// The `Releases` unit (LA2 naming: `IReleaseService` / `ReleaseService`), over the data
 /// source `D`, the clock `C`, the central repositories `R` and the project repositories `P`
@@ -164,6 +167,62 @@ enum Change<'a> {
     Release(UtcDate),
     /// The deletion (FR-REL-016, FR-REL-020).
     Delete,
+}
+
+/// The Release list in `tx`, every statement on its one connection and snapshot: the permission
+/// check, the filter, the page and the counts by state under the filter without its state. The
+/// statement count does not depend on the number of Releases (FR-REL-031).
+async fn list_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    (input, request): (&FilterInput, &PageAsked),
+) -> Result<ReleaseListView, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let grant =
+        check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let can_write = grant.permission.allows(Need::Write);
+    let asked = PlanningFilter::<ReleaseState>::parse(input, "FR-REL-031")?;
+    let filter = ReleaseFilter {
+        state: asked.state,
+        search: asked.name_search(ReleaseId::new),
+    };
+    let page = releases::list::<B, P::Releases>(
+        repositories.releases(),
+        Some(&mut *tx),
+        name,
+        &filter,
+        request,
+    )
+    .await?;
+    let any_state = ReleaseFilter {
+        state: None,
+        ..filter
+    };
+    let counts = calls::releases_by_state::<B, P::Releases>(
+        repositories.releases(),
+        &mut *tx,
+        name,
+        &any_state,
+    )
+    .await?;
+    let all = counts.unreleased.saturating_add(counts.released);
+    let empty = page.items.is_empty().then(|| asked.why_empty(all));
+    Ok(ReleaseListView {
+        page: result_page(page, request, |item| view(item, can_write)),
+        state: asked.state,
+        search: asked.search,
+        unreleased: counts.unreleased,
+        released: counts.released,
+        all,
+        empty,
+    })
 }
 
 /// The transaction of a Release change: X on the Release (data-integrity-and-concurrency.md,
@@ -346,21 +405,27 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput,
-    ) -> Result<ResultPage<ReleaseView>, BusinessError> {
-        let request = page_request(page)?;
-        let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let can_write = grant.permission.allows(Need::Write);
-        let page = releases::list::<B, P::Releases>(
-            self.deps.project.releases(),
-            None,
-            grant.project.name(),
-            &ReleaseFilter {},
-            &request,
-        )
-        .await
-        .map_err(from_op)?;
-        Ok(result_page(page, &request, |r| view(r, can_write)))
+        input: &PlanningListInput,
+    ) -> Result<ReleaseListView, BusinessError> {
+        let request = page_request(&input.page)?;
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let (name, request) = (&name, &request);
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = list_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    (&input.filter, request),
+                )
+                .await;
+                (tx, result)
+            })
+            .await
     }
 
     async fn create_release(

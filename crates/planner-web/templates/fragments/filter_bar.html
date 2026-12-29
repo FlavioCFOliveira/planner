@@ -1,20 +1,19 @@
 {%- import "macros.html" as m -%}
 {#- The filter bar of the Work Item list and the boards (architecture.md, Board page, Filter bar;
-    board-dom-contract.md §3): the including page binds `bar` (`FilterBar`). A GET form: one
+    board-dom-contract.md §3), and of the Sprint and Release lists (FR-SPR-043, FR-REL-032): the
+    including page binds `bar` (`FilterBar`, or `StateBar`, which has no route of suggestions:
+    `fragments/state_values.html`). A GET form: one
     pill per applied value with its hidden input and a remove link to the canonical address
     without it, the free text as `search`, the order and the page size of the list when its
     address carries them, which every link keeps (FR-VIEW-054), Clear (the address without filter), Filter (submit,
     FR-PLT-011) and Cancel (reset: the pills and text the page was rendered with, FR-PLT-017).
     The server answers a submission with 303 to the canonical address (FR-VIEW-048). -#}
-<form novalidate class="filter-bar" method="get" action="{{ bar.path() }}" data-filter-bar data-filter-values-url="{{ bar.values_url() }}">{% if let Some(order) = bar.order %}<input type="hidden" name="order" value="{{ order.as_param() }}">{% endif %}{% if let Some(limit) = bar.limit %}<input type="hidden" name="limit" value="{{ limit }}">{% endif +%}
+<form novalidate class="filter-bar" method="get" action="{{ bar.path() }}" data-filter-bar{% if let Some(url) = bar.values_url() +%} data-filter-values-url="{{ url }}"{% endif %}>{% if let Some(order) = bar.order %}<input type="hidden" name="order" value="{{ order.as_param() }}">{% endif %}{% if let Some(limit) = bar.limit %}<input type="hidden" name="limit" value="{{ limit }}">{% endif +%}
 <div class="form-control filter-bar-box">{% call m::icon("search", "") %}{% endcall %}
 <span class="filter-tokens" data-filter-tokens>
-{%- for (t, token) in bar.filter.tokens.iter().enumerate() %}
-{%- let label = crate::templates::filter_bar::field_label(token.field) %}
-{%- let key = crate::filter::key(token.field, token.op) %}
-{%- for (v, value) in token.values.iter().enumerate() %}
-<span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">{{ label }}</span><span class="filter-token-op">{{ token.op.symbol() }}</span><span class="filter-token-value">{% call m::filter_value(value) %}{% endcall %}</span><input type="hidden" name="{{ key }}" value="{{ crate::filter::text(value) }}"><a class="btn-close" href="{{ bar.remove(t, v) }}" data-filter-remove aria-label="Remove filter {{+ label +}} {{+ token.op.symbol() +}} {{+ crate::templates::filter_bar::plain(value) }}"></a></span>
-{%- endfor %}
+{%- for pill in bar.pills() %}
+{%- let label = crate::templates::filter_bar::field_label(pill.field) %}
+<span class="tag filter-token" data-filter-token data-filter-applied><span class="filter-token-field">{{ label }}</span><span class="filter-token-op">{{ pill.op.symbol() }}</span><span class="filter-token-value">{% call m::pill_value(pill.value) %}{% endcall %}</span><input type="hidden" name="{{ crate::filter::key(pill.field, pill.op) }}" value="{{ pill.value.text() }}"><a class="btn-close" href="{{ pill.remove }}" data-filter-remove aria-label="Remove filter {{+ label +}} {{+ pill.op.symbol() +}} {{+ pill.value.plain() }}"></a></span>
 {%- endfor %}
 </span>
 <span class="tag filter-token filter-token-pending" data-filter-pending hidden><span class="filter-token-field" data-filter-pending-field></span><span class="filter-token-op" data-filter-pending-op></span></span>

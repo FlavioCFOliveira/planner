@@ -188,7 +188,7 @@ where
             repositories.sprints(),
             Some(&mut *tx),
             name,
-            &SprintFilter {},
+            &SprintFilter::default(),
         )
         .await?
         .into_iter()
@@ -204,7 +204,7 @@ where
             repositories.releases(),
             Some(&mut *tx),
             name,
-            &ReleaseFilter {},
+            &ReleaseFilter::default(),
         )
         .await?
         .into_iter()

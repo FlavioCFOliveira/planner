@@ -58,13 +58,14 @@ Ids are distinct types, so ids of different entities cannot be confused at compi
 
 ## Enumerations
 
-Each variant maps one-to-one to the ENUM literal in the schema. `as_str` gives the literal and `from_literal` reads it: it is the same in the API, the pages and the storage.
+Each variant maps one-to-one to the ENUM literal in the schema. `as_str` gives the literal and `from_literal` reads it: it is the same in the API, the pages and the storage. The trait `ILiteralEnum` gives the literals and `from_literal` to code generic over the enumeration.
 
 | Enum | Variants → DB literal | Source |
 |------|-----------------------|--------|
 | `WorkItemKind` | `Epic` `epic`, `Feature` `feature`, `UserStory` `userstory`, `Task` `task`, `Defect` `defect`, `Refactoring` `refactoring`, `Spike` `spike`, `Issue` `issue` | FR-WI-001 |
 | `CommentKind` | `Hypothesis`, `Test`, `Finding`, `Decision`, `Progress`, `Update`, `Note`, `Question`, `FollowUp` (`FOLLOW-UP`), `Blocker`, `Handoff`, `Assumption`, `Risk`, `Review`, `Debt`. The literal is the upper-case name. | BR-CMT-001 |
 | `SprintState` | `Planned`, `Active`, `Closed` | FR-SPR-005 |
+| `ReleaseState` | `Unreleased`, `Released`. Not stored: `Release::state` derives it from `releaseddt`, and `has_releaseddt` tells the storage which rows are in it. | FR-REL-004, BR-REL-003 |
 | `Role` | `Owner`, `Member`, `Viewer` | FR-ACC-002, BR-ACC-001 |
 | `TokenKind` | `Login` `login`, `SetupToken` `setup-token` | FR-AUTH-062 |
 | `AuditAction` | `Create`, `Modify`, `Delete` | audit-log.md Inputs / Outputs |
@@ -279,6 +280,7 @@ pub struct Release {
 | `NewRelease::new(name, desc, plandt)` | Always unreleased: takes no `releaseddt`. | FR-REL-004, FR-REL-010, FR-REL-011, FR-REL-013, DM6 |
 | `rename(name)`, `set_desc(desc)`, `set_plandt(plandt)` | Refuse a released Release. | FR-REL-019 |
 | `release(date)` | `releaseddt` = `date`. Refuses a released Release. | FR-REL-013, FR-REL-019 |
+| `state()` | `ReleaseState`, by `is_released()`. | FR-REL-004 |
 | `is_released()`, `can_edit()`, `can_release()`, `can_delete()` | As for a Sprint, for the methods, the deletion and the flags of `ReleaseView` (rmp #302). | FR-REL-019, FR-REL-020 |
 
 | Invariant | Source | Where |

@@ -20,7 +20,8 @@ pub const API_LIST_KEYS: &[&str] = &["limit", "offset", "order"];
 /// The page parameters of a column's cards on `/api/v1`, which have one order.
 pub const API_CARD_KEYS: &[&str] = &["limit", "offset"];
 
-/// The page parameters of the Work Item list of the WEBSITE.
+/// The page parameters of the Work Item list, of the Sprint list and of the Release list of the
+/// WEBSITE.
 pub const WEB_LIST_KEYS: &[&str] = &["page", "limit", "order"];
 
 /// The page parameters of a column's cards on the WEBSITE.
@@ -505,6 +506,39 @@ impl QueryText for &str {
     }
 }
 
+/// The canonical query of the Sprint list and of the Release list, without `?` (FR-SPR-044,
+/// FR-REL-032; web-api.md Sprint and Release filter): `state`, then `search`, each when the filter
+/// has it, written as [`Canonical`] writes them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StateQuery<'a> {
+    /// The literal of the state applied.
+    pub state: Option<&'static str>,
+    /// The free text applied.
+    pub search: Option<&'a str>,
+}
+
+impl fmt::Display for StateQuery<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(state) = self.state {
+            let key = key(&FilterField::State, &FilterOp::Is);
+            write!(f, "{key}={}", Encoded(state))?;
+        }
+        if let Some(search) = self.search {
+            if self.state.is_some() {
+                f.write_char('&')?;
+            }
+            write!(f, "{SEARCH_KEY}={}", Encoded(search))?;
+        }
+        Ok(())
+    }
+}
+
+impl QueryText for StateQuery<'_> {
+    fn is_empty(&self) -> bool {
+        self.state.is_none() && self.search.is_none()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! The canonical serialiser (testing.md, Unit tests; web-api.md Work Item filter,
@@ -752,5 +786,24 @@ mod tests {
             }
             .is_empty()
         );
+    }
+
+    /// FR-SPR-044, FR-REL-032: `state` before `search`, the text percent-encoded, nothing for no
+    /// filter.
+    #[test]
+    fn the_query_of_a_state_and_a_free_text() {
+        let query = |state, search| StateQuery { state, search };
+        for (query, text) in [
+            (query(None, None), ""),
+            (query(Some("active"), None), "state=active"),
+            (query(None, Some("#3")), "search=%233"),
+            (
+                query(Some("closed"), Some("Versão 1&2")),
+                "state=closed&search=Vers%C3%A3o%201%262",
+            ),
+        ] {
+            assert_eq!(query.to_string(), text);
+            assert_eq!(QueryText::is_empty(&query), text.is_empty(), "{text}");
+        }
     }
 }

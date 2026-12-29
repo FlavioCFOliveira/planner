@@ -7,7 +7,7 @@
 //! `IBoardCardRepository::page_up_to` and `IBoardCardRepository::count_by_column`. It is not a generated `Filter` (R2, CG8): its
 //! lists and repeated `EXISTS` vary in length.
 
-use planner_domain::enums::WorkItemKind;
+use planner_domain::enums::{ReleaseState, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId, TagId, UserId, WorkItemId};
 
 /// The conditions of a filtered Work Item list or card page, joined with `AND`, and the free
@@ -100,15 +100,6 @@ pub enum Condition {
     Never,
 }
 
-/// The state of a Release a `release` special value names (FR-REL-004).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ReleaseState {
-    /// `releaseddt` set.
-    Released,
-    /// `releaseddt` NULL.
-    Unreleased,
-}
-
 /// The free text of a query (FR-VIEW-041).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Search {
@@ -117,4 +108,17 @@ pub enum Search {
     Title(String),
     /// `#<digits>`: only the Work Item of this id.
     Id(WorkItemId),
+}
+
+/// The free text of a Sprint or Release list, `I` being the id of the table (BR-SPR-004,
+/// BR-REL-003): FR-VIEW-041 over `name`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameSearch<I> {
+    /// The name contains the text, ignoring letter case only: the text as the business layer
+    /// trimmed it; the data layer builds its escaped `LIKE` pattern.
+    Name(String),
+    /// `#<digits>`: only the row of this id.
+    Id(I),
+    /// `#<digits>` beyond the id range: no row.
+    Nothing,
 }

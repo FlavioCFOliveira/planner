@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, BulkEditResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
-    SprintView,
+    BulkAssignmentInput, BulkEditResult, FilterInput, NewSprintInput, PlanningListInput,
+    SprintListView, SprintPatch, SprintView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::sprints::ISprintService;
@@ -14,7 +14,7 @@ use planner_data::page::LockMode;
 use planner_data::repositories::{AssignedTo, SprintFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewSprint, Sprint};
-use planner_domain::enums::{AuditAction, ProjectAuditEntity};
+use planner_domain::enums::{AuditAction, ProjectAuditEntity, SprintState};
 use planner_domain::ids::SprintId;
 use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200, ProjectName};
@@ -24,13 +24,14 @@ use crate::internal::bulk_edit::{self, Direction, Target};
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
-use crate::internal::input::{Fields, page_request, project_path};
+use crate::internal::filter::PlanningFilter;
+use crate::internal::input::{Fields, PageAsked, page_request, project_path};
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::sprints;
 use crate::internal::refusal::{conflict, entity_refusal, from_op, has_items, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
-use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
+use crate::internal::unit::{ProjectDeps, check_read_in, check_write, result_page, write_audit};
 
 /// The `Sprints` unit (LA2 naming: `ISprintService` / `SprintService`), over the data source
 /// `D`, the clock `C`, the central repositories `R` and the project repositories `P`
@@ -154,6 +155,66 @@ enum Change<'a> {
     Close,
     /// The deletion (FR-SPR-021, FR-SPR-023).
     Delete,
+}
+
+/// The Sprint list in `tx`, every statement on its one connection and snapshot: the permission
+/// check, the filter, the page and the counts by state under the filter without its state. The
+/// statement count does not depend on the number of Sprints (FR-SPR-039).
+async fn list_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    (input, request): (&FilterInput, &PageAsked),
+) -> Result<SprintListView, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    let grant =
+        check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let can_write = grant.permission.allows(Need::Write);
+    let asked = PlanningFilter::<SprintState>::parse(input, "FR-SPR-039")?;
+    let filter = SprintFilter {
+        state: asked.state,
+        search: asked.name_search(SprintId::new),
+    };
+    let page = sprints::list::<B, P::Sprints>(
+        repositories.sprints(),
+        Some(&mut *tx),
+        name,
+        &filter,
+        request,
+    )
+    .await?;
+    let any_state = SprintFilter {
+        state: None,
+        ..filter
+    };
+    let counts = calls::sprints_by_state::<B, P::Sprints>(
+        repositories.sprints(),
+        &mut *tx,
+        name,
+        &any_state,
+    )
+    .await?;
+    let all = counts
+        .planned
+        .saturating_add(counts.active)
+        .saturating_add(counts.closed);
+    let empty = page.items.is_empty().then(|| asked.why_empty(all));
+    Ok(SprintListView {
+        page: result_page(page, request, |item| view(item, can_write)),
+        state: asked.state,
+        search: asked.search,
+        planned: counts.planned,
+        active: counts.active,
+        closed: counts.closed,
+        all,
+        empty,
+    })
 }
 
 /// The transaction of a Sprint change: X on the Sprint (data-integrity-and-concurrency.md, Rule
@@ -348,21 +409,27 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput,
-    ) -> Result<ResultPage<SprintView>, BusinessError> {
-        let request = page_request(page)?;
-        let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let can_write = grant.permission.allows(Need::Write);
-        let page = sprints::list::<B, P::Sprints>(
-            self.deps.project.sprints(),
-            None,
-            grant.project.name(),
-            &SprintFilter {},
-            &request,
-        )
-        .await
-        .map_err(from_op)?;
-        Ok(result_page(page, &request, |s| view(s, can_write)))
+        input: &PlanningListInput,
+    ) -> Result<SprintListView, BusinessError> {
+        let request = page_request(&input.page)?;
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let (name, request) = (&name, &request);
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = list_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    (&input.filter, request),
+                )
+                .await;
+                (tx, result)
+            })
+            .await
     }
 
     async fn create_sprint(

@@ -4,8 +4,8 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    BulkAssignmentInput, BulkEditResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
-    SprintView,
+    BulkAssignmentInput, BulkEditResult, NewSprintInput, PlanningListInput, SprintListView,
+    SprintPatch, SprintView,
 };
 use crate::error::BusinessError;
 
@@ -14,14 +14,15 @@ use crate::error::BusinessError;
 /// Reads need `read`; writes need `read+write` (FR-SPR-013). Writes are audited with `entity`
 /// `sprint` (FR-SPR-014).
 pub trait ISprintService: Send + Sync {
-    /// The Sprints of the project with their flags (FR-SPR-001, FR-SPR-002; LA29).
+    /// The Sprints of the project under a state and a free text, with their flags and their counts by
+    /// state (FR-SPR-001, FR-SPR-002, FR-SPR-038, BR-SPR-004; LA29). A filter outside FR-SPR-039 is `VALIDATION_FAILED`.
     /// `GET /projects/{p}/sprints`.
     fn list_sprints(
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput,
-    ) -> impl Future<Output = Result<ResultPage<SprintView>, BusinessError>> + Send;
+        input: &PlanningListInput,
+    ) -> impl Future<Output = Result<SprintListView, BusinessError>> + Send;
 
     /// Creates a `planned` Sprint (FR-SPR-003, FR-SPR-006, FR-SPR-015…018, FR-SPR-024).
     /// `POST /projects/{p}/sprints`.

@@ -26,6 +26,9 @@
       {"field": f, "flag": s}              -- a `bool` field: true adds the condition s
                                               (no `?`), false drops it,
     is never required.
+  * `count_by`, optional and of a project table only: `{"name": n, "sql": s, "type": t}` gives
+    `count_by_<n>`, the rows matching the filter counted per value of the expression s, read
+    as the Rust type t.
 
   `audit_checkpoint` is absent from the map too: the repository of `audit_log` reads and writes its
   one row by hand (database-schema.md D34).
@@ -107,13 +110,28 @@
     "repository": "ISprintRepository",
     "caps": "RCUD",
     "mutable": ["name", "goal", "startdt", "enddt", "state"],
-    "filter": [],
+    "filter": [
+      {"field": "state", "column": "state"},
+      {"field": "id", "column": "id"},
+      {"field": "name", "sql": "t.`name` COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!'",
+       "binds": 1, "type_column": "name"},
+      {"field": "nothing", "flag": "FALSE"},
+    ],
+    "count_by": {"name": "state", "sql": "t.`state`", "type": "String"},
   },
   "releases": {
     "repository": "IReleaseRepository",
     "caps": "RCUD",
     "mutable": ["name", "description", "plandt", "releaseddt"],
-    "filter": [],
+    "filter": [
+      {"field": "released", "flag": "t.`releaseddt` IS NOT NULL"},
+      {"field": "unreleased", "flag": "t.`releaseddt` IS NULL"},
+      {"field": "id", "column": "id"},
+      {"field": "name", "sql": "t.`name` COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!'",
+       "binds": 1, "type_column": "name"},
+      {"field": "nothing", "flag": "FALSE"},
+    ],
+    "count_by": {"name": "state", "sql": "t.`releaseddt` IS NOT NULL", "type": "bool"},
   },
   "work_items": {
     "repository": "IWorkItemRepository",

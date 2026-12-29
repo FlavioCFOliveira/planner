@@ -499,7 +499,7 @@ where
         repositories.sprints(),
         Some(&mut *tx),
         name,
-        &SprintFilter {},
+        &SprintFilter::default(),
     )
     .await?;
     let context = RowContext::new(&sprints, today);
@@ -857,7 +857,7 @@ where
             self.deps.project.sprints(),
             None,
             name,
-            &SprintFilter {},
+            &SprintFilter::default(),
         )
         .await
         .map_err(from_op)
@@ -869,7 +869,7 @@ where
             self.deps.project.releases(),
             None,
             name,
-            &ReleaseFilter {},
+            &ReleaseFilter::default(),
         )
         .await
         .map_err(from_op)

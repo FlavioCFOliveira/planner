@@ -33,7 +33,7 @@ use axum::extract::multipart::MultipartError;
 use axum::extract::rejection::FormRejection;
 use axum::extract::{FromRequest, FromRequestParts, MatchedPath, Multipart, Path, Query, Request};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
@@ -51,6 +51,7 @@ use super::switcher::{self, PageRoute, ShownProject};
 use crate::error::{
     PresentationCode, PresentationRefusal, request_id_in, retry_after_of, status_of,
 };
+use crate::filter::QueryText;
 use crate::http::p2_rate_limit::RateLimits;
 use crate::http::p4_origin::{PublicOrigin, origin_allowed};
 use crate::http::p6_request_parsing::no_parameter;
@@ -753,6 +754,32 @@ impl ListRequest {
         }
     }
 
+    /// The answer to an address of a filtered list that is not the canonical one, `path` with the
+    /// canonical filter `filter`, the order, the page size and the page: 303 to it, at the last page
+    /// when the one asked for is beyond it. `None` when `uri` is that address (FR-VIEW-048,
+    /// FR-SPR-044, FR-PLT-032).
+    #[must_use]
+    pub fn canonical<T>(
+        &self,
+        uri: &Uri,
+        path: &str,
+        filter: impl QueryText,
+        shown: &ResultPage<T>,
+    ) -> Option<Response> {
+        let at = self.at(shown);
+        let address = ListAddress {
+            path,
+            query: filter,
+            order: at.order,
+            limit: at.limit,
+        };
+        let page = pagination::beyond(self.page, shown.total, shown.limit).unwrap_or(self.page);
+        let canonical = pagination::href(address, page).to_string();
+        // A canonical filter carries no `?` of its own.
+        let query = canonical.split_once('?').map_or("", |(_, query)| query);
+        (uri.query().unwrap_or_default() != query).then(|| render::see_other_to(&canonical))
+    }
+
     /// The answer to a page beyond the last one of `shown`: 303 to the same address, `path` with
     /// `query`, the order and the page size, at the last page (FR-PLT-032). `None` when the page exists.
     #[must_use]
@@ -771,20 +798,33 @@ impl ListRequest {
     }
 }
 
+/// Whether the request was sent from the page at the path `list`, as `HX-Current-URL` says; `None`
+/// without that header.
+fn sent_from(public: &PublicOrigin, headers: &HeaderMap, list: &str) -> Option<bool> {
+    let url = headers.get(&HX_CURRENT_URL)?;
+    let path = url
+        .to_str()
+        .ok()
+        .and_then(|url| public.same_origin_path(url))
+        .and_then(|path| path.split('?').next());
+    Some(path == Some(list))
+}
+
+/// True when the request was sent from the list at the path `list`: a change made there is answered
+/// with `HX-Refresh`, so its rows, counts and block are up to date, and its forms open in a dialog
+/// (FR-SPR-049, FR-SPR-050, FR-REL-032). From an item page, and without the header, false.
+#[must_use]
+pub fn is_from_list(public: &PublicOrigin, headers: &HeaderMap, list: &str) -> bool {
+    sent_from(public, headers, list) == Some(true)
+}
+
 /// The answer to a deletion from the list shown at the path `list`: 200 empty with
 /// `HX-Refresh`, so the list, its total and its block stay true; without it when the deletion
 /// was sent from another page, as a Sprint deleted on its own item page (web-api.md List pages,
 /// Writes: tables).
 #[must_use]
 pub fn deleted_from(public: &PublicOrigin, headers: &HeaderMap, list: &str) -> Response {
-    let elsewhere = headers.get(&HX_CURRENT_URL).is_some_and(|url| {
-        url.to_str()
-            .ok()
-            .and_then(|url| public.same_origin_path(url))
-            .and_then(|path| path.split('?').next())
-            != Some(list)
-    });
-    if elsewhere {
+    if sent_from(public, headers, list) == Some(false) {
         render::empty()
     } else {
         render::refresh()
@@ -1236,6 +1276,52 @@ mod tests {
                 response.headers().contains_key("hx-refresh"),
                 refreshed,
                 "{current:?}"
+            );
+            // Without the header, a form or a change is not known to be of the list.
+            assert_eq!(
+                is_from_list(&public(), &headers(&pairs), "/projects/a/sprints"),
+                refreshed && current.is_some(),
+                "{current:?}"
+            );
+        }
+    }
+
+    /// FR-SPR-044, FR-PLT-032: the canonical address is answered, any other sent to it.
+    #[test]
+    fn a_filtered_list_is_shown_at_its_canonical_address() {
+        use crate::filter::StateQuery;
+
+        let shown = ResultPage {
+            items: vec![0_u8],
+            total: 60,
+            limit: 50,
+            offset: 0,
+            order: None,
+        };
+        let filter = StateQuery {
+            state: Some("active"),
+            search: Some("a b"),
+        };
+        for (page, query, want) in [
+            (1, "state=active&search=a%20b", None),
+            (2, "state=active&search=a%20b&page=2", None),
+            (1, "search=a+b&state=active", Some("")),
+            (9, "state=active&search=a%20b&page=9", Some("&page=2")),
+        ] {
+            let uri: Uri = format!("/projects/a/sprints?{query}").parse().expect("uri");
+            let answer = ListRequest::new(page, None, None).canonical(
+                &uri,
+                "/projects/a/sprints",
+                filter,
+                &shown,
+            );
+            let location = answer.map(|r| r.headers()[header::LOCATION].clone());
+            let want =
+                want.map(|rest| format!("/projects/a/sprints?state=active&search=a%20b{rest}"));
+            assert_eq!(
+                location.as_ref().map(|l| l.to_str().expect("text")),
+                want.as_deref(),
+                "{query}"
             );
         }
     }

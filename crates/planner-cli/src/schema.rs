@@ -1720,7 +1720,7 @@ fn conventions() -> Value {
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
         "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z); its seconds and its Z may be left out; every date is from {date-first} to {date-last}, in UTC",
         "users": "users are designated by their numeric user id, in output and in every argument, except --user of member add, member set-role, member remove and wi assign, --assignee of wi create and wi bulk-edit, and the assignee filter options (--assignee, --not-assignee, --or-assignee) of wi list, board show and board cards, which take a user id (digits only) or the user's e-mail address, compared ignoring letter case among active users (the filter options also take None, Any and Me, exact): no match is NOT_FOUND (for a membership verb run planner member search to find the id; for an assignee run planner member list), several are ACC_USER_AMBIGUOUS with matching_users",
-        "filter": "wi list, board show and board cards take the filter options: --<field> is \"is\", --not-<field> \"is not one of\", --or-<field> \"is one of\", for the fields assignee, tag, sprint, release, kind, parent (and --state on wi list), plus --search, the free text matched in the title ignoring letter case (#<id> selects that Work Item); each option is repeatable and sends one value per occurrence; options of different keys and the free text combine with AND; a repeated --tag means every tag given; at most {filter-tokens-max} tokens (each --tag value one token) and {filter-values-max} values per option; special_values ({filter-special-values}) are exact, case included, and None and Any go only with the plain option and alone; a value that names nothing is NOT_FOUND with filter_value; the board filter applies to every column, open and closed included, and to each column's count",
+        "filter": "wi list, board show and board cards take the filter options: --<field> is \"is\", --not-<field> \"is not one of\", --or-<field> \"is one of\", for the fields assignee, tag, sprint, release, kind, parent (and --state on wi list), plus --search, the free text matched in the title ignoring letter case (#<id> selects that Work Item); each option is repeatable and sends one value per occurrence; options of different keys and the free text combine with AND; a repeated --tag means every tag given; at most {filter-tokens-max} tokens (each --tag value one token) and {filter-values-max} values per option; special_values ({filter-special-values}) are exact, case included, and None and Any go only with the plain option and alone; a value that names nothing is NOT_FOUND with filter_value; the board filter applies to every column, open and closed included, and to each column's count; sprint list and release list take only --state and --search, one value each, combined with AND, --search being matched in the name by the same rules (#<id> selects that Sprint or Release)",
         "tags": "a tag argument (type TAG) takes the tag id (digits only) or its written form, name for a simple tag or name::value for a scoped tag, matched exactly; it is sent as given and the server resolves it; one that names no tag is NOT_FOUND (exit 5) with missing_tags, the values given that name none, and its detail names planner tag list; in a filter option an id is replaced by its written form, which the CLI reads from the tag list, and an id of no tag is the local NOT_FOUND (exit 5)",
         "credentials": "log in once with planner auth login; the CLI refreshes its token by itself and never logs in on its own; PLANNER_TOKEN with PLANNER_DEVICE_ID supplies a setup token (planner auth setup-token), which takes precedence over the stored token; PLANNER_SERVER_URL overrides the configured server URL",
     })
@@ -3201,8 +3201,17 @@ mod tests {
             ),
             ("comment list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
             ("tag list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
-            ("sprint list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
-            ("release list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
+            // FR-SPR-039, FR-REL-031: the filter.
+            (
+                "sprint list",
+                true,
+                json!(["MALFORMED", "OUT_OF_RANGE", "SINGLE_VALUE"]),
+            ),
+            (
+                "release list",
+                true,
+                json!(["MALFORMED", "OUT_OF_RANGE", "SINGLE_VALUE"]),
+            ),
             ("board list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
             (
                 "board cards",
@@ -3675,6 +3684,36 @@ mod tests {
         assert_eq!(state["type"], "STATE");
         assert_eq!(state["values"][0]["value"], "open");
         assert_eq!(state["values"][1]["value"], "closed");
+
+        // FR-CLI-027: the filter of the Sprint and Release lists, with the states of each.
+        for (noun, states) in [
+            ("sprint", json!(["planned", "active", "closed"])),
+            ("release", json!(["unreleased", "released"])),
+        ] {
+            let list = command_doc(&doc, &[noun, "list"]);
+            assert_eq!(
+                list["output"],
+                if noun == "sprint" {
+                    "Page<Sprint>"
+                } else {
+                    "Page<Release>"
+                }
+            );
+            let state = argument_doc(list, "--state");
+            assert_eq!(state["allowed_values"], states, "{noun}");
+            assert_eq!(state["required"], false, "{noun}");
+            assert_eq!(state["type"], "STATE", "{noun}");
+            let search = argument_doc(list, "--search");
+            assert_eq!(search["type"], "TEXT", "{noun}");
+            assert_eq!(search["required"], false, "{noun}");
+            for text in ["name", "letter case but not accents", "`#<id>`"] {
+                let help = search["description"].as_str().unwrap();
+                assert!(help.contains(text), "{noun}: {text}: {help}");
+            }
+            let part = select(Some(noun), Some("list")).expect("list");
+            let filter = part["conventions"]["filter"].as_str().expect("filter");
+            assert!(filter.contains("sprint list and release list"), "{filter}");
+        }
 
         for noun in ["sprint", "release"] {
             for verb in ["assign", "unassign"] {

@@ -16,7 +16,9 @@ use planner_domain::entities::{
     NewWorkItem, Project, ProjectRole, ProjectSettings, RefreshCredential, Release, Session,
     Sprint, Tag, Token, User, WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity, ProjectState, WorkItemKind};
+use planner_domain::enums::{
+    PlatformAuditEntity, ProjectAuditEntity, ProjectState, ReleaseState, SprintState, WorkItemKind,
+};
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
     ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
@@ -34,7 +36,7 @@ use crate::capabilities::{
 };
 use crate::error::DataError;
 use crate::page::{LockMode, Page, PageRequest};
-use crate::query::WorkItemQuery;
+use crate::query::{NameSearch, WorkItemQuery};
 
 // =============================================================================================
 // Central database `planner`
@@ -464,9 +466,26 @@ pub trait IProjectSettingsRepository<B: IDataBackend>:
 
 // --- sprints ---------------------------------------------------------------------------------
 
-/// Conditions of a `sprints` list. No condition is defined yet (R2).
+/// Conditions of a `sprints` list, combined by AND (R2); the default has none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SprintFilter {}
+pub struct SprintFilter {
+    /// Only Sprints in this state.
+    pub state: Option<SprintState>,
+    /// Only the Sprints that this free text finds.
+    pub search: Option<NameSearch<SprintId>>,
+}
+
+/// How many Sprints are in each state, as [`ISprintRepository::count_by_state`] counts them: a fact
+/// row (R4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SprintCounts {
+    /// `planned`.
+    pub planned: u32,
+    /// `active`.
+    pub active: u32,
+    /// `closed`.
+    pub closed: u32,
+}
 
 /// Repository of `planner_<project>`.`sprints` (R C U D).
 pub trait ISprintRepository<B: IDataBackend>:
@@ -493,13 +512,36 @@ pub trait ISprintRepository<B: IDataBackend>:
         project: &ProjectName,
         mode: LockMode,
     ) -> impl Future<Output = Result<Option<SprintId>, DataError>> + Send;
+
+    /// The Sprints matching `filter` counted by state, in one statement. Plain read.
+    fn count_by_state(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        filter: &SprintFilter,
+    ) -> impl Future<Output = Result<SprintCounts, DataError>> + Send;
 }
 
 // --- releases --------------------------------------------------------------------------------
 
-/// Conditions of a `releases` list. No condition is defined yet (R2).
+/// Conditions of a `releases` list, combined by AND (R2); the default has none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReleaseFilter {}
+pub struct ReleaseFilter {
+    /// Only Releases in this state.
+    pub state: Option<ReleaseState>,
+    /// Only the Releases that this free text finds.
+    pub search: Option<NameSearch<ReleaseId>>,
+}
+
+/// How many Releases are in each state, as [`IReleaseRepository::count_by_state`] counts them: a fact
+/// row (R4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReleaseCounts {
+    /// Without a `releaseddt`.
+    pub unreleased: u32,
+    /// With a `releaseddt`.
+    pub released: u32,
+}
 
 /// Repository of `planner_<project>`.`releases` (R C U D).
 pub trait IReleaseRepository<B: IDataBackend>:
@@ -509,6 +551,13 @@ pub trait IReleaseRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
+    /// The Releases matching `filter` counted by state, in one statement. Plain read.
+    fn count_by_state(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        filter: &ReleaseFilter,
+    ) -> impl Future<Output = Result<ReleaseCounts, DataError>> + Send;
 }
 
 // --- work_items ------------------------------------------------------------------------------

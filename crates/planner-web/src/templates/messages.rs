@@ -15,6 +15,7 @@ use planner_business_contracts::dto::{
     MAX_BULK_ITEMS, MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS,
 };
 use planner_domain::entities::MAX_TAG_COLUMNS;
+use planner_domain::enums::{ReleaseState, SprintState};
 use planner_domain::values::{
     CliDeviceId, Email, LONG_TEXT_MAX_BYTES, Name64, Name200, ProjectName, TagName, TagValue,
     Title, WipLimit,
@@ -81,6 +82,11 @@ const DROP_POSITION: &str = "The drop position is incomplete.";
 /// "Use at most `limit` characters."
 fn at_most(limit: usize) -> String {
     format!("Use at most {limit} characters.")
+}
+
+/// "Use one of these values: …", `literals` being those that the business layer accepts.
+fn one_of(literals: &[&str]) -> String {
+    format!("Use one of these values: {}.", literals.join(", "))
 }
 
 /// `number` with a comma between its groups of three digits.
@@ -191,6 +197,18 @@ fn field_messages() -> Vec<FieldMessage> {
         on("MALFORMED", "tags", FROM_LIST),
         on("MALFORMED", "assignee", FROM_LIST),
         on("MALFORMED", "state", FROM_LIST),
+        cited(
+            "MALFORMED",
+            "state",
+            "FR-SPR-039",
+            one_of(SprintState::LITERALS),
+        ),
+        cited(
+            "MALFORMED",
+            "state",
+            "FR-REL-031",
+            one_of(ReleaseState::LITERALS),
+        ),
         on("MALFORMED", "add_tags", FROM_LIST),
         on("MALFORMED", "remove_tags", FROM_LIST),
         on("MALFORMED", "parent", WORK_ITEM_ID),

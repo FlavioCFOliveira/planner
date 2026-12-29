@@ -1,0 +1,7 @@
+{#- The state selector of a list, included by the pages of the Work Items, the Sprints and the
+    Releases, whose `states()` gives its links (FR-VIEW-052, FR-SPR-042, FR-REL-032). -#}
+<nav class="wi-list-states" aria-label="State" data-wi-states>
+{%- for s in self.states() %}
+<a class="btn{% if s.current +%} active{% endif %}" href="{{ s.href }}"{% if s.current +%} aria-current="page"{% endif %}>{{ s.label +}} <span class="badge">{{ s.count }}</span></a>
+{%- endfor %}
+</nav>

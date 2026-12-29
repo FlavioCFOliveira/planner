@@ -19,13 +19,14 @@ use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, ActivityShow, AppliedFilter, BoardColumnSummary, BoardTagOption,
     BoardTagOptions, BulkEditFields, BulkEditParents, CardPlacesView, CreationOptions, EmptyList,
-    FilterField, FilterOp, FilterValue, GanttRow, GanttView, LinkRole, MyWork, OpenIssues,
-    OverviewSprint, PlanningItems, PlanningTarget, ProjectContext, ProjectOverview, SpecialValue,
-    SprintTime, UnassignedWork, UserCard, Velocity, WorkItemCandidates, WorkItemPageView,
-    WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemTotals,
+    EmptyPlanningList, FilterField, FilterOp, FilterValue, GanttRow, GanttView, LinkRole, MyWork,
+    OpenIssues, OverviewSprint, PlanningItems, PlanningTarget, ProjectContext, ProjectOverview,
+    ReleaseListView, SpecialValue, SprintListView, SprintTime, UnassignedWork, UserCard, Velocity,
+    WorkItemCandidates, WorkItemPageView, WorkItemRowView, WorkItemRowsView, WorkItemState,
+    WorkItemTotals,
 };
-use planner_domain::entities::{AuditChange, AuditValue, Tag};
-use planner_domain::enums::{BoardColumnKind, WorkItemKind};
+use planner_domain::entities::{AuditChange, AuditValue, Release, Sprint, Tag};
+use planner_domain::enums::{BoardColumnKind, ReleaseState, SprintState, WorkItemKind};
 use planner_domain::values::DeviceId;
 use planner_web::templates as t;
 use planner_web::templates::activity::{Activity, ActivityAt, ActivitySection};
@@ -562,8 +563,8 @@ fn can_write_drives_the_project_controls() {
                 &SprintsPage {
                     caller: &w.caller,
                     project: &with(on),
-                    page: &w.sprints,
-                    at: at(&w.sprints, None),
+                    list: &w.sprints,
+                    at: at(&w.sprints.page, None),
                 },
             ))
         },
@@ -577,8 +578,8 @@ fn can_write_drives_the_project_controls() {
                 &ReleasesPage {
                     caller: &w.caller,
                     project: &with(on),
-                    page: &w.releases,
-                    at: at(&w.releases, None),
+                    list: &w.releases,
+                    at: at(&w.releases.page, None),
                 },
             ))
         },
@@ -4078,64 +4079,71 @@ fn comments_and_tags_resolve_their_fields() {
 fn sprints_and_releases_resolve_their_fields() {
     for variant in Variant::ALL {
         let w = world(variant);
-        let dom = render(
+        let sprint = &w.sprint_view.sprint;
+        let release = &w.release_view.release;
+        // The edit form of the item page, then the dialogs of the list: create and edit.
+        let mut forms = vec![(
             "sprint_form",
-            &t::planning::SprintForm {
-                project: &w.project,
-                sprint: w.edited_sprint.as_ref(),
-                csrf_token: CSRF,
-            },
-        );
-        family(
-            "sprint_form",
-            &dom,
-            (
-                if w.edited_sprint.is_some() {
-                    "hx-patch"
-                } else {
-                    "hx-post"
+            "hx-patch",
+            render(
+                "sprint_form",
+                &t::planning::SprintForm {
+                    project: &w.project,
+                    sprint,
+                    csrf_token: CSRF,
                 },
-                "/sprints",
             ),
-            &[
-                ("name", Some("#sprint-name")),
-                ("goal", Some("#sprint-goal")),
-                ("startdt", Some("#sprint-startdt")),
-                ("enddt", Some("#sprint-enddt")),
-            ],
-            &[
-                ("#sprint-name", &["required"]),
-                ("#sprint-startdt", &["required"]),
-                ("#sprint-enddt", &["required"]),
-            ],
-        );
-        let dom = render(
+        )];
+        for (sprint, write) in [(None, "hx-post"), (Some(sprint), "hx-patch")] {
+            forms.push(("sprint_dialog", write, sprint_dialog_dom(w, sprint)));
+        }
+        for (name, write, dom) in &forms {
+            family(
+                name,
+                dom,
+                (write, "/sprints"),
+                &[
+                    ("name", Some("#sprint-name")),
+                    ("goal", Some("#sprint-goal")),
+                    ("startdt", Some("#sprint-startdt")),
+                    ("enddt", Some("#sprint-enddt")),
+                ],
+                &[
+                    ("#sprint-name", &["required"]),
+                    ("#sprint-startdt", &["required"]),
+                    ("#sprint-enddt", &["required"]),
+                ],
+            );
+        }
+        let mut forms = vec![(
             "release_form",
-            &t::planning::ReleaseForm {
-                project: &w.project,
-                release: w.edited_release.as_ref(),
-                csrf_token: CSRF,
-            },
-        );
-        family(
-            "release_form",
-            &dom,
-            (
-                if w.edited_release.is_some() {
-                    "hx-patch"
-                } else {
-                    "hx-post"
+            "hx-patch",
+            render(
+                "release_form",
+                &t::planning::ReleaseForm {
+                    project: &w.project,
+                    release,
+                    csrf_token: CSRF,
                 },
-                "/releases",
             ),
-            &[
-                ("name", Some("#release-name")),
-                ("desc", Some("#release-desc")),
-                ("plandt", Some("#release-plandt")),
-                ("releaseddt", None),
-            ],
-            &[("#release-name", &["required"])],
-        );
+        )];
+        for (release, write) in [(None, "hx-post"), (Some(release), "hx-patch")] {
+            forms.push(("release_dialog", write, release_dialog_dom(w, release)));
+        }
+        for (name, write, dom) in &forms {
+            family(
+                name,
+                dom,
+                (write, "/releases"),
+                &[
+                    ("name", Some("#release-name")),
+                    ("desc", Some("#release-desc")),
+                    ("plandt", Some("#release-plandt")),
+                    ("releaseddt", None),
+                ],
+                &[("#release-name", &["required"])],
+            );
+        }
     }
     let w = world(Variant::Maximal);
     let dom = render(
@@ -4688,20 +4696,20 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
             "sprint_form",
             &t::planning::SprintForm {
                 project: &w.project,
-                sprint: w.edited_sprint.as_ref(),
+                sprint: &w.sprint_view.sprint,
                 csrf_token: CSRF,
             },
         );
-        assert_form_cancel(&name("sprint_form"), &dom, w.edited_sprint.is_some());
+        assert_form_cancel(&name("sprint_form"), &dom, true);
         let dom = render(
             "release_form",
             &t::planning::ReleaseForm {
                 project: &w.project,
-                release: w.edited_release.as_ref(),
+                release: &w.release_view.release,
                 csrf_token: CSRF,
             },
         );
-        assert_form_cancel(&name("release_form"), &dom, w.edited_release.is_some());
+        assert_form_cancel(&name("release_form"), &dom, true);
         let dom = render(
             "tag_form",
             &TagForm {
@@ -4787,26 +4795,26 @@ fn fr_plt_015_every_form_slot_is_marked() {
             ),
         ),
         (
-            "sprint-form-slot",
+            "sprint-dialog-slot",
             render(
                 "sprints",
                 &SprintsPage {
                     caller: &w.caller,
                     project: &project,
-                    page: &w.sprints,
-                    at: at(&w.sprints, None),
+                    list: &w.sprints,
+                    at: at(&w.sprints.page, None),
                 },
             ),
         ),
         (
-            "release-form-slot",
+            "release-dialog-slot",
             render(
                 "releases",
                 &ReleasesPage {
                     caller: &w.caller,
                     project: &project,
-                    page: &w.releases,
-                    at: at(&w.releases, None),
+                    list: &w.releases,
+                    at: at(&w.releases.page, None),
                 },
             ),
         ),
@@ -4876,7 +4884,11 @@ fn fr_plt_015_every_form_slot_is_marked() {
         let node = by_id(dom, slot);
         let dialog = matches!(
             *slot,
-            "wi-dialog-slot" | "board-form-slot" | "board-config-slot"
+            "wi-dialog-slot"
+                | "sprint-dialog-slot"
+                | "release-dialog-slot"
+                | "board-form-slot"
+                | "board-config-slot"
         );
         assert_eq!(attr(&node, "data-dialog-slot").is_some(), dialog, "{slot}");
         assert_eq!(attr(&node, "data-form-slot").is_some(), !dialog, "{slot}");
@@ -5624,7 +5636,7 @@ fn fr_plt_021_the_photo_form_resets_the_file() {
     assert!(text(form).contains("Upload"));
 }
 
-/// FR-PLT-017: on the filter bars of the list, the board and the Gantt chart, Cancel is a
+/// FR-PLT-017: on the filter bars of the lists, the board and the Gantt chart, Cancel is a
 /// reset: it gives back the values rendered from the URL's filter and sends no request.
 #[test]
 fn fr_plt_017_filter_bars_reset_to_the_url_filter() {
@@ -5641,6 +5653,14 @@ fn fr_plt_017_filter_bars_reset_to_the_url_filter() {
     );
     for (name, dom) in [
         ("wi_list", wi_list_dom(w)),
+        (
+            "sprints",
+            sprints_dom(w, &w.project, &w.sprints, at(&w.sprints.page, None)),
+        ),
+        (
+            "releases",
+            releases_dom(w, &w.project, &w.releases, at(&w.releases.page, None)),
+        ),
         ("board", board_dom(w)),
         ("gantt", gantt),
     ] {
@@ -8945,4 +8965,732 @@ fn fr_view_084_087_a_comment_of_the_activity() {
     );
     let delete = by_id(&dom, "confirm-comment-delete-1-form");
     assert_eq!(attr(&delete, "hx-target").as_deref(), Some("#activity"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Sprint list and the Release list (FR-SPR-040 to FR-SPR-050, FR-REL-032 to FR-REL-034)
+// ---------------------------------------------------------------------------------------------
+
+fn sprints_dom(
+    w: &World,
+    project: &ProjectContext,
+    list: &SprintListView,
+    at: t::pagination::ListAt,
+) -> Dom {
+    render(
+        "sprints",
+        &SprintsPage {
+            caller: &w.caller,
+            project,
+            list,
+            at,
+        },
+    )
+}
+
+fn releases_dom(
+    w: &World,
+    project: &ProjectContext,
+    list: &ReleaseListView,
+    at: t::pagination::ListAt,
+) -> Dom {
+    render(
+        "releases",
+        &ReleasesPage {
+            caller: &w.caller,
+            project,
+            list,
+            at,
+        },
+    )
+}
+
+fn sprint_dialog_dom(w: &World, sprint: Option<&Sprint>) -> Dom {
+    render(
+        "sprint_dialog",
+        &t::planning::SprintDialog {
+            project: &w.project,
+            sprint,
+            csrf_token: CSRF,
+        },
+    )
+}
+
+fn release_dialog_dom(w: &World, release: Option<&Release>) -> Dom {
+    render(
+        "release_dialog",
+        &t::planning::ReleaseDialog {
+            project: &w.project,
+            release,
+            csrf_token: CSRF,
+        },
+    )
+}
+
+/// Both lists of `w`, as the address without a parameter shows them: name, the path, the DOM.
+fn planning_lists(w: &World, project: &ProjectContext) -> [(&'static str, String, Dom); 2] {
+    [
+        (
+            "sprint",
+            format!("/projects/{}/sprints", project.name.as_str()),
+            sprints_dom(w, project, &w.sprints, at(&w.sprints.page, None)),
+        ),
+        (
+            "release",
+            format!("/projects/{}/releases", project.name.as_str()),
+            releases_dom(w, project, &w.releases, at(&w.releases.page, None)),
+        ),
+    ]
+}
+
+/// The rows of a list of `dom`.
+fn plan_rows(dom: &Dom) -> Vec<Node> {
+    with_any_attr(dom, "data-plan-row")
+}
+
+/// The links of the state selector of `dom`: text, address, current.
+fn state_links(dom: &Dom) -> Vec<(String, String, bool)> {
+    element_children(&with_any_attr(dom, "data-wi-states")[0])
+        .iter()
+        .map(|link| {
+            (
+                text(link),
+                attr(link, "href").expect("an address"),
+                attr(link, "aria-current").as_deref() == Some("page"),
+            )
+        })
+        .collect()
+}
+
+/// FR-SPR-040, FR-SPR-046, FR-REL-032: the lists fill the content area, as the Work Item list:
+/// a hidden `h1`, the top bar, then the one list; no table, no page header, no drawer.
+#[test]
+fn fr_spr_040_the_planning_lists_have_the_shape_of_the_work_item_list() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        for (name, path, dom) in planning_lists(w, &w.project) {
+            let main = by_id(&dom, "content");
+            assert!(all_in(&main, |n| has_class(n, "container-xl")).is_empty());
+            assert_eq!(all_in(&main, |n| has_class(n, "container-fluid")).len(), 1);
+            assert!(elements(&dom, "table").is_empty(), "{name}");
+            assert!(with_class(&dom, "page-header").is_empty(), "{name}");
+            assert!(with_class(&dom, "offcanvas").is_empty(), "{name}");
+            let headings = elements(&dom, "h1");
+            assert_eq!(headings.len(), 1, "{name}");
+            assert!(has_class(&headings[0], "visually-hidden"), "{name}");
+            let bar = &with_class(&dom, "wi-list-topbar")[0];
+            for part in ["data-wi-states", "data-filter-bar", "data-wi-order"] {
+                let found = with_any_attr(&dom, part);
+                assert_eq!(found.len(), 1, "{name}: {part}");
+                assert!(inside(&found[0], bar), "{name}: {part}");
+            }
+            let form = &with_any_attr(&dom, "data-filter-bar")[0];
+            assert_eq!(attr(form, "method").as_deref(), Some("get"));
+            assert_eq!(attr(form, "action"), Some(path));
+            let list = &with_any_attr(&dom, "data-plan-list")[0];
+            assert!(has_class(list, "wi-list"), "{name}");
+            assert!(attr(list, "aria-label").is_some(), "{name}");
+            let rows = by_id(&dom, &format!("{name}-rows"));
+            assert!(inside(&rows, list));
+            assert_eq!(element_children(&rows).len(), plan_rows(&dom).len());
+        }
+    }
+}
+
+/// The texts that a row of a planning list shows, one per element: the title, the parts of its second
+/// line, and the badge. The page lays them out apart, so no white space separates them in the source.
+fn plan_row_parts(row: &Node) -> Vec<String> {
+    let mut parts = all_in(row, |n| has_class(n, "wi-row-title"));
+    for info in all_in(row, |n| has_class(n, "wi-row-info")) {
+        parts.extend(element_children(&info));
+    }
+    parts.extend(all_in(row, |n| has_class(n, "badge")));
+    parts.iter().map(words).collect()
+}
+
+/// FR-SPR-045, FR-SPR-047: a row shows the Sprint: its name, linking to its item page, `#id`, the
+/// dates, the goal when it has one, and the state in text; it takes the focus and is named by its
+/// title.
+#[test]
+fn fr_spr_045_a_row_shows_the_sprint() {
+    let w = world(Variant::Typical);
+    let mut list = w.sprints.clone();
+    list.page.items[1] = common::sprint_view(
+        common::sprint(
+            2,
+            "Sprint 2",
+            None,
+            common::date(2026, 11, 16),
+            common::date(2026, 11, 29),
+            SprintState::Closed,
+        ),
+        false,
+    );
+    let mut project = w.project.clone();
+    project.can_write = false;
+    let dom = sprints_dom(w, &project, &list, at(&list.page, None));
+    let rows = plan_rows(&dom);
+    assert_eq!(
+        plan_row_parts(&rows[1]),
+        ["Sprint 2", "#2", "2026-11-16 to 2026-11-29", "closed"],
+        "without a goal"
+    );
+    assert_eq!(
+        plan_row_parts(&rows[0]),
+        [
+            "Sprint 3",
+            "#3",
+            "2026-11-30 to 2026-12-13",
+            "Finish sign-in.",
+            "planned"
+        ]
+    );
+    for (row, id) in rows.iter().zip([3, 2]) {
+        assert_eq!(html::tag(row).as_deref(), Some("li"));
+        assert_eq!(attr(row, "tabindex").as_deref(), Some("0"));
+        let title = by_id(&dom, &attr(row, "aria-labelledby").expect("a label"));
+        assert!(inside(&title, row));
+        let links = all_in(row, |n| html::tag(n).as_deref() == Some("a"));
+        assert_eq!(links.len(), 1);
+        assert_eq!(
+            attr(&links[0], "href"),
+            Some(format!("/projects/demo/sprints/{id}"))
+        );
+    }
+}
+
+/// FR-REL-033: a row says which date is the planned one and which the release date, each only when
+/// it is set, and the state in text.
+#[test]
+fn fr_rel_033_a_row_names_its_dates() {
+    let w = world(Variant::Typical);
+    let day = common::date(2026, 12, 15);
+    let released = common::date(2026, 12, 16);
+    let mut project = w.project.clone();
+    project.can_write = false;
+    for (desc, plandt, releaseddt, want) in [
+        (None, None, None, vec!["1.0.0", "#1", "unreleased"]),
+        (
+            Some("First."),
+            Some(day),
+            None,
+            vec!["1.0.0", "#1", "Planned 2026-12-15", "First.", "unreleased"],
+        ),
+        (
+            None,
+            Some(day),
+            Some(released),
+            vec![
+                "1.0.0",
+                "#1",
+                "Planned 2026-12-15",
+                "Released 2026-12-16",
+                "released",
+            ],
+        ),
+        (
+            None,
+            None,
+            Some(released),
+            vec!["1.0.0", "#1", "Released 2026-12-16", "released"],
+        ),
+    ] {
+        let release = common::release(1, "1.0.0", desc, plandt, releaseddt);
+        let list = common::release_list(common::whole(vec![common::release_view(release, false)]));
+        let dom = releases_dom(w, &project, &list, at(&list.page, None));
+        assert_eq!(plan_row_parts(&plan_rows(&dom)[0]), want);
+        assert_eq!(
+            with_attr(&dom, "href", "/projects/demo/releases/1").len(),
+            1
+        );
+    }
+}
+
+/// FR-SPR-042, FR-SPR-044: the state selector: `Active`, `Planned`, `Closed`, `All`, each with its
+/// count, the one shown current; its links keep the free text, the order and the page size, and
+/// lead to the first page.
+#[test]
+fn fr_spr_042_the_states_of_the_sprints() {
+    let w = world(Variant::Typical);
+    let path = "/projects/demo/sprints";
+    for (state, current) in [
+        (Some(SprintState::Active), "Active 1"),
+        (Some(SprintState::Planned), "Planned 7"),
+        (Some(SprintState::Closed), "Closed 60"),
+        (None, "All 68"),
+    ] {
+        let list = SprintListView {
+            page: common::paged(w.sprints.page.items.clone(), 120, 2),
+            state,
+            search: Some("a b".to_owned()),
+            planned: 7,
+            active: 1,
+            closed: 60,
+            all: 68,
+            empty: None,
+        };
+        let place = t::pagination::ListAt {
+            limit: Some(50),
+            ..at(&list.page, Some(ListOrder::Desc))
+        };
+        let dom = sprints_dom(w, &w.project, &list, place);
+        let want = [
+            ("Active 1", "?state=active&"),
+            ("Planned 7", "?state=planned&"),
+            ("Closed 60", "?state=closed&"),
+            ("All 68", "?"),
+        ]
+        .map(|(text, query)| {
+            (
+                text.to_owned(),
+                format!("{path}{query}search=a%20b&order=desc&limit=50"),
+                text == current,
+            )
+        });
+        assert_eq!(state_links(&dom), want, "{current}");
+    }
+}
+
+/// FR-REL-032: the state selector of the Releases: `Unreleased`, `Released`, `All`.
+#[test]
+fn fr_rel_032_the_states_of_the_releases() {
+    let w = world(Variant::Typical);
+    let path = "/projects/demo/releases";
+    let list = ReleaseListView {
+        state: Some(ReleaseState::Released),
+        unreleased: 3,
+        released: 4,
+        all: 7,
+        ..w.releases.clone()
+    };
+    let dom = releases_dom(w, &w.project, &list, at(&list.page, None));
+    assert_eq!(
+        state_links(&dom),
+        [
+            ("Unreleased 3", "?state=unreleased", false),
+            ("Released 4", "?state=released", true),
+            ("All 7", "", false),
+        ]
+        .map(|(text, query, current)| (text.to_owned(), format!("{path}{query}"), current))
+    );
+}
+
+/// FR-SPR-041, FR-SPR-044: the order control shows the order and links to the other one; it, the
+/// form, the remove link, Clear and the page links keep what the address carries.
+#[test]
+fn fr_spr_041_every_address_of_the_sprint_list_keeps_the_rest() {
+    let w = world(Variant::Typical);
+    let path = "/projects/demo/sprints";
+    let list = SprintListView {
+        page: common::paged(w.sprints.page.items.clone(), 120, 1),
+        state: Some(SprintState::Planned),
+        search: Some("alpha".to_owned()),
+        ..w.sprints.clone()
+    };
+    for (order, shown, other) in [
+        (None, "Oldest first", "desc"),
+        (Some(ListOrder::Asc), "Oldest first", "desc"),
+        (Some(ListOrder::Desc), "Newest first", "asc"),
+    ] {
+        let kept = order.map_or_else(String::new, |o| format!("&order={}", o.as_param()));
+        let dom = sprints_dom(w, &w.project, &list, at(&list.page, order));
+        let control = &with_any_attr(&dom, "data-wi-order")[0];
+        assert_eq!(text(control), shown);
+        assert_eq!(
+            attr(control, "href"),
+            Some(format!("{path}?state=planned&search=alpha&order={other}"))
+        );
+        let bar = &with_any_attr(&dom, "data-filter-bar")[0];
+        let fields: Vec<(String, String)> = all_in(bar, |n| attr(n, "name").is_some())
+            .iter()
+            .map(|n| {
+                (
+                    attr(n, "name").expect("a name"),
+                    attr(n, "value").expect("a value"),
+                )
+            })
+            .collect();
+        let want: Vec<(String, String)> = order
+            .map(|o| ("order", o.as_param()))
+            .into_iter()
+            .chain([("state", "planned"), ("search", "alpha")])
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        assert_eq!(fields, want, "the form sends the whole filter");
+        assert_eq!(
+            pills(&dom),
+            [(
+                "State".to_owned(),
+                "=".to_owned(),
+                "planned".to_owned(),
+                "state".to_owned(),
+                "planned".to_owned(),
+                format!("{path}?search=alpha{kept}"),
+            )]
+        );
+        let clear = &with_attr(&dom, "aria-label", "Clear filter")[0];
+        assert_eq!(
+            attr(clear, "href"),
+            Some(with_suffix(path, kept.trim_start_matches('&')))
+        );
+        assert_eq!(
+            blocks(&dom)[0].2[2].2,
+            Some(format!("{path}?state=planned&search=alpha{kept}&page=2"))
+        );
+    }
+}
+
+/// FR-SPR-043, FR-REL-032: the suggestions are in the page: the one field `state`, its one operator
+/// `=`, and every value of the domain, each with the token it adds, which takes the place of the one
+/// there is. The bar states no address of suggestions.
+#[test]
+fn fr_spr_043_the_suggestions_are_in_the_page() {
+    let w = world(Variant::Typical);
+    let lists = planning_lists(w, &w.project);
+    for ((name, _, dom), literals) in lists
+        .iter()
+        .zip([SprintState::LITERALS, ReleaseState::LITERALS])
+    {
+        let bar = &with_any_attr(dom, "data-filter-bar")[0];
+        assert_eq!(attr(bar, "data-filter-values-url"), None, "{name}");
+        let steps: Vec<Option<String>> = with_any_attr(dom, "data-filter-step")
+            .iter()
+            .map(|n| {
+                assert_eq!(html::tag(n).as_deref(), Some("template"), "{name}");
+                assert!(!inside(n, bar), "{name}: no part of the form");
+                attr(n, "data-filter-step")
+            })
+            .collect();
+        assert_eq!(
+            steps,
+            ["field", "op", "value"].map(|step| Some(step.to_owned()))
+        );
+        let of = |a: &str| -> Vec<Option<String>> {
+            with_any_attr(dom, a).iter().map(|n| attr(n, a)).collect()
+        };
+        assert_eq!(of("data-filter-field"), [Some("state".to_owned())]);
+        assert_eq!(of("data-filter-op").len(), 1, "{name}");
+        assert_eq!(
+            of("data-filter-key"),
+            vec![Some("state".to_owned()); literals.len()]
+        );
+        assert_eq!(of("data-filter-single").len(), literals.len(), "{name}");
+        let values: Vec<Option<String>> = literals.iter().map(|l| Some((*l).to_owned())).collect();
+        assert_eq!(of("data-filter-value"), values, "{name}");
+    }
+    // The Work Item list and the boards ask the server for them (FR-VIEW-047).
+    for dom in [wi_list_dom(w), board_dom(w)] {
+        let bar = &with_any_attr(&dom, "data-filter-bar")[0];
+        assert!(attr(bar, "data-filter-values-url").is_some());
+        assert!(with_any_attr(&dom, "data-filter-step").is_empty());
+    }
+}
+
+/// FR-SPR-046, FR-SPR-049 (LA29): each action of a row is there by its flag alone, names its Sprint
+/// or Release, and leaves the list as it is until the server answers; a confirmed one goes through a
+/// dialog, which is outside the list.
+#[test]
+#[allow(clippy::too_many_lines, reason = "both lists, every action")]
+fn fr_spr_046_the_flags_of_a_row_drive_its_actions() {
+    let w = world(Variant::Typical);
+    let project = {
+        let mut project = w.project.clone();
+        project.can_write = false;
+        project
+    };
+    let sprint = |[can_edit, can_activate, can_close, can_delete]: [bool; 4]| {
+        let mut list = w.sprints.clone();
+        list.page.items.truncate(1);
+        let view = &mut list.page.items[0];
+        view.can_edit = can_edit;
+        view.can_activate = can_activate;
+        view.can_close = can_close;
+        view.can_delete = can_delete;
+        sprints_dom(w, &project, &list, at(&list.page, None))
+    };
+    flags(
+        "sprints",
+        [
+            &["hx-get /projects/demo/sprints/3/edit"],
+            &["hx-post /projects/demo/sprints/3/activate"],
+            &["hx-post /projects/demo/sprints/3/close"],
+            &["hx-delete /projects/demo/sprints/3"],
+        ],
+        |on| controls(&sprint(on)),
+    );
+    let release = |[can_edit, can_release, can_delete]: [bool; 3]| {
+        let mut list = w.releases.clone();
+        list.page.items.truncate(1);
+        let view = &mut list.page.items[0];
+        view.can_edit = can_edit;
+        view.can_release = can_release;
+        view.can_delete = can_delete;
+        releases_dom(w, &project, &list, at(&list.page, None))
+    };
+    flags(
+        "releases",
+        [
+            &["hx-get /projects/demo/releases/1/edit"],
+            &["hx-post /projects/demo/releases/1/release"],
+            &["hx-delete /projects/demo/releases/1"],
+        ],
+        |on| controls(&release(on)),
+    );
+    let labels = |dom: &Dom| -> Vec<Option<String>> {
+        all_in(&plan_rows(dom)[0], |n| {
+            html::tag(n).as_deref() == Some("button")
+        })
+        .iter()
+        .map(|n| attr(n, "aria-label"))
+        .collect()
+    };
+    let (sprints, releases) = (sprint([true; 4]), release([true; 3]));
+    assert_eq!(
+        labels(&sprints),
+        ["Edit", "Activate", "Close", "Delete"].map(|a| Some(format!("{a} Sprint 3")))
+    );
+    assert_eq!(
+        labels(&releases),
+        ["Edit", "Release", "Delete"].map(|a| Some(format!("{a} 1.0.0")))
+    );
+    assert_confirm_step(
+        "activate in the list",
+        &sprints,
+        "sprint-activate-3",
+        ("hx-post", "/projects/demo/sprints/3/activate"),
+        "Activate",
+    );
+    assert_confirm_step(
+        "close in the list",
+        &sprints,
+        "sprint-close-3",
+        ("hx-post", "/projects/demo/sprints/3/close"),
+        "Close",
+    );
+    assert_confirm_step(
+        "release in the list",
+        &releases,
+        "release-1",
+        ("hx-post", "/projects/demo/releases/1/release"),
+        "Release",
+    );
+    let date = by_id(&releases, "release-date-1");
+    assert_eq!(attr(&date, "name").as_deref(), Some("releaseddt"));
+    assert_eq!(with_attr(&releases, "for", "release-date-1").len(), 1);
+    for (dom, delete) in [
+        (&sprints, "sprint-delete-3"),
+        (&releases, "release-delete-1"),
+    ] {
+        let modal = by_id(dom, &format!("confirm-{delete}"));
+        assert!(inside(
+            &by_id(dom, &format!("confirm-{delete}-form")),
+            &modal
+        ));
+        let list = &with_any_attr(dom, "data-plan-list")[0];
+        for modal in with_class(dom, "modal") {
+            assert!(!inside(&modal, list), "the list is a container: it clips");
+        }
+        // The dialogs of the page itself: "Sign out", of the layout, is a plain form.
+        let main = by_id(dom, "content");
+        let forms = all_in(&main, |n| {
+            html::tag(n).as_deref() == Some("form") && in_dialog(n)
+        });
+        assert!(!forms.is_empty());
+        for form in forms {
+            assert_eq!(attr(&form, "hx-swap").as_deref(), Some("none"));
+        }
+    }
+}
+
+/// FR-SPR-049, FR-REL-032: a caller who cannot write gets no "New", no slot of a dialog and no
+/// action.
+#[test]
+fn a_viewer_only_reads_the_planning_lists() {
+    let w = world(Variant::Typical);
+    let mut project = w.project.clone();
+    project.can_write = false;
+    let mut sprints = w.sprints.clone();
+    for view in &mut sprints.page.items {
+        *view = common::sprint_view(view.sprint.clone(), false);
+    }
+    let mut releases = w.releases.clone();
+    for view in &mut releases.page.items {
+        *view = common::release_view(view.release.clone(), false);
+    }
+    for dom in [
+        sprints_dom(w, &project, &sprints, at(&sprints.page, None)),
+        releases_dom(w, &project, &releases, at(&releases.page, None)),
+    ] {
+        let main = by_id(&dom, "content");
+        assert!(
+            all_in(&main, |n| CONTROL_ATTRS
+                .iter()
+                .any(|a| attr(n, a).is_some()))
+            .is_empty()
+        );
+        assert!(all_in(&main, |n| has_class(n, "modal")).is_empty());
+        assert!(all_in(&main, |n| attr(n, "data-dialog-slot").is_some()).is_empty());
+    }
+}
+
+/// FR-SPR-048, FR-REL-034: an empty list says whether the project has none, with "New" for who can
+/// write, or the filter matches none, with the way to clear it.
+#[test]
+fn fr_spr_048_an_empty_planning_list_says_why() {
+    let w = world(Variant::Typical);
+    for can_write in [false, true] {
+        let mut project = w.project.clone();
+        project.can_write = can_write;
+        for (why, sprint, release) in [
+            (
+                EmptyPlanningList::Project,
+                "No Sprints yet",
+                "No Releases yet",
+            ),
+            (
+                EmptyPlanningList::Filter,
+                "No Sprints match this filter",
+                "No Releases match this filter",
+            ),
+        ] {
+            let sprints = SprintListView {
+                empty: Some(why),
+                ..common::sprint_list(common::whole(Vec::new()))
+            };
+            let releases = ReleaseListView {
+                empty: Some(why),
+                ..common::release_list(common::whole(Vec::new()))
+            };
+            let place = at(&sprints.page, Some(ListOrder::Desc));
+            for (dom, title, path, new) in [
+                (
+                    sprints_dom(w, &project, &sprints, place),
+                    sprint,
+                    "/projects/demo/sprints",
+                    "New Sprint",
+                ),
+                (
+                    releases_dom(w, &project, &releases, place),
+                    release,
+                    "/projects/demo/releases",
+                    "New Release",
+                ),
+            ] {
+                assert!(plan_rows(&dom).is_empty());
+                let empty = &with_any_attr(&dom, "data-wi-empty")[0];
+                let (want, clear) = match why {
+                    EmptyPlanningList::Project if can_write => (vec![title, new], None),
+                    EmptyPlanningList::Project => (vec![title], None),
+                    EmptyPlanningList::Filter => (
+                        vec![title, "Clear filter"],
+                        Some(format!("{path}?order=desc")),
+                    ),
+                };
+                let said: Vec<String> = element_children(empty).iter().map(words).collect();
+                assert_eq!(said, want);
+                let links = all_in(empty, |n| html::tag(n).as_deref() == Some("a"));
+                assert_eq!(links.first().and_then(|a| attr(a, "href")), clear);
+            }
+        }
+    }
+}
+
+/// FR-SPR-049, FR-REL-032: the forms of the lists are dialogs, as that of a Work Item: named by
+/// their title, with a place for the refusal and the values of what they edit.
+#[test]
+fn fr_spr_049_the_forms_of_the_lists_are_dialogs() {
+    let w = world(Variant::Typical);
+    let sprint = &w.sprint_view.sprint;
+    let release = &w.release_view.release;
+    for (dom, id, title, write, field, value) in [
+        (
+            sprint_dialog_dom(w, None),
+            "sprint-dialog",
+            "New Sprint",
+            ("hx-post", "/projects/demo/sprints"),
+            "sprint-name",
+            "",
+        ),
+        (
+            sprint_dialog_dom(w, Some(sprint)),
+            "sprint-dialog",
+            "Edit Sprint",
+            ("hx-patch", "/projects/demo/sprints/3"),
+            "sprint-name",
+            "Sprint 3",
+        ),
+        (
+            release_dialog_dom(w, None),
+            "release-dialog",
+            "New Release",
+            ("hx-post", "/projects/demo/releases"),
+            "release-name",
+            "",
+        ),
+        (
+            release_dialog_dom(w, Some(release)),
+            "release-dialog",
+            "Edit Release",
+            ("hx-patch", "/projects/demo/releases/1"),
+            "release-name",
+            "1.0.0",
+        ),
+    ] {
+        let modal = by_id(&dom, id);
+        assert_eq!(attr(&modal, "role").as_deref(), Some("dialog"));
+        assert_eq!(attr(&modal, "aria-modal").as_deref(), Some("true"));
+        let name = by_id(&dom, &attr(&modal, "aria-labelledby").expect("a label"));
+        assert_eq!(text(&name), title);
+        let forms = elements(&dom, "form");
+        assert_eq!(forms.len(), 1, "{title}");
+        assert_eq!(attr(&forms[0], write.0).as_deref(), Some(write.1));
+        assert_eq!(attr(&forms[0], "hx-swap").as_deref(), Some("none"));
+        assert!(!with_any_attr(&dom, "data-error-box").is_empty(), "{title}");
+        let control = by_id(&dom, field);
+        assert_eq!(
+            attr(&control, "value").unwrap_or_default(),
+            value,
+            "{title}"
+        );
+    }
+}
+
+/// FR-SPR-039, FR-REL-031: the message of a refused `state` gives the values accepted, those of the
+/// domain; the state of a Work Item keeps its own.
+#[test]
+fn a_refused_state_names_the_values_accepted() {
+    for (requirement, literals) in [
+        ("FR-SPR-039", SprintState::LITERALS),
+        ("FR-REL-031", ReleaseState::LITERALS),
+    ] {
+        assert_eq!(
+            messages::field_message("MALFORMED", "state", Some(requirement)),
+            format!("Use one of these values: {}.", literals.join(", "))
+        );
+    }
+    assert_ne!(
+        messages::field_message("MALFORMED", "state", Some("FR-VIEW-036")),
+        messages::field_message("MALFORMED", "state", Some("FR-SPR-039"))
+    );
+}
+
+/// FR-SPR-040, FR-REL-032: the entries of the navigation ask for the newest first, without a filter.
+#[test]
+fn the_navigation_opens_the_planning_lists_newest_first() {
+    let w = world(Variant::Typical);
+    let dom = render(
+        "nav_project",
+        &t::layout::NavProject {
+            project: &w.project,
+            section: "sprints",
+        },
+    );
+    for (path, current) in [
+        ("/projects/demo/sprints?order=desc", Some("page")),
+        ("/projects/demo/releases?order=desc", None),
+    ] {
+        let links = with_attr(&dom, "href", path);
+        assert_eq!(links.len(), 1, "{path}");
+        assert_eq!(attr(&links[0], "aria-current").as_deref(), current);
+    }
 }

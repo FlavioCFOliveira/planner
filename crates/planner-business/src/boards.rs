@@ -418,7 +418,7 @@ impl CardContext {
             repositories.releases(),
             Some(&mut *tx),
             name,
-            &ReleaseFilter {},
+            &ReleaseFilter::default(),
         )
         .await?
         .into_iter()

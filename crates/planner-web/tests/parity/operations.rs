@@ -505,7 +505,8 @@ pub fn operations() -> Vec<Operation> {
             &[],
             "sprints.list_sprints",
         )
-        .input(Input::Pages),
+        .input(Input::FilteredPages)
+        .extra(planning_filters()),
         operation(
             "Create a Sprint",
             ("POST", "/projects/{p}/sprints"),
@@ -551,7 +552,8 @@ pub fn operations() -> Vec<Operation> {
             &[],
             "releases.list_releases",
         )
-        .input(Input::Pages),
+        .input(Input::FilteredPages)
+        .extra(planning_filters()),
         operation(
             "Create a Release",
             ("POST", "/projects/{p}/releases"),
@@ -728,6 +730,54 @@ fn no_colour() -> Extra {
         "name=bug&color=%231122aa&color_none=1",
         r#"{"name":"bug","color":null}"#,
     )
+}
+
+/// The filter of the Sprint list and of the Release list, beside what [`Input::FilteredPages`] tries:
+/// each state of both, a state that no list has, and what FR-SPR-039 refuses. The business layer
+/// tells them apart, so both lists try them all.
+fn planning_filters() -> Vec<Extra> {
+    vec![
+        Extra::query("state", "planned", "state=planned"),
+        Extra::query("state", "active", "state=active"),
+        Extra::query("state", "closed", "state=closed"),
+        Extra::query("state", "unreleased", "state=unreleased"),
+        Extra::query("state", "released", "state=released"),
+        Extra::query("state", "in capitals", "state=PLANNED"),
+        Extra::query("state", "with a space after it", "state=planned%20"),
+        Extra::query("state", "nothing and a value", "state=&state=planned"),
+        Extra::query("search", "an id and spaces", "search=%20%232%20"),
+        Extra::query("search", "accents", "search=Vers%C3%A3o"),
+        Extra::query("state and search", "a Sprint", "state=planned&search=pay"),
+        Extra::query(
+            "state and search",
+            "a Release",
+            "state=unreleased&search=pay",
+        ),
+        Extra::query(
+            "state and search",
+            "twice each",
+            "state=planned&search=a&search=b&state=active",
+        ),
+        Extra::query(
+            "state and search",
+            "the same twice each",
+            "state=planned&search=pay&state=planned&search=pay",
+        ),
+        Extra::query("state", "with another operator", "not%5Bstate%5D=planned"),
+        Extra::query("search", "with an operator", "not%5Bsearch%5D=pay"),
+        Extra::query("name", UNKNOWN, "name=pay"),
+        Extra::query(
+            "state and search",
+            "of a Sprint, with an order and a limit",
+            "state=planned&search=pay&limit=10&order=desc",
+        ),
+        Extra::query(
+            "state and search",
+            "of a Release, with an order and a limit",
+            "state=unreleased&search=pay&limit=10&order=desc",
+        ),
+        Extra::query("search", "the id of the fixture", "search=%232"),
+    ]
 }
 
 fn sprint_fields() -> Vec<Field> {

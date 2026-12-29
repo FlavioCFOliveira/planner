@@ -273,7 +273,7 @@ async fn r1_r8_every_project_list_pages_by_offset_with_its_total() {
         "sprints",
         repos!(SprintRepository),
         &p,
-        &SprintFilter {},
+        &SprintFilter::default(),
         |s| s.id,
     )
     .await;
@@ -281,7 +281,7 @@ async fn r1_r8_every_project_list_pages_by_offset_with_its_total() {
         "releases",
         repos!(ReleaseRepository),
         &p,
-        &ReleaseFilter {},
+        &ReleaseFilter::default(),
         |r| r.id,
     )
     .await;

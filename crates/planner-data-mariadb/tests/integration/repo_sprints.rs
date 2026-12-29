@@ -12,7 +12,8 @@ use planner_data::capabilities::{
 };
 use planner_data::error::ForeignKeyKind;
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{ISprintRepository, SprintFilter};
+use planner_data::query::NameSearch;
+use planner_data::repositories::{ISprintRepository, SprintCounts, SprintFilter};
 use planner_data_mariadb::repositories::project::SprintRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT};
 use planner_domain::entities::{NewSprint, Sprint};
@@ -128,23 +129,23 @@ async fn read_create_update_delete_and_specific_methods() {
     // list_all and pages.
     assert_eq!(
         ids(&repo
-            .list_all(None, &p, &SprintFilter {})
+            .list_all(None, &p, &SprintFilter::default())
             .await
             .expect("all")),
         [s1, s2, s3]
     );
     let first = repo
-        .list(None, &p, &SprintFilter {}, &page(0, 2, Order::Asc))
+        .list(None, &p, &SprintFilter::default(), &page(0, 2, Order::Asc))
         .await
         .expect("page");
     assert_eq!((ids(&first.items), first.total), (vec![s1, s2], 3));
     let desc = repo
-        .list(None, &p, &SprintFilter {}, &page(1, 2, Order::Desc))
+        .list(None, &p, &SprintFilter::default(), &page(1, 2, Order::Desc))
         .await
         .expect("page");
     assert_eq!((ids(&desc.items), desc.total), (vec![s2, s1], 3));
     assert_invalid(
-        repo.list(None, &p, &SprintFilter {}, &page(0, 0, Order::Asc))
+        repo.list(None, &p, &SprintFilter::default(), &page(0, 0, Order::Asc))
             .await,
         "sprints",
         "limit",
@@ -198,14 +199,14 @@ async fn transactions_locking_reads_and_column_rules() {
     );
     assert_eq!(
         ids(&repo
-            .list_locked(&mut tx, &p, &SprintFilter {}, LockMode::Shared)
+            .list_locked(&mut tx, &p, &SprintFilter::default(), LockMode::Shared)
             .await
             .expect("list locked")),
         [s1, s2]
     );
     assert_eq!(
         ids(&repo
-            .list_all(Some(&mut tx), &p, &SprintFilter {})
+            .list_all(Some(&mut tx), &p, &SprintFilter::default())
             .await
             .expect("all")),
         [s1, s2]
@@ -219,7 +220,7 @@ async fn transactions_locking_reads_and_column_rules() {
     env.rollback(tx).await;
     assert_eq!(
         ids(&repo
-            .list_all(None, &p, &SprintFilter {})
+            .list_all(None, &p, &SprintFilter::default())
             .await
             .expect("all")),
         [s1]
@@ -262,4 +263,124 @@ async fn transactions_locking_reads_and_column_rules() {
         );
     }
     assert_other(closed.get(None, &p, &s1).await);
+}
+
+/// The free text `text`, over the names.
+fn named(text: &str) -> SprintFilter {
+    SprintFilter {
+        search: Some(NameSearch::Name(text.to_owned())),
+        ..SprintFilter::default()
+    }
+}
+
+/// BR-SPR-004: the state and the free text, alone and together, on every read of the list; letter
+/// case is ignored, accents are not, although the names are unique without them; `%`, `_` and `!`
+/// are plain text; the counts by state follow the same filter.
+#[tokio::test]
+async fn the_filter_selects_pages_and_counts() {
+    let (env, p) = Env::project().await;
+    let repo = SprintRepository::new(env.pool.clone());
+    assert_eq!(
+        repo.count_by_state(None, &p, &SprintFilter::default())
+            .await
+            .expect("empty"),
+        SprintCounts::default()
+    );
+    let mut all = Vec::new();
+    for name in ["Versão 1", "Alpha 50%", "alpha_2", "Beta!"] {
+        let new = new_sprint(name, date(2026, 12, 1), date(2026, 12, 14));
+        all.push(repo.create(None, &p, &new).await.expect("create"));
+    }
+    let [versao, percent, underscore, beta] = all[..] else {
+        panic!("four rows")
+    };
+    for (id, close) in [(versao, true), (percent, false)] {
+        let mut sprint = repo.get(None, &p, &id).await.expect("get").expect("exists");
+        sprint.activate().expect("activate");
+        if close {
+            sprint.close().expect("close");
+        }
+        assert!(repo.update(None, &p, &sprint).await.expect("update"));
+    }
+    let in_state = |state| SprintFilter {
+        state: Some(state),
+        ..SprintFilter::default()
+    };
+    let by = |search| SprintFilter {
+        search: Some(search),
+        ..SprintFilter::default()
+    };
+    for (filter, expected, counts) in [
+        (SprintFilter::default(), all.clone(), (2, 1, 1)),
+        (
+            in_state(SprintState::Planned),
+            vec![underscore, beta],
+            (2, 0, 0),
+        ),
+        (in_state(SprintState::Active), vec![percent], (0, 1, 0)),
+        (in_state(SprintState::Closed), vec![versao], (0, 0, 1)),
+        (named("VERSÃO"), vec![versao], (0, 0, 1)),
+        (named("versao"), vec![], (0, 0, 0)),
+        (named("ALPHA"), vec![percent, underscore], (1, 1, 0)),
+        (named("%"), vec![percent], (0, 1, 0)),
+        (named("_"), vec![underscore], (1, 0, 0)),
+        (named("!"), vec![beta], (1, 0, 0)),
+        (by(NameSearch::Id(beta)), vec![beta], (1, 0, 0)),
+        (by(NameSearch::Id(SprintId::new(999))), vec![], (0, 0, 0)),
+        (by(NameSearch::Nothing), vec![], (0, 0, 0)),
+        (
+            SprintFilter {
+                state: Some(SprintState::Active),
+                ..named("alpha")
+            },
+            vec![percent],
+            (0, 1, 0),
+        ),
+    ] {
+        assert_eq!(
+            ids(&repo.list_all(None, &p, &filter).await.expect("all")),
+            expected,
+            "{filter:?}"
+        );
+        let total = u32::try_from(expected.len()).expect("small");
+        let first = repo
+            .list(None, &p, &filter, &page(0, 1, Order::Asc))
+            .await
+            .expect("first page");
+        assert_eq!(
+            (ids(&first.items), first.total),
+            (expected.iter().copied().take(1).collect(), total),
+            "{filter:?}"
+        );
+        let newest = repo
+            .list(None, &p, &filter, &page(0, 50, Order::Desc))
+            .await
+            .expect("newest first");
+        assert_eq!(
+            (ids(&newest.items), newest.total),
+            (expected.iter().copied().rev().collect(), total),
+            "{filter:?}"
+        );
+        let mut tx = env.begin().await;
+        assert_eq!(
+            ids(&repo
+                .list_locked(&mut tx, &p, &filter, LockMode::Shared)
+                .await
+                .expect("locked")),
+            expected,
+            "{filter:?}"
+        );
+        assert_eq!(
+            repo.count_by_state(Some(&mut tx), &p, &filter)
+                .await
+                .expect("counts"),
+            SprintCounts {
+                planned: counts.0,
+                active: counts.1,
+                closed: counts.2,
+            },
+            "{filter:?}"
+        );
+        env.rollback(tx).await;
+    }
 }

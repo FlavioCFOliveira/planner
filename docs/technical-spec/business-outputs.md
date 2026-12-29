@@ -221,9 +221,27 @@ pub struct SprintView  { pub sprint: Sprint, pub can_edit: bool, pub can_activat
                          pub can_close: bool, pub can_delete: bool }
 pub struct ReleaseView { pub release: Release, pub can_edit: bool, pub can_release: bool,
                          pub can_delete: bool }
+pub struct SprintListView  { pub page: ResultPage<SprintView>, pub state: Option<SprintState>, pub search: Option<String>,
+                             pub planned: u32, pub active: u32, pub closed: u32, pub all: u32,
+                             pub empty: Option<EmptyPlanningList> }
+pub struct ReleaseListView { pub page: ResultPage<ReleaseView>, pub state: Option<ReleaseState>, pub search: Option<String>,
+                             pub unreleased: u32, pub released: u32, pub all: u32,
+                             pub empty: Option<EmptyPlanningList> }
+pub enum   EmptyPlanningList { Project, Filter }
 ```
 
-Lists: `ResultPage<SprintView>` (FR-SPR-002), `ResultPage<ReleaseView>` (FR-REL-002). Flags: [below](#rights-and-state-flags).
+Flags: [below](#rights-and-state-flags).
+
+Lists: `ISprintService::list_sprints(caller, project, PlanningListInput { filter: FilterInput, page })` gives `SprintListView`, and `IReleaseService::list_releases`, with the same input, `ReleaseListView`; level **R**; one operation each for `/api/v1`, which returns `page` only, and the WEBSITE.
+
+| Aspect | Rule | Source |
+|--------|------|--------|
+| Filter | `state`, one literal of `SprintState` or `ReleaseState`, and `search`, combined with AND. Read by `internal/filter.rs` with the keys, the steps and the codes of the [Work Item filter](#work-item-filter), `state` being the only field and `=` its only operator; `search` over `name` by the rules of FR-VIEW-041. | FR-SPR-038, BR-SPR-004, FR-REL-031, BR-REL-003 |
+| `state`, `search` | The filter as applied: `search` trimmed, `None` when empty. | BR-SPR-004, BR-REL-003 |
+| Counts | Under the filter without its `state`, whatever state is applied; `all` is their sum. | FR-SPR-038, FR-REL-031 |
+| `empty` | `None` when the page has items; `Project` when no filter is given and the project has none; `Filter` for any other empty page, one beyond the end included. | FR-SPR-038, FR-REL-031 |
+| Statements | One transaction: the permission check, the page, its total unless the page gives it, and one count grouped by state. Their number does not depend on the list. | R1 |
+| Refusals | In this order: the page parameters; the project and the role; then the first failing step of the filter, with every entry of that step: `UNKNOWN_FIELD`, `OPERATOR_NOT_ALLOWED`, `MALFORMED` with the `value` refused, `SINGLE_VALUE`. Each entry cites FR-SPR-039 or FR-REL-031; the `detail` of a `MALFORMED` state gives the values accepted. The same value given twice counts once, as in the Work Item filter. | FR-SPR-039, FR-REL-031 |
 
 Bulk assignment: [Bulk edit](#bulk-edit).
 

@@ -253,12 +253,91 @@ mod e2e {
         let sprint = agent.ok_p(&["sprint", "update", &sprint_id, "--goal", "Ship the CLI"]);
         assert_eq!(sprint["goal"], "Ship the CLI");
 
+        // FR-CLI-027, BR-SPR-004: the filter of the list.
+        let by_id = format!("#{sprint_id}");
+        for (options, found) in [
+            (&["--state", "planned", "--search", " s1 "][..], 1),
+            // The same value given twice counts once (FR-SPR-039).
+            (
+                &[
+                    "--state", "planned", "--state", "planned", "--search", "s1", "--search", "s1",
+                ],
+                1,
+            ),
+            (&["--state", "active", "--search", "s1"], 0),
+            (&["--state", "planned", "--search", "s2"], 0),
+            (&["--search", &by_id], 1),
+            (&["--search", "#999"], 0),
+            (&["--search", "  "], 1),
+        ] {
+            let page = agent.ok_p(&[&["sprint", "list"], options].concat());
+            assert_eq!(page_ids(&page).len(), found, "{options:?}");
+            assert_eq!(page["total"], found, "{options:?}: {page}");
+        }
+
         // release
         let release = agent.ok_p(&["release", "create", "--name", "R1", "--plandt", &date(30)]);
         let release_id = id(&release);
         assert!(release["releaseddt"].is_null());
         assert_eq!(page_ids(&agent.ok_p(&["release", "list"])).len(), 1);
         assert_eq!(agent.ok_p(&["release", "show", &release_id])["name"], "R1");
+        // FR-CLI-027, BR-REL-003.
+        for (options, found) in [
+            (&["--state", "unreleased", "--search", "r1"][..], 1),
+            (&["--state", "released", "--search", "r1"], 0),
+            (&["--search", &format!("#{release_id}")], 1),
+        ] {
+            let page = agent.ok_p(&[&["release", "list"], options].concat());
+            assert_eq!(page_ids(&page).len(), found, "{options:?}");
+        }
+        // FR-SPR-039, FR-REL-031: the server refuses, naming the field and the value given
+        // and stating the states accepted.
+        for (noun, state) in [
+            ("sprint", "Planned"),
+            ("sprint", "unreleased"),
+            ("sprint", ""),
+            ("release", "Released"),
+            ("release", "closed"),
+        ] {
+            let problem = sandbox
+                .run(&[noun, "list", "--project", PROJECT, "--state", state])
+                .api_refused(2, 400, "VALIDATION_FAILED");
+            let error = &problem["errors"][0];
+            assert_eq!(
+                (&error["field"], &error["value"]),
+                (&json!("state"), &json!(state)),
+                "{noun}: {problem}"
+            );
+            let accepted = match noun {
+                "sprint" => "planned, active, closed",
+                _ => "unreleased, released",
+            };
+            let detail = problem["detail"].as_str().expect("a detail");
+            assert!(detail.contains(accepted), "{noun}: {problem}");
+        }
+        for option in ["--state", "--search"] {
+            let problem = sandbox
+                .run(&[
+                    "sprint",
+                    "list",
+                    "--project",
+                    PROJECT,
+                    option,
+                    "planned",
+                    option,
+                    "closed",
+                ])
+                .api_refused(2, 400, "VALIDATION_FAILED");
+            let error = &problem["errors"][0];
+            assert_eq!(
+                (&error["field"], &error["code"]),
+                (
+                    &json!(option.trim_start_matches('-')),
+                    &json!("SINGLE_VALUE")
+                ),
+                "{problem}"
+            );
+        }
         let release = agent.ok_p(&["release", "update", &release_id, "--desc", "First"]);
         assert_eq!(release["desc"], "First");
 
@@ -570,6 +649,15 @@ mod e2e {
         );
         let released = agent.ok_p(&["release", "release", &release_id, "--releaseddt", &today]);
         assert_eq!(released["releaseddt"], today);
+        for (noun, state, found) in [
+            ("sprint", "closed", 1),
+            ("sprint", "planned", 0),
+            ("release", "released", 1),
+            ("release", "unreleased", 0),
+        ] {
+            let page = agent.ok_p(&[noun, "list", "--state", state]);
+            assert_eq!(page_ids(&page).len(), found, "{noun} {state}");
+        }
 
         // Deletions.
         let spare = agent.ok_p(&[

@@ -88,6 +88,21 @@ pub const STATE: Listed = listed(&limits::WORK_ITEM_STATES, |state| match state 
     _ => "",
 });
 
+/// The parser of a Sprint state.
+pub const SPRINT_STATE: Listed = listed(&limits::SPRINT_STATES, |state| match state {
+    "planned" => "Planned Sprints: not started yet",
+    "active" => "The active Sprint: at most one per project",
+    "closed" => "Closed Sprints",
+    _ => "",
+});
+
+/// The parser of a Release state.
+pub const RELEASE_STATE: Listed = listed(&limits::RELEASE_STATES, |state| match state {
+    "unreleased" => "Unreleased Releases: releaseddt is null",
+    "released" => "Released Releases: releaseddt is set",
+    _ => "",
+});
+
 /// The parser of a project role.
 pub const ROLE: Listed = listed(&limits::ROLES, |role| match role {
     "owner" => "Everything a member can, and also changes the project's settings (FR-ACC-003)",
@@ -266,6 +281,8 @@ mod tests {
         for list in [
             KIND,
             STATE,
+            SPRINT_STATE,
+            RELEASE_STATE,
             ROLE,
             ORDER,
             CARD_SIDE,

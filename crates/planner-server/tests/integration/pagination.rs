@@ -333,11 +333,27 @@ async fn fr_plt_023_025_026_every_list_by_offset_over_http() {
         let (items, of, ..) = api_page(&env, &owner, &format!("{path}?offset={total}")).await;
         assert_eq!((items.len(), of), (0, total), "{path}");
         if !path.ends_with("cards") {
-            for query in ["after=1", "offset=0&offset=1"] {
-                let (status, body) = api(&env, &owner, &format!("{path}?{query}")).await;
-                assert_eq!(status, 400, "{path}?{query}: {body}");
-                assert_eq!(body["code"], "INVALID_REQUEST", "{path}?{query}");
+            // No cursor. On a filtered list `after` is a key of the filter, which has no such field.
+            let filtered = match path.rsplit('/').next() {
+                Some("sprints") => Some("FR-SPR-039"),
+                Some("releases") => Some("FR-REL-031"),
+                _ => None,
+            };
+            let (status, body) = api(&env, &owner, &format!("{path}?after=1")).await;
+            assert_eq!(status, 400, "{path}?after=1: {body}");
+            if let Some(requirement) = filtered {
+                assert_eq!(body["code"], "VALIDATION_FAILED", "{path}?after=1");
+                assert_eq!(
+                    body["errors"],
+                    json!([{"field": "after", "code": "UNKNOWN_FIELD", "requirement": requirement}]),
+                    "{path}?after=1"
+                );
+            } else {
+                assert_eq!(body["code"], "INVALID_REQUEST", "{path}?after=1");
             }
+            let (status, body) = api(&env, &owner, &format!("{path}?offset=0&offset=1")).await;
+            assert_eq!(status, 400, "{path}, two offsets: {body}");
+            assert_eq!(body["code"], "INVALID_REQUEST", "{path}, two offsets");
         }
     }
     let (items, total, ..) = api_page(&env, &member, "/projects").await;
@@ -639,8 +655,15 @@ fn between<'h>(html: &'h str, start: &str, end: &str) -> &'h str {
         .0
 }
 
-/// The rows of the first table of `html`.
+/// The rows of the list of `html`: those of the list of Sprints or Releases (FR-SPR-045), else those of
+/// the first table.
+#[track_caller]
 fn rows(html: &str) -> usize {
+    if html.contains(" data-plan-list ") {
+        return between(html, " data-plan-list ", "</section>")
+            .matches("<li class=\"wi-row\" data-plan-row ")
+            .count();
+    }
     between(html, "<tbody", "</tbody>").matches("<tr>").count()
 }
 

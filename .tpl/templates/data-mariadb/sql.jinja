@@ -234,6 +234,22 @@ pub async fn list_all(
     {{ run("fetch_all") }}
 }
 
+{%- if spec.count_by is defined %}
+{%- if central %}{{ fail("data-mariadb/sql: count_by is of project tables only") }}{% endif %}
+
+/// How many rows of `{{ table.name }}` match `filter` per value of {{ spec.count_by.sql }}, in one
+/// statement; a value without rows is absent.
+pub async fn count_by_{{ spec.count_by.name }}(
+    {{ txp }}{{ projp }}
+    {{ filter_arg }},
+) -> Result<Vec<({{ spec.count_by.type }}, u64)>, {{ err }}> {
+    let db = crate::repositories::base::project_database(project);
+    let query = ::sqlx::query_as::<_, ({{ spec.count_by.type }}, u64)>(::sqlx::AssertSqlSafe(::std::format!("SELECT {{ spec.count_by.sql }}, CAST(COUNT(*) AS UNSIGNED) FROM {db}.{{ table.name | quote }} AS t{{ where_clause(ns.conds) }} GROUP BY {{ spec.count_by.sql }}")))
+    {%- for b in ns.cbinds %}.bind({{ b }}){% endfor %};
+    {{ run("fetch_all") }}
+}
+{%- endif %}
+
 /// The row of `{{ table.name }}` with this key, read with a `mode` lock (L1, R5).
 pub async fn get_locked(
     {{ ltxp }}{{ projp }}

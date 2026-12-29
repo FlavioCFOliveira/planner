@@ -19,7 +19,7 @@ use time::Duration;
 
 use crate::enums::{
     AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity,
-    ProjectState, Role, SprintState, TokenKind, WorkItemKind,
+    ProjectState, ReleaseState, Role, SprintState, TokenKind, WorkItemKind,
 };
 use crate::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
@@ -1257,6 +1257,16 @@ impl Release {
     #[must_use]
     pub const fn is_released(&self) -> bool {
         self.releaseddt.is_some()
+    }
+
+    /// The state of the Release (FR-REL-004).
+    #[must_use]
+    pub const fn state(&self) -> ReleaseState {
+        if self.is_released() {
+            ReleaseState::Released
+        } else {
+            ReleaseState::Unreleased
+        }
     }
 
     /// Whether its state allows an edit (FR-REL-019).

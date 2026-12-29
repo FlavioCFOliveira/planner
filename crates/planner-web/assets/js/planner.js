@@ -217,7 +217,10 @@
  // The Work Item list (FR-VIEW-058 to FR-VIEW-061) has the same drawer: its rows, li[data-wiid] of ul.wi-rows in
  // section[data-wi-list][data-project], are cards here, in the one group that the list is; "board"
  // and "card" below stand for the list and its rows too, unless a comment says otherwise. host():
- // the board or the list of the page; groupOf(): the column of a card, or the list
+ // the board or the list of the page; groupOf(): the column of a card, or the list.
+ // The Sprint list and the Release list (FR-SPR-047, FR-REL-032), section[data-plan-list], have the
+ // same rows without a drawer: PLAN, li[data-plan-row], each opening its item page. LISTS: the three
+ var PLAN = "[data-plan-list] > .wi-rows > [data-plan-row]", LISTS = "[data-wi-list], [data-plan-list]";
  var CARD = ":is(.board-cards, .wi-rows) > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
   mem = {}, act = null, closing = false;
  // Card moves. moves: the last one sent of each Work Item, a number of rev; late: what to do once no
@@ -229,8 +232,8 @@
  var sent = new WeakMap(), live = new Set(), dirty = new Set(), rev = 0, moving = 0;
  // Storage failures: localStorage may throw (SecurityError) or refuse a write
  // (QuotaExceededError); the state is then kept for the page only (FR-KBN-045, FR-KBN-046)
- function host() { return d.querySelector(".board, [data-wi-list]"); }
- function groupOf(c) { return c.closest(".board-column, [data-wi-list]"); }
+ function host() { return d.querySelector(".board, " + LISTS); }
+ function groupOf(c) { return c.closest(".board-column, " + LISTS); }
  function sget(k) {
   if (k in mem) return mem[k];
   try { return localStorage.getItem(k); } catch (x) { return null; }
@@ -818,11 +821,11 @@
  // The end of a selection of text in a row of the list, which unlike a card is not dragged
  function selecting(c) {
   var s = window.getSelection();
-  return !!c.closest("[data-wi-list]") && !!s && !s.isCollapsed && s.containsNode(c, true);
+  return !!c.closest(LISTS) && !!s && !s.isCollapsed && s.containsNode(c, true);
  }
- // The card that the pointer event e chooses: none on its links, buttons, forms and menus
+ // The card or the row that the pointer event e chooses: none on its links, buttons, forms and menus
  function chosenBy(e) {
-  var c = e.target.closest ? e.target.closest(CARD) : null, x;
+  var c = e.target.closest ? e.target.closest(CARD + ", " + PLAN) : null, x;
   if (!c) return null;
   x = e.target.closest("a, button, input, select, textarea, label, summary, form, .dropdown-menu, [data-no-panel]");
   return x && c.contains(x) ? null : c;
@@ -831,18 +834,24 @@
  // in a new tab and the drawer stays as it is (FR-VIEW-058). A card of a board has no such gesture
  function apart(e) {
   var c = e.button === 1 || (e.button === 0 && (e.ctrlKey || e.metaKey || e.shiftKey)) ? chosenBy(e) : null;
-  return c && c.closest("[data-wi-list]") ? c : null;
+  return c && c.closest(LISTS) ? c : null;
  }
+ function titleOf(c) { return c.querySelector("[data-card-title] a[href]"); }
  function openTab(c) {
-  var a = c.querySelector("[data-card-title] a[href]");
+  var a = titleOf(c);
   if (a) window.open(a.href, "_blank", "noopener");
  }
- // A click on the card outside its links, buttons, forms and menus opens or closes the drawer
+ // A click on the card outside its links, buttons, forms and menus, or Enter: it opens or closes the
+ // drawer; the row of a Sprint or of a Release opens its item page
+ function choose(c) {
+  if (!c.matches(PLAN)) { if (!bulk()) togglePanel(c); }
+  else if (titleOf(c)) location.href = titleOf(c).href;
+ }
  d.addEventListener("click", function (e) {
   var c = chosenBy(e);
   if (!c || Date.now() - dropAt < 250) return;
   if (apart(e)) openTab(c);
-  else if (!selecting(c) && !bulk()) togglePanel(c);
+  else if (!selecting(c)) choose(c);
  });
  // The middle button gives no click
  d.addEventListener("auxclick", function (e) {
@@ -1401,6 +1410,8 @@
   var b = e.persisted && host();
   if (e.persisted) faceShow();
   if (e.persisted && page()) { stale = true; update(); }
+  // The Sprints and the Releases, and their counts, are those of now (FR-SPR-050)
+  if (b && b.matches("[data-plan-list]")) { location.reload(); return; }
   if (!b || !b.matches("[data-wi-list]")) return;
   if (bulk()) bulkOff(); // FR-VIEW-094: nothing is selected
   dirty.add(""); // no Work Item in particular: the list is taken whole
@@ -1930,12 +1941,12 @@
  }
  // Keyboard (FR-KBN-052): Up/Down in the column; Left/Right to the nearest column showing cards,
  // same index or its last card; Enter does what a click on the card does. Only while a card itself
- // has the focus. In the list Left and Right do nothing (FR-VIEW-061)
- function shownCards(c) { return c.classList.contains("is-collapsed") ? [] : [].slice.call(c.querySelectorAll(CARD)); }
+ // has the focus. In the lists Left and Right do nothing (FR-VIEW-061, FR-SPR-047)
+ function shownCards(c) { return c.classList.contains("is-collapsed") ? [] : [].slice.call(c.querySelectorAll(CARD + ", " + PLAN)); }
  d.addEventListener("keydown", function (e) {
   var c = e.target, k = e.key, l, i, cs, j, s, n, t;
-  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !c.matches || !c.matches(CARD)) return;
-  if (k === "Enter") { e.preventDefault(); if (!bulk()) togglePanel(c); return; }
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !c.matches || !c.matches(CARD + ", " + PLAN)) return;
+  if (k === "Enter") { e.preventDefault(); choose(c); return; }
   l = shownCards(groupOf(c)); i = l.indexOf(c);
   if (k === "ArrowUp") t = l[i - 1];
   else if (k === "ArrowDown") t = l[i + 1];
@@ -1999,7 +2010,9 @@
  // operators of the chosen field, then its values (q = the typed text). A chosen value adds the
  // token its suggestion carries in template[data-filter-token], rendered by the server. Text
  // typed while the fields are listed is the free text: it is put aside while a token is built
- // and comes back once the token is chosen or abandoned
+ // and comes back once the token is chosen or abandoned.
+ // The bar of the Sprint and Release lists has no address of suggestions: its three steps are in the
+ // page, template[data-filter-step] (FR-SPR-043)
  var fst = new WeakMap();
  function fel(f, a) { return f.querySelector("[data-filter-" + a + "]"); }
  function fs(f) {
@@ -2039,23 +2052,33 @@
   });
   fhi(f, q ? 0 : -1);
  }
+ // The suggestions h, rendered by the server, take the place of those in the menu
+ function fput(f, h) {
+  var s = fs(f), m = fel(f, "menu");
+  m.innerHTML = h;
+  [].forEach.call(m.querySelectorAll("[data-filter-field], [data-filter-op], [data-filter-value]"), function (o, k) {
+   o.id = m.id + "-opt-" + k;
+   o.setAttribute("role", "option");
+   o.tabIndex = -1;
+  });
+  s.hi = -1;
+  fnarrow(f);
+  fopen(f, d.activeElement === fel(f, "input"));
+ }
  function fload(f) {
-  var s = fs(f), m = fel(f, "menu"), i = fel(f, "input"), u = new URL(f.dataset.filterValuesUrl, location.href), n = ++s.n;
+  var s = fs(f), i = fel(f, "input"), a = f.dataset.filterValuesUrl, n = ++s.n, u;
+  if (!a) {
+   u = d.querySelector('template[data-filter-step="' + (s.op ? "value" : s.field ? "op" : "field") + '"]');
+   if (u) fput(f, u.innerHTML);
+   return;
+  }
+  u = new URL(a, location.href);
   if (s.field) u.searchParams.set("field", s.field);
   if (s.op) { u.searchParams.set("op", s.op); u.searchParams.set("q", i.value); }
   fetch(u, { headers: { "HX-Request": "true" }, credentials: "same-origin" }).then(function (r) {
    return r.ok ? r.text() : null;
   }).then(function (h) {
-   if (n !== s.n || h === null) return;
-   m.innerHTML = h;
-   [].forEach.call(m.querySelectorAll("[data-filter-field], [data-filter-op], [data-filter-value]"), function (o, k) {
-    o.id = m.id + "-opt-" + k;
-    o.setAttribute("role", "option");
-    o.tabIndex = -1;
-   });
-   s.hi = -1;
-   fnarrow(f);
-   fopen(f, d.activeElement === i);
+   if (n === s.n && h !== null) fput(f, h);
   }, function () { /* no suggestions */ });
  }
  function fpend(f) {

@@ -997,6 +997,58 @@ body.is-drag-cancelled .sortable-fallback {
   }
 }
 
+/* A row of the Sprint list or of the Release list (FR-SPR-045, FR-REL-033): the name and the free
+   text each keep to one line, cut at its end; the item page shows them whole. In a narrow list the
+   badge and the actions have a line of their own. */
+.plan-row-body .wi-row-title > a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-row-text {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-row-body > .wi-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+/* Without actions the badge stays beside the other items. */
+.plan-row-actions:empty {
+  display: none;
+}
+
+.plan-row-body > .wi-row-meta:has(> .plan-row-actions:empty) {
+  width: auto;
+}
+
+@container wi-list (min-width: 44rem) {
+  .plan-row-body .wi-row-info {
+    flex-wrap: nowrap;
+  }
+
+  .plan-row-body .wi-row-info > .wi-row-item {
+    flex: none;
+  }
+
+  .plan-row-body > .wi-row-meta {
+    flex-wrap: nowrap;
+    width: auto;
+    max-width: none;
+  }
+}
+
 /* FR-VIEW-051: the list ends at the bottom of the window, as the board does: its rows scroll and the pagination
    block stays. In a smaller window, and on paper, the page itself scrolls. */
 @media screen and (min-width: 768px) and (min-height: 500px) {

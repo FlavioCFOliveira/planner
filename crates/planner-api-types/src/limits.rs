@@ -20,6 +20,13 @@ pub const WORK_ITEM_KINDS: [&str; 8] = [
 /// The states of a Work Item, as the filter names them (FR-VIEW-042).
 pub const WORK_ITEM_STATES: [&str; 2] = ["open", "closed"];
 
+/// The states of a Sprint, as the Sprint list filters by them (BR-SPR-004).
+pub const SPRINT_STATES: [&str; 3] = ["planned", "active", "closed"];
+
+/// The states of a Release, as the Release list filters by them: without and with a `releaseddt`
+/// (BR-REL-003).
+pub const RELEASE_STATES: [&str; 2] = ["unreleased", "released"];
+
 /// The types of a comment (FR-CMT-003).
 pub const COMMENT_KINDS: [&str; 15] = [
     "HYPOTHESIS",

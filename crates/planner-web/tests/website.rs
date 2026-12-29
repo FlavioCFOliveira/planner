@@ -191,7 +191,7 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     (
         "/projects/demo/sprints/new",
         Shape::Fragment,
-        "id=\"sprint-name\"",
+        "id=\"sprint-dialog\"",
         false,
     ),
     ("/projects/demo/sprints/3", Shape::Page, "Sprint 3", false),
@@ -210,7 +210,7 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     (
         "/projects/demo/releases/new",
         Shape::Fragment,
-        "id=\"release-name\"",
+        "id=\"release-dialog\"",
         false,
     ),
     ("/projects/demo/releases/1", Shape::Page, "1.0.0", false),
@@ -580,6 +580,12 @@ fn list_of(app: &App, path: &str, total: u32, order: Option<ListOrder>) {
             page.order = order;
             $method.push_ok(page);
         }};
+        ($method:expr, list $list:expr) => {{
+            let mut list = $list;
+            list.page.total = total;
+            list.page.order = order;
+            $method.push_ok(list);
+        }};
     }
     match path {
         "/projects/demo/workitems" => s.work_items().list_work_item_rows.push_ok(
@@ -596,8 +602,8 @@ fn list_of(app: &App, path: &str, total: u32, order: Option<ListOrder>) {
             },
         ),
         "/projects/demo/tags" => answer!(s.tags().list_tags, w.tags),
-        "/projects/demo/sprints" => answer!(s.sprints().list_sprints, w.sprints),
-        "/projects/demo/releases" => answer!(s.releases().list_releases, w.releases),
+        "/projects/demo/sprints" => answer!(s.sprints().list_sprints, list w.sprints),
+        "/projects/demo/releases" => answer!(s.releases().list_releases, list w.releases),
         "/projects/demo/members" => answer!(s.access().list_members, w.members),
         "/projects/demo/boards" => answer!(s.boards().list_boards, w.boards),
         "/projects/demo/audit" => answer!(s.audit().project_audit, w.project_audit),
@@ -615,8 +621,8 @@ fn list_input(app: &App, path: &str) -> PageInput {
     match path {
         "/projects/demo/workitems" => s.work_items().list_work_item_rows.calls()[0].2.page.clone(),
         "/projects/demo/tags" => s.tags().list_tags.calls()[0].2.clone(),
-        "/projects/demo/sprints" => s.sprints().list_sprints.calls()[0].2.clone(),
-        "/projects/demo/releases" => s.releases().list_releases.calls()[0].2.clone(),
+        "/projects/demo/sprints" => s.sprints().list_sprints.calls()[0].2.page.clone(),
+        "/projects/demo/releases" => s.releases().list_releases.calls()[0].2.page.clone(),
         "/projects/demo/members" => s.access().list_members.calls()[0].2.clone(),
         "/projects/demo/boards" => s.boards().list_boards.calls()[0].2.clone(),
         "/projects/demo/audit" => s.audit().project_audit.calls()[0].2.clone(),
@@ -6415,7 +6421,7 @@ async fn a_card_moved_to_an_end_is_the_one_the_business_layer_names() {
 async fn the_links_of_a_list_carry_the_order_the_business_layer_read() {
     let w = common::World::new(common::Variant::Typical);
     let page = |order| {
-        let mut page = common::paged(w.sprints.items.clone(), 120, 1);
+        let mut page = common::paged(w.tags.items.clone(), 120, 1);
         page.order = order;
         page
     };
@@ -6425,26 +6431,26 @@ async fn the_links_of_a_list_carry_the_order_the_business_layer_read() {
         ("", None, ""),
     ] {
         let app = App::scripted();
-        app.services.sprints().list_sprints.push_ok(page(order));
-        let uri = format!("/projects/demo/sprints?{query}");
+        app.services.tags().list_tags.push_ok(page(order));
+        let uri = format!("/projects/demo/tags?{query}");
         let response = app.send(Req::get(&uri).session()).await;
         assert_html(&response, StatusCode::OK, &uri);
         let separator = if carried.is_empty() { "" } else { "&amp;" };
-        let next = format!("/projects/demo/sprints?{carried}{separator}page=2\"");
+        let next = format!("/projects/demo/tags?{carried}{separator}page=2\"");
         assert!(
             response.text().replace("&#38;", "&amp;").contains(&next),
             "{uri}: no link {next}"
         );
 
         let app = App::scripted();
-        app.services.sprints().list_sprints.push_ok(page(order));
-        let beyond = format!("/projects/demo/sprints?page=9&{query}");
+        app.services.tags().list_tags.push_ok(page(order));
+        let beyond = format!("/projects/demo/tags?page=9&{query}");
         let response = app.send(Req::get(&beyond).session()).await;
         assert_eq!(response.status, StatusCode::SEE_OTHER, "{beyond}");
         let mark = if carried.is_empty() { "" } else { "&" };
         assert_eq!(
             response.header("location"),
-            Some(format!("/projects/demo/sprints?{carried}{mark}page=3").as_str()),
+            Some(format!("/projects/demo/tags?{carried}{mark}page=3").as_str()),
             "{beyond}"
         );
     }
@@ -6851,8 +6857,10 @@ async fn fr_kbn_043_a_card_sent_to_an_end_answers_its_place() {
 
 /// The routes whose query string is the filter: the business layer reads every name of it, and refuses
 /// one that it does not know. The switcher asks for it leniently (FR-KBN-063).
-const FILTERED: [&str; 4] = [
+const FILTERED: [&str; 6] = [
     "/projects/{}/workitems",
+    "/projects/{}/sprints",
+    "/projects/{}/releases",
     "/projects/{}/boards/switcher",
     "/projects/{}/boards/{}",
     "/projects/{}/boards/{}/columns/{}/cards",
@@ -8587,4 +8595,260 @@ async fn every_link_of_the_overview_answers_without_a_redirect() {
             response.header("location")
         );
     }
+}
+
+/// The Sprint list as the business layer answers it under the filter `state`, `search`.
+fn sprints_under(
+    state: Option<planner_domain::enums::SprintState>,
+    search: Option<&str>,
+    total: u32,
+    order: Option<ListOrder>,
+) -> planner_business_contracts::dto::SprintListView {
+    let w = common::World::new(common::Variant::Typical);
+    let mut list = w.sprints;
+    list.page.total = total;
+    list.page.order = order;
+    list.state = state;
+    list.search = search.map(str::to_owned);
+    list
+}
+
+/// FR-SPR-044, FR-REL-032, FR-PLT-032: the lists have one canonical address per filter, order, page
+/// size and page; any other one of the same page is sent to it, the submission of the filter form
+/// among them.
+#[tokio::test]
+async fn fr_spr_044_the_planning_lists_have_one_canonical_address() {
+    use planner_domain::enums::{ReleaseState, SprintState};
+    let list = "/projects/demo/sprints";
+    for (query, location) in [
+        ("state=active&search=a%20b&order=desc&page=2", None),
+        (
+            "page=2&order=desc&search=a+b&state=active",
+            Some("?state=active&search=a%20b&order=desc&page=2"),
+        ),
+        (
+            "state=active&search=a%20b&page=1",
+            Some("?state=active&search=a%20b"),
+        ),
+        (
+            "state=active&search=a%20b&limit=0050",
+            Some("?state=active&search=a%20b&limit=50"),
+        ),
+        (
+            "state=active&search=a%20b&order=%20desc",
+            Some("?state=active&search=a%20b&order=desc"),
+        ),
+        (
+            "state=active&search=%20a%20b%20&page=9",
+            Some("?state=active&search=a%20b&page=3"),
+        ),
+    ] {
+        let app = App::scripted();
+        app.services.sprints().list_sprints.push_ok(sprints_under(
+            Some(SprintState::Active),
+            Some("a b"),
+            120,
+            desc_when(query.contains("desc")),
+        ));
+        let response = app
+            .send(Req::get(&format!("{list}?{query}")).session())
+            .await;
+        if let Some(location) = location {
+            assert_eq!(response.status, StatusCode::SEE_OTHER, "{query}");
+            assert_eq!(
+                response.header("location"),
+                Some(format!("{list}{location}").as_str()),
+                "{query}"
+            );
+        } else {
+            assert_html(&response, StatusCode::OK, query);
+        }
+    }
+    let app = App::scripted();
+    let w = common::World::new(common::Variant::Typical);
+    app.services.releases().list_releases.push_ok(
+        planner_business_contracts::dto::ReleaseListView {
+            state: Some(ReleaseState::Released),
+            ..w.releases
+        },
+    );
+    let response = app
+        .send(Req::get("/projects/demo/releases?search=&state=released").session())
+        .await;
+    assert_eq!(response.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        response.header("location"),
+        Some("/projects/demo/releases?state=released")
+    );
+}
+
+/// FR-SPR-038, FR-SPR-039, FR-REL-031 (LA10): every parameter that is no page parameter is passed
+/// on as given, an unknown one, an empty one and a repeated one included, and the business layer
+/// refuses it; the refusal of a `state` shows the values accepted.
+#[tokio::test]
+async fn fr_spr_039_the_filter_is_the_business_layers_to_refuse() {
+    let given = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    };
+    for (path, requirement, message) in [
+        (
+            "/projects/demo/sprints",
+            "FR-SPR-039",
+            "Use one of these values: planned, active, closed.",
+        ),
+        (
+            "/projects/demo/releases",
+            "FR-REL-031",
+            "Use one of these values: unreleased, released.",
+        ),
+    ] {
+        for (query, pairs) in [
+            ("state=Active", given(&[("state", "Active")])),
+            ("state=", given(&[("state", "")])),
+            (
+                "state=a&state=b&order=desc",
+                given(&[("state", "a"), ("state", "b")]),
+            ),
+            (
+                "state%5B!%5D=a&search=%20x&bogus=1",
+                given(&[("state[!]", "a"), ("search", " x"), ("bogus", "1")]),
+            ),
+        ] {
+            let app = App::scripted();
+            let refusal = || {
+                BusinessError::validation(
+                    "The filter is invalid.",
+                    vec![
+                        FieldError::new("state", FieldCode::Malformed, requirement).with_value("x"),
+                    ],
+                )
+            };
+            app.services.sprints().list_sprints.push_err(refusal());
+            app.services.releases().list_releases.push_err(refusal());
+            let what = format!("{path}?{query}");
+            let response = app.send(Req::get(&what).session()).await;
+            assert_html(&response, StatusCode::BAD_REQUEST, &what);
+            assert_eq!(
+                field_entries(response.text()),
+                [(
+                    "state".to_owned(),
+                    "MALFORMED".to_owned(),
+                    requirement.to_owned()
+                )],
+                "{what}"
+            );
+            assert!(response.text().contains(message), "{what}");
+            let sprints = app.services.sprints().list_sprints.calls();
+            let releases = app.services.releases().list_releases.calls();
+            let input = sprints
+                .first()
+                .map(|call| &call.2)
+                .or_else(|| releases.first().map(|call| &call.2))
+                .expect("one read");
+            assert_eq!(input.filter.pairs, pairs, "{what}");
+        }
+    }
+}
+
+/// FR-SPR-049, FR-SPR-050, FR-SPR-051, FR-REL-032, FR-REL-035: from the list the edit form is a
+/// dialog and a change reloads the list; from the item page, and without `HX-Current-URL`, the form
+/// takes the place of the values and a change answers with the fragment.
+#[tokio::test]
+async fn fr_spr_050_a_change_from_the_list_shows_the_list_again() {
+    for (list, item, dialog, writes) in [
+        (
+            "/projects/demo/sprints",
+            "/projects/demo/sprints/3",
+            "id=\"sprint-dialog\"",
+            vec![
+                (Method::PATCH, "", "goal=G"),
+                (Method::POST, "/activate", ""),
+                (Method::POST, "/close", ""),
+            ],
+        ),
+        (
+            "/projects/demo/releases",
+            "/projects/demo/releases/1",
+            "id=\"release-dialog\"",
+            vec![
+                (Method::PATCH, "", "desc=D"),
+                (Method::POST, "/release", "releaseddt=2026-12-15"),
+            ],
+        ),
+    ] {
+        for (current, of_list) in [
+            (Some(format!("{ORIGIN}{list}")), true),
+            (Some(format!("{ORIGIN}{list}?order=desc&page=2")), true),
+            (Some(format!("{ORIGIN}{item}")), false),
+            (Some(format!("https://other.example{list}")), false),
+            (None, false),
+        ] {
+            let from = |request: Req| match &current {
+                Some(url) => request.header("hx-current-url", url),
+                None => request,
+            };
+            let app = App::scripted();
+            let response = app
+                .send(from(Req::get(&format!("{item}/edit")).session().htmx()))
+                .await;
+            let what = format!("{item} from {current:?}");
+            assert_html(&response, StatusCode::OK, &what);
+            assert_eq!(response.text().contains(dialog), of_list, "{what}");
+            assert_eq!(
+                response.text().contains("data-cancel=\"restore\""),
+                !of_list,
+                "{what}"
+            );
+            for (method, path, form) in &writes {
+                let app = App::scripted();
+                let response = app
+                    .send(from(
+                        Req::new(method.clone(), &format!("{item}{path}"))
+                            .web_write()
+                            .header("x-csrf-token", CSRF)
+                            .form(*form),
+                    ))
+                    .await;
+                let what = format!("{method} {what}{path}");
+                assert_eq!(response.status, StatusCode::OK, "{what}");
+                assert_eq!(
+                    response.header("hx-refresh"),
+                    of_list.then_some("true"),
+                    "{what}"
+                );
+                assert_eq!(response.body.is_empty(), of_list, "{what}");
+            }
+        }
+    }
+}
+
+/// FR-SPR-050: a refused change of the list shows its reason and leaves the list as it is: no
+/// reload.
+#[tokio::test]
+async fn a_refused_change_leaves_the_list_as_it_is() {
+    let app = App::scripted();
+    app.services
+        .sprints()
+        .activate_sprint
+        .push_err(BusinessError::new(
+            ErrorKind::Conflict,
+            Code::SprAlreadyActive,
+            "Another Sprint is active.",
+        ));
+    let response = app
+        .send(
+            Req::new(Method::POST, "/projects/demo/sprints/3/activate")
+                .web_write()
+                .header("x-csrf-token", CSRF)
+                .header("hx-current-url", &format!("{ORIGIN}/projects/demo/sprints"))
+                .form(""),
+        )
+        .await;
+    assert_html(&response, StatusCode::CONFLICT, "refused");
+    assert_eq!(response.header("hx-refresh"), None);
+    assert_eq!(response.header("hx-retarget"), Some("#errors"));
+    assert!(response.text().contains("data-code=\"SPR_ALREADY_ACTIVE\""));
 }

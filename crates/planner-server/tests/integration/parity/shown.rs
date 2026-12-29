@@ -174,8 +174,8 @@ fn tags_in(html: &str, mark: &str, end: &str) -> Option<String> {
     some(tags.join(", "))
 }
 
-/// Every total that a list states: its pagination block (FR-PLT-029) and, on the Work Item list,
-/// the link of the state shown and the bar of the bulk edit. One number when they agree.
+/// Every total that a list states: its pagination block (FR-PLT-029), the link of the state
+/// shown where there is a state selector and, on the Work Item list, the bar of the bulk edit. One number when they agree.
 fn total(html: &str) -> String {
     let mut found: Vec<String> = Vec::new();
     let mut add = |stated: Option<&str>| {
@@ -430,7 +430,78 @@ fn tag_row(cells: &[&str]) -> Record {
     }
 }
 
-/// A row of the Sprints: name, state, start, end, goal, actions.
+/// The rows of the list of Sprints or Releases (FR-SPR-045, FR-REL-033).
+fn planning_rows(html: &str) -> impl Iterator<Item = &str> {
+    pieces(html, "<li class=\"wi-row\" data-plan-row ", "</li>")
+}
+
+/// The name of the row `row` of a planning list.
+fn planning_name(row: &str) -> Option<String> {
+    let title = between(row, "data-card-title>", "</h2>")?;
+    let (_, name) = between(title, "<a ", "</a>")?.split_once('>')?;
+    some(text(name))
+}
+
+/// The parts of the second line of the row `row` of a planning list, before its text: `#id`, then the
+/// dates.
+fn planning_parts(row: &str) -> Vec<String> {
+    let line = between(row, "<div class=\"wi-row-info\">", "</div>").unwrap_or_default();
+    pieces(
+        line,
+        "<span class=\"wi-row-item\">",
+        "<span class=\"plan-row-text\">",
+    )
+    .map(|part| text(part).trim().to_owned())
+    .collect()
+}
+
+/// The goal or the description that the row `row` of a planning list shows.
+fn planning_text(row: &str) -> Option<String> {
+    text_between(row, "<span class=\"plan-row-text\">", "</span>")
+}
+
+/// A row of the list of Sprints: the name, `#id`, `<startdt> to <enddt>`, the goal, the state.
+fn listed_sprint(row: &str) -> Record {
+    let parts = planning_parts(row);
+    let dates = parts.get(1).and_then(|dates| dates.split_once(" to "));
+    let badge = between(row, "<span class=\"badge ", "</span>");
+    Record {
+        id: first_number(row, "/sprints/").unwrap_or_default(),
+        fields: vec![
+            ("name", planning_name(row)),
+            (
+                "state",
+                badge
+                    .and_then(|badge| badge.split_once('>'))
+                    .and_then(|(_, state)| some(text(state))),
+            ),
+            ("startdt", dates.map(|(start, _)| start.to_owned())),
+            ("enddt", dates.map(|(_, end)| end.to_owned())),
+            ("goal", planning_text(row)),
+        ],
+    }
+}
+
+/// A row of the list of Releases: the name, `#id`, `Planned <plandt>`, `Released <releaseddt>`, the
+/// description.
+fn listed_release(row: &str) -> Record {
+    let parts = planning_parts(row);
+    let date = |word: &str| {
+        let mut dates = parts.iter().filter_map(|part| part.strip_prefix(word));
+        dates.next().map(str::to_owned)
+    };
+    Record {
+        id: first_number(row, "/releases/").unwrap_or_default(),
+        fields: vec![
+            ("name", planning_name(row)),
+            ("desc", planning_text(row)),
+            ("plandt", date("Planned ")),
+            ("releaseddt", date("Released ")),
+        ],
+    }
+}
+
+/// The row of a Sprint on its item page: name, state, start, end, goal, actions.
 fn sprint_row(cells: &[&str]) -> Record {
     let cell = |at: usize| cells.get(at).map(|cell| text(cell)).and_then(some);
     Record {
@@ -448,7 +519,7 @@ fn sprint_row(cells: &[&str]) -> Record {
     }
 }
 
-/// A row of the Releases: name, description, planned, released, actions.
+/// The row of a Release on its item page: name, description, planned, released, actions.
 fn release_row(cells: &[&str]) -> Record {
     let cell = |at: usize| cells.get(at).map(|cell| text(cell)).and_then(some);
     Record {
@@ -677,9 +748,9 @@ impl Shown {
             Self::WorkItem => work_item(html),
             Self::Tags => list(of_rows(tag_row)),
             Self::Tag => told(&of_rows(tag_row), None),
-            Self::Sprints => list(of_rows(sprint_row)),
+            Self::Sprints => list(planning_rows(html).map(listed_sprint).collect()),
             Self::Sprint => told(&of_rows(sprint_row), None),
-            Self::Releases => list(of_rows(release_row)),
+            Self::Releases => list(planning_rows(html).map(listed_release).collect()),
             Self::Release => told(&of_rows(release_row), None),
             Self::Boards => {
                 let boards = pieces(html, "<a href=\"/projects/p/boards/", "</a>");

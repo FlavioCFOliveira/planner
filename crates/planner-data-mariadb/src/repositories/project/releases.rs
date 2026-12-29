@@ -8,8 +8,10 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{IReleaseRepository, ReleaseFilter};
+use planner_data::query::NameSearch;
+use planner_data::repositories::{IReleaseRepository, ReleaseCounts, ReleaseFilter};
 use planner_domain::entities::{NewRelease, Release};
+use planner_domain::enums::ReleaseState;
 use planner_domain::ids::ReleaseId;
 use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200, ProjectName};
@@ -18,6 +20,7 @@ use super::mapping::{self, Tx};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::releases as base;
+use crate::repositories::base::total;
 
 /// The MariaDB `IReleaseRepository` (LA2).
 #[derive(Debug, Clone)]
@@ -70,6 +73,20 @@ fn new_row(new: &NewRelease) -> base::NewRef<'_> {
     }
 }
 
+/// The base filter of `filter`, `pattern` being the pattern of its search.
+fn filter<'a>(filter: &ReleaseFilter, pattern: Option<&'a str>) -> base::Filter<'a> {
+    base::Filter {
+        released: filter.state.is_some_and(ReleaseState::has_releaseddt),
+        unreleased: filter.state.is_some_and(|state| !state.has_releaseddt()),
+        id: match filter.search {
+            Some(NameSearch::Id(id)) => Some(id.get()),
+            _ => None,
+        },
+        name: pattern,
+        nothing: matches!(filter.search, Some(NameSearch::Nothing)),
+    }
+}
+
 impl IRepository for ReleaseRepository {
     type Scope = ProjectName;
     type Id = ReleaseId;
@@ -103,10 +120,18 @@ impl IReadRepository<MariaDb> for ReleaseRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
-        _filter: &ReleaseFilter,
+        filter: &ReleaseFilter,
         page: &PageRequest,
     ) -> Result<Page<Release>, DataError> {
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
+        let pattern = mapping::name_pattern(filter.search.as_ref());
+        let rows = base::list(
+            tx,
+            &self.pool,
+            scope,
+            &self::filter(filter, pattern.as_deref()),
+            page,
+        )
+        .await?;
         mapping::page(rows, |row| entity(&row))
     }
 
@@ -114,13 +139,19 @@ impl IReadRepository<MariaDb> for ReleaseRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
-        _filter: &ReleaseFilter,
+        filter: &ReleaseFilter,
     ) -> Result<Vec<Release>, DataError> {
-        base::list_all(tx, &self.pool, scope, &base::Filter)
-            .await?
-            .iter()
-            .map(entity)
-            .collect()
+        let pattern = mapping::name_pattern(filter.search.as_ref());
+        base::list_all(
+            tx,
+            &self.pool,
+            scope,
+            &self::filter(filter, pattern.as_deref()),
+        )
+        .await?
+        .iter()
+        .map(entity)
+        .collect()
     }
 
     async fn get_locked(
@@ -140,10 +171,11 @@ impl IReadRepository<MariaDb> for ReleaseRepository {
         &self,
         tx: &mut Tx<'_>,
         scope: &ProjectName,
-        _filter: &ReleaseFilter,
+        filter: &ReleaseFilter,
         mode: LockMode,
     ) -> Result<Vec<Release>, DataError> {
-        base::list_locked(tx, scope, &base::Filter, mode)
+        let pattern = mapping::name_pattern(filter.search.as_ref());
+        base::list_locked(tx, scope, &self::filter(filter, pattern.as_deref()), mode)
             .await?
             .iter()
             .map(entity)
@@ -187,4 +219,26 @@ impl IDeleteRepository<MariaDb> for ReleaseRepository {
     }
 }
 
-impl IReleaseRepository<MariaDb> for ReleaseRepository {}
+impl IReleaseRepository<MariaDb> for ReleaseRepository {
+    async fn count_by_state(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &ReleaseFilter,
+    ) -> Result<ReleaseCounts, DataError> {
+        let pattern = mapping::name_pattern(filter.search.as_ref());
+        let filter = self::filter(filter, pattern.as_deref());
+        let mut counts = ReleaseCounts::default();
+        for (has_releaseddt, count) in
+            base::count_by_state(tx, &self.pool, project, &filter).await?
+        {
+            let of_state = if has_releaseddt {
+                &mut counts.released
+            } else {
+                &mut counts.unreleased
+            };
+            *of_state = total(count)?;
+        }
+        Ok(counts)
+    }
+}

@@ -7,25 +7,29 @@
 //! | `/projects/{p}/tags/new` | GET | fragment: create form |
 //! | `/projects/{p}/tags/{id}` | GET, PATCH, DELETE | fragment: tag row / `HX-Refresh` |
 //! | `/projects/{p}/tags/{id}/edit` | GET | fragment: edit form |
-//! | `/projects/{p}/sprints` | GET (`page`, `limit`, `order`), POST | page: Sprints (paged) / `HX-Refresh` |
-//! | `/projects/{p}/sprints/new` | GET | fragment: create form |
+//! | `/projects/{p}/sprints` | GET (the filter, `order`, `limit`, `page`), POST | page: list and filter bar (paged), 303 to the canonical address / `HX-Refresh` |
+//! | `/projects/{p}/sprints/new` | GET | fragment: create dialog |
 //! | `/projects/{p}/sprints/{id}` | GET, PATCH, DELETE | page: Sprint, its progress and its Work Items (whole) / fragment: Sprint / `HX-Refresh` from the list page |
 //! | `/projects/{p}/sprints/{id}/edit` | GET | fragment: edit form |
 //! | `/projects/{p}/sprints/{id}/activate` | POST | fragment: Sprint |
 //! | `/projects/{p}/sprints/{id}/close` | POST | fragment: Sprint |
-//! | `/projects/{p}/releases` | GET (`page`, `limit`, `order`), POST | page: Releases (paged) / `HX-Refresh` |
-//! | `/projects/{p}/releases/new` | GET | fragment: create form |
+//! | `/projects/{p}/releases` | GET (the filter, `order`, `limit`, `page`), POST | page: list and filter bar (paged), 303 to the canonical address / `HX-Refresh` |
+//! | `/projects/{p}/releases/new` | GET | fragment: create dialog |
 //! | `/projects/{p}/releases/{id}` | GET, PATCH, DELETE | page: Release, its progress and its Work Items (whole) / fragment: Release / `HX-Refresh` from the list page |
 //! | `/projects/{p}/releases/{id}/edit` | GET | fragment: edit form |
 //! | `/projects/{p}/releases/{id}/release` | POST (`releaseddt`) | fragment: Release |
+//!
+//! `HX-Current-URL` tells whether a request of a Sprint or of a Release comes from its list. From the
+//! list, every change is answered with `HX-Refresh`, and `edit` with a dialog (FR-SPR-049, FR-SPR-050,
+//! FR-REL-032); from the item page, with the fragment above (FR-SPR-051, FR-REL-035).
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::routing::{get, post};
 use planner_business_contracts::dto::{
-    NewReleaseInput, NewSprintInput, NewTagInput, PlanningTarget, ReleaseInput, ReleasePatch,
-    ReleaseView, SprintPatch, SprintView, TagPatch,
+    NewReleaseInput, NewSprintInput, NewTagInput, PlanningListInput, PlanningTarget, ReleaseInput,
+    ReleasePatch, ReleaseView, SprintPatch, SprintView, TagPatch,
 };
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
@@ -35,11 +39,16 @@ use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::views::IViewService;
 use planner_domain::entities::Tag;
 
-use super::extract::{Act, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from};
+use super::boards::split_query;
+use super::extract::{
+    Act, Fields, ListRequest, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
+    deleted_from, is_from_list,
+};
 use super::render::{fragment, page, refresh};
+use crate::filter::WEB_LIST_KEYS;
 use crate::templates::planning::{
-    ReleaseForm, ReleaseFragment, ReleasePage, ReleasesPage, SprintForm, SprintFragment,
-    SprintPage, SprintsPage,
+    ReleaseDialog, ReleaseForm, ReleaseFragment, ReleasePage, ReleasesPage, SprintDialog,
+    SprintForm, SprintFragment, SprintPage, SprintsPage, release_query, sprint_query,
 };
 use crate::templates::planning_items::PlanningSection;
 use crate::templates::tags::{TagForm, TagRow, TagsPage};
@@ -258,26 +267,43 @@ async fn edit_tag<S: IServices>(
     ))
 }
 
+/// The request of the Sprint list or of the Release list: the pairs of `query` that are no page
+/// parameter are the filter, passed on as given (LA10).
+///
+/// # Errors
+///
+/// 400 `INVALID_REQUEST` for a page parameter given twice or a malformed `page` (P6).
+fn planning_request<S: IServices>(
+    web: &Web<S>,
+    query: Fields,
+) -> Result<(ListRequest, PlanningListInput), WebError> {
+    let (filter, params) = split_query(web, query.0, WEB_LIST_KEYS)?;
+    let number = web.page_number("page", params.page.as_deref())?;
+    let request = ListRequest::new(number, params.limit, params.order);
+    let page = request.input.clone();
+    Ok((request, PlanningListInput { filter, page }))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Sprints
 // ---------------------------------------------------------------------------------------------
 
-/// `GET /projects/{p}/sprints`: the Sprints page (`page`, `limit`, `order`; web-api.md List pages).
+/// `GET /projects/{p}/sprints`: the Sprint list under the filter of the address (FR-SPR-038…050;
+/// web-api.md List pages). An address that is not in canonical form is answered with 303 to the
+/// canonical one.
 async fn sprints<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
+    uri: Uri,
 ) -> WebResult {
-    let request = web.list(&query)?;
+    let (request, input) = planning_request(&web, query)?;
     let list = web
-        .run(
-            web.services
-                .sprints()
-                .list_sprints(&web.caller, &p, &request.input),
-        )
+        .run(web.services.sprints().list_sprints(&web.caller, &p, &input))
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/sprints")?, "", &list) {
-        return Ok(last);
+    let path = web.in_project(&p, "/sprints")?;
+    if let Some(canonical) = request.canonical(&uri, &path, sprint_query(&list), &list.page) {
+        return Ok(canonical);
     }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -286,14 +312,33 @@ async fn sprints<S: IServices>(
         &SprintsPage {
             caller: &web.ctx,
             project: &project,
-            page: &list,
-            at: request.at(&list),
+            list: &list,
+            at: request.at(&list.page),
         },
     ))
 }
 
-/// The fragment of `view`.
-async fn sprint_fragment<S: IServices>(web: &Web<S>, p: &str, view: &SprintView) -> WebResult {
+/// Whether the request comes from the Sprint list of `p`.
+fn of_sprints<S: IServices>(
+    web: &Web<S>,
+    state: &WebState<S>,
+    headers: &HeaderMap,
+    p: &str,
+) -> Result<bool, WebError> {
+    let list = web.in_project(p, "/sprints")?;
+    Ok(is_from_list(&state.site.public_origin, headers, &list))
+}
+
+/// The answer to a change that left `view`: `HX-Refresh` for the list, else its fragment.
+async fn sprint_changed<S: IServices>(
+    web: &Web<S>,
+    p: &str,
+    view: &SprintView,
+    of_list: bool,
+) -> WebResult {
+    if of_list {
+        return Ok(refresh());
+    }
     let project = web.project(p).await?;
     Ok(fragment(
         StatusCode::OK,
@@ -326,14 +371,14 @@ async fn create_sprint<S: IServices>(
     Ok(refresh())
 }
 
-/// `GET /projects/{p}/sprints/new`: the create form, with the level of the `POST`.
+/// `GET /projects/{p}/sprints/new`: the create dialog, with the level of the `POST`.
 async fn new_sprint<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
     Ok(fragment(
         StatusCode::OK,
-        &SprintForm {
+        &SprintDialog {
             project: &project,
             sprint: None,
             csrf_token: web.csrf(),
@@ -371,9 +416,11 @@ async fn sprint<S: IServices>(
     ))
 }
 
-/// `PATCH /projects/{p}/sprints/{id}`: the Sprint.
+/// `PATCH /projects/{p}/sprints/{id}`: the Sprint, or `HX-Refresh` from the list page.
 async fn update_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
     web.accept(&form, SPRINT_FIELDS, &[])?;
@@ -390,7 +437,8 @@ async fn update_sprint<S: IServices>(
                 .update_sprint(&web.caller, &p, id, &patch),
         )
         .await?;
-    sprint_fragment(&web, &p, &view).await
+    let of_list = of_sprints(&web, &state, &headers, &p)?;
+    sprint_changed(&web, &p, &view, of_list).await
 }
 
 /// `DELETE /projects/{p}/sprints/{id}`: `HX-Refresh` from the list page, else empty.
@@ -409,10 +457,13 @@ async fn delete_sprint<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/sprints/{id}/edit`: the edit form, with the level of the `PATCH`.
+/// `GET /projects/{p}/sprints/{id}/edit`: the edit form, in a dialog from the list page, with the
+/// level of the `PATCH`.
 async fn edit_sprint<S: IServices>(
     web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
 ) -> WebResult {
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
@@ -420,58 +471,80 @@ async fn edit_sprint<S: IServices>(
     let view = web
         .run(web.services.sprints().get_sprint(&web.caller, &p, id))
         .await?;
+    if of_sprints(&web, &state, &headers, &p)? {
+        return Ok(fragment(
+            StatusCode::OK,
+            &SprintDialog {
+                project: &project,
+                sprint: Some(&view.sprint),
+                csrf_token: web.csrf(),
+            },
+        ));
+    }
     Ok(fragment(
         StatusCode::OK,
         &SprintForm {
             project: &project,
-            sprint: Some(&view.sprint),
+            sprint: &view.sprint,
             csrf_token: web.csrf(),
         },
     ))
 }
 
-/// `POST /projects/{p}/sprints/{id}/activate`: the Sprint.
+/// `POST /projects/{p}/sprints/{id}/activate`: the Sprint, or `HX-Refresh` from the list
+/// page.
 async fn activate_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
     Act(web): Act<S>,
 ) -> WebResult {
     let view = web
         .run(web.services.sprints().activate_sprint(&web.caller, &p, id))
         .await?;
-    sprint_fragment(&web, &p, &view).await
+    let of_list = of_sprints(&web, &state, &headers, &p)?;
+    sprint_changed(&web, &p, &view, of_list).await
 }
 
-/// `POST /projects/{p}/sprints/{id}/close`: the Sprint.
+/// `POST /projects/{p}/sprints/{id}/close`: the Sprint, or `HX-Refresh` from the list
+/// page.
 async fn close_sprint<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
     Act(web): Act<S>,
 ) -> WebResult {
     let view = web
         .run(web.services.sprints().close_sprint(&web.caller, &p, id))
         .await?;
-    sprint_fragment(&web, &p, &view).await
+    let of_list = of_sprints(&web, &state, &headers, &p)?;
+    sprint_changed(&web, &p, &view, of_list).await
 }
 
 // ---------------------------------------------------------------------------------------------
 // Releases
 // ---------------------------------------------------------------------------------------------
 
-/// `GET /projects/{p}/releases`: the Releases page (`page`, `limit`, `order`; web-api.md List pages).
+/// `GET /projects/{p}/releases`: the Release list under the filter of the address (FR-REL-031…034;
+/// web-api.md List pages). An address that is not in canonical form is answered with 303 to the
+/// canonical one.
 async fn releases<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
+    uri: Uri,
 ) -> WebResult {
-    let request = web.list(&query)?;
+    let (request, input) = planning_request(&web, query)?;
     let list = web
         .run(
             web.services
                 .releases()
-                .list_releases(&web.caller, &p, &request.input),
+                .list_releases(&web.caller, &p, &input),
         )
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/releases")?, "", &list) {
-        return Ok(last);
+    let path = web.in_project(&p, "/releases")?;
+    if let Some(canonical) = request.canonical(&uri, &path, release_query(&list), &list.page) {
+        return Ok(canonical);
     }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -480,14 +553,33 @@ async fn releases<S: IServices>(
         &ReleasesPage {
             caller: &web.ctx,
             project: &project,
-            page: &list,
-            at: request.at(&list),
+            list: &list,
+            at: request.at(&list.page),
         },
     ))
 }
 
-/// The fragment of `view`.
-async fn release_fragment<S: IServices>(web: &Web<S>, p: &str, view: &ReleaseView) -> WebResult {
+/// Whether the request comes from the Release list of `p`.
+fn of_releases<S: IServices>(
+    web: &Web<S>,
+    state: &WebState<S>,
+    headers: &HeaderMap,
+    p: &str,
+) -> Result<bool, WebError> {
+    let list = web.in_project(p, "/releases")?;
+    Ok(is_from_list(&state.site.public_origin, headers, &list))
+}
+
+/// The answer to a change that left `view`: `HX-Refresh` for the list, else its fragment.
+async fn release_changed<S: IServices>(
+    web: &Web<S>,
+    p: &str,
+    view: &ReleaseView,
+    of_list: bool,
+) -> WebResult {
+    if of_list {
+        return Ok(refresh());
+    }
     let project = web.project(p).await?;
     Ok(fragment(
         StatusCode::OK,
@@ -521,14 +613,14 @@ async fn create_release<S: IServices>(
     Ok(refresh())
 }
 
-/// `GET /projects/{p}/releases/new`: the create form, with the level of the `POST`.
+/// `GET /projects/{p}/releases/new`: the create dialog, with the level of the `POST`.
 async fn new_release<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
     Ok(fragment(
         StatusCode::OK,
-        &ReleaseForm {
+        &ReleaseDialog {
             project: &project,
             release: None,
             csrf_token: web.csrf(),
@@ -566,9 +658,11 @@ async fn release<S: IServices>(
     ))
 }
 
-/// `PATCH /projects/{p}/releases/{id}`: the Release.
+/// `PATCH /projects/{p}/releases/{id}`: the Release, or `HX-Refresh` from the list page.
 async fn update_release<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
     web.accept(&form, RELEASE_FIELDS, &[])?;
@@ -585,7 +679,8 @@ async fn update_release<S: IServices>(
                 .update_release(&web.caller, &p, id, &patch),
         )
         .await?;
-    release_fragment(&web, &p, &view).await
+    let of_list = of_releases(&web, &state, &headers, &p)?;
+    release_changed(&web, &p, &view, of_list).await
 }
 
 /// `DELETE /projects/{p}/releases/{id}`: `HX-Refresh` from the list page, else empty.
@@ -604,10 +699,13 @@ async fn delete_release<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/releases/{id}/edit`: the edit form, with the level of the `PATCH`.
+/// `GET /projects/{p}/releases/{id}/edit`: the edit form, in a dialog from the list page, with the
+/// level of the `PATCH`.
 async fn edit_release<S: IServices>(
     web: Web<S>,
     WebPath((p, id)): WebPath<(String, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
 ) -> WebResult {
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
@@ -615,19 +713,32 @@ async fn edit_release<S: IServices>(
     let view = web
         .run(web.services.releases().get_release(&web.caller, &p, id))
         .await?;
+    if of_releases(&web, &state, &headers, &p)? {
+        return Ok(fragment(
+            StatusCode::OK,
+            &ReleaseDialog {
+                project: &project,
+                release: Some(&view.release),
+                csrf_token: web.csrf(),
+            },
+        ));
+    }
     Ok(fragment(
         StatusCode::OK,
         &ReleaseForm {
             project: &project,
-            release: Some(&view.release),
+            release: &view.release,
             csrf_token: web.csrf(),
         },
     ))
 }
 
-/// `POST /projects/{p}/releases/{id}/release` (`releaseddt`): the Release.
+/// `POST /projects/{p}/releases/{id}/release` (`releaseddt`): the Release, or `HX-Refresh` from
+/// the list page.
 async fn release_release<S: IServices>(
     WebPath((p, id)): WebPath<(String, u16)>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
     web.accept(&form, &["releaseddt"], &[])?;
@@ -641,5 +752,6 @@ async fn release_release<S: IServices>(
                 .release_release(&web.caller, &p, id, &input),
         )
         .await?;
-    release_fragment(&web, &p, &view).await
+    let of_list = of_releases(&web, &state, &headers, &p)?;
+    release_changed(&web, &p, &view, of_list).await
 }

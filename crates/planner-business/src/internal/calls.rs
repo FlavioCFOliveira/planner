@@ -16,9 +16,10 @@ use planner_data::repositories::{
     ActivityFilter, ActivityPage, AssignedTo, AssignedWorkItem, AuditPage, ChildProgress,
     DatedWorkItem, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
     IBoardRepository, ICommentRepository, IProjectAuditLogRepository, IProjectRepository,
-    IProjectRoleRepository, IRefreshCredentialRepository, ISessionRepository, ISprintRepository,
-    ITagRepository, ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository,
-    OpenWorkItem, UserFound, UserSearch, WorkItemCount, WorkItemEnds, WorkItemFilter,
+    IProjectRoleRepository, IRefreshCredentialRepository, IReleaseRepository, ISessionRepository,
+    ISprintRepository, ITagRepository, ITokenRepository, IUserRepository, IWorkItemRepository,
+    IWorkItemTagRepository, OpenWorkItem, ReleaseCounts, ReleaseFilter, SprintCounts, SprintFilter,
+    UserFound, UserSearch, WorkItemCount, WorkItemEnds, WorkItemFilter,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,7 +42,8 @@ use crate::internal::plumbing::central::{
     auth_codes, project_roles, projects, refresh_credentials, sessions, tokens, users,
 };
 use crate::internal::plumbing::project::{
-    audit_log, blockings, board_cards, boards, comments, sprints, tags, work_item_tags, work_items,
+    audit_log, blockings, board_cards, boards, comments, releases, sprints, tags, work_item_tags,
+    work_items,
 };
 use crate::internal::tx_runner::{OnTable, OpError};
 
@@ -111,6 +113,52 @@ where
             .lock_active(tx, project, mode)
             .await
             .on(sprints::TABLE)
+    }
+}
+
+/// `ISprintRepository::count_by_state`, plain read in `tx`: the Sprints of `filter` by state.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn sprints_by_state<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    filter: &'a SprintFilter,
+) -> impl Future<Output = Result<SprintCounts, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ISprintRepository<B> + Sync,
+{
+    async move {
+        repository
+            .count_by_state(Some(tx), project, filter)
+            .await
+            .on(sprints::TABLE)
+    }
+}
+
+/// `IReleaseRepository::count_by_state`, plain read in `tx`: the Releases of `filter` by state.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn releases_by_state<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    filter: &'a ReleaseFilter,
+) -> impl Future<Output = Result<ReleaseCounts, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IReleaseRepository<B> + Sync,
+{
+    async move {
+        repository
+            .count_by_state(Some(tx), project, filter)
+            .await
+            .on(releases::TABLE)
     }
 }
 

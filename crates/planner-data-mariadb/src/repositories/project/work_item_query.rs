@@ -8,8 +8,8 @@
 //! and every list must be non-empty (LA19, R7); a violation is `DataError::InvalidInput`.
 
 use planner_data::error::DataError;
-use planner_data::query::{Condition, ReleaseState, Search, WorkItemQuery};
-use planner_domain::enums::WorkItemKind;
+use planner_data::query::{Condition, Search, WorkItemQuery};
+use planner_domain::enums::{ReleaseState, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId, TagId, WorkItemId};
 
 use crate::validation::{self, TableRules, Value};
@@ -169,9 +169,10 @@ impl Builder<'_> {
     /// Release satisfies the negation (FR-VIEW-037).
     fn release_state(&mut self, negated: bool, state: ReleaseState) {
         let not = if negated { "NOT " } else { "" };
-        let is = match state {
-            ReleaseState::Released => "IS NOT NULL",
-            ReleaseState::Unreleased => "IS NULL",
+        let is = if state.has_releaseddt() {
+            "IS NOT NULL"
+        } else {
+            "IS NULL"
         };
         let db = self.db;
         self.condition(&format!(

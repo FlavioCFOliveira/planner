@@ -9,8 +9,26 @@ reported by `planner --version` and `planner-server --version`.
 
 ## [Unreleased]
 
+### Added
+
+- WEB API: `GET /api/v1/projects/{project}/sprints` and `GET /api/v1/projects/{project}/releases` take
+  a filter: `state` (`planned`, `active` or `closed` for the Sprints, `unreleased` or `released` for
+  the Releases) and `search`, a text contained in the name, or `#` followed by an id. The `total`
+  counts what the filter selects. Without them the lists are as before (FR-SPR-038, FR-SPR-039,
+  FR-REL-031).
+- CLI: `planner sprint list` and `planner release list` take `--state` and `--search`, with the same
+  meaning (FR-CLI-027).
+- WEBSITE: the lists of Sprints and Releases have a filter bar with search, a state selector with the
+  number of Sprints or Releases in each state, and an order control. The filter, the order and the page
+  are in the address (FR-SPR-041 to FR-SPR-044, FR-REL-032).
+
 ### Changed
 
+- WEBSITE: the lists of Sprints and Releases have the look and the behaviour of the Work Item list: they
+  fill the whole width, each Sprint or Release is a row of two lines that opens its page, and the menu
+  opens them with the newest first. A Sprint or a Release is created and edited from the list in a
+  dialog; after a change the list is shown again at the same address. The pages of a Sprint and of a
+  Release still edit in place (FR-SPR-040 to FR-SPR-051, FR-REL-032 to FR-REL-035).
 - WEBSITE: the activity of the Work Item page shows the oldest first when no order is chosen; before,
   it showed the newest first. The order control still offers both, and the address carries
   `activity_order=desc` for the newest first. A saved address with a page of the activity and no order

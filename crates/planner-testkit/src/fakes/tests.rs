@@ -13,18 +13,21 @@ use planner_data::migrator::{
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
-use planner_data::query::{Condition, WorkItemQuery};
+use planner_data::query::{Condition, NameSearch, WorkItemQuery};
 use planner_data::repositories::{
     IAuthCodeRepository, IBlockingRepository, IBoardCardRepository, IProjectRoleRepository,
-    IRefreshCredentialRepository, ITokenRepository, IUserRepository, IWorkItemRepository,
-    IWorkItemTagRepository, ProjectFilter, UserFound, UserSearch,
+    IRefreshCredentialRepository, IReleaseRepository, ISprintRepository, ITokenRepository,
+    IUserRepository, IWorkItemRepository, IWorkItemTagRepository, ProjectFilter, ReleaseCounts,
+    ReleaseFilter, SprintCounts, SprintFilter, UserFound, UserSearch,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     Blocking, NewAuthCode, NewBoard, NewComment, NewProject, NewProjectRole, NewRefreshCredential,
-    NewToken, NewUser, NewWorkItem, ParentRef, WorkItemTag,
+    NewRelease, NewSprint, NewToken, NewUser, NewWorkItem, ParentRef, WorkItemTag,
 };
-use planner_domain::enums::{CommentKind, ProjectState, Role, TokenKind, WorkItemKind};
+use planner_domain::enums::{
+    CommentKind, ProjectState, ReleaseState, Role, SprintState, TokenKind, WorkItemKind,
+};
 use planner_domain::ids::{ProjectId, UserId, WorkItemId};
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
@@ -650,6 +653,90 @@ async fn work_item_parent_rules_of_the_schema() {
         .await
         .expect("clear");
     assert!(items.delete(None, &project, &parent).await.expect("delete"));
+}
+
+/// BR-SPR-004, BR-REL-003: the fakes filter and count Sprints and Releases as the data layer does.
+#[tokio::test]
+async fn sprints_and_releases_are_filtered_and_counted() {
+    let data = FakeData::new();
+    let project = provisioned(&data).await;
+    let sprints = FakeSprintRepository::new(&data);
+    let releases = FakeReleaseRepository::new(&data);
+    let day = now().date();
+    let name = |text: &str| Name200::new(text).expect("name");
+    let mut ids = Vec::new();
+    for text in ["Versão 1", "Beta"] {
+        let new = NewSprint::new(name(text), None, day, day).expect("sprint");
+        ids.push(sprints.create(None, &project, &new).await.expect("create"));
+    }
+    let first = ids[0];
+    let mut active = sprints
+        .get(None, &project, &first)
+        .await
+        .expect("get")
+        .expect("exists");
+    active.activate().expect("activate");
+    sprints
+        .update(None, &project, &active)
+        .await
+        .expect("update");
+    for (state, search, planned, running) in [
+        (None, None, 1, 1),
+        (Some(SprintState::Active), None, 0, 1),
+        (None, Some(NameSearch::Name("VERSÃO".into())), 0, 1),
+        (None, Some(NameSearch::Name("versao".into())), 0, 0),
+        (None, Some(NameSearch::Id(first)), 0, 1),
+        (None, Some(NameSearch::Nothing), 0, 0),
+    ] {
+        let filter = SprintFilter { state, search };
+        let counts = sprints
+            .count_by_state(None, &project, &filter)
+            .await
+            .expect("counts");
+        let expected = SprintCounts {
+            planned,
+            active: running,
+            closed: 0,
+        };
+        assert_eq!(counts, expected, "{filter:?}");
+        let listed = sprints
+            .list(None, &project, &filter, &page(0, 10, Order::Asc))
+            .await
+            .expect("list");
+        assert_eq!(listed.total, planned + running, "{filter:?}");
+    }
+
+    let mut ids = Vec::new();
+    for text in ["1.0", "2.0"] {
+        let new = NewRelease::new(name(text), None, None);
+        ids.push(releases.create(None, &project, &new).await.expect("create"));
+    }
+    let mut out = releases
+        .get(None, &project, &ids[0])
+        .await
+        .expect("get")
+        .expect("exists");
+    out.release(day).expect("release");
+    releases.update(None, &project, &out).await.expect("update");
+    for (state, unreleased, released) in [
+        (None, 1, 1),
+        (Some(ReleaseState::Unreleased), 1, 0),
+        (Some(ReleaseState::Released), 0, 1),
+    ] {
+        let filter = ReleaseFilter {
+            state,
+            search: None,
+        };
+        let counts = releases
+            .count_by_state(None, &project, &filter)
+            .await
+            .expect("counts");
+        let expected = ReleaseCounts {
+            unreleased,
+            released,
+        };
+        assert_eq!(counts, expected, "{filter:?}");
+    }
 }
 
 #[tokio::test]

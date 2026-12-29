@@ -4,18 +4,15 @@
     first; each value carries the token it adds in `template[data-filter-token]`. -#}
 {%- if let Some(field) = suggestions.field %}
 {%- if let Some(op) = suggestions.op %}
-{%- let key = crate::filter::key(field, op) %}
-{%- let label = crate::templates::filter_bar::field_label(field) %}
 {%- for value in suggestions.values %}
-{%- let text = crate::filter::text(value) %}
-<button type="button" class="dropdown-item" data-filter-value="{{ text }}" data-filter-key="{{ key }}"{% if suggestions.replaces(value) +%} data-filter-single{% endif %}><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">{{ label }}</span><span class="filter-token-op">{{ op.symbol() }}</span><span class="filter-token-value">{% call m::filter_value(value) %}{% endcall %}</span><input type="hidden" name="{{ key }}" value="{{ text }}"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter {{+ label +}} {{+ op.symbol() +}} {{+ crate::templates::filter_bar::plain(value) }}"></button></span></template>
+{% call m::suggest_value(field, op, crate::templates::filter_bar::filter_value(value), suggestions.replaces(value)) %}
 {%- match value -%}
 {%- when planner_business_contracts::dto::FilterValue::User(u) -%}<span class="avatar avatar-xs me-2">{% call m::icon("user", "") %}{% endcall %}</span>{% call m::user(u) %}{% endcall %}
 {%- when planner_business_contracts::dto::FilterValue::Tag(t) -%}{% call m::tag(t) %}{% endcall %}
 {%- when planner_business_contracts::dto::FilterValue::Special(s) -%}<span class="text-secondary">{{ s.as_str() }}</span>
 {%- when _ -%}{% call m::filter_value(value) %}{% endcall %}
 {%- endmatch -%}
-</button>
+{% endcall %}
 {%- endfor %}
 {%- if suggestions.values.is_empty() %}
 <div class="dropdown-item-text text-secondary">No matching values</div>
@@ -27,12 +24,12 @@
 {%- let label = crate::templates::filter_bar::field_label(field) %}
 <h6 class="dropdown-header">{{ label }}</h6>
 {%- for op in suggestions.ops %}
-<button type="button" class="dropdown-item" data-filter-op="{{ op.as_param() }}" data-filter-label="{{ op.symbol() }}"><span class="filter-token-op me-2">{{ op.symbol() }}</span>{{ crate::templates::filter_bar::op_label(op) }}</button>
+{% call m::suggest_op(op) %}{% endcall %}
 {%- endfor %}
 {%- endif %}
 {%- else %}
 <h6 class="dropdown-header">Filter by</h6>
 {%- for f in suggestions.fields %}
-<button type="button" class="dropdown-item" data-filter-field="{{ f.as_str() }}" data-filter-label="{{ crate::templates::filter_bar::field_label(f) }}">{% call m::icon(crate::templates::filter_bar::field_icon(f), "me-2") %}{% endcall %}{{ crate::templates::filter_bar::field_label(f) }}</button>
+{% call m::suggest_field(f) %}{% endcall %}
 {%- endfor %}
 {%- endif %}

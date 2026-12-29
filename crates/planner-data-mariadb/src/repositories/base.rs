@@ -8,7 +8,7 @@
 //! * `validate` on `RowRef` / `NewRef`: the LA19 checks of the whole row ([`crate::validation`]).
 //! * For a table with a repository (`.tpl/templates/_model.jinja`), its `Filter` (R2) and the
 //!   capability operations its Caps allow: `get`, `exists`, `list` (R1), `list_all` (R8),
-//!   `get_locked`, `list_locked` (R5), `create`, `update` of the mutable columns (R6, LA27), `delete`. Each
+//!   `get_locked`, `list_locked` (R5), `count_by_<n>` where the model asks for it, `create`, `update` of the mutable columns (R6, LA27), `delete`. Each
 //!   takes `tx: Option<&mut Transaction>` and a pool (LA4), or the transaction for a locking
 //!   read; `create` and `update` validate before any statement (R7); driver errors are mapped
 //!   by [`crate::error_map`] (LA13). Central SQL uses the `query!` family (DA3) and project SQL

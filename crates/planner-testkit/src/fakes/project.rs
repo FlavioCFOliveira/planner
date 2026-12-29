@@ -10,7 +10,7 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, Page, PageRequest};
-use planner_data::query::{Condition, ReleaseState, Search, WorkItemQuery};
+use planner_data::query::{Condition, NameSearch, Search, WorkItemQuery};
 use planner_data::repositories::{
     ActivityFilter, ActivityKey, ActivityPage, AssignedTo, AssignedWorkItem, AuditPage,
     BlockingFilter, BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress, CommentFilter,
@@ -18,15 +18,17 @@ use planner_data::repositories::{
     IBoardRepository, ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository,
     IReleaseRepository, ISprintRepository, ITagRepository, IWorkItemRepository,
     IWorkItemTagRepository, OpenWorkItem, ProjectAuditLogFilter, ProjectSettingsFilter,
-    ReleaseFilter, SprintFilter, TagFilter, WorkItemCount, WorkItemEnds, WorkItemFilter,
-    WorkItemTagFilter,
+    ReleaseCounts, ReleaseFilter, SprintCounts, SprintFilter, TagFilter, WorkItemCount,
+    WorkItemEnds, WorkItemFilter, WorkItemTagFilter,
 };
 use planner_domain::entities::{
     AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
     NewAuditEntry, NewBoard, NewBoardColumn, NewComment, NewRelease, NewSprint, NewTag,
     NewWorkItem, ProjectSettings, Release, Sprint, Tag, WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, SprintState};
+use planner_domain::enums::{
+    AuditAction, BoardColumnKind, ProjectAuditEntity, ReleaseState, SprintState,
+};
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId,
 };
@@ -37,7 +39,7 @@ use super::state::{
     BoardRow, ProjectDb, State, check_work_item_references, delete_board, delete_board_column,
     delete_tag, delete_work_item, is_issue, require, restrict, same_name, small, unique,
 };
-use super::view::{View, check_limit, impl_read, interval, page_of};
+use super::view::{View, check_limit, filtered, impl_read, interval, page_of};
 use super::{FakeBackend, FakeData, Faults, Tx, fake_common, other};
 
 /// Declares a fake project repository struct with its `new` and `fail_next`.
@@ -141,8 +143,9 @@ impl View for FakeSprintRepository {
         Ok(clone_rows(&state.project(scope)?.sprints.rows))
     }
 
-    fn matches(_: &State, _: &ProjectName, _: &Sprint, _: &SprintFilter) -> bool {
-        true
+    fn matches(_: &State, _: &ProjectName, sprint: &Sprint, filter: &SprintFilter) -> bool {
+        filter.state.is_none_or(|state| sprint.state() == state)
+            && finds(filter.search.as_ref(), &sprint.id, sprint.name().as_str())
     }
 }
 
@@ -279,6 +282,26 @@ impl ISprintRepository<FakeBackend> for FakeSprintRepository {
                 .map(|s| s.id))
         })
     }
+
+    async fn count_by_state(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &SprintFilter,
+    ) -> Result<SprintCounts, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let mut counts = SprintCounts::default();
+            for (_, sprint) in filtered::<Self>(state, project, filter)? {
+                match sprint.state() {
+                    SprintState::Planned => counts.planned += 1,
+                    SprintState::Active => counts.active += 1,
+                    SprintState::Closed => counts.closed += 1,
+                }
+            }
+            Ok(counts)
+        })
+    }
 }
 
 // --- releases --------------------------------------------------------------------------------
@@ -307,8 +330,9 @@ impl View for FakeReleaseRepository {
         Ok(clone_rows(&state.project(scope)?.releases.rows))
     }
 
-    fn matches(_: &State, _: &ProjectName, _: &Release, _: &ReleaseFilter) -> bool {
-        true
+    fn matches(_: &State, _: &ProjectName, release: &Release, filter: &ReleaseFilter) -> bool {
+        filter.state.is_none_or(|state| release.state() == state)
+            && finds(filter.search.as_ref(), &release.id, release.name().as_str())
     }
 }
 
@@ -403,7 +427,26 @@ impl IDeleteRepository<FakeBackend> for FakeReleaseRepository {
     }
 }
 
-impl IReleaseRepository<FakeBackend> for FakeReleaseRepository {}
+impl IReleaseRepository<FakeBackend> for FakeReleaseRepository {
+    async fn count_by_state(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &ReleaseFilter,
+    ) -> Result<ReleaseCounts, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let mut counts = ReleaseCounts::default();
+            for (_, release) in filtered::<Self>(state, project, filter)? {
+                match release.state() {
+                    ReleaseState::Unreleased => counts.unreleased += 1,
+                    ReleaseState::Released => counts.released += 1,
+                }
+            }
+            Ok(counts)
+        })
+    }
+}
 
 // --- work_items ------------------------------------------------------------------------------
 
@@ -430,11 +473,20 @@ fn work_item_matches(item: &WorkItem, filter: &WorkItemFilter) -> bool {
             .is_none_or(|p| item.parent().is_some_and(|parent| parent.id == p))
 }
 
-/// Whether `title` contains `text`, ignoring letter case only (FR-VIEW-041). The MariaDB
+/// Whether `search` finds the Sprint or the Release `id` named `name`; every one without a search.
+fn finds<I: PartialEq>(search: Option<&NameSearch<I>>, id: &I, name: &str) -> bool {
+    search.is_none_or(|search| match search {
+        NameSearch::Name(text) => text_contains(name, text),
+        NameSearch::Id(wanted) => id == wanted,
+        NameSearch::Nothing => false,
+    })
+}
+
+/// Whether `own`, a title or a name, contains `text`, ignoring letter case only (FR-VIEW-041). The MariaDB
 /// collation `utf8mb4_uca1400_nopad_as_ci` also equates other tertiary differences (TOQ-053);
 /// the fake compares lower-cased text, which covers the case-only examples.
-fn title_contains(title: &str, text: &str) -> bool {
-    title.to_lowercase().contains(&text.to_lowercase())
+fn text_contains(own: &str, text: &str) -> bool {
+    own.to_lowercase().contains(&text.to_lowercase())
 }
 
 /// A count of fake rows, which a test never makes exceed `u32`.
@@ -473,7 +525,7 @@ fn query_matches(db: &ProjectDb, item: &WorkItem, query: &WorkItemQuery) -> bool
     let released = |state: ReleaseState| {
         item.release()
             .and_then(|r| db.releases.rows.get(&r))
-            .is_some_and(|r| r.releaseddt().is_some() == (state == ReleaseState::Released))
+            .is_some_and(|r| r.state() == state)
     };
     let parent = item.parent().map(|p| p.id);
     let linked = |blocker, blocked| db.blockings.rows.contains_key(&(blocker, blocked));
@@ -513,7 +565,7 @@ fn query_matches(db: &ProjectDb, item: &WorkItem, query: &WorkItemQuery) -> bool
     };
     query.conditions.iter().all(condition)
         && query.search.as_ref().is_none_or(|search| match search {
-            Search::Title(text) => title_contains(item.title.as_str(), text),
+            Search::Title(text) => text_contains(item.title.as_str(), text),
             Search::Id(id) => item.id == *id,
         })
 }

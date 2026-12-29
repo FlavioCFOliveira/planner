@@ -1,7 +1,7 @@
 {%- import "macros.html" as m -%}
 <tr>
 <td><a href="/projects/{{ project.name.as_str() }}/sprints/{{ view.sprint.id.get() }}">{{ view.sprint.name().as_str() }}</a></td>
-<td><span class="badge{% if view.sprint.state().as_str() == "active" +%} bg-green-lt{% else if view.sprint.state().as_str() == "closed" +%} bg-secondary-lt{% else +%} bg-blue-lt{% endif %}">{{ view.sprint.state().as_str() }}</span></td>
+<td><span class="badge {{+ crate::templates::planning::sprint_badge(view.sprint.state()) }}">{{ view.sprint.state().as_str() }}</span></td>
 <td class="text-secondary">{{ view.sprint.startdt()|utc_date }}</td>
 <td class="text-secondary">{{ view.sprint.enddt()|utc_date }}</td>
 <td class="text-secondary">{% if let Some(goal) = view.sprint.goal() %}{{ goal.as_str() }}{% endif %}</td>

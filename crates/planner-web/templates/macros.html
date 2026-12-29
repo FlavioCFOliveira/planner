@@ -368,6 +368,30 @@
 {%- endmatch -%}
 {%- endmacro -%}
 
+{#- The value of a pill or of a suggestion (`PillValue`). -#}
+{%- macro pill_value(value) -%}
+{%- match value -%}
+{%- when crate::templates::filter_bar::PillValue::Filter(v) -%}{% call filter_value(v) %}{% endcall %}
+{%- when crate::templates::filter_bar::PillValue::Literal(literal) -%}{{ literal }}
+{%- endmatch -%}
+{%- endmacro -%}
+
+{#- The suggestions of the filter bar (FR-VIEW-047; board-dom-contract.md §3.1): the field `f`, the
+    operator `op`, and the value `pill` (`PillValue`) of the field `f` with `op`, shown as the call
+    block writes it, which carries the token it adds in `template[data-filter-token]`. With
+    `single`, that token takes the place of the one there is. -#}
+{%- macro suggest_field(f) -%}
+<button type="button" class="dropdown-item" data-filter-field="{{ f.as_str() }}" data-filter-label="{{ crate::templates::filter_bar::field_label(f) }}">{% call icon(crate::templates::filter_bar::field_icon(f), "me-2") %}{% endcall %}{{ crate::templates::filter_bar::field_label(f) }}</button>
+{%- endmacro -%}
+{%- macro suggest_op(op) -%}
+<button type="button" class="dropdown-item" data-filter-op="{{ op.as_param() }}" data-filter-label="{{ op.symbol() }}"><span class="filter-token-op me-2">{{ op.symbol() }}</span>{{ crate::templates::filter_bar::op_label(op) }}</button>
+{%- endmacro -%}
+{%- macro suggest_value(f, op, pill, single) -%}
+{%- let key = crate::filter::key(f, op) -%}
+{%- let label = crate::templates::filter_bar::field_label(f) -%}
+<button type="button" class="dropdown-item" data-filter-value="{{ pill.text() }}" data-filter-key="{{ key }}"{% if single +%} data-filter-single{% endif %}><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">{{ label }}</span><span class="filter-token-op">{{ op.symbol() }}</span><span class="filter-token-value">{% call pill_value(pill) %}{% endcall %}</span><input type="hidden" name="{{ key }}" value="{{ pill.text() }}"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter {{+ label +}} {{+ op.symbol() +}} {{+ pill.plain() }}"></button></span></template>{{ caller() }}</button>
+{%- endmacro -%}
+
 {#- The pager item of a board column (FR-KBN-050, FR-PLT-033; architecture.md, Board page, Load
     more): the button requests `url` with `offset` = `next`, the offset of the following cards,
     and replaces the item with them; it fires when clicked and once when the item scrolls into

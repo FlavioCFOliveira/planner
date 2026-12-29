@@ -1,0 +1,20 @@
+{#- The fields of the form of a Sprint, on its item page and in the dialog of the Sprint list: `filled()`
+    of the page gives the Sprint that they show, none for a new one. -#}
+<div class="mb-3">
+<label class="form-label" for="sprint-name">Name</label>
+<input type="text" class="form-control" id="sprint-name" name="name" required value="{% if let Some(s) = self.filled() %}{{ s.name().as_str() }}{% endif %}">
+</div>
+<div class="mb-3">
+<label class="form-label" for="sprint-goal">Goal</label>
+<textarea class="form-control" id="sprint-goal" name="goal" rows="3">{% if let Some(s) = self.filled() %}{% if let Some(goal) = s.goal() %}{{ goal.as_str() }}{% endif %}{% endif %}</textarea>
+</div>
+<div class="row g-3">
+<div class="col-md-6">
+<label class="form-label" for="sprint-startdt">Start</label>
+<input type="date" class="form-control" id="sprint-startdt" name="startdt" required value="{% if let Some(s) = self.filled() %}{{ s.startdt()|utc_date }}{% endif %}">
+</div>
+<div class="col-md-6">
+<label class="form-label" for="sprint-enddt">End</label>
+<input type="date" class="form-control" id="sprint-enddt" name="enddt" required value="{% if let Some(s) = self.filled() %}{{ s.enddt()|utc_date }}{% endif %}">
+</div>
+</div>

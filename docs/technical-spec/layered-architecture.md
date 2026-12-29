@@ -291,8 +291,8 @@ Capabilities: **R** read, **C** create, **U** update, **D** delete. The specific
 | `sessions` | `ISessionRepository` | central | R C U D | touch `lastseendt`: `UPDATE … SET lastseendt = ? WHERE id_hash = ? AND createddt <= ?`, the new `lastseendt` bound in both places, so `ck_sessions_seen` is guarded in SQL; no row matched (the session is absent, or its `createddt` is later than the new value) means the touch is refused; a touch with the unchanged value matches (U, 2026-11-30); delete all of a user; delete expired by idle and absolute limits |
 | `audit_log` (central) | `ICentralAuditLogRepository` | central | R C | create many with one `createddt` (L5): the business layer's audit writer supplies the single `createddt` (**S**, [domain-model.md](domain-model.md#auditentry)); the data layer writes the values it is given |
 | `project_settings` | `IProjectSettingsRepository` | project | R U | (the X lock on id 1 is `get_locked`) |
-| `sprints` | `ISprintRepository` | project | R C U D | get the active Sprint |
-| `releases` | `IReleaseRepository` | project | R C U D | — |
+| `sprints` | `ISprintRepository` | project | R C U D | `SprintFilter { state, search }` and `count_by_state` ([below](#sprint-and-release-lists)); get the active Sprint |
+| `releases` | `IReleaseRepository` | project | R C U D | `ReleaseFilter { state, search }` and `count_by_state` ([below](#sprint-and-release-lists)) |
 | `work_items` | `IWorkItemRepository` | project | R C U D | `WorkItemFilter { sprint, release, parent }` (the conditions of the rule checks; `parent` alone gives all children, for `list_locked` in [Work Item deletion](data-integrity-and-concurrency.md#work-item-deletion)); `list_view(project, query: &WorkItemQuery, page)`: the filtered Work Item list ([below](#work-item-query); P, rmp #223); `child_progress(project, ids)`: per Work Item of the set, its children's total and closed count, one `GROUP BY parent_id` statement through `ix_work_items_parent` (FR-KBN-040; P, rmp #223); `count_view(project, query)`: the total of `list_view` alone (P, rmp #304); `list_dated(project, filter)`: id, title and the four dates of the Work Items that have at least one of them, for the Gantt chart, a fact row (R4) without `description` (P, rmp #304); lock open children; lock open WIs of a Sprint / Release; `lock_ids_assigned`: lock every WI of a Sprint / Release, open and closed (P, rmp #303); these lock the entries of one covering index and no row (L3 of [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)); clear the parent of all children of a WI; `list_assigned` ([below](#assigned-work-items)); `list_open_of_assignee` ([below](#open-work-items-of-an-assignee); coordinator, 2026-12-29); the grouped counts and the count of the blocked Work Items ([below](#work-item-counts); coordinator, 2026-12-29); `list_by_ids`: the Work Items of a set of ids, by primary key, in ascending id (links and names of the Work Item page, [business-outputs.md](business-outputs.md#work-item-page-and-activity); P, rmp #284 to #287); `list_assignees`: the distinct non-NULL `assignee_id` values, ascending, through `ix_work_items_assignee` (WEBSITE filter options, [business-outputs.md](business-outputs.md#sprints-and-releases); P, rmp #217) |
 | `blockings` | `IBlockingRepository` | project | R C D | `BlockingFilter { involving }` (links where the WI is blocker or blocked, for `list_locked` in Work Item deletion, and for the `before` sets of L8); lock open blocking Issues of a WI; `open_blocker_counts(project, ids)`: per blocked Work Item of the set, the number of open Issues blocking it, one `GROUP BY blocked_id` statement through `ix_blockings_blocked` (FR-KBN-040; P, rmp #223); reachability from one WI to another (`WITH RECURSIVE`, FR-WI-023) |
 | `tags` | `ITagRepository` | project | R C U D | find by (`name`, `value`); `lock_ids_of_name(tx, project, name)`: the ids of every tag of a name, S on its range in `uq_tags_name_value` ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#one-tag-of-each-name); P, rmp #291) |
@@ -422,7 +422,7 @@ pub enum Condition {
     TagHas(TagId), TagNoneOf(Vec<TagId>), TagAnyOf(Vec<TagId>), TagNone, TagAny,
     SprintIs(SprintId), SprintNot(SprintId), SprintNone, SprintAny,
     ReleaseIs(ReleaseId), ReleaseNot(ReleaseId), ReleaseNone, ReleaseAny,
-    ReleaseStateIs(ReleaseState), ReleaseStateNot(ReleaseState),   // Released, Unreleased
+    ReleaseStateIs(ReleaseState), ReleaseStateNot(ReleaseState),   // planner_domain::enums::ReleaseState
     KindIn(Vec<WorkItemKind>), KindNotIn(Vec<WorkItemKind>),
     ParentIs(WorkItemId), ParentNot(WorkItemId), ParentNone, ParentAny,
     Open, Closed,                              // the list's `state`
@@ -430,7 +430,6 @@ pub enum Condition {
     IdNot(WorkItemId),                         // the candidates of a blocking link: not the Work Item itself,
     NotBlocking(WorkItemId), NotBlockedBy(WorkItemId), // nor those already linked in that direction
 }
-pub enum ReleaseState { Released, Unreleased }
 pub enum Search { Title(String /* the trimmed text */), Id(u32) }
 ```
 
@@ -456,6 +455,27 @@ pub enum Search { Title(String /* the trimmed text */), Id(u32) }
 | `Search::Id` | ``w.`id` = ?`` |
 
 Conditions join with `AND`; an empty query adds none. Each list holds 1 to 50 values and a query at most 20 conditions plus the search (FR-VIEW-044), and one more, without values, in the count of the other state ([business-outputs.md](business-outputs.md#work-item-rows)), so a statement binds at most about 1,000 values. Validation (LA19, R7): every id within its column type and every list non-empty; a violation is `DataError::InvalidInput`. The data layer escapes the search text and builds its `LIKE` pattern ([web-api.md](web-api.md#user-search)). The text has no length check: no requirement bounds the free text, and a text longer than any title matches none. `Current` and `Me` never reach this type: the business layer replaces them by `SprintIs`/`SprintNot` of the active Sprint (or `Never`, or no condition for `!=`) and by the caller's `UserId`.
+
+### Sprint and Release lists
+
+The filter of [web-api.md](web-api.md#sprint-and-release-filter) after the business layer has read it, and the counts by state of the two lists ([business-outputs.md](business-outputs.md#sprints-and-releases); FR-SPR-038, FR-REL-031). Generated (R2, CG8), unlike the Work Item query: the conditions are a fixed set, and a name search keeps the order and the result shape of `list`.
+
+```rust
+// planner-data
+pub struct SprintFilter  { pub state: Option<SprintState>,  pub search: Option<NameSearch<SprintId>> }
+pub struct ReleaseFilter { pub state: Option<ReleaseState>, pub search: Option<NameSearch<ReleaseId>> }
+pub enum   NameSearch<I> { Name(String /* the trimmed text */), Id(I), Nothing }
+pub struct SprintCounts  { pub planned: u32, pub active: u32, pub closed: u32 }
+pub struct ReleaseCounts { pub unreleased: u32, pub released: u32 }
+```
+
+| Aspect | Rule |
+|--------|------|
+| Fields | `None` adds no condition; both combine with `AND`. They hold for `list`, `list_all`, `list_locked` and `count_by_state` alike. `SprintState` and `ReleaseState` are types of `planner_domain::enums`. |
+| `state` | Sprints: ``t.`state` = ?``. Releases, whose state is not stored: ``t.`releaseddt` IS NOT NULL`` or ``IS NULL``, as `ReleaseState::has_releaseddt` tells. |
+| `NameSearch::Name` | ``t.`name` COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!'``; the data layer escapes the text and builds the pattern, as for `Search::Title`. |
+| `NameSearch::Id`, `Nothing` | ``t.`id` = ?``; `FALSE`, for `#<digits>` beyond the id range. |
+| `count_by_state(tx: Option<&mut B::Tx>, project, filter)` | `SprintCounts` or `ReleaseCounts`, a fact row (R4): the rows matching `filter` per state, in one `GROUP BY` statement; a state without rows is 0. Plain read. It applies the `filter` given, its `state` included: leaving the state out of the counts of a list is a decision of the business layer. |
 
 ### Other data-layer interfaces
 

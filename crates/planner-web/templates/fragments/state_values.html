@@ -1,0 +1,15 @@
+{%- import "macros.html" as m -%}
+{#- The suggestions of the filter bar of the Sprint and Release lists (FR-SPR-043, FR-REL-032), in the
+    page: `state` is the one field, `=` its one operator, and its values are the literals of the
+    domain (`StateBar::literals`), all of them at any time. `planner.js` puts in the menu the content
+    of the step that the user is at, as it does with the answer of the suggestions route. -#}
+{%- let field = planner_business_contracts::dto::FilterField::State %}
+{%- let op = planner_business_contracts::dto::FilterOp::Is %}
+<template data-filter-step="field"><h6 class="dropdown-header">Filter by</h6>{% call m::suggest_field(field) %}{% endcall %}</template>
+<template data-filter-step="op"><h6 class="dropdown-header">{{ crate::templates::filter_bar::field_label(field) }}</h6>{% call m::suggest_op(op) %}{% endcall %}</template>
+<template data-filter-step="value">
+{%- for literal in bar.literals %}
+{%- let value = crate::templates::filter_bar::literal_value(literal) %}
+{% call m::suggest_value(field, op, value, true) %}{{ literal }}{% endcall %}
+{%- endfor %}
+</template>

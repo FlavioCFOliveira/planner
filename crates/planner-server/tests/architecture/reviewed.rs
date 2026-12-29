@@ -275,7 +275,7 @@ pub const SCRIPT: &[Reviewed] = &[
         places: &[
             r#"bulkSync: id(y + "-why").textContent = why ? why.textContent: """#,
             r#"failed: n.querySelector("[data-panel-failed-text]").textContent = m ? m.textContent: "The server could not show it. Try again.""#,
-            "fload: m.innerHTML = h",
+            "fput: m.innerHTML = h",
             r#"fpend: a.textContent = s.field ? s.fieldLabel: """#,
             r#"fpend: b.textContent = s.op ? s.opLabel: """#,
             r#"loadPanel: " " + t.textContent.trim()"#,
@@ -445,6 +445,10 @@ pub const TEMPLATES: &[Reviewed] = &[
      that a list is empty or which list is shown.",
         places: &[
             "fragments/wi_activity_new.html: activity.is_history() INSIDE project.can_write",
+            "releases.html: project.can_write INSIDE let Some(why) = self.empty()",
+            "releases.html: project.can_write INSIDE why",
+            "sprints.html: project.can_write INSIDE let Some(why) = self.empty()",
+            "sprints.html: project.can_write INSIDE why",
             "wi_list.html: project.can_write INSIDE let Some(why) = self.empty()",
             "wi_list.html: project.can_write INSIDE why",
             "wi_list.html: rows.page.items.is_empty() INSIDE project.can_write",
@@ -454,8 +458,6 @@ pub const TEMPLATES: &[Reviewed] = &[
         why: "The colour of a badge, a heading, or which end of a link the text names; also in the list of states \
      tested by a template (`no_template_tests_a_state_or_a_kind`).",
         places: &[
-            r#"fragments/sprint.html: view.sprint.state().as_str() == "active""#,
-            r#"fragments/sprint.html: view.sprint.state().as_str() == "closed""#,
             "fragments/wi_links_results.html: role == LinkRole::BlockedBy",
             r#"oauth_consent.html: view.kind.as_str() == "setup-token""#,
         ],
@@ -512,8 +514,9 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
             "templates/activity.rs is_history: matches!(self.at.show, ActivityShow::History)",
             "templates/activity.rs newest_first: matches!(self.order, Some(ListOrder::Desc))",
             "templates/activity.rs shows: self.at.show == show",
+            "templates/filter_bar.rs link: self.filter.state == state",
+            "templates/pagination.rs newest_first: matches!(self.order, Some(ListOrder::Desc))",
             "templates/work_items.rs filter_state: filter.tokens.iter().filter(|token|token.field == FilterField::State).flat_map(|token|&token.values).find_map(|value|match value { FilterValue::State(state) => Some(*state), _ => None, })",
-            "templates/work_items.rs newest_first: matches!(self.at.order, Some(ListOrder::Desc))",
             "templates/work_items.rs states: shown == state",
         ],
     },

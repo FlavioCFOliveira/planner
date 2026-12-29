@@ -5,6 +5,15 @@
 
 use crate::ids::TagId;
 
+/// A closed enumeration by its literals, for code generic over the enumeration.
+pub trait ILiteralEnum: Copy + 'static {
+    /// The literal of every variant, in the order declared.
+    const LITERALS: &'static [&'static str];
+
+    /// The variant of a literal; `None` for any other string.
+    fn from_literal(literal: &str) -> Option<Self>;
+}
+
 /// Declares a field-less enum with its one-to-one literals.
 macro_rules! literal_enum {
     (
@@ -39,6 +48,14 @@ macro_rules! literal_enum {
                     $($literal => Some(Self::$variant),)+
                     _ => None,
                 }
+            }
+        }
+
+        impl ILiteralEnum for $name {
+            const LITERALS: &'static [&'static str] = Self::LITERALS;
+
+            fn from_literal(literal: &str) -> Option<Self> {
+                Self::from_literal(literal)
             }
         }
     };
@@ -176,6 +193,25 @@ literal_enum! {
         Planned => "planned",
         Active => "active",
         Closed => "closed",
+    }
+}
+
+literal_enum! {
+    /// State of a Release, which its `releaseddt` gives (FR-REL-004): [`Release::state`].
+    ///
+    /// [`Release::state`]: crate::entities::Release::state
+    ReleaseState {
+        Unreleased => "unreleased",
+        Released => "released",
+    }
+}
+
+impl ReleaseState {
+    /// Whether a Release in this state has a `releaseddt` (FR-REL-004): how the storage tells the
+    /// states apart.
+    #[must_use]
+    pub const fn has_releaseddt(self) -> bool {
+        matches!(self, Self::Released)
     }
 }
 

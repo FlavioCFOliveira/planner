@@ -1,6 +1,7 @@
-//! The filter bar of the Work Item list and the Kanban boards, and the suggestions fragment of
-//! `GET /projects/{p}/filter-values` (FR-VIEW-035…048, FR-KBN-034; architecture.md, Board page,
-//! Filter bar; web-api.md Work Item filter, WEBSITE routes).
+//! The filter bar of the Work Item list and the Kanban boards, that of the Sprint and Release
+//! lists, and the suggestions fragment of `GET /projects/{p}/filter-values` (FR-VIEW-035…048,
+//! FR-KBN-034, FR-SPR-041…044, FR-REL-032; architecture.md, Board page, Filter bar; web-api.md Work
+//! Item filter, Sprint and Release filter, WEBSITE routes).
 //!
 //! The bar is a GET form whose tokens are the applied filter (`AppliedFilter`, in canonical
 //! order): one pill per value, holding its hidden input and a remove link to the canonical
@@ -8,18 +9,24 @@
 //! fills its menu from `data-filter-values-url` and adds the tokens the suggestions carry in
 //! `template[data-filter-token]` (board-dom-contract.md §3). Every link is written by the one
 //! canonical serialiser of [`crate::filter`].
+//!
+//! `fragments/filter_bar.html` draws a [`FilterBar`] or a [`StateBar`], which have the same methods.
+//! The menu of a [`StateBar`] is in the page (`fragments/state_values.html`): its one field takes
+//! the literals of an enum of the domain, so there is nothing to ask for.
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    AppliedFilter, FilterField, FilterOp, FilterSuggestions, FilterValue, FilterView,
+    AppliedFilter, FilterField, FilterOp, FilterSuggestions, FilterValue, FilterView, ResultPage,
 };
 use planner_domain::values::ProjectName;
 
 use std::fmt;
 
+use super::boards::{Capitalised, capitalised};
 use super::filters::user_name;
-use super::pagination::{ListAddress, ListAt, ListOrder};
-use crate::filter::{self, Canonical, ValueText};
+use super::pagination::{ListAddress, ListAt, ListOrder, PageBlock};
+use super::urls::ProjectUrl;
+use crate::filter::{self, Canonical, StateQuery, ValueText};
 
 /// The label of a field in the bar and its suggestions.
 #[must_use]
@@ -87,10 +94,91 @@ impl fmt::Display for Plain<'_> {
     }
 }
 
-/// The value as plain text (see [`Plain`]).
+/// The value of a pill or of a suggestion.
+#[derive(Debug, Clone, Copy)]
+pub enum PillValue<'a> {
+    /// A value of the Work Item filter.
+    Filter(&'a FilterValue),
+    /// A literal of the domain: the state of a Sprint or of a Release.
+    Literal(&'static str),
+}
+
+impl<'a> PillValue<'a> {
+    /// The value as an address writes it (see [`ValueText`]).
+    #[must_use]
+    pub const fn text(self) -> PillText<'a> {
+        PillText(self)
+    }
+
+    /// The value as plain text (see [`Plain`]).
+    #[must_use]
+    pub const fn plain(self) -> PillPlain<'a> {
+        PillPlain(self)
+    }
+}
+
+/// The value `value` of the Work Item filter, for a template.
 #[must_use]
-pub const fn plain(value: &FilterValue) -> Plain<'_> {
-    Plain(value)
+pub const fn filter_value(value: &FilterValue) -> PillValue<'_> {
+    PillValue::Filter(value)
+}
+
+/// The literal `value`, for a template.
+#[must_use]
+pub const fn literal_value(value: &&'static str) -> PillValue<'static> {
+    PillValue::Literal(value)
+}
+
+/// See [`PillValue::text`].
+#[derive(Debug, Clone, Copy)]
+pub struct PillText<'a>(PillValue<'a>);
+
+impl fmt::Display for PillText<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            PillValue::Filter(value) => ValueText(value).fmt(f),
+            PillValue::Literal(literal) => f.write_str(literal),
+        }
+    }
+}
+
+/// See [`PillValue::plain`].
+#[derive(Debug, Clone, Copy)]
+pub struct PillPlain<'a>(PillValue<'a>);
+
+impl fmt::Display for PillPlain<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            PillValue::Filter(value) => Plain(value).fmt(f),
+            PillValue::Literal(literal) => f.write_str(literal),
+        }
+    }
+}
+
+/// One applied value of a filter bar: a pill (FR-VIEW-047).
+#[derive(Debug, Clone, Copy)]
+pub struct Pill<'a, A> {
+    /// The field of its token.
+    pub field: FilterField,
+    /// The operator of its token.
+    pub op: FilterOp,
+    /// The value.
+    pub value: PillValue<'a>,
+    /// The address without it, the order and the page size kept.
+    pub remove: A,
+}
+
+/// One link of the state selector of a list (FR-VIEW-052, FR-SPR-042, FR-REL-032).
+#[derive(Debug, Clone, Copy)]
+pub struct StateLink<A> {
+    /// The state, or `All`.
+    pub label: Capitalised<'static>,
+    /// What it shows under the rest of the filter, as the business layer counts it.
+    pub count: u64,
+    /// The list shown is this one.
+    pub current: bool,
+    /// The list with the `state` replaced, at its first page.
+    pub href: A,
 }
 
 /// The address of a filter bar's page without filter, as a [`fmt::Display`]:
@@ -188,11 +276,26 @@ impl<'a> FilterBar<'a> {
 
     /// The suggestions route (`data-filter-values-url`).
     #[must_use]
-    pub const fn values_url(&self) -> ValuesUrl<'a> {
-        ValuesUrl {
+    pub const fn values_url(&self) -> Option<ValuesUrl<'a>> {
+        Some(ValuesUrl {
             project: self.project,
             view: self.view,
-        }
+        })
+    }
+
+    /// The pills: one per value of every token, in canonical order.
+    pub fn pills(&self) -> impl Iterator<Item = Pill<'a, ListAddress<BarPath<'a>, Canonical<'a>>>> {
+        let bar = *self;
+        let tokens = bar.filter.tokens.iter().enumerate();
+        tokens.flat_map(move |(t, token)| {
+            let values = token.values.iter().enumerate();
+            values.map(move |(v, value)| Pill {
+                field: token.field,
+                op: token.op,
+                value: PillValue::Filter(value),
+                remove: bar.remove(t, v),
+            })
+        })
     }
 
     /// The address of the page without filter, its order and its page size kept: the Clear link.
@@ -208,15 +311,10 @@ impl<'a> FilterBar<'a> {
 
     /// The canonical address without the value `value` of the token `token` (FR-VIEW-047), its
     /// order and its page size kept.
-    #[must_use]
-    pub const fn remove(
-        &self,
-        token: &usize,
-        value: &usize,
-    ) -> ListAddress<BarPath<'a>, Canonical<'a>> {
+    const fn remove(&self, token: usize, value: usize) -> ListAddress<BarPath<'a>, Canonical<'a>> {
         ListAddress {
             path: self.path(),
-            query: filter::canonical_without(self.filter, *token, *value),
+            query: filter::canonical_without(self.filter, token, value),
             order: self.order,
             limit: self.limit,
         }
@@ -226,6 +324,125 @@ impl<'a> FilterBar<'a> {
     #[must_use]
     pub fn search(&self) -> &str {
         self.filter.search.as_deref().unwrap_or_default()
+    }
+}
+
+/// The address of a list filtered by a state and a free text.
+pub type StateListUrl<'a> = ListAddress<ProjectUrl<'a>, StateQuery<'a>>;
+
+/// The filter bar of the Sprint list and of the Release list, whose filter is a state and a free
+/// text, and the other links of these pages that keep that filter (FR-SPR-041…044, FR-REL-032).
+#[derive(Debug, Clone, Copy)]
+pub struct StateBar<'a> {
+    path: ProjectUrl<'a>,
+    filter: StateQuery<'a>,
+    at: ListAt,
+    /// The literals that the field `state` takes, for its suggestions.
+    pub literals: &'static [&'static str],
+    /// The order the address carries, as [`FilterBar::order`].
+    pub order: Option<ListOrder>,
+    /// The page size the address carries, as [`FilterBar::limit`].
+    pub limit: Option<u16>,
+}
+
+impl<'a> StateBar<'a> {
+    /// The bar of the list at `path` under `filter`, as applied, whose states are `literals` and
+    /// whose address states `at`.
+    #[must_use]
+    pub const fn new(
+        path: ProjectUrl<'a>,
+        filter: StateQuery<'a>,
+        literals: &'static [&'static str],
+        at: ListAt,
+    ) -> Self {
+        Self {
+            path,
+            filter,
+            at,
+            literals,
+            order: at.order,
+            limit: at.limit,
+        }
+    }
+
+    /// The address of the page alone: the form's `action`.
+    #[must_use]
+    pub const fn path(&self) -> ProjectUrl<'a> {
+        self.path
+    }
+
+    /// None: the suggestions are in the page.
+    #[must_use]
+    pub const fn values_url(&self) -> Option<ValuesUrl<'a>> {
+        None
+    }
+
+    /// The first page of the list under `query` in the order `order`, its page size kept.
+    const fn url(&self, query: StateQuery<'a>, order: Option<ListOrder>) -> StateListUrl<'a> {
+        ListAddress {
+            path: self.path,
+            query,
+            order,
+            limit: self.limit,
+        }
+    }
+
+    /// The list with the state `state` in the place of any other, or without one for `None`; the
+    /// free text, the order and the page size kept.
+    const fn with_state(&self, state: Option<&'static str>) -> StateListUrl<'a> {
+        let search = self.filter.search;
+        self.url(StateQuery { state, search }, self.order)
+    }
+
+    /// The pill of the state applied, if any.
+    pub fn pills(&self) -> impl Iterator<Item = Pill<'static, StateListUrl<'a>>> {
+        let remove = self.with_state(None);
+        self.filter.state.into_iter().map(move |state| Pill {
+            field: FilterField::State,
+            op: FilterOp::Is,
+            value: PillValue::Literal(state),
+            remove,
+        })
+    }
+
+    /// The address of the page without filter, its order and its page size kept: the Clear link.
+    #[must_use]
+    pub const fn clear(&self) -> StateListUrl<'a> {
+        let none = StateQuery {
+            state: None,
+            search: None,
+        };
+        self.url(none, self.order)
+    }
+
+    /// The free text, empty when absent.
+    #[must_use]
+    pub fn search(&self) -> &'a str {
+        self.filter.search.unwrap_or_default()
+    }
+
+    /// The link of the state selector to the state `state`, or to `All` for `None`, which shows
+    /// `count` entries (FR-SPR-042).
+    #[must_use]
+    pub fn link(&self, state: Option<&'static str>, count: u32) -> StateLink<StateListUrl<'a>> {
+        StateLink {
+            label: capitalised(state.unwrap_or("All")),
+            count: u64::from(count),
+            current: self.filter.state == state,
+            href: self.with_state(state),
+        }
+    }
+
+    /// The first page of the list in the other order, under the same filter (FR-VIEW-053).
+    #[must_use]
+    pub const fn other_order(&self) -> StateListUrl<'a> {
+        self.url(self.filter, Some(self.at.other_order()))
+    }
+
+    /// The pagination block of the list of which `shown` is a page (FR-PLT-027).
+    #[must_use]
+    pub const fn block<T>(&self, shown: &ResultPage<T>) -> PageBlock<StateListUrl<'a>> {
+        PageBlock::list(self.path, self.filter, self.at, shown)
     }
 }
 

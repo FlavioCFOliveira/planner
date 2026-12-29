@@ -9,6 +9,7 @@ use std::error::Error;
 
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page};
+use planner_data::query::NameSearch;
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use sqlx::AssertSqlSafe;
 use sqlx::mysql::MySqlRow;
@@ -82,6 +83,14 @@ pub(super) const fn lock_clause(mode: LockMode) -> &'static str {
     match mode {
         LockMode::Exclusive => "FOR UPDATE",
         LockMode::Shared => "LOCK IN SHARE MODE",
+    }
+}
+
+/// The `LIKE` pattern of `search` (FR-VIEW-041), when it searches the names.
+pub(super) fn name_pattern<I>(search: Option<&NameSearch<I>>) -> Option<String> {
+    match search {
+        Some(NameSearch::Name(text)) => Some(crate::like_pattern(text)),
+        Some(NameSearch::Id(_) | NameSearch::Nothing) | None => None,
     }
 }
 
