@@ -1,7 +1,7 @@
 ---
 title: Users and identity
 status: draft
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-29
 related: [actors-and-roles.md, cli-authentication.md, multi-project.md, cli.md, overview.md, work-items.md]
 ---
 
@@ -31,6 +31,7 @@ planner delegates registration and login to an external Identity Provider and ke
 - FR-IDN-005: After the profile is created, the system SHALL NOT read the Identity Provider's profile data again.
 - FR-IDN-006: The profile SHALL hold exactly two planner-only fields, both optional: `photo` and `displayname`. The `displayname` is a planner display name, distinct from the `name` copied from the Identity Provider.
 - FR-IDN-021: Wherever the system shows a user (in the WEBSITE, in CLI output, and as a comment's author), it SHALL show the user's `displayname` when set, and the user's `name` when `displayname` is empty. WHERE both are empty, FR-IDN-030 applies on the WEBSITE.
+- FR-IDN-034: On every WEBSITE page that has the header, the user menu in the header SHALL show the signed-in user's `photo`, or a placeholder icon WHERE the user has none. WHEN the signed-in user sets, replaces or removes their own `photo`, in their profile or, as a platform administrator, in the user administration, the header of the page shown SHALL reflect the change at once, without a reload of the page, and SHALL NOT show the replaced or removed photo again. WHEN that `photo` is changed elsewhere, for example in another browser or by another administrator, the header SHALL reflect the change on the next page loaded. The first sentence was decided by the user on 2026-12-29 (OQ-257); the rest are coordinator defaults (OQ-258, OQ-259).
 - FR-IDN-030: WHERE a user has neither a `displayname` nor a `name` (both may be absent under FR-IDN-023), the WEBSITE SHALL show the user as `User #<id>`, where `<id>` is the user `id` (FR-IDN-025), the only external designation of a user (FR-IDN-026).
 - FR-IDN-031: WHERE a user has neither a `displayname` nor a `name`, the WEB API and the CLI SHALL return the user `id` and SHALL return the name to display as absent; they SHALL NOT substitute any text for it. This applies wherever they return a name to display, including the user searches (FR-ACC-019, FR-ACC-021) and the reads of FR-AUTH-027.
 - FR-IDN-032: IF the `photo` of a user who has no `photo` is requested through the WEB API or the CLI (FR-AUTH-027), THEN the system SHALL answer that the photo is not found, as a refusal that states that the user has no photo, distinguishable from a refusal for a user who does not exist (FR-PLT-010). The CLI SHALL report it as a not-found failure, never as a network or server failure. Decided by the user on 2026-12-08.
@@ -97,6 +98,11 @@ User profile:
 - Given a deactivated user, when an administrator tries to deactivate the user again, then the request is refused (FR-IDN-028).
 - Given an active user, when an administrator tries to reactivate the user, then the request is refused (FR-IDN-029).
 - Given a user with no `photo`, when an AI agent requests the user's photo through the CLI, then the command fails as a not-found failure whose refusal states that the user has no photo, and not as a network or server failure (FR-IDN-032).
+- Given a signed-in user with no `photo`, when any WEBSITE page with the header is shown, then the user menu shows the placeholder icon (FR-IDN-034).
+- Given a signed-in user with no `photo`, when they set one in their profile, then the header shows it at once, without a reload, and so does every page with the header opened next (FR-IDN-034).
+- Given a signed-in user with a `photo`, when they replace it, in their profile or, as a platform administrator, in the user administration, then the header shows the new photo at once, without a reload, and neither that page nor any page opened next shows the replaced one (FR-IDN-034).
+- Given a signed-in user with a `photo`, when they remove it, in their profile or, as a platform administrator, in the user administration, then the header shows the placeholder icon at once, without a reload (FR-IDN-034).
+- Given a signed-in user with a page open, when another administrator changes the user's `photo`, then the header shows the change on the next page that the user loads (FR-IDN-034).
 
 ## Glossary References
 
