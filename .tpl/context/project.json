@@ -14,6 +14,123 @@
       },
       "tables": [
         {
+          "name": "audit_checkpoint",
+          "table_type": "BASE TABLE",
+          "engine": "InnoDB",
+          "collation": "utf8mb4_nopad_bin",
+          "comment": "",
+          "columns": [
+            {
+              "name": "id",
+              "table_name": "audit_checkpoint",
+              "position": 1,
+              "column_type": "tinyint(3) unsigned",
+              "data_type": "tinyint",
+              "precision": 3,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "upto_id",
+              "table_name": "audit_checkpoint",
+              "position": 2,
+              "column_type": "int(10) unsigned",
+              "data_type": "int",
+              "precision": 10,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            },
+            {
+              "name": "entries",
+              "table_name": "audit_checkpoint",
+              "position": 3,
+              "column_type": "int(10) unsigned",
+              "data_type": "int",
+              "precision": 10,
+              "scale": 0,
+              "length": null,
+              "unsigned": true,
+              "charset": null,
+              "collation": null,
+              "values": null,
+              "nullable": false,
+              "default": null,
+              "comment": "",
+              "auto_increment": false,
+              "invisible": false,
+              "generated": null,
+              "on_update": null
+            }
+          ],
+          "indexes": [
+            {
+              "name": "PRIMARY",
+              "unique": true,
+              "columns": [
+                {
+                  "name": "id",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            }
+          ],
+          "primary_key": {
+            "name": "PRIMARY",
+            "unique": true,
+            "columns": [
+              {
+                "name": "id",
+                "direction": "A",
+                "prefix_length": null
+              }
+            ],
+            "type": "BTREE",
+            "comment": "",
+            "ignored": false
+          },
+          "foreign_keys": [],
+          "referenced_by": [],
+          "triggers": [],
+          "check_constraints": [
+            {
+              "name": "ck_audit_checkpoint_entries",
+              "level": "Table",
+              "clause": "`entries` <= `upto_id`"
+            },
+            {
+              "name": "ck_audit_checkpoint_single",
+              "level": "Table",
+              "clause": "`id` = 1"
+            }
+          ]
+        },
+        {
           "name": "audit_log",
           "table_type": "BASE TABLE",
           "engine": "InnoDB",
@@ -856,6 +973,25 @@
                     "ignored": false
                   },
                   {
+                    "name": "ix_work_items_state",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "kind",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
                     "name": "uq_work_items_id_kind",
                     "unique": true,
                     "columns": [
@@ -1353,6 +1489,25 @@
                       },
                       {
                         "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_state",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "kind",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -2307,6 +2462,25 @@
                       },
                       {
                         "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_state",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "kind",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -4210,6 +4384,25 @@
                     "ignored": false
                   },
                   {
+                    "name": "ix_work_items_state",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "kind",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
                     "name": "uq_work_items_id_kind",
                     "unique": true,
                     "columns": [
@@ -4970,6 +5163,25 @@
                       },
                       {
                         "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_state",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "kind",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -6122,6 +6334,25 @@
                       },
                       {
                         "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_state",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "kind",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -7587,6 +7818,25 @@
                     "ignored": false
                   },
                   {
+                    "name": "ix_work_items_state",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "kind",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
                     "name": "uq_work_items_id_kind",
                     "unique": true,
                     "columns": [
@@ -8086,6 +8336,25 @@
               "ignored": false
             },
             {
+              "name": "ix_work_items_state",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "closeddt",
+                  "direction": "A",
+                  "prefix_length": null
+                },
+                {
+                  "name": "kind",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
               "name": "uq_work_items_id_kind",
               "unique": true,
               "columns": [
@@ -8532,6 +8801,25 @@
                       },
                       {
                         "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_state",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "kind",
                         "direction": "A",
                         "prefix_length": null
                       }
@@ -10414,6 +10702,25 @@
                       },
                       {
                         "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      }
+                    ],
+                    "type": "BTREE",
+                    "comment": "",
+                    "ignored": false
+                  },
+                  {
+                    "name": "ix_work_items_state",
+                    "unique": false,
+                    "columns": [
+                      {
+                        "name": "closeddt",
+                        "direction": "A",
+                        "prefix_length": null
+                      },
+                      {
+                        "name": "kind",
                         "direction": "A",
                         "prefix_length": null
                       }

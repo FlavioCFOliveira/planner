@@ -29,7 +29,7 @@ use crate::repositories::base::project::work_items as wi_base;
 use crate::repositories::base::project_database;
 use crate::validation::{self, RULE_RANGE, Value};
 
-/// Rows per multi-row statement of `append` and `renumber`: 3 parameters per row stay far
+/// Rows per multi-row statement of `append` and `set_positions`: 3 parameters per row stay far
 /// below the 65,535 placeholders of one prepared statement.
 const CHUNK: usize = 1_000;
 
@@ -247,12 +247,11 @@ impl IDeleteRepository<MariaDb> for BoardCardRepository {
 }
 
 impl IBoardCardRepository<MariaDb> for BoardCardRepository {
-    async fn lock_max_position(
+    async fn max_position(
         &self,
         tx: &mut Tx<'_>,
         project: &ProjectName,
         column: BoardColumnId,
-        mode: LockMode,
     ) -> Result<Option<u32>, DataError> {
         validation::check(
             &validation::project::BOARD_CARDS,
@@ -260,17 +259,35 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
             Value::Unsigned(u64::from(column.get())),
         )?;
         let db = project_database(project);
-        let lock = mapping::lock_clause(mode);
-        // `ix_board_cards_order`: the last entry of the column's range. The locking read reads
-        // the latest version of the entries it visits, not the transaction's snapshot (L7,
-        // [S95]).
+        // `ix_board_cards_order`: the last entry of the column's range.
         sqlx::query_scalar::<_, Option<u32>>(AssertSqlSafe(format!(
-            "SELECT MAX(t.`position`) FROM {db}.`board_cards` AS t WHERE t.`column_id` = ? {lock}"
+            "SELECT MAX(t.`position`) FROM {db}.`board_cards` AS t WHERE t.`column_id` = ?"
         )))
         .bind(column.get())
         .fetch_one(&mut **tx)
         .await
         .map_err(crate::error_map::map_error)
+    }
+
+    async fn lock_cards_of_column(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        column: BoardColumnId,
+    ) -> Result<Vec<BoardCard>, DataError> {
+        check_column(column)?;
+        let db = project_database(project);
+        // Forced: for a small table the optimiser may prefer `ix_board_cards_order`.
+        let rows: Vec<base::Row> = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT t.`column_id`, t.`work_item_id`, t.`position` \
+             FROM {db}.`board_cards` AS t FORCE INDEX (PRIMARY) WHERE t.`column_id` = ? \
+             ORDER BY t.`column_id`, t.`work_item_id` FOR UPDATE"
+        )))
+        .bind(column.get())
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(crate::error_map::map_error)?;
+        rows.iter().map(entity).collect()
     }
 
     async fn append(
@@ -301,21 +318,34 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
         Ok(())
     }
 
-    async fn renumber(
+    async fn set_positions(
         &self,
         mut tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
         column: BoardColumnId,
-        wiids: &[WorkItemId],
+        positions: &[(WorkItemId, u32)],
     ) -> Result<(), DataError> {
-        let rows = positioned(column, 1, wiids)?;
+        let rows = positions
+            .iter()
+            .map(|(wiid, position)| {
+                let row = base::RowRef {
+                    column_id: column.get(),
+                    work_item_id: wiid.get(),
+                    position: *position,
+                };
+                row.validate()?;
+                Ok(row)
+            })
+            .collect::<Result<Vec<_>, DataError>>()?;
         let db = project_database(project);
-        // Positions are not unique, so the chunks may run in any order.
+        // Positions are not unique, so the chunks may run in any order. The primary key is forced: for
+        // a long list on a small table the optimiser reads the whole table, and the statement then
+        // waits for cards of other columns, which the order of the locks leaves to others (L3).
         for chunk in rows.chunks(CHUNK) {
             let cases = vec!["WHEN ? THEN ?"; chunk.len()].join(" ");
             let ids = vec!["?"; chunk.len()].join(", ");
             let mut query = sqlx::query(AssertSqlSafe(format!(
-                "UPDATE {db}.`board_cards` SET `position` = CASE `work_item_id` {cases} END \
+                "UPDATE {db}.`board_cards` FORCE INDEX (PRIMARY) SET `position` = CASE `work_item_id` {cases} END \
                  WHERE `column_id` = ? AND `work_item_id` IN ({ids})"
             )));
             for row in chunk {
@@ -435,42 +465,5 @@ impl IBoardCardRepository<MariaDb> for BoardCardRepository {
         rows.into_iter()
             .map(|(column, count)| Ok((BoardColumnId::new(column), work_items::count(count)?)))
             .collect()
-    }
-
-    async fn lock_columns_of_work_item(
-        &self,
-        tx: &mut Tx<'_>,
-        project: &ProjectName,
-        wiid: WorkItemId,
-        columns: &[BoardColumnId],
-        mode: LockMode,
-    ) -> Result<Vec<BoardColumnId>, DataError> {
-        validation::check(
-            &validation::project::BOARD_CARDS,
-            "work_item_id",
-            Value::Unsigned(u64::from(wiid.get())),
-        )?;
-        if columns.is_empty() {
-            return Ok(Vec::new());
-        }
-        let db = project_database(project);
-        let lock = mapping::lock_clause(mode);
-        // `ix_board_cards_work_item` (work_item_id): one row per column holding the card, the
-        // board's columns kept (FR-KBN-029).
-        let marks = vec!["?"; columns.len()].join(", ");
-        let mut query = sqlx::query_scalar::<_, u16>(AssertSqlSafe(format!(
-            "SELECT t.`column_id` FROM {db}.`board_cards` AS t \
-             WHERE t.`work_item_id` = ? AND t.`column_id` IN ({marks}) \
-             ORDER BY t.`column_id` ASC {lock}"
-        )))
-        .bind(wiid.get());
-        for column in columns {
-            query = query.bind(column.get());
-        }
-        let found = query
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(crate::error_map::map_error)?;
-        Ok(found.into_iter().map(BoardColumnId::new).collect())
     }
 }

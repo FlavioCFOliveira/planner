@@ -228,7 +228,7 @@ async fn provisioner_creates_grants_revokes_and_drops_a_project_database() {
     .await;
     assert_eq!(exists, 1);
     let grants = table_grants(&mut root, PROJECT_DB, &set.runtime.user).await;
-    assert_eq!(grants.len(), 13, "{grants:#?}");
+    assert_eq!(grants.len(), 14, "{grants:#?}");
     exec(
         &mut runtime,
         "SELECT COUNT(*) FROM `planner_priv`.`work_items`",
@@ -278,7 +278,7 @@ async fn table_grants_survive_drop_database_without_revoke() {
     let provisioner = provisioner(&config);
     provisioner.create(&name, now()).await.expect("create");
     provisioner.drop_database(&name).await.expect("drop");
-    assert_eq!(table_grant_rows(&mut root, PROJECT_DB).await, 13);
+    assert_eq!(table_grant_rows(&mut root, PROJECT_DB).await, 14);
     provisioner.revoke_grants(&name).await.expect("revoke");
     assert_eq!(table_grant_rows(&mut root, PROJECT_DB).await, 0);
 }

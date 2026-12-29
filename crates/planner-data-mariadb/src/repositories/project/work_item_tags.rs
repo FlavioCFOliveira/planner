@@ -235,12 +235,12 @@ impl IWorkItemTagRepository<MariaDb> for WorkItemTagRepository {
         }
         let db = project_database(project);
         let lock = mapping::lock_clause(mode);
-        // The primary key (work_item_id, tag_id): one range per Work Item, records and gaps
-        // locked until the commit (L8).
+        // The primary key (work_item_id, tag_id), forced (L3): one range per Work Item, its records,
+        // and at REPEATABLE READ its gaps, locked until the commit (L8).
         let marks = vec!["?"; wiids.len()].join(", ");
         let mut query = sqlx::query_as::<_, base::Row>(AssertSqlSafe(format!(
             "SELECT t.`work_item_id`, t.`tag_id` FROM {db}.`work_item_tags` AS t \
-             WHERE t.`work_item_id` IN ({marks}) \
+             FORCE INDEX (PRIMARY) WHERE t.`work_item_id` IN ({marks}) \
              ORDER BY t.`work_item_id` ASC, t.`tag_id` ASC {lock}"
         )));
         for wiid in wiids {

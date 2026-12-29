@@ -851,7 +851,7 @@ async fn provisioned_project_equals_one_migrated_from_migration_1() {
             .iter()
             .filter(|line| line.starts_with("grant|"))
             .count(),
-        13
+        14
     );
     // The dump sees every kind of fact, so an equal dump is a meaningful comparison.
     for label in [

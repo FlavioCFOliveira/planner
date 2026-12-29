@@ -96,6 +96,28 @@ impl TxCounts {
 /// testkit (LA26), so the server tests read the server counter from outside.
 #[must_use]
 pub fn innodb_deadlocks() -> Option<u64> {
+    root_query("SHOW GLOBAL STATUS LIKE 'Innodb_deadlocks'")?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+/// The report of the last deadlock (`SHOW ENGINE INNODB STATUS`): the two transactions, their
+/// statements and the locks they held and waited for. For the message of a failed assertion.
+#[must_use]
+pub fn latest_deadlock() -> String {
+    root_query("SHOW ENGINE INNODB STATUS")
+        .and_then(|status| {
+            let status = status.replace("\\n", "\n");
+            let (_, report) = status.split_once("LATEST DETECTED DEADLOCK")?;
+            Some(report.split("\nTRANSACTIONS\n").next()?.to_owned())
+        })
+        .unwrap_or_default()
+}
+
+/// The answer of the test container of this process to `sql`, run as root with `docker exec`.
+pub fn root_query(sql: &str) -> Option<String> {
     use planner_testkit::mariadb::{PID_LABEL, ROOT_PASSWORD};
     use std::process::Command;
     let listed = Command::new("docker")
@@ -121,16 +143,11 @@ pub fn innodb_deadlocks() -> Option<u64> {
             "-N",
             "-B",
             "-e",
-            "SHOW GLOBAL STATUS LIKE 'Innodb_deadlocks'",
+            sql,
         ])
         .output()
         .ok()?;
-    String::from_utf8(status.stdout)
-        .ok()?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()
+    Some(String::from_utf8_lossy(&status.stdout).into_owned())
 }
 
 /// The counts of a race: transactions and retries ([`TxCounts`]) and deadlocks
@@ -310,6 +327,13 @@ pub fn assert_no_failure<T>(what: &str, result: &Result<T, BusinessError>) {
 pub struct Tally(BTreeMap<String, u32>);
 
 impl Tally {
+    /// Adds the counts of `other`.
+    pub fn merge(&mut self, other: Self) {
+        for (outcomes, count) in other.0 {
+            *self.0.entry(outcomes).or_default() += count;
+        }
+    }
+
     /// Records one repetition.
     pub fn add(&mut self, a: &str, b: &str) {
         *self.0.entry(format!("{a} / {b}")).or_default() += 1;
@@ -390,6 +414,15 @@ impl Direct {
             .begin()
             .await
             .expect("begin a direct transaction")
+    }
+
+    /// Commits `tx`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the commit fails.
+    pub async fn commit(&self, tx: Tx) {
+        self.source.commit(tx).await.expect("commit");
     }
 
     /// Rolls `tx` back.

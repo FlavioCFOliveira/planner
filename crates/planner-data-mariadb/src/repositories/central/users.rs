@@ -299,6 +299,38 @@ impl IUserRepository<MariaDb> for UserRepository {
             .collect()
     }
 
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        ids: &[UserId],
+    ) -> Result<Vec<User>, DataError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        // The ids in one parameter, a JSON array, because the text of central SQL is a literal and
+        // cannot hold a list of any length (DA3); each is then one lookup by primary key.
+        let mut list = String::from("[");
+        for (i, id) in ids.iter().enumerate() {
+            if i > 0 {
+                list.push(',');
+            }
+            list.push_str(&id.get().to_string());
+        }
+        list.push(']');
+        let query = sqlx::query_as!(
+            Row,
+            "SELECT DISTINCT t.`id` AS `id: u32`, t.`idp_subject`, t.`name`, t.`email`, \
+             t.`displayname`, t.`photo_key`, t.`is_admin`, t.`is_deactivated` \
+             FROM JSON_TABLE(?, '$[*]' COLUMNS (`id` INT UNSIGNED PATH '$')) AS l \
+             JOIN `planner`.`users` AS t ON t.`id` = l.`id` ORDER BY t.`id`",
+            list
+        );
+        run!(query, tx, self.pool, fetch_all)?
+            .into_iter()
+            .map(entity)
+            .collect()
+    }
+
     async fn list_photo_keys(&self, tx: Option<&mut Tx<'_>>) -> Result<Vec<PhotoKey>, DataError> {
         let query = sqlx::query_scalar!(
             "SELECT t.`photo_key` AS `photo_key!` FROM `planner`.`users` AS t \

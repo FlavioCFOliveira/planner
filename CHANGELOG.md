@@ -9,6 +9,28 @@ reported by `planner --version` and `planner-server --version`.
 
 ## [Unreleased]
 
+### Changed
+
+- Server: many users can move, create, close and tag the Work Items of one project at the same time;
+  before, each of these operations waited for the one before it to end. An operation now locks only the
+  board columns that its card enters, at its end (rmp #303).
+- Server: the lists of a large project answer sooner, with the same exact totals: the audit log, the
+  open Work Items, a filtered board, the Gantt chart and the members. The server migrates every
+  project database at its first start (project migration 5) (rmp #304).
+- CLI: a command that connects over `https` uses much less CPU: 4.8 ms instead of 62.5 ms on a
+  Raspberry Pi 5. The TLS library no longer measures the timing of the processor at
+  each start to seed its random generator; it takes the seed from the operating system. The server's
+  TLS library is built the same way. The checks of the server certificate, the TLS versions and the
+  key exchange are unchanged.
+
+### Fixed
+
+- WEB API, CLI and WEBSITE: the order of the cards of a column could not be changed while other users
+  worked on the board: the request ended in 503 `RETRY_EXHAUSTED`. It now waits its turn and succeeds
+  (rmp #303, FR-KBN-025, FR-KBN-043).
+- Server: two users who added blocking links at the same time could stop each other in the database,
+  which the server resolved by doing the work again. The second one now waits (rmp #306, FR-WI-023).
+
 ## [0.2.0] - 2026-12-28
 
 Work Item assignees, GitLab-style Kanban boards, Work Item list and Work Item page, a filter shared by

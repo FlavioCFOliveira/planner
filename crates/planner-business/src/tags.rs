@@ -31,7 +31,9 @@ use crate::internal::refusal::{entity_refusal, from_op, internal};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tag_names;
 use crate::internal::tx_runner::OpError;
-use crate::internal::unit::{ProjectDeps, check_write, result_page, write_audit};
+use crate::internal::unit::{
+    ProjectDeps, check_write, check_write_alone, result_page, write_audit,
+};
 
 /// The `Tags` unit (LA2 naming: `ITagService` / `TagService`), over the data source `D`, the
 /// clock `C`, the central repositories `R` and the project repositories `P`
@@ -129,6 +131,11 @@ impl TagEdit {
         })
     }
 
+    /// Whether the edit gives a `name` or a `value`, the two by which the tags of a name are read.
+    const fn moves_among_names(&self) -> bool {
+        self.name.is_some() || self.value.is_some()
+    }
+
     /// Applies the edit to `tag`.
     fn apply(&self, tag: &mut Tag) {
         if let Some(name) = &self.name {
@@ -168,11 +175,26 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = async {
-                    check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
+                    // The tags of one name are read as a range of (`name`, `value`) by every
+                    // application of a tag (FR-TAG-016, FR-TAG-018). An edit of either moves the
+                    // tag in that range, so it runs alone in the project (L11).
+                    if matches!(save, Save::Edit(_, edit) if edit.moves_among_names()) {
+                        check_write_alone::<B, R, C>(
+                            &mut tx,
+                            central,
+                            clock,
+                            caller,
+                            name,
+                            Need::Write,
+                        )
                         .await?;
+                    } else {
+                        check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
+                            .await?;
+                    }
                     let mut audit = AuditWriter::for_caller(caller);
                     let tag = match save {
                         Save::Create(new) => {
@@ -258,7 +280,7 @@ fn columns_of_tag(boards: &[Board], tag: TagId) -> BTreeMap<BoardId, (&Board, Bo
 /// The transaction of a tag deletion, the five steps of data-integrity-and-concurrency.md, Tag
 /// deletion (FR-TAG-010, FR-KBN-017, FR-AUD-014):
 ///
-/// 1. X on every board and column (L3, FR-KBN-024), which gives the columns the tag defines;
+/// 1. alone in the project (L11), X on every board and column (L3, FR-KBN-024), which gives the columns the tag defines;
 ///    S on the Work Items, which gives the open ones (L7); X on the tag; X on its assignments
 ///    (deleted by the cascade);
 /// 2. per board with such a column, in ascending id: the open Work Items that, without that
@@ -280,7 +302,7 @@ where
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
-    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    check_write_alone::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
     // L3: X on every board and column before the tag (FR-KBN-024); the board columns the tag
     // defines are read there, a current read (L7).
     let locked = calls::lock_boards::<B, P::Boards>(
@@ -438,7 +460,7 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = delete_in_tx::<B, C, R, P>(
                     &mut tx,

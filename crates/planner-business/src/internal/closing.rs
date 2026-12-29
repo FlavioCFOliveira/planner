@@ -10,7 +10,7 @@
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
-use planner_data::repositories::{BlockingFilter, IBlockingRepository, IWorkItemRepository};
+use planner_data::repositories::{IBlockingRepository, IWorkItemRepository};
 use planner_domain::entities::{Release, Sprint, WorkItem};
 use planner_domain::ids::WorkItemId;
 use planner_domain::values::ProjectName;
@@ -159,12 +159,9 @@ impl<'a, W, K> ClosingRules<'a, W, K> {
                 }
             }
             if item.kind().may_block() {
-                let filter = BlockingFilter {
-                    involving: Some(item.id),
-                };
                 let links = self
                     .blockings
-                    .list_locked(&mut *tx, project, &filter, LockMode::Shared)
+                    .lock_links_of(&mut *tx, project, item.id, LockMode::Shared)
                     .await
                     .on(blockings::TABLE)?;
                 let mut blocked: Vec<_> = links

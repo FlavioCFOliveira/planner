@@ -5,8 +5,8 @@ use planner_data::capabilities::{ICreateRepository, IReadRepository, IRepository
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, Page, PageRequest};
 use planner_data::repositories::{
-    ActivityFilter, ActivityKey, ActivityPage, IProjectAuditLogRepository, ProjectAuditLogFilter,
-    WorkItemEnds,
+    ActivityFilter, ActivityKey, ActivityPage, AuditPage, IProjectAuditLogRepository,
+    ProjectAuditLogFilter, WorkItemEnds,
 };
 use planner_domain::entities::{AuditEntry, NewAuditEntry};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity};
@@ -19,7 +19,7 @@ use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::audit_changes;
 use crate::repositories::base::project::audit_log as base;
-use crate::repositories::base::{in_snapshot, project_database, total};
+use crate::repositories::base::{in_snapshot, known_total, project_database, total};
 use crate::validation;
 
 const TABLE: &str = "audit_log";
@@ -148,8 +148,7 @@ impl IReadRepository<MariaDb> for ProjectAuditLogRepository {
         _filter: &ProjectAuditLogFilter,
         page: &PageRequest,
     ) -> Result<Page<AuditEntry<ProjectAuditEntity>>, DataError> {
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
-        mapping::page(rows, |row| entity(&row))
+        Ok(self.page(tx, scope, page).await?.page)
     }
 
     async fn list_all(
@@ -246,6 +245,115 @@ impl IProjectAuditLogRepository<MariaDb> for ProjectAuditLogRepository {
             run!(query, execute, tx.as_deref_mut(), self.pool, insert "audit_log")?;
         }
         Ok(())
+    }
+
+    async fn page(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        page: &PageRequest,
+    ) -> Result<AuditPage, DataError> {
+        validation::check_limit(&validation::project::AUDIT_LOG, page.limit)?;
+        let db = project_database(project);
+        let order = match page.order {
+            Order::Asc => "ASC",
+            Order::Desc => "DESC",
+        };
+        in_snapshot!(tx, self.pool, |tx| {
+            let rows: Vec<base::Row> = sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT {COLUMNS} FROM {db}.`audit_log` ORDER BY `id` {order} LIMIT ? OFFSET ?"
+            )))
+            .bind(page.limit)
+            .bind(page.offset)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(crate::error_map::map_error)?;
+            let (all, counted) = if let Some(total) = known_total(page, rows.len()) {
+                (total, 0)
+            } else {
+                // The entries stored as counted, and those after them, which the primary key gives,
+                // on the snapshot of the page: an entry is never deleted, so the sum is exact (D34).
+                let (stored, after) = sqlx::query_as::<_, (u32, u64)>(AssertSqlSafe(format!(
+                    "SELECT c.`entries`, (SELECT CAST(COUNT(*) AS UNSIGNED) \
+                     FROM {db}.`audit_log` AS a WHERE a.`id` > c.`upto_id`) \
+                     FROM {db}.`audit_checkpoint` AS c WHERE c.`id` = 1"
+                )))
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(crate::error_map::map_error)?;
+                (u64::from(stored).saturating_add(after), after)
+            };
+            Ok(AuditPage {
+                page: Page {
+                    items: rows.iter().map(entity).collect::<Result<_, _>>()?,
+                    total: total(all)?,
+                },
+                counted: total(counted)?,
+            })
+        })
+    }
+
+    async fn last_id(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+    ) -> Result<Option<AuditEntryId>, DataError> {
+        let db = project_database(project);
+        let last: Option<u32> = run!(
+            sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT MAX(`id`) FROM {db}.`audit_log`"
+            ))),
+            fetch_one,
+            tx,
+            self.pool
+        )?;
+        Ok(last.map(AuditEntryId::new))
+    }
+
+    async fn store_count(
+        &self,
+        mut tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        upto: AuditEntryId,
+    ) -> Result<bool, DataError> {
+        let db = project_database(project);
+        let from: u32 = run!(
+            sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT `upto_id` FROM {db}.`audit_checkpoint` WHERE `id` = 1"
+            ))),
+            fetch_one,
+            tx.as_deref_mut(),
+            self.pool
+        )?;
+        if upto.get() <= from {
+            return Ok(false);
+        }
+        // Counted before the `UPDATE`, which would lock the entries it read.
+        let entries: u64 = run!(
+            sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT CAST(COUNT(*) AS UNSIGNED) FROM {db}.`audit_log` \
+                 WHERE `id` > ? AND `id` <= ?"
+            )))
+            .bind(from)
+            .bind(upto.get()),
+            fetch_one,
+            tx.as_deref_mut(),
+            self.pool
+        )?;
+        // Only from the point the count started at, so that two calls at once do not add twice.
+        let done = run!(
+            sqlx::query(AssertSqlSafe(format!(
+                "UPDATE {db}.`audit_checkpoint` SET `upto_id` = ?, `entries` = `entries` + ? \
+                 WHERE `id` = 1 AND `upto_id` = ?"
+            )))
+            .bind(upto.get())
+            .bind(entries)
+            .bind(from),
+            execute,
+            tx,
+            self.pool
+        )?;
+        Ok(done.rows_affected() > 0)
     }
 
     async fn list_work_item_activity(

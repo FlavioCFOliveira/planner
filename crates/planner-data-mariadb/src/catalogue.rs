@@ -42,7 +42,7 @@ pub const CENTRAL_SCHEMA_VERSION: u16 = 3;
 
 /// The project schema version this binary expects (D23): the number of the last migration of
 /// [`PROJECT_CATALOGUE`].
-pub const PROJECT_SCHEMA_VERSION: u16 = 4;
+pub const PROJECT_SCHEMA_VERSION: u16 = 5;
 
 /// Placeholder of the project name in project-catalogue templates.
 pub const PROJECT_PLACEHOLDER: &str = "{project}";
@@ -589,6 +589,39 @@ pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[
         app_version: "0.2.0",
         steps: PROJECT_MIGRATION_4,
     },
+    CatalogueMigration {
+        number: 5,
+        name: "list_totals",
+        app_version: "0.2.1",
+        steps: PROJECT_MIGRATION_5,
+    },
+];
+
+/// Migration 5 of the project catalogue, `list_totals` (database-schema.md Project migration 5,
+/// D34, D35): the stored count of the oldest audit entries and the index of the open and the closed
+/// Work Items. The row of `audit_checkpoint` counts the log as it is: a migration runs before any
+/// request is served, so no entry is being written. No step changes anything when it runs again
+/// (D20): provisioning repeats them all over a database that it left half made. Provisioning replays it after migration 4, over an
+/// empty log.
+const PROJECT_MIGRATION_5: &[Step] = &[
+    ddl(
+        r"CREATE TABLE IF NOT EXISTS `planner_{project}`.`audit_checkpoint` (
+  id      TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+  upto_id INT UNSIGNED NOT NULL,
+  entries INT UNSIGNED NOT NULL,
+  CONSTRAINT ck_audit_checkpoint_single CHECK (id = 1),
+  CONSTRAINT ck_audit_checkpoint_entries CHECK (entries <= upto_id)
+) ENGINE=InnoDB",
+    ),
+    grant(SELECT_UPDATE, "`planner_{project}`.`audit_checkpoint`"),
+    Step::Dml {
+        statements: &[
+            r"INSERT INTO `planner_{project}`.`audit_checkpoint` (id, upto_id, entries) SELECT 1, COALESCE(MAX(id), 0), COUNT(*) FROM `planner_{project}`.`audit_log` ON DUPLICATE KEY UPDATE id = 1",
+        ],
+    },
+    ddl(
+        r"ALTER TABLE `planner_{project}`.`work_items` ADD INDEX IF NOT EXISTS ix_work_items_state (closeddt, kind)",
+    ),
 ];
 
 /// Migration 4 of the project catalogue, `board_wip_limit` (database-schema.md Project
@@ -923,6 +956,8 @@ const fn ddl(statement: &'static str) -> Step {
 const SELECT_INSERT_UPDATE_DELETE: &str = "SELECT, INSERT, UPDATE, DELETE";
 /// Runtime privileges on an `audit_log` table: append-only (FR-AUD-006).
 const SELECT_INSERT: &str = "SELECT, INSERT";
+/// Runtime privileges on `audit_checkpoint`, whose one row the migration writes (D34).
+const SELECT_UPDATE: &str = "SELECT, UPDATE";
 /// Runtime privileges on a `schema_version` table.
 const SELECT: &str = "SELECT";
 

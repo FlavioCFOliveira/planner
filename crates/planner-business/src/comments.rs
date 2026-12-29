@@ -149,7 +149,7 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = change_in_tx::<B, C, R, P>(
                     &mut tx,
@@ -188,6 +188,19 @@ where
     // comment (FR-ACC-024).
     let grant =
         check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::CommentChange).await?;
+    // L3: the Work Item before its comment, as the deletion of the Work Item takes them. A comment
+    // never changes Work Item, so a plain read names it.
+    let seen = comments::get::<B, P::Comments>(repositories.comments(), Some(&mut *tx), name, &id)
+        .await?
+        .ok_or_else(|| absent_comment(grant.permission))?;
+    work_items::get_locked::<B, P::WorkItems>(
+        repositories.work_items(),
+        &mut *tx,
+        name,
+        &seen.wiid(),
+        LockMode::Shared,
+    )
+    .await?;
     let mut comment = comments::get_locked::<B, P::Comments>(
         repositories.comments(),
         &mut *tx,
@@ -320,7 +333,7 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let (name, text) = (&name, &text);
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = async {
                     let grant =

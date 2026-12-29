@@ -475,8 +475,8 @@ async fn toq_057_the_unfiltered_counts_read_a_secondary_index() {
     )
     .await;
     for table in [
+        // The project log is not counted whole any more (D34).
         format!("{db}.`work_items`"),
-        format!("{db}.`audit_log`"),
         "`planner`.`audit_log`".to_owned(),
     ] {
         root_rows(&env, &format!("ANALYZE TABLE {table}")).await;

@@ -24,7 +24,7 @@ use crate::internal::changes::WorkItemChanges;
 use crate::internal::clock::IClock;
 use crate::internal::designators::NamedUser;
 use crate::internal::input::{Fields, trimmed};
-use crate::internal::plumbing::project::{releases, sprints, work_items};
+use crate::internal::plumbing::project::{project_settings, releases, sprints, work_items};
 use crate::internal::refusal::{
     conflict, entity_refusal, internal, reference_not_found, work_item_not_found,
 };
@@ -48,18 +48,50 @@ pub(crate) struct Assigned {
     pub target_release: Option<Release>,
 }
 
-/// Locks the Work Item `id` in L3 order (Sprint and Release rows before Work Item rows): a
-/// plain read gives its Sprint and Release, which are locked S with `target_sprint` and
-/// `target_release` (ascending id per table), then the Work Item is locked X; if its Sprint or
-/// Release changed meanwhile, the whole transaction is re-run (`Retryable`, L4). `NOT_FOUND`
-/// when the Work Item is absent; `REFERENCE_NOT_FOUND` when a target is absent.
+/// The first lock on project rows of an operation whose rules follow parents and blocking links
+/// (L12): the `project_settings` row, S to read them (a close), X to change them or to reopen (a link
+/// added or removed, a parent changed, a reopen, a deletion). Closes run beside each other, and none
+/// beside a change, so no two of these operations wait for each other's Work Items or links.
+pub(crate) async fn lock_relations<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    project: &ProjectName,
+    mode: LockMode,
+) -> Result<(), OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    project_settings::get_locked::<B, P::Settings>(repositories.settings(), tx, project, &(), mode)
+        .await?
+        .map(|_| ())
+        .ok_or_else(|| internal("an active project has no project_settings row").into())
+}
+
+/// The [`lock_relations`] mode of an operation that brings a Work Item, `closed` now, to the state
+/// closed (`to_closed`) or open: none when the state does not change.
+pub(crate) const fn state_change_mode(closed: bool, to_closed: bool) -> Option<LockMode> {
+    match (closed, to_closed) {
+        (false, true) => Some(LockMode::Shared),
+        (true, false) => Some(LockMode::Exclusive),
+        (true, true) | (false, false) => None,
+    }
+}
+
+/// Locks the Work Item `id` in L3 order (the relations, then the Sprint and Release rows, then the
+/// Work Item): a plain read gives its Sprint, its Release and its state; the relations are locked
+/// with the mode `relations` gives for it, if any ([`lock_relations`]); its Sprint and Release are
+/// locked S with `target_sprint` and `target_release` (ascending id per table), then the Work
+/// Item is locked X. If its Sprint, its Release or that mode changed meanwhile, the whole transaction is
+/// re-run (`Retryable`, L4). `NOT_FOUND` when the Work Item is absent; `REFERENCE_NOT_FOUND` when a
+/// target is absent.
 pub(crate) async fn lock_assigned<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
     project: &ProjectName,
     id: WorkItemId,
-    target_sprint: Option<SprintId>,
-    target_release: Option<ReleaseId>,
+    (target_sprint, target_release): (Option<SprintId>, Option<ReleaseId>),
+    relations: impl Fn(&WorkItem) -> Option<LockMode> + Send,
 ) -> Result<Assigned, OpError>
 where
     B: IDataBackend,
@@ -71,6 +103,10 @@ where
     else {
         return Err(work_item_not_found().into());
     };
+    let mode = relations(&seen);
+    if let Some(mode) = mode {
+        lock_relations::<B, P>(&mut *tx, repositories, project, mode).await?;
+    }
     let sprint_ids: BTreeSet<SprintId> = seen.sprint().into_iter().chain(target_sprint).collect();
     let mut sprint_rows = Vec::new();
     for sid in &sprint_ids {
@@ -98,6 +134,8 @@ where
         .await?;
         release_rows.push((*rid, row));
     }
+    // A write of the state checks the foreign keys of the Sprint and the Release again, whose indexes
+    // hold `closeddt`: S on their rows, which are held already, before the Work Item (L3).
     let Some(item) = work_items::get_locked::<B, P::WorkItems>(
         repositories.work_items(),
         tx,
@@ -109,8 +147,12 @@ where
     else {
         return Err(work_item_not_found().into());
     };
-    if item.sprint() != seen.sprint() || item.release() != seen.release() {
-        // The assignment changed between the plain read and the lock: re-run (L4).
+    if item.sprint() != seen.sprint()
+        || item.release() != seen.release()
+        || relations(&item) != mode
+    {
+        // The assignment, or the state that chose the relations lock, changed between the plain read
+        // and the lock: re-run (L4).
         return Err(OpError::Data {
             error: DataError::Retryable,
             table: None,
@@ -396,10 +438,10 @@ where
 
 /// Writes what an operation changed in `item`, held X, from `before`, and in its tags, from
 /// `tags_before` to `tags_after`, whose rows the caller has written: the Work Item when a field
-/// of its own changed; its cards on `boards` (as `CardMaintenance::lock_boards` returned them)
-/// when its state or its tags did (FR-KBN-004…006, FR-KBN-021); and one `modify` `workitem` entry
-/// with every change, stamped `now` (L5, FR-AUD-014). Nothing when nothing changed. Returns whether
-/// something changed.
+/// of its own changed; one `modify` `workitem` entry with every change, stamped `now` (L5,
+/// FR-AUD-014); and last, since they lock columns, its cards on `boards` (as
+/// `CardMaintenance::boards` returned them) when its state or its tags did (FR-KBN-004…006,
+/// FR-KBN-021). Nothing when nothing changed. Returns whether something changed.
 pub(crate) async fn write_changes<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
@@ -418,12 +460,7 @@ where
         return Ok(false);
     }
     if item != before {
-        work_items::update::<B, P::WorkItems>(repositories.work_items(), tx, name, item).await?;
-    }
-    if retagged || item.closeddt() != before.closeddt() {
-        repositories
-            .cards()
-            .sync_work_item::<B>(tx, name, boards, item)
+        work_items::update::<B, P::WorkItems>(repositories.work_items(), &mut *tx, name, item)
             .await?;
     }
     let mut audit = AuditWriter::for_caller(caller);
@@ -437,8 +474,14 @@ where
     );
     audit
         .finish_at(now)?
-        .write_project::<B, P::AuditLog>(tx, repositories.audit_log(), name)
+        .write_project::<B, P::AuditLog>(&mut *tx, repositories.audit_log(), name)
         .await?;
+    if retagged || item.closeddt() != before.closeddt() {
+        repositories
+            .cards()
+            .sync_work_item::<B>(tx, name, boards, item, None)
+            .await?;
+    }
     Ok(true)
 }
 

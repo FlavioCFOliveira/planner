@@ -90,6 +90,8 @@ const TESTED: &[&str] = &[
     "ck_audit_log_changes",
     "ck_audit_log_deviceid",
     // project
+    "ck_audit_checkpoint_single",
+    "ck_audit_checkpoint_entries",
     "ck_project_settings_single",
     "ck_project_settings_description",
     "uq_sprints_name",
@@ -794,7 +796,7 @@ async fn databases_and_tables_use_the_d3_defaults() {
          FROM information_schema.TABLES WHERE TABLE_SCHEMA IN ('planner', 'planner_collation')",
     )
     .await;
-    assert_eq!(tables.len(), 10 + 14, "10 central and 14 project tables");
+    assert_eq!(tables.len(), 10 + 15, "10 central and 15 project tables");
     for (table, engine) in tables {
         assert_eq!(engine, "InnoDB utf8mb4_nopad_bin", "{table}");
     }
@@ -1578,6 +1580,28 @@ async fn ck_schema_version_single_project() {
         &mut conn,
         "INSERT INTO schema_version (id, version, applieddt) VALUES (2, 0, '2026-01-01 00:00:00')",
         "ck_schema_version_single",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ck_audit_checkpoint_single() {
+    let mut conn = project("ck_checkpoint_single").await;
+    check(
+        &mut conn,
+        "INSERT INTO audit_checkpoint (id, upto_id, entries) VALUES (2, 0, 0)",
+        "ck_audit_checkpoint_single",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ck_audit_checkpoint_entries() {
+    let mut conn = project("ck_checkpoint_entries").await;
+    check(
+        &mut conn,
+        "UPDATE audit_checkpoint SET upto_id = 4, entries = 5 WHERE id = 1",
+        "ck_audit_checkpoint_entries",
     )
     .await;
 }

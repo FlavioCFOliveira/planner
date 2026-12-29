@@ -15,7 +15,7 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
 use planner_data::repositories::{ProjectRoleFilter, UserSearch};
 use planner_data::source::IDataSource;
-use planner_domain::entities::{NewProjectRole, User};
+use planner_domain::entities::{NewProjectRole, ProjectRole, User};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
 use planner_domain::ids::UserId;
 use planner_domain::values::ProjectName;
@@ -425,14 +425,17 @@ where
         )
         .await
         .map_err(from_op)?;
+        let ids: Vec<UserId> = roles.items.iter().map(ProjectRole::user).collect();
+        let named = calls::users_by_ids::<B, R::Users>(central.users(), None, &ids)
+            .await
+            .map_err(from_op)?;
         let mut items = Vec::with_capacity(roles.items.len());
         for role in &roles.items {
-            let user = users::get::<B, R::Users>(central.users(), None, &role.user())
-                .await
-                .map_err(from_op)?
+            let user = named
+                .get(&role.user())
                 .ok_or_else(|| internal("a project role names a user without a users row"))?;
             items.push(ProjectMember {
-                user: user_ref(&user),
+                user: user_ref(user),
                 email: user.email().map(str::to_owned),
                 role: role.role,
             });

@@ -77,8 +77,8 @@ impl AppliedTags {
 
 /// Prepares the application of `tags`, whose rows the caller holds S, before it locks the tags of
 /// the Work Item (L3): refuses two of one name (FR-TAG-017), then takes S on the range of each
-/// name, in ascending name, so that until the commit no rename gives the name to another tag of
-/// the Work Item (FR-TAG-019).
+/// name, in ascending name. No rename gives the name to another tag of the Work Item before the
+/// commit (FR-TAG-019): it runs alone in the project (L11).
 pub async fn lock_applied<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,

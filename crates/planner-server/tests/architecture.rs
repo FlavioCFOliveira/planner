@@ -630,6 +630,107 @@ fn a_write_of_tags_is_found_however_it_is_written() {
     }
 }
 
+/// The functions of `tables` that `text` calls by their path, `table::function`.
+fn table_calls(text: &str, tables: &[&str]) -> BTreeSet<String> {
+    tokens(text)
+        .windows(3)
+        .filter_map(|window| match window {
+            [Token::Ident(table), Token::PathSep, Token::Ident(function)]
+                if tables.contains(&table.as_str()) =>
+            {
+                Some(format!("{table}::{function}"))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// data-integrity-and-concurrency.md L3: the columns and the cards of the boards are the last rows an
+/// operation on a Work Item locks, the columns first, in ascending id. One file locks them, in that
+/// order, so no operation can take one of them earlier.
+#[test]
+fn the_columns_and_the_cards_are_locked_in_one_file() {
+    const DOOR: &str = "internal/cards.rs";
+    let locks = |text: &str| {
+        let mut calls = table_calls(text, &["board_columns", "board_cards"]);
+        calls.retain(|call| call.ends_with("_locked"));
+        calls
+    };
+    let violations: Vec<String> = production_sources("planner-business")
+        .iter()
+        .filter(|(path, _)| path != DOOR)
+        .flat_map(|(path, text)| {
+            locks(text)
+                .into_iter()
+                .map(move |c| format!("{c} in {path}"))
+        })
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "columns or cards locked outside {DOOR} (L3):\n  {}",
+        violations.join("\n  ")
+    );
+    assert_eq!(
+        locks("board_cards::get_locked::<B, C>(r); board_cards::list_all(r)"),
+        BTreeSet::from(["board_cards::get_locked".to_owned()])
+    );
+}
+
+/// Writes that need a lock on more than the rows they write, with the function that takes it.
+const LOCKED_WRITES: [(&str, &[&str]); 2] = [
+    // L11: the boards, their columns, the edit of a tag's name or value and the deletion of a tag, alone
+    // in the project.
+    (
+        "check_write_alone",
+        &[
+            "boards::create",
+            "boards::update",
+            "boards::delete",
+            "board_columns::create",
+            "board_columns::update",
+            "board_columns::delete",
+            "tags::delete",
+            "tag_names::update_tag",
+        ],
+    ),
+    // L12: the links, and the Work Items at their ends.
+    (
+        "lock_relations",
+        &[
+            "blockings::create",
+            "blockings::delete",
+            "work_items::delete",
+        ],
+    ),
+];
+
+/// data-integrity-and-concurrency.md L11, L12: a file that makes one of these writes takes their lock.
+#[test]
+fn a_write_that_needs_a_wider_lock_takes_it() {
+    let tables = [
+        "boards",
+        "board_columns",
+        "tags",
+        "tag_names",
+        "blockings",
+        "work_items",
+    ];
+    let sources = production_sources("planner-business");
+    for (lock, writes) in LOCKED_WRITES {
+        let mut made = BTreeSet::new();
+        for (path, text) in &sources {
+            let mut calls = table_calls(text, &tables);
+            calls.retain(|call| writes.contains(&call.as_str()));
+            assert!(
+                calls.is_empty() || tokens(text).contains(&Token::Ident(lock.to_owned())),
+                "{path} makes {calls:?} without {lock}"
+            );
+            made.extend(calls);
+        }
+        assert_eq!(made.len(), writes.len(), "{lock}: only {made:?} are made");
+    }
+}
+
 /// The source files of `src/` of the crate `name`, each with its path from `src/` and its text
 /// without the unit tests, which every file keeps at its end.
 fn production_sources(name: &str) -> Vec<(String, String)> {

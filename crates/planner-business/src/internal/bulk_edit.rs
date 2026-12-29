@@ -48,7 +48,7 @@ use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_write};
 use crate::internal::work_item_edit::{
     Edit, assignee_change, close_locked, edit_locked, kind_input, lock_assigned, reopen_locked,
-    write_changes,
+    state_change_mode, write_changes,
 };
 
 /// The requirement of the refusals of the whole operation.
@@ -416,7 +416,7 @@ where
 {
     let (central, clock, repositories) = (&*deps.central, &*deps.clock, &*deps.project);
     let Checked { titles, tags } = deps
-        .runner()
+        .write_runner()
         .run(|mut tx| async move {
             let result = check_in_tx::<B, C, R, P>(
                 &mut tx,
@@ -440,7 +440,7 @@ where
             let outcome = match work_item_path(wiid) {
                 Err(error) => Err(error),
                 Ok(id) => deps
-                    .runner()
+                    .write_runner()
                     .run(|mut tx| async move {
                         let result = edit_in_tx::<B, C, R, P>(
                             &mut tx,
@@ -656,9 +656,9 @@ where
     })
 }
 
-/// Makes `changes` to the Work Item `id`, all or none, in the lock order of L3: the boards and
-/// columns when its cards can move, the Sprints and Releases, the Work Item, those its rules
-/// depend on, then the tags. What is already so changes nothing (FR-VIEW-100).
+/// Makes `changes` to the Work Item `id`, all or none, in the lock order of L3: the relations when
+/// its state or its parent changes, the Sprints and Releases, the Work Item, those its rules
+/// depend on, the tags, then the columns its cards enter. What is already so changes nothing (FR-VIEW-100).
 async fn edit_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
@@ -678,10 +678,7 @@ where
     let new_assignee =
         assignee_change::<B, R>(&mut *tx, central, grant.project.id, edit.assignee).await?;
     let boards = if changes.state.is_some() || changes.names_tags() {
-        repositories
-            .cards()
-            .lock_boards::<B>(&mut *tx, name)
-            .await?
+        repositories.cards().boards::<B>(&mut *tx, name).await?
     } else {
         Vec::new()
     };
@@ -690,8 +687,16 @@ where
         repositories,
         name,
         id,
-        edit.sprint.flatten(),
-        edit.release.flatten(),
+        (edit.sprint.flatten(), edit.release.flatten()),
+        |item| {
+            // L12: a parent changed, or the state.
+            if edit.parent.is_some() {
+                return Some(LockMode::Exclusive);
+            }
+            let closed = item.closeddt().is_some();
+            let to_closed = changes.state? == WorkItemState::Closed;
+            state_change_mode(closed, to_closed)
+        },
     )
     .await?;
     if let Some((target, Direction::Unassign)) = changes.place {

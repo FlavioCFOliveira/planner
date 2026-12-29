@@ -542,17 +542,22 @@ async fn fr_kbn_043_a_column_renumbered_for_a_card_moved_to_an_end() {
     };
     // The second card to the end, then the third to the start.
     cards
-        .renumber(None, &f.p, open, &[w[0], w[2], w[3], w[1]])
+        .set_positions(
+            None,
+            &f.p,
+            open,
+            &[(w[0], 1), (w[2], 2), (w[3], 3), (w[1], 4)],
+        )
         .await
-        .expect("renumber");
+        .expect("set the positions");
     assert_eq!(
         order().await,
         [(f.ids[0], 1), (f.ids[2], 2), (f.ids[3], 3), (f.ids[1], 4)]
     );
     cards
-        .renumber(None, &f.p, open, &[w[3], w[0], w[2], w[1]])
+        .set_positions(None, &f.p, open, &[(w[3], 1), (w[0], 2), (w[2], 3)])
         .await
-        .expect("renumber");
+        .expect("set the positions");
     assert_eq!(
         order().await,
         [(f.ids[3], 1), (f.ids[0], 2), (f.ids[2], 3), (f.ids[1], 4)]

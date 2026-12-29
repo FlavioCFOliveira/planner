@@ -20,7 +20,7 @@ use planner_data::backend::IDataBackend;
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
-    ActivityFilter, ActivityKey, BlockingFilter, CommentFilter, WorkItemEnds, WorkItemFilter,
+    ActivityFilter, ActivityKey, CommentFilter, WorkItemEnds, WorkItemFilter,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
@@ -48,7 +48,7 @@ use crate::internal::input::{
 use crate::internal::outputs::{comment_view, progress};
 use crate::internal::permission::{EffectivePermission, Need};
 use crate::internal::plumbing::project::{
-    blockings, comments, project_settings, releases, sprints, tags, work_items,
+    blockings, comments, releases, sprints, tags, work_items,
 };
 use crate::internal::refusal::{
     conflict, entity_refusal, from_op, internal, not_found, reference_not_found,
@@ -61,8 +61,8 @@ use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{ProjectDeps, check_read_in, check_write, result_page, write_audit};
 use crate::internal::work_item_detail::{self, link_sets};
 use crate::internal::work_item_edit::{
-    Edit, assignee_change, close_locked, edit_locked, kind_input, lock_assigned, parent_id,
-    reopen_locked, write_changes,
+    Edit, assignee_change, close_locked, edit_locked, kind_input, lock_assigned, lock_relations,
+    parent_id, reopen_locked, state_change_mode, write_changes,
 };
 
 /// The `WorkItems` unit (LA2 naming: `IWorkItemService` / `WorkItemService`), over the data
@@ -245,20 +245,13 @@ where
     )
     .await?;
     let (applied, other) = state_to_count(&resolved.query);
-    // Only the total is wanted: the smallest page the data layer accepts.
-    let counted = calls::list_view::<B, P::WorkItems>(
+    let counted = calls::count_view::<B, P::WorkItems>(
         repositories.work_items(),
         Some(&mut *tx),
         name,
         &other,
-        &PageRequest {
-            offset: 0,
-            limit: 1,
-            order: Order::Asc,
-        },
     )
-    .await?
-    .total;
+    .await?;
     let (open, closed) = match applied {
         Some(WorkItemState::Open) => (page.total, counted),
         Some(WorkItemState::Closed) => (counted, page.total),
@@ -906,7 +899,7 @@ where
         let (name, new) = (&name, &new);
         let item = self
             .deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = create_in_tx::<B, C, R, P>(
                     &mut tx,
@@ -928,10 +921,10 @@ where
         })
     }
 
-    /// Closes or reopens a Work Item (closing-rules.md), locks in L3 order: S on every board and
-    /// X on every column; close under X on the Work Item; reopen under S on its Sprint and
-    /// Release, then X on the Work Item; the clock read after those deciding locks (L9); the
-    /// state written, the cards synced, one `modify` `workitem` entry with `closeddt`.
+    /// Closes or reopens a Work Item (closing-rules.md), locks in L3 order: the relations, S for a
+    /// close and X for a reopen (L12); S on its Sprint and Release, then X on
+    /// the Work Item; the clock read after those deciding locks (L9); the
+    /// state written, one `modify` `workitem` entry with `closeddt`, the cards synced.
     async fn change_state(
         &self,
         caller: &Caller,
@@ -946,24 +939,25 @@ where
         let name = &name;
         let (item, permission) = self
             .deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = async {
                     let grant =
                         check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
                             .await?;
-                    let boards = repositories.cards().lock_boards::<B>(&mut tx, name).await?;
+                    let boards = repositories.cards().boards::<B>(&mut tx, name).await?;
                     let (before, item, now) = match change {
                         StateChange::Close => {
-                            let mut item = work_items::get_locked::<B, P::WorkItems>(
-                                repositories.work_items(),
+                            let mut item = lock_assigned::<B, P>(
                                 &mut tx,
+                                repositories,
                                 name,
-                                &id,
-                                LockMode::Exclusive,
+                                id,
+                                (None, None),
+                                |item| state_change_mode(item.closeddt().is_some(), true),
                             )
                             .await?
-                            .ok_or_else(work_item_not_found)?;
+                            .item;
                             let before = item.clone();
                             let now = close_locked::<B, P, C>(
                                 &mut tx,
@@ -976,9 +970,15 @@ where
                             (before, item, now)
                         }
                         StateChange::Reopen => {
-                            let mut assigned =
-                                lock_assigned::<B, P>(&mut tx, repositories, name, id, None, None)
-                                    .await?;
+                            let mut assigned = lock_assigned::<B, P>(
+                                &mut tx,
+                                repositories,
+                                name,
+                                id,
+                                (None, None),
+                                |_| Some(LockMode::Exclusive),
+                            )
+                            .await?;
                             let before = assigned.item.clone();
                             reopen_locked::<B, P>(&mut tx, repositories, name, &mut assigned)
                                 .await?;
@@ -1041,7 +1041,7 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = delete_in_tx::<B, C, R, P>(
                     &mut tx,
@@ -1057,10 +1057,10 @@ where
     }
 
     /// Adds the link by which the Issue `id` blocks `blocked_id` (FR-WI-009, FR-WI-017,
-    /// FR-WI-023, FR-CLS-004; data-integrity-and-concurrency.md, Rule enforcement): S on both
-    /// Work Items (ascending id); `WI_BLOCKER_NOT_ISSUE`, `WI_SELF_BLOCK`;
-    /// `CLS_LINK_TO_CLOSED_ITEM`; X on `project_settings`, the per-project serialisation point
-    /// of link insertion; `WI_BLOCKING_CYCLE` when the Issue is reachable from the blocked Work
+    /// FR-WI-023, FR-CLS-004; data-integrity-and-concurrency.md, Rule enforcement): X on the
+    /// relations (L12), the per-project serialisation point of link changes; S on both Work Items
+    /// (ascending id); `WI_BLOCKER_NOT_ISSUE`, `WI_SELF_BLOCK`; `CLS_LINK_TO_CLOSED_ITEM`;
+    /// `WI_BLOCKING_CYCLE` when the Issue is reachable from the blocked Work
     /// Item; the insert (`WI_LINK_EXISTS` from the primary key); `modify` `workitem` for both.
     pub(crate) async fn add_blocking(
         &self,
@@ -1076,7 +1076,7 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = add_blocking_in_tx::<B, C, R, P>(
                     &mut tx,
@@ -1111,10 +1111,12 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = async {
                     check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
+                        .await?;
+                    lock_relations::<B, P>(&mut tx, repositories, name, LockMode::Exclusive)
                         .await?;
                     // L8: the link sets of both ends, X because the link is deleted (never S
                     // then X, L3), ascending Work Item id.
@@ -1157,8 +1159,7 @@ where
     }
 
     /// Applies the tag that `tag` names to the Work Item `id` (FR-TAG-005, FR-TAG-006) or removes it:
-    /// S on every board and X on every column (L3), X on the Work Item, then S on the tag and, to
-    /// apply it, on the range of its name; the assignment inserted (`TAG_ALREADY_APPLIED` from
+    /// X on the Work Item, then S on the tag and, to apply it, on the tags of its name; the assignment inserted (`TAG_ALREADY_APPLIED` from
     /// the primary key of `work_item_tags`) and every other tag of its name removed (FR-TAG-016),
     /// or the assignment deleted (`NOT_FOUND` when absent); the cards synced on every board
     /// (FR-KBN-004…006, FR-KBN-021); one `modify` `workitem` (FR-AUD-014). The Work Item returned
@@ -1177,13 +1178,13 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = async {
                     let grant =
                         check_write::<B, R, C>(&mut tx, central, clock, caller, name, Need::Write)
                             .await?;
-                    let boards = repositories.cards().lock_boards::<B>(&mut tx, name).await?;
+                    let boards = repositories.cards().boards::<B>(&mut tx, name).await?;
                     let item = work_items::get_locked::<B, P::WorkItems>(
                         repositories.work_items(),
                         &mut tx,
@@ -1206,16 +1207,6 @@ where
                     } else {
                         tag_names::remove::<B, P>(&mut tx, repositories, name, id, &row).await?
                     };
-                    write_changes::<B, P>(
-                        &mut tx,
-                        repositories,
-                        caller,
-                        (name, &boards),
-                        (&item, &item),
-                        (&before, &after),
-                        clock.now(),
-                    )
-                    .await?;
                     let mut replaced = Vec::new();
                     if apply {
                         for old in before.difference(&after) {
@@ -1234,8 +1225,19 @@ where
                         Some(&mut tx),
                         (central, repositories),
                         name,
-                        item,
+                        item.clone(),
                         &grant.permission,
+                    )
+                    .await?;
+                    // Last, since it locks the columns that the Work Item enters.
+                    write_changes::<B, P>(
+                        &mut tx,
+                        repositories,
+                        caller,
+                        (name, &boards),
+                        (&item, &item),
+                        (&before, &after),
+                        clock.now(),
                     )
                     .await?;
                     Ok(TagApplication { detail, replaced })
@@ -1271,7 +1273,7 @@ where
         let (name, edit) = (&name, &edit);
         let (item, permission) = self
             .deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = update_in_tx::<B, C, R, P>(
                     &mut tx,
@@ -1354,14 +1356,10 @@ where
             Some(assignee::check_eligible::<B, R>(&mut *tx, central, grant.project.id, user).await?)
         }
     };
-    // L3: the boards and columns step (S on the boards, X on the columns), then the Sprint and
-    // Release rows, then Work Item rows.
+    // L3: the Sprint and Release rows, then Work Item rows.
     // A frozen Sprint or Release is refused here, before the parent and the tags, and the kind
     // before it; with one that is not frozen, `NewWorkItem::new` refuses the kind, after them.
-    let boards = repositories
-        .cards()
-        .lock_boards::<B>(&mut *tx, name)
-        .await?;
+    let boards = repositories.cards().boards::<B>(&mut *tx, name).await?;
     if let Some(sprint) = new.sprint {
         let row = sprints::get_locked::<B, P::Sprints>(
             repositories.sprints(),
@@ -1431,14 +1429,15 @@ where
     applied
         .write::<B, P>(&mut *tx, repositories, name, id)
         .await?;
-    // The cards of every column whose tag the Work Item has, else `open` (FR-KBN-021).
-    repositories
-        .cards()
-        .sync_work_item::<B>(&mut *tx, name, &boards, &item)
-        .await?;
     let mut audit = AuditWriter::for_caller(caller);
     audit.project(AuditAction::Create, ProjectAuditEntity::WorkItem, id.get());
     write_audit::<B, P, C>(&mut *tx, repositories, clock, name, audit).await?;
+    // The cards of every column whose tag the Work Item has, else `open` (FR-KBN-021), last, since
+    // they lock the columns.
+    repositories
+        .cards()
+        .sync_work_item::<B>(&mut *tx, name, &boards, &item, None)
+        .await?;
     Ok(item)
 }
 
@@ -1465,8 +1464,9 @@ where
         repositories,
         name,
         id,
-        edit.sprint.flatten(),
-        edit.release.flatten(),
+        (edit.sprint.flatten(), edit.release.flatten()),
+        // L12: only a change of the parent touches the relations.
+        |_| edit.parent.is_some().then_some(LockMode::Exclusive),
     )
     .await?;
     let before = assigned.item.clone();
@@ -1496,7 +1496,7 @@ where
 /// The transaction of [`WorkItemService::delete`], the five steps of
 /// data-integrity-and-concurrency.md, Work Item deletion:
 ///
-/// 1. S on every board and column, S on the Sprint and Release, X on the Work Item (L3);
+/// 1. X on the relations (L12), S on the Sprint and Release, X on the Work Item (L3);
 ///    `WI_DELETE_FROZEN` when the Sprint is closed or the Release released (FR-WI-024);
 /// 2. X on its children (open and closed), its comments and its blocking links in both
 ///    directions, read for the audit (`list_locked`, R5);
@@ -1524,15 +1524,10 @@ where
     P: IProjectRepositories<B>,
 {
     check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
-    // L3: the boards and columns step, S on both (the cascade deletes the Work Item's cards).
-    calls::lock_boards::<B, P::Boards>(
-        repositories.boards(),
-        &mut *tx,
-        name,
-        (LockMode::Shared, LockMode::Shared),
-    )
+    let assigned = lock_assigned::<B, P>(&mut *tx, repositories, name, id, (None, None), |_| {
+        Some(LockMode::Exclusive)
+    })
     .await?;
-    let assigned = lock_assigned::<B, P>(&mut *tx, repositories, name, id, None, None).await?;
     // FR-WI-024: both read under the S locks of `lock_assigned`, both named.
     if let Some(frozen) = assignment::frozen_in(assigned.sprint.as_ref(), assigned.release.as_ref())
     {
@@ -1565,13 +1560,11 @@ where
         LockMode::Exclusive,
     )
     .await?;
-    let links = blockings::list_locked::<B, P::Blockings>(
+    let links = calls::lock_links_of::<B, P::Blockings>(
         repositories.blockings(),
         &mut *tx,
         name,
-        &BlockingFilter {
-            involving: Some(id),
-        },
+        id,
         LockMode::Exclusive,
     )
     .await?;
@@ -1695,6 +1688,10 @@ where
     P: IProjectRepositories<B>,
 {
     check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
+    // FR-WI-023, L12: before any Work Item and any link, so that the link changes of a project run
+    // one after the other, and none beside a close: two concurrent inserts (A→B, B→A) cannot both
+    // pass the reachability check, and an insert never waits for a lock of another one.
+    lock_relations::<B, P>(&mut *tx, repositories, name, LockMode::Exclusive).await?;
     let ids: BTreeSet<WorkItemId> = [issue, blocked].into_iter().collect();
     let mut rows = Vec::with_capacity(ids.len());
     for wiid in &ids {
@@ -1723,8 +1720,7 @@ where
         )
         .into());
     }
-    // L8: the link sets of both ends, S, ascending id, at the `blockings` place of L3 (before
-    // `project_settings`); the insert below adds to them.
+    // L8: the link sets of both ends, S, ascending id; the insert below adds to them.
     let mut sets = Vec::with_capacity(ids.len());
     for wiid in &ids {
         let links = calls::lock_links_of::<B, P::Blockings>(
@@ -1737,19 +1733,6 @@ where
         .await?;
         sets.push((*wiid, links));
     }
-    // FR-WI-023: X on `project_settings` (id 1) serialises the link insertions of the project,
-    // so two concurrent inserts (A→B, B→A) cannot both pass the reachability check, which is a
-    // locking read: a plain one would read the snapshot opened by the permission check, before
-    // the wait for this lock, and miss a link committed meanwhile (L7).
-    project_settings::get_locked::<B, P::Settings>(
-        repositories.settings(),
-        &mut *tx,
-        name,
-        &(),
-        LockMode::Exclusive,
-    )
-    .await?
-    .ok_or_else(|| internal("an active project has no project_settings row"))?;
     let cycle = calls::lock_is_reachable::<B, P::Blockings>(
         repositories.blockings(),
         &mut *tx,

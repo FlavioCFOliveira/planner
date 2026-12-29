@@ -227,6 +227,24 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
         })
     }
 
+    async fn list_by_ids(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        ids: &[UserId],
+    ) -> Result<Vec<User>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            Ok(state
+                .central
+                .users
+                .rows
+                .values()
+                .filter(|u| ids.contains(&u.id))
+                .cloned()
+                .collect())
+        })
+    }
+
     async fn list_photo_keys(&self, tx: Option<&mut Tx<'_>>) -> Result<Vec<PhotoKey>, DataError> {
         self.faults.check()?;
         self.data.read(tx, |state| {
@@ -356,6 +374,14 @@ impl IProjectRepository<FakeBackend> for FakeProjectRepository {
                 .values()
                 .find(|p| p.name() == name)
                 .cloned())
+        })
+    }
+
+    async fn lock_if_free(&self, tx: &mut Tx<'_>, id: ProjectId) -> Result<bool, DataError> {
+        // The fakes do not model locks: the row is always free.
+        self.faults.check()?;
+        self.data.read(Some(tx), |state| {
+            Ok(state.central.projects.rows.contains_key(&id))
         })
     }
 

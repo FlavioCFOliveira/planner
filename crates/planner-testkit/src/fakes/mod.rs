@@ -310,6 +310,11 @@ impl IDataSource<FakeBackend> for FakeDataSource {
         })
     }
 
+    /// As `begin`: the fakes have one kind of transaction.
+    async fn begin_read_committed(&self) -> Result<FakeTx, DataError> {
+        self.begin().await
+    }
+
     async fn commit(&self, tx: FakeTx) -> Result<(), DataError> {
         self.faults.check()?;
         if !tx.dirty {

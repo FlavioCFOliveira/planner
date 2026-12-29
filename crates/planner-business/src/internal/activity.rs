@@ -23,7 +23,6 @@ use planner_domain::values::ProjectName;
 use crate::internal::assignee::CardAssignee;
 use crate::internal::calls;
 use crate::internal::outputs::user_ref;
-use crate::internal::plumbing::central::users;
 use crate::internal::plumbing::project::{boards, releases, sprints, tags};
 use crate::internal::refusal::internal;
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
@@ -120,16 +119,15 @@ where
     B: IDataBackend,
     R: ICentralRepositories<B>,
 {
-    let mut found = Users::new();
-    for id in ids {
-        if found.contains_key(&id) {
-            continue;
-        }
-        if let Some(user) = users::get::<B, R::Users>(central.users(), Some(&mut *tx), &id).await? {
-            found.insert(id, (user_ref(&user), user.photo.is_some()));
-        }
-    }
-    Ok(found)
+    let ids: BTreeSet<UserId> = ids.into_iter().collect();
+    let ids: Vec<UserId> = ids.into_iter().collect();
+    Ok(
+        calls::users_by_ids::<B, R::Users>(central.users(), Some(tx), &ids)
+            .await?
+            .into_iter()
+            .map(|(id, user)| (id, (user_ref(&user), user.photo.is_some())))
+            .collect(),
+    )
 }
 
 /// The actor or author `id` among `users`: users are never deleted (FR-IDN-011), so one without
