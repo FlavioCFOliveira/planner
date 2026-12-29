@@ -8,6 +8,8 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 
+use crate::pool::LOCK_WAIT_TIMEOUT_S;
+
 /// Default MariaDB port (`PLANNER_DB_PORT`).
 pub const DEFAULT_PORT: u16 = 3306;
 
@@ -54,10 +56,10 @@ impl fmt::Debug for DbAccount {
 }
 
 /// The configurable database values of operations.md Configuration (`PLANNER_DB_*`), as plain
-/// values (LA25).
+/// values (LA25), and one that no operator sets, the lock wait timeout.
 ///
-/// The fixed values (acquire timeout DA7, lock wait timeout DA8, statement cache DA6) are
-/// constants of [`crate::pool`], not configuration.
+/// The other fixed values (acquire timeout DA7, statement cache DA6) are constants of
+/// [`crate::pool`], not configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MariaDbConfig {
     /// MariaDB host (`PLANNER_DB_HOST`).
@@ -80,12 +82,15 @@ pub struct MariaDbConfig {
     pub ssl_mode: SslMode,
     /// CA certificate file for `verify_ca` / `verify_identity` (`PLANNER_DB_SSL_CA`).
     pub ssl_ca: Option<PathBuf>,
+    /// `innodb_lock_wait_timeout` of every session, in seconds (DA8). Not a setting of the server: it
+    /// is always [`LOCK_WAIT_TIMEOUT_S`] there, and only a test that waits for it sets a shorter one.
+    pub lock_wait_timeout_s: NonZeroU32,
 }
 
 impl MariaDbConfig {
     /// A configuration with the required values and the defaults of operations.md for the
     /// others: port [`DEFAULT_PORT`], pool maximum [`DEFAULT_POOL_MAX`], TLS disabled, no CA
-    /// file.
+    /// file, and the lock wait timeout of DA8, [`LOCK_WAIT_TIMEOUT_S`].
     #[must_use]
     pub fn new(
         host: impl Into<String>,
@@ -104,6 +109,7 @@ impl MariaDbConfig {
             pool_max: DEFAULT_POOL_MAX,
             ssl_mode: SslMode::Disabled,
             ssl_ca: None,
+            lock_wait_timeout_s: LOCK_WAIT_TIMEOUT_S,
         }
     }
 }

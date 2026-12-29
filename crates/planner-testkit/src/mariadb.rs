@@ -1,150 +1,190 @@
-//! MariaDB 11.8 test container with the required server settings (testing.md T5,
-//! `deploy/mariadb/planner.cnf`), and the fresh database set of testing.md › Integration tests.
+//! The database sets of the tests, on the MariaDB server of the development environment (testing.md T5).
+//!
+//! * **The user's server.** The tests start no container: they use the server of `dev/compose.yaml`,
+//!   which `dev/planner.env` names, beside the data of its user and the development server that runs on it.
+//!   They never write to what they did not create, and change nothing of the server as a whole.
+//! * **Names of their own.** Each [`DbSet`] has a central database, project databases and accounts named
+//!   after its [`SetName`]. Nothing is dropped and no connection is ended unless [`SetName::of`] accepts its
+//!   name. The root account is used only here, to create a set and to remove it; the tests administer their
+//!   set with an account that has privileges on its databases alone ([`DbSet::admin`]).
+//! * **In parallel.** Sets do not meet, so any number of tests and of processes run at once, up to the
+//!   connections that the development server leaves (`slots.rs`).
+//! * **Nothing left behind.** The drop of a set removes it. What a killed process left is removed by the
+//!   next process that creates a set (`sweep`).
 
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 use std::collections::hash_map::RandomState;
 use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hasher};
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::io::Write as _;
+use std::num::NonZeroU32;
+use std::ops::{Deref, DerefMut};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use sqlx::{AssertSqlSafe, Connection, MySqlConnection};
-use testcontainers::bollard::errors::Error as DockerError;
-use testcontainers::bollard::query_parameters::{
-    ListContainersOptionsBuilder, RemoveContainerOptionsBuilder,
-};
-use testcontainers::core::client::docker_client_instance;
-use testcontainers::core::wait::LogWaitStrategy;
-use testcontainers::core::{ContainerPort, WaitFor};
-use testcontainers::runners::AsyncRunner;
-use testcontainers::{ContainerAsync, GenericImage, ImageExt};
-use tokio::sync::{Mutex, OnceCell, OwnedMutexGuard};
+use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
+use sqlx::{AssertSqlSafe, ConnectOptions as _, Connection, MySqlConnection};
+use tokio::sync::{Mutex, OnceCell};
 
-/// Root password of the test container.
-pub const ROOT_PASSWORD: &str = "planner-test-root";
+use crate::dev_env::{DEV_ENV, dev_env};
+use crate::set_name::SetName;
+use crate::slots::{self, Slots};
+use crate::tap::Tap;
 
-/// Host part given to `deploy/sql/accounts.sql` for the three accounts.
-///
-/// Clients on the Docker host reach the container through the Docker bridge, whose address the
-/// engine assigns, so no fixed host can be named: the same reason as the development
-/// environment (operations.md O10).
-pub const ACCOUNT_HOST: &str = "%";
+/// Host part of the accounts of a set, as given to `deploy/sql/accounts.sql`: the server sees the
+/// address of the container network, which is not fixed.
+const ACCOUNT_HOST: &str = "%";
 
-/// Label set on every container started by this crate, so leftover containers can be found
-/// (`docker ps -a --filter label=planner-testkit`).
-pub const CONTAINER_LABEL: &str = "planner-testkit";
-
-/// Value of [`CONTAINER_LABEL`] on the MariaDB containers.
-const CONTAINER_LABEL_VALUE: &str = "mariadb";
-
-/// Label holding the id of the test process that started the container, so a later test
-/// process can tell a leftover container from one in use ([`start_mariadb`]).
-pub const PID_LABEL: &str = "planner-testkit-pid";
-
-/// User names of the three accounts (operations.md O9).
-const RUNTIME_USER: &str = "planner_runtime";
-const PROVISIONING_USER: &str = "planner_provisioning";
-const MIGRATION_USER: &str = "planner_migration";
-
-/// The operator script that creates `planner` (D3) and the three accounts (O9, O12).
+/// The operator script that creates the central database and the three accounts.
 const ACCOUNTS_SQL: &str = include_str!("../../../deploy/sql/accounts.sql");
 
-/// Server options of `deploy/mariadb/planner.cnf`, passed as command arguments.
-const SERVER_ARGS: [&str; 6] = [
-    "--sql-mode=STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION",
-    "--max-allowed-packet=64M",
-    "--innodb-snapshot-isolation=ON",
-    "--max-connections=151",
-    "--table-definition-cache=8000",
-    "--table-open-cache=8000",
-];
+/// The account that marks a set as existing: created first and dropped last, so that a set that a
+/// killed process left in part is still found.
+const ADMIN: &str = "admin";
 
-/// The container shared by every test of one test binary, and the lock that serialises its
-/// users: the accounts are server-wide and `fresh_set` drops every `planner%` database, so two
-/// tests cannot use one container at the same time.
-struct Shared {
-    db: TestMariaDb,
-    lock: Arc<Mutex<()>>,
-}
+/// Every database of the server.
+const DATABASES: &str = "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA";
 
-static SHARED: OnceCell<Shared> = OnceCell::const_new();
+/// How long one connection of root may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A running MariaDB 11.8 container. The container stops when this value is dropped.
-pub struct TestMariaDb {
-    container: ContainerAsync<GenericImage>,
+/// The development server, as root.
+#[derive(Debug, Clone)]
+struct Server {
     host: String,
     port: u16,
+    root: MySqlConnectOptions,
+}
+
+/// The server that `DATABASE_URL` of `dev/planner.env` names.
+fn server() -> &'static Server {
+    static SERVER: OnceLock<Result<Server, String>> = OnceLock::new();
+    SERVER
+        .get_or_init(|| {
+            let url = dev_env()?.get("DATABASE_URL")?;
+            // Never the URL in the message: it holds a password.
+            let invalid = || format!("DATABASE_URL of {DEV_ENV} is not a mysql:// URL");
+            let mut url = reqwest::Url::parse(url).map_err(|_| invalid())?;
+            // No default database: the one in the URL is the user's.
+            url.set_path("");
+            let root = MySqlConnectOptions::from_url(&url).map_err(|_| invalid())?;
+            Ok(Server {
+                host: root.get_host().to_owned(),
+                port: root.get_port(),
+                root: root.ssl_mode(MySqlSslMode::Disabled),
+            })
+        })
+        .as_ref()
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Connects as root.
+async fn root() -> Result<MySqlConnection, String> {
+    let server = server();
+    let connect = tokio::time::timeout(CONNECT_TIMEOUT, server.root.connect());
+    let error = match connect.await {
+        Ok(Ok(conn)) => return Ok(conn),
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => "no answer".to_owned(),
+    };
+    Err(format!(
+        "no connection as root to the MariaDB of the development environment at {}:{}: {error}. The \
+         tests use the server of dev/compose.yaml at the address of DATABASE_URL in {DEV_ENV}: start it \
+         with `docker compose -f dev/compose.yaml up -d --wait` (CONTRIBUTING.md, Local environment)",
+        server.host, server.port
+    ))
+}
+
+/// The entry point to the database sets.
+#[derive(Debug, Clone, Copy)]
+pub struct TestMariaDb;
+
+/// What a set is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SetOptions {
+    /// A server runs over it with a pool of 32 connections, as an installation does, instead of
+    /// [`DbSet::pool_max`] for a set that few requests use at once.
+    pub wide: bool,
 }
 
 impl TestMariaDb {
-    /// Host on which the container's port 3306 is published.
-    #[must_use]
-    pub fn host(&self) -> &str {
-        &self.host
-    }
-
-    /// Host port mapped to the container's port 3306.
-    #[must_use]
-    pub fn port(&self) -> u16 {
-        self.port
-    }
-
-    /// `mysql://` URL of the root account.
-    #[must_use]
-    pub fn root_url(&self) -> String {
-        format!("mysql://root:{ROOT_PASSWORD}@{}:{}", self.host, self.port)
-    }
-
-    /// The underlying container.
-    #[must_use]
-    pub fn container(&self) -> &ContainerAsync<GenericImage> {
-        &self.container
-    }
-
-    /// Returns a fresh database set on the container shared by this test binary.
-    ///
-    /// The first call of the binary starts the container ([`start_mariadb`]). Every call then,
-    /// as root: drops every `planner%` database and the three accounts, and runs
-    /// `deploy/sql/accounts.sql` with [`ACCOUNT_HOST`] and new random passwords, which creates
-    /// `planner` with the D3 statement and the three accounts with their account-level grants.
-    /// No table exists: data tests run the schema migrator themselves.
-    ///
-    /// The returned [`DbSet`] holds the container's lock until it is dropped, so tests of one
-    /// binary that use the database run one at a time. The container is not removed when the
-    /// binary exits (a static is never dropped): the next [`start_mariadb`] of any test process
-    /// removes it.
+    /// A new set: an empty central database and the accounts of `deploy/sql/accounts.sql`. Waits until
+    /// the server can take its connections.
     ///
     /// # Panics
     ///
-    /// Panics when the container cannot start, a root connection fails, or a statement of the
-    /// reset or of `accounts.sql` fails: test support fails the test loudly.
+    /// Panics when the development server does not answer or refuses a statement: test support fails
+    /// the test loudly.
     pub async fn fresh_set() -> DbSet {
-        let shared = SHARED
-            .get_or_init(|| async {
-                Shared {
-                    db: start_mariadb().await,
-                    lock: Arc::new(Mutex::new(())),
-                }
-            })
-            .await;
-        let guard = Arc::clone(&shared.lock).lock_owned().await;
+        Self::set_with(SetOptions::default()).await
+    }
 
-        let set = DbSet {
-            host: shared.db.host.clone(),
-            port: shared.db.port,
-            account_host: ACCOUNT_HOST.to_owned(),
-            runtime: Account::new(RUNTIME_USER),
-            provisioning: Account::new(PROVISIONING_USER),
-            migration: Account::new(MIGRATION_USER),
-            _guard: guard,
+    /// A new set for `options`.
+    ///
+    /// # Panics
+    ///
+    /// As [`TestMariaDb::fresh_set`].
+    pub async fn set_with(options: SetOptions) -> DbSet {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        static SWEPT: OnceCell<()> = OnceCell::const_new();
+        // The pool, and 4 to 8 more: the instance guard, a migration or provisioning connection, and
+        // those of the test itself.
+        let (slots, pool_max) = if options.wide { (4, 32) } else { (1, 6) };
+        let slots = Slots::take(slots).await;
+        let mut conn = root().await.unwrap_or_else(|e| panic!("{e}"));
+        SWEPT.get_or_init(sweep).await;
+        // Unique in the process, and the process id tells it from those of others.
+        let name = SetName::new(std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let server = server();
+        let account = |suffix: &str| Account {
+            user: name.with(suffix),
+            password: random_password(),
         };
-        reset(&shared.db.root_url(), &set).await;
+        // Every connection of the set goes through its relay, which gives the statements its names.
+        let tap = Tap::start(name.clone(), server.host.clone(), server.port).await;
+        let set = DbSet {
+            host: "127.0.0.1".to_owned(),
+            port: tap.port(),
+            account_host: ACCOUNT_HOST.to_owned(),
+            runtime: account("runtime"),
+            provisioning: account("provisioning"),
+            migration: account("migration"),
+            admin: account(ADMIN),
+            pool_max: NonZeroU32::new(pool_max).expect("not zero"),
+            name,
+            tap: Some(tap),
+            _slots: slots,
+        };
+        create(&mut conn, &set)
+            .await
+            .unwrap_or_else(|e| panic!("create the database set {}: {e}", set.name));
+        conn.close().await.expect("close the root connection");
         set
+    }
+
+    /// What the server has of the set `name`, sorted: its databases and its accounts.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the server does not answer.
+    pub async fn on_the_server(name: &SetName) -> Vec<String> {
+        let read = async {
+            let mut conn = root().await?;
+            let mut found = names(&mut conn, "SELECT User FROM mysql.user").await?;
+            found.extend(names(&mut conn, DATABASES).await?);
+            conn.close().await.map_err(|e| e.to_string())?;
+            Ok::<_, String>(found)
+        };
+        let mut found = read.await.unwrap_or_else(|e| panic!("{e}"));
+        found.retain(|found| SetName::of(found).as_ref() == Some(name));
+        found.sort();
+        found
     }
 }
 
 /// One database account: user name and password.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Account {
     /// User name.
     pub user: String,
@@ -152,28 +192,23 @@ pub struct Account {
     pub password: String,
 }
 
-impl Account {
-    fn new(user: &str) -> Self {
-        Self {
-            user: user.to_owned(),
-            password: random_password(),
-        }
+impl std::fmt::Debug for Account {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Account")
+            .field("user", &self.user)
+            .finish_non_exhaustive()
     }
 }
 
-/// A fresh database set: where the server listens and the three accounts created by
-/// `deploy/sql/accounts.sql`, as plain values (tests build the data layer's configuration from
-/// them).
-///
-/// Holds the lock of the shared container: drop it at the end of the test.
+/// A database set of one test: its names, its accounts and where the server listens. Its drop removes
+/// its databases and accounts, so what uses it is dropped before.
 #[derive(Debug)]
 pub struct DbSet {
-    /// Host on which the server listens.
+    /// Host of the relay ([`Tap`]), the only way of the set to the server.
     pub host: String,
-    /// Port on which the server listens.
+    /// Port of the relay.
     pub port: u16,
-    /// Host part of the three accounts, as given to `accounts.sql`
-    /// (`PLANNER_DB_RUNTIME_HOST`).
+    /// Host part of the accounts (`PLANNER_DB_RUNTIME_HOST`).
     pub account_host: String,
     /// Runtime account (`PLANNER_DB_RUNTIME_USER`, `PLANNER_DB_RUNTIME_PASSWORD`).
     pub runtime: Account,
@@ -181,79 +216,464 @@ pub struct DbSet {
     pub provisioning: Account,
     /// Migration account (`PLANNER_DB_MIGRATION_USER`, `PLANNER_DB_MIGRATION_PASSWORD`).
     pub migration: Account,
-    _guard: OwnedMutexGuard<()>,
+    /// The account with every privilege on the databases of the set, and on no other: what a test does as
+    /// an administrator. It also reads who holds which privilege, and the state of the server.
+    pub admin: Account,
+    /// The largest pool that a server over this set may have.
+    pub pool_max: NonZeroU32,
+    /// The names of the set.
+    pub name: SetName,
+    tap: Option<Tap>,
+    _slots: Slots,
 }
 
 impl DbSet {
-    /// `mysql://` URL of `account` on this server, with no default database.
+    /// The central database: `planner` in an installation.
     #[must_use]
-    pub fn url(&self, account: &Account) -> String {
-        format!(
-            "mysql://{}:{}@{}:{}",
-            account.user, account.password, self.host, self.port
+    pub fn central(&self) -> &str {
+        self.name.as_str()
+    }
+
+    /// What precedes the name of a project in that of its database: `planner_` in an installation.
+    #[must_use]
+    pub fn project_prefix(&self) -> String {
+        self.name.with("")
+    }
+
+    /// The relay of the set.
+    ///
+    /// # Panics
+    ///
+    /// Never: a set has its relay until it is dropped.
+    #[must_use]
+    pub fn tap(&self) -> &Tap {
+        self.tap.as_ref().expect("the relay of the set")
+    }
+
+    /// Connects as `account`, with `database` as the default one, or none.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the connection is refused.
+    pub async fn connect(&self, account: &Account, database: Option<&str>) -> Conn {
+        let mut options = MySqlConnectOptions::new()
+            .host(&self.host)
+            .port(self.port)
+            .username(&account.user)
+            .password(&account.password)
+            .ssl_mode(MySqlSslMode::Disabled);
+        if let Some(database) = database {
+            options = options.database(&self.name.sql(database));
+        }
+        let inner = options
+            .connect()
+            .await
+            .unwrap_or_else(|e| panic!("connect as {}: {e}", account.user));
+        Conn {
+            inner,
+            name: self.name.clone(),
+        }
+    }
+
+    /// Connects as `account` to the server itself, past the relay: what is sent goes as it is written. For
+    /// the proof that the accounts of a set can do nothing outside it.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the connection is refused.
+    pub async fn connect_past_the_relay(&self, account: &Account) -> MySqlConnection {
+        let server = server();
+        MySqlConnectOptions::new()
+            .host(&server.host)
+            .port(server.port)
+            .username(&account.user)
+            .password(&account.password)
+            .ssl_mode(MySqlSslMode::Disabled)
+            .connect()
+            .await
+            .unwrap_or_else(|e| panic!("connect as {}: {e}", account.user))
+    }
+
+    /// Connects as [`DbSet::admin`].
+    ///
+    /// # Panics
+    ///
+    /// As [`DbSet::connect`].
+    pub async fn connect_admin(&self) -> Conn {
+        self.connect(&self.admin, None).await
+    }
+
+    /// Creates one more account of the set, `<name>_<suffix>`, with no privilege. It goes with the set.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the server refuses the statement.
+    pub async fn create_account(&self, suffix: &str) -> Account {
+        let account = Account {
+            user: self.name.with(suffix),
+            password: random_password(),
+        };
+        let mut conn = root().await.unwrap_or_else(|e| panic!("{e}"));
+        run(&mut conn, &create_user(&account))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        conn.close().await.expect("close the root connection");
+        account
+    }
+
+    /// Ends the connections of `account`, one of the set, as a restart of the server would.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the account is not of the set, or the server refuses the statement.
+    pub async fn end_connections(&self, account: &Account) {
+        assert_eq!(SetName::of(&account.user).as_ref(), Some(&self.name));
+        let mut conn = root().await.unwrap_or_else(|e| panic!("{e}"));
+        run(&mut conn, &kill_user(&account.user))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        conn.close().await.expect("close the root connection");
+    }
+
+    /// The privileges of `account` on whole databases, as (database, privilege, `YES` when it may grant
+    /// it), sorted. Only root reads those of another account.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the account is not of the set, or the read fails.
+    pub async fn database_privileges(&self, account: &Account) -> Vec<(String, String, String)> {
+        assert_eq!(SetName::of(&account.user).as_ref(), Some(&self.name));
+        let mut conn = root().await.unwrap_or_else(|e| panic!("{e}"));
+        let mut rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT TABLE_SCHEMA, PRIVILEGE_TYPE, IS_GRANTABLE \
+             FROM information_schema.SCHEMA_PRIVILEGES WHERE GRANTEE = ?",
         )
+        .bind(format!("'{}'@'{ACCOUNT_HOST}'", account.user))
+        .fetch_all(&mut conn)
+        .await
+        .expect("read SCHEMA_PRIVILEGES");
+        conn.close().await.expect("close the root connection");
+        rows.sort();
+        rows
     }
 }
 
-/// Drops every `planner%` database and the three accounts, then runs `accounts.sql`.
-async fn reset(root_url: &str, set: &DbSet) {
-    let mut conn = MySqlConnection::connect(root_url)
-        .await
-        .expect("connect to the test container as root");
-
-    let databases: Vec<String> = sqlx::query_scalar(
-        "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME LIKE 'planner%'",
-    )
-    .fetch_all(&mut conn)
-    .await
-    .expect("list planner% databases");
-    for db in databases {
-        let sql = format!("DROP DATABASE `{}`", db.replace('`', "``"));
-        sqlx::raw_sql(AssertSqlSafe(sql))
-            .execute(&mut conn)
-            .await
-            .unwrap_or_else(|e| panic!("drop database {db}: {e}"));
-    }
-
-    for account in [&set.runtime, &set.provisioning, &set.migration] {
-        // The names are the constants above: no quote to escape.
-        let sql = format!(
-            "DROP USER IF EXISTS '{}'@'{}'",
-            account.user, set.account_host
+/// Removes the set. A test that failed must not lose its message to a second panic, so an error is
+/// only written; what is left goes with the next sweep.
+impl Drop for DbSet {
+    fn drop(&mut self) {
+        // The relay first: its connections end with the accounts below.
+        self.tap = None;
+        let name = self.name.clone();
+        // The runtime of the test cannot wait for this inside a drop.
+        let removed = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?
+                .block_on(async {
+                    let mut conn = root().await?;
+                    remove(&mut conn, &name).await?;
+                    conn.close().await.map_err(|e| e.to_string())
+                })
+        })
+        .join();
+        let error = match removed {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => error,
+            Err(_) => "the thread panicked".to_owned(),
+        };
+        let _ = writeln!(
+            std::io::stderr(),
+            "planner-testkit: the database set {} is not removed: {error}",
+            self.name
         );
+    }
+}
+
+/// A connection of a set. The SQL given to its methods has the names of an installation, `planner` and
+/// `planner_<project>`; so has what they return ([`SetName`]). A statement run on the inner connection
+/// goes as it is written.
+#[derive(Debug)]
+pub struct Conn {
+    inner: MySqlConnection,
+    name: SetName,
+}
+
+impl Deref for Conn {
+    type Target = MySqlConnection;
+
+    fn deref(&self) -> &MySqlConnection {
+        &self.inner
+    }
+}
+
+impl DerefMut for Conn {
+    fn deref_mut(&mut self) -> &mut MySqlConnection {
+        &mut self.inner
+    }
+}
+
+impl Conn {
+    /// `text` with the names of the set.
+    #[must_use]
+    pub fn sql(&self, text: &str) -> String {
+        self.name.sql(text)
+    }
+
+    /// `text`, an answer of the server, with the names of an installation.
+    #[must_use]
+    pub fn installed(&self, text: &str) -> String {
+        self.name.installed(text)
+    }
+
+    /// Runs `sql` as text; returns the number of rows it affected.
+    ///
+    /// # Errors
+    ///
+    /// The error of the server.
+    pub async fn try_execute(&mut self, sql: &str) -> Result<u64, sqlx::Error> {
+        let sql = self.sql(sql);
         sqlx::raw_sql(AssertSqlSafe(sql))
-            .execute(&mut conn)
+            .execute(&mut self.inner)
             .await
-            .unwrap_or_else(|e| panic!("drop user {}: {e}", account.user));
+            .map(|done| done.rows_affected())
     }
 
+    /// Runs `sql` as text; returns the number of rows it affected.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the statement fails.
+    pub async fn execute(&mut self, sql: &str) -> u64 {
+        self.try_execute(sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"))
+    }
+
+    /// The one value of `sql`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the statement fails, gives no row or a value of another type.
+    pub async fn scalar<T>(&mut self, sql: &str) -> T
+    where
+        T: Send + Unpin + for<'r> sqlx::Decode<'r, sqlx::MySql> + sqlx::Type<sqlx::MySql>,
+    {
+        let statement = self.sql(sql);
+        sqlx::query_scalar(AssertSqlSafe(statement))
+            .fetch_one(&mut self.inner)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"))
+    }
+
+    /// Whether a transaction of an account of the set waits for a row lock. Read from the report of the
+    /// engine, which is made anew each time: `information_schema.INNODB_TRX` is a copy that the server renews
+    /// only after 100 ms without a read, by any connection.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn waits_for_a_lock(&mut self) -> bool {
+        let report = self.innodb_status().await;
+        let report = report.split("\n---TRANSACTION ").skip(1);
+        let account = format!(" {}_", self.name);
+        report
+            .into_iter()
+            .any(|transaction| transaction.contains("LOCK WAIT") && transaction.contains(&account))
+    }
+
+    /// The last deadlock that the server found, of any set: for the message of a failed assertion.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn latest_deadlock(&mut self) -> String {
+        let status = self.innodb_status().await;
+        status
+            .split_once("LATEST DETECTED DEADLOCK")
+            .and_then(|(_, report)| report.split("\nTRANSACTIONS\n").next())
+            .map_or_else(String::new, |report| self.installed(report))
+    }
+
+    async fn innodb_status(&mut self) -> String {
+        let (_, _, status): (String, String, String) = sqlx::query_as("SHOW ENGINE INNODB STATUS")
+            .fetch_one(&mut self.inner)
+            .await
+            .expect("the status of the engine");
+        status
+    }
+
+    /// The connection alone.
+    pub(crate) fn into_inner(self) -> MySqlConnection {
+        self.inner
+    }
+
+    /// Closes the connection.
+    ///
+    /// # Errors
+    ///
+    /// The error of the driver.
+    pub async fn close(self) -> Result<(), sqlx::Error> {
+        self.inner.close().await
+    }
+}
+
+// --- as root ------------------------------------------------------------------------------------
+//
+// The statements below are the only ones that root runs. Every name in them is a `SetName` or was
+// accepted by it.
+
+async fn run(conn: &mut MySqlConnection, sql: &str) -> Result<(), String> {
+    sqlx::raw_sql(AssertSqlSafe(sql))
+        .execute(conn)
+        .await
+        .map(|_| ())
+        // The statement may hold a password: its first two words only.
+        .map_err(|e| {
+            let words: Vec<&str> = sql.split_whitespace().take(2).collect();
+            format!("{} …: {e}", words.join(" "))
+        })
+}
+
+fn create_user(account: &Account) -> String {
+    let Account { user, password } = account;
+    assert!(SetName::of(user).is_some(), "{user} is not of a set");
+    format!("CREATE USER '{user}'@'{ACCOUNT_HOST}' IDENTIFIED BY '{password}'")
+}
+
+fn drop_user(user: &str) -> String {
+    assert!(SetName::of(user).is_some(), "{user} is not of a set");
+    format!("DROP USER IF EXISTS '{user}'@'{ACCOUNT_HOST}'")
+}
+
+fn drop_database(database: &str) -> String {
+    assert!(
+        SetName::of(database).is_some(),
+        "{database} is not of a set"
+    );
+    format!("DROP DATABASE IF EXISTS `{database}`")
+}
+
+fn kill_user(user: &str) -> String {
+    assert!(SetName::of(user).is_some(), "{user} is not of a set");
+    format!("KILL CONNECTION USER '{user}'")
+}
+
+/// Creates the accounts and the central database of `set`.
+async fn create(conn: &mut MySqlConnection, set: &DbSet) -> Result<(), String> {
+    run(conn, &create_user(&set.admin)).await?;
+    for statement in accounts_script(set) {
+        run(conn, &statement).await?;
+    }
+    let (admin, name) = (&set.admin.user, &set.name);
+    for grant in [
+        format!("ALL PRIVILEGES ON `{name}`.* TO '{admin}'@'{ACCOUNT_HOST}' WITH GRANT OPTION"),
+        format!("ALL PRIVILEGES ON `{name}\\_%`.* TO '{admin}'@'{ACCOUNT_HOST}' WITH GRANT OPTION"),
+        // To read, of the whole server: its connections, the state of its engine, and who holds a
+        // privilege on a table or a column.
+        format!("PROCESS ON *.* TO '{admin}'@'{ACCOUNT_HOST}'"),
+        format!("SELECT ON mysql.tables_priv TO '{admin}'@'{ACCOUNT_HOST}'"),
+        format!("SELECT ON mysql.columns_priv TO '{admin}'@'{ACCOUNT_HOST}'"),
+    ] {
+        run(conn, &format!("GRANT {grant}")).await?;
+    }
+    Ok(())
+}
+
+/// `accounts.sql` with the parameters of `set` and its names.
+///
+/// # Panics
+///
+/// Panics when a statement would name the databases of an installation.
+fn accounts_script(set: &DbSet) -> Vec<String> {
     // The parameters of accounts.sql, as session user variables (its header).
-    let params = [
+    let mut statements: Vec<String> = [
         ("account_host", set.account_host.as_str()),
-        ("runtime_user", set.runtime.user.as_str()),
-        ("runtime_password", set.runtime.password.as_str()),
-        ("provisioning_user", set.provisioning.user.as_str()),
-        ("provisioning_password", set.provisioning.password.as_str()),
-        ("migration_user", set.migration.user.as_str()),
-        ("migration_password", set.migration.password.as_str()),
-    ];
-    for (name, value) in params {
-        sqlx::query(AssertSqlSafe(format!("SET @{name} = ?")))
-            .bind(value)
-            .execute(&mut conn)
-            .await
-            .unwrap_or_else(|e| panic!("set @{name}: {e}"));
+        ("runtime_user", &set.runtime.user),
+        ("runtime_password", &set.runtime.password),
+        ("provisioning_user", &set.provisioning.user),
+        ("provisioning_password", &set.provisioning.password),
+        ("migration_user", &set.migration.user),
+        ("migration_password", &set.migration.password),
+    ]
+    .iter()
+    .map(|(name, value)| format!("SET @{name} = '{value}'"))
+    .collect();
+    statements.extend(
+        split_script(ACCOUNTS_SQL)
+            .iter()
+            .map(|statement| set.name.sql(statement)),
+    );
+    for statement in &statements {
+        assert!(!statement.contains("planner"), "{statement}");
     }
+    statements
+}
 
-    // Text protocol: PREPARE and BEGIN NOT ATOMIC are not allowed as prepared statements.
-    for statement in split_script(ACCOUNTS_SQL) {
-        sqlx::raw_sql(AssertSqlSafe(statement.clone()))
-            .execute(&mut conn)
-            .await
-            .unwrap_or_else(|e| panic!("accounts.sql statement failed: {e}\n{statement}"));
+/// Removes the set `name`: ends its connections, then drops its databases and its accounts, the one
+/// that marks it last.
+async fn remove(conn: &mut MySqlConnection, name: &SetName) -> Result<(), String> {
+    // Longer than any statement of a test holds a table; not the 24 hours of the server's default.
+    run(conn, "SET SESSION lock_wait_timeout = 60").await?;
+    let of_set = |found: Vec<String>| {
+        found
+            .into_iter()
+            .filter(|found| SetName::of(found).as_ref() == Some(name))
+            .collect::<Vec<_>>()
+    };
+    let mut users = of_set(names(conn, "SELECT User FROM mysql.user").await?);
+    for user in &users {
+        run(conn, &kill_user(user)).await?;
     }
+    for database in of_set(names(conn, DATABASES).await?) {
+        run(conn, &drop_database(&database)).await?;
+    }
+    let marker = name.with(ADMIN);
+    users.sort_by_key(|user| *user == marker);
+    for user in users {
+        run(conn, &drop_user(&user)).await?;
+    }
+    Ok(())
+}
 
-    conn.close().await.expect("close the root connection");
+/// The names that `sql` gives.
+async fn names(conn: &mut MySqlConnection, sql: &'static str) -> Result<Vec<String>, String> {
+    sqlx::query_scalar(sql)
+        .fetch_all(conn)
+        .await
+        .map_err(|e| format!("{sql}: {e}"))
+}
+
+/// Removes the sets that ended processes left, and those of an earlier process with the id of this one.
+///
+/// Called once, before the process creates its first set. The lock keeps a new process, which may take the
+/// id of one just seen as ended, from creating a set until this is done.
+async fn sweep() {
+    static ONE: Mutex<()> = Mutex::const_new(());
+    let _one = ONE.lock().await;
+    let _lock = slots::lock("sweep").await;
+    let swept = async {
+        let mut conn = root().await?;
+        let users = names(&mut conn, "SELECT User FROM mysql.user").await?;
+        for set in left_behind(&users, process_exists) {
+            remove(&mut conn, &set).await?;
+        }
+        conn.close().await.map_err(|e| e.to_string())
+    };
+    if let Err(error) = swept.await {
+        panic!("remove the database sets of ended processes: {error}");
+    }
+}
+
+/// The sets that `users` mark ([`ADMIN`]) and whose process no longer runs, or is this one, which has
+/// created none yet.
+fn left_behind(users: &[String], runs: impl Fn(u32) -> bool) -> BTreeSet<SetName> {
+    users
+        .iter()
+        .filter_map(|user| SetName::of(user).filter(|set| *user == set.with(ADMIN)))
+        .filter(|set| set.pid() == std::process::id() || !runs(set.pid()))
+        .collect()
 }
 
 /// Splits a `mariadb` client script into statements, as the client does for this script:
@@ -312,110 +732,6 @@ fn random_password() -> String {
     password
 }
 
-/// Starts a MariaDB 11.8 container configured with the required server settings.
-///
-/// First removes the leftover containers of earlier test processes: those labelled
-/// [`CONTAINER_LABEL`]`=mariadb` whose [`PID_LABEL`] names a process that no longer exists, or
-/// that carry no [`PID_LABEL`] (started before the label existed). The new container carries
-/// both labels, with the id of this process.
-///
-/// The entrypoint prints `ready for connections` once for its temporary initialisation server
-/// and once for the final server, so readiness waits for the second occurrence.
-///
-/// # Panics
-///
-/// Panics when the container engine is unavailable, a leftover container cannot be removed, or
-/// the container does not become ready: test support fails the test loudly.
-pub async fn start_mariadb() -> TestMariaDb {
-    remove_stale_containers().await;
-    let container = GenericImage::new("mariadb", "11.8")
-        .with_exposed_port(ContainerPort::Tcp(3306))
-        .with_wait_for(WaitFor::log(
-            LogWaitStrategy::stderr("ready for connections").with_times(2),
-        ))
-        .with_env_var("MARIADB_ROOT_PASSWORD", ROOT_PASSWORD)
-        .with_label(CONTAINER_LABEL, CONTAINER_LABEL_VALUE)
-        .with_label(PID_LABEL, std::process::id().to_string())
-        .with_cmd(SERVER_ARGS)
-        .start()
-        .await
-        .expect("start the MariaDB 11.8 test container");
-    let host = container
-        .get_host()
-        .await
-        .expect("container host")
-        .to_string();
-    let port = container
-        .get_host_port_ipv4(3306)
-        .await
-        .expect("container port 3306");
-    TestMariaDb {
-        container,
-        host,
-        port,
-    }
-}
-
-/// Removes the containers labelled [`CONTAINER_LABEL`]`=mariadb` whose owning test process no
-/// longer exists (see [`start_mariadb`]).
-///
-/// # Panics
-///
-/// Panics when the containers cannot be listed or a removal fails for a reason other than the
-/// container being already gone or being removed (another test process reaping it at the same
-/// time).
-async fn remove_stale_containers() {
-    let docker = docker_client_instance()
-        .await
-        .expect("connect to the container engine");
-    let filters = HashMap::from([(
-        "label",
-        vec![format!("{CONTAINER_LABEL}={CONTAINER_LABEL_VALUE}")],
-    )]);
-    let options = ListContainersOptionsBuilder::new()
-        .all(true)
-        .filters(&filters)
-        .build();
-    let containers = docker
-        .list_containers(Some(options))
-        .await
-        .expect("list the planner-testkit containers");
-
-    for container in containers {
-        let Some(id) = container.id else { continue };
-        let owner = container
-            .labels
-            .as_ref()
-            .and_then(|labels| labels.get(PID_LABEL))
-            .map(String::as_str);
-        if !is_stale(owner) {
-            continue;
-        }
-        let options = RemoveContainerOptionsBuilder::new()
-            .force(true)
-            .v(true)
-            .build();
-        match docker.remove_container(&id, Some(options)).await {
-            // 404: already removed; 409: removal already in progress.
-            Ok(())
-            | Err(DockerError::DockerResponseServerError {
-                status_code: 404 | 409,
-                ..
-            }) => {}
-            Err(e) => panic!("remove the stale test container {id}: {e}"),
-        }
-    }
-}
-
-/// Whether a container whose [`PID_LABEL`] is `owner` is a leftover: no label, a value that is
-/// not a process id, or a process that no longer exists. This process is never stale.
-pub(crate) fn is_stale(owner: Option<&str>) -> bool {
-    match owner.map(str::parse::<u32>) {
-        Some(Ok(pid)) => pid != std::process::id() && !process_exists(pid),
-        None | Some(Err(_)) => true,
-    }
-}
-
 /// Whether a process with id `pid` exists on this host.
 #[cfg(target_os = "linux")]
 fn process_exists(pid: u32) -> bool {
@@ -425,8 +741,8 @@ fn process_exists(pid: u32) -> bool {
 /// Whether a process with id `pid` may exist on this host. There is no `/proc` here: `ps -p`
 /// lists any user's process and fails when none has the id. Its failure counts as "no such
 /// process" only when the same command sees this very process: a `ps` that cannot be run, or
-/// that may not see other processes, proves nothing, and the container of a live owner must not
-/// be removed.
+/// that may not see other processes, proves nothing, and the databases of a live
+/// process must not be dropped.
 #[cfg(all(unix, not(target_os = "linux")))]
 fn process_exists(pid: u32) -> bool {
     ps_sees(pid) || !ps_sees(std::process::id())
@@ -452,32 +768,145 @@ fn process_exists(_pid: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ACCOUNTS_SQL, is_stale, random_password, split_script};
+    use super::*;
 
-    #[test]
-    fn stale_owner_detection() {
-        assert!(is_stale(None));
-        assert!(is_stale(Some("not-a-pid")));
-        assert!(!is_stale(Some(&std::process::id().to_string())));
-        // Above the Linux pid_max limit (2^22): no such process.
-        #[cfg(unix)]
-        assert!(is_stale(Some("4294967295")));
+    /// A set that exists nowhere: its slots are none, and its drop is not run.
+    fn set() -> std::mem::ManuallyDrop<DbSet> {
+        let name = SetName::new(1, 2);
+        let account = |suffix: &str| Account {
+            user: name.with(suffix),
+            password: random_password(),
+        };
+        std::mem::ManuallyDrop::new(DbSet {
+            host: String::new(),
+            port: 0,
+            account_host: ACCOUNT_HOST.to_owned(),
+            runtime: account("runtime"),
+            provisioning: account("provisioning"),
+            migration: account("migration"),
+            admin: account(ADMIN),
+            pool_max: NonZeroU32::MIN,
+            name,
+            tap: None,
+            _slots: Slots::none(),
+        })
     }
 
-    /// The owner is another process: kept while it runs, a leftover once it has ended.
+    /// What must never be in a statement that root runs to remove something.
+    const OF_THE_USER: [&str; 12] = [
+        "planner",
+        "planner_mercado_fresco",
+        "planner_runtime",
+        "planner_provisioning",
+        "planner_migration",
+        "mysql",
+        "information_schema",
+        "performance_schema",
+        "sys",
+        "root",
+        "mariadb.sys",
+        "pt1x0`; DROP DATABASE planner; --",
+    ];
+
+    #[test]
+    fn root_refuses_to_remove_what_is_not_of_a_set() {
+        for name in OF_THE_USER {
+            for statement in [drop_database, drop_user, kill_user] {
+                assert!(
+                    std::panic::catch_unwind(|| statement(name)).is_err(),
+                    "{name}"
+                );
+            }
+            let account = Account {
+                user: name.to_owned(),
+                password: String::new(),
+            };
+            assert!(std::panic::catch_unwind(|| create_user(&account)).is_err());
+        }
+        assert_eq!(
+            drop_database("pt1x0_a"),
+            "DROP DATABASE IF EXISTS `pt1x0_a`"
+        );
+        assert_eq!(
+            drop_user("pt1x0_admin"),
+            "DROP USER IF EXISTS 'pt1x0_admin'@'%'"
+        );
+        assert_eq!(
+            kill_user("pt1x0_admin"),
+            "KILL CONNECTION USER 'pt1x0_admin'"
+        );
+    }
+
+    #[test]
+    fn accounts_sql_names_the_set_and_nothing_of_an_installation() {
+        let statements = accounts_script(&set());
+        assert!(
+            statements
+                .contains(&"CREATE DATABASE IF NOT EXISTS pt1x2 CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin".to_owned()),
+            "{statements:#?}"
+        );
+        let grants = |on: &str| {
+            statements
+                .iter()
+                .filter(|sql| sql.contains("GRANT CREATE, ALTER") && sql.contains(on))
+                .count()
+        };
+        assert_eq!((grants("ON `pt1x2`.*"), grants(r"ON `pt1x2\_%`.*")), (1, 2));
+        assert!(statements.iter().all(|sql| !sql.contains("planner")));
+    }
+
+    #[test]
+    fn a_sweep_takes_the_sets_of_ended_processes_only() {
+        let own = std::process::id();
+        let users: Vec<String> = [
+            "pt1x0_admin",
+            "pt1x1_admin",
+            "pt2x0_admin",
+            // Without its mark a set is not swept, whatever has its name.
+            "pt1x2_runtime",
+            "pt1x3",
+        ]
+        .into_iter()
+        .chain(OF_THE_USER)
+        .map(str::to_owned)
+        .chain([format!("pt{own:x}x0_admin")])
+        .collect();
+        let swept = left_behind(&users, |pid| pid == 2 || pid == own);
+        let own = SetName::new(own, 0);
+        let expected = [SetName::new(1, 0), SetName::new(1, 1), own];
+        assert_eq!(swept, BTreeSet::from(expected));
+        assert_eq!(left_behind(&users, |_| true).len(), 1, "every one runs");
+    }
+
+    #[test]
+    fn this_process_exists_and_an_impossible_one_does_not() {
+        assert!(process_exists(std::process::id()));
+        // Above the Linux pid_max limit (2^22): no such process.
+        #[cfg(unix)]
+        assert!(!process_exists(u32::MAX));
+    }
+
+    /// Another process: its sets are kept while it runs, and a leftover once it has ended.
     #[cfg(unix)]
     #[test]
-    fn a_running_owner_is_not_stale_and_an_ended_one_is() {
+    fn a_running_process_keeps_its_sets_and_an_ended_one_does_not() {
         let mut owner = std::process::Command::new("sleep")
             .arg("600")
             .spawn()
             .expect("spawn the owner");
-        let pid = owner.id().to_string();
-        let while_running = is_stale(Some(&pid));
+        let users = [SetName::new(owner.id(), 0).with(ADMIN)];
+        let while_running = left_behind(&users, process_exists);
         owner.kill().expect("end the owner");
         owner.wait().expect("reap the owner");
-        assert!(!while_running, "a running owner keeps its container");
-        assert!(is_stale(Some(&pid)), "an ended owner's container is stale");
+        assert_eq!(while_running, BTreeSet::new());
+        assert_eq!(left_behind(&users, process_exists).len(), 1);
+    }
+
+    #[test]
+    fn a_password_is_not_in_a_debug_text() {
+        let set = set();
+        let text = format!("{:?} {:?}", set.runtime, *set);
+        assert!(!text.contains(&set.runtime.password), "{text}");
     }
 
     #[test]

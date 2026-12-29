@@ -26,6 +26,7 @@ use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_domain::time::UtcDateTime;
+use planner_testkit::SetOptions;
 
 use crate::support::{NewUser, SessionFixture, TestServer, TokenFixture};
 
@@ -59,7 +60,12 @@ pub struct Env {
 impl Env {
     /// Starts a server and creates [`PROJECT`] with its owner, member and viewer.
     pub async fn start() -> Self {
-        let server = TestServer::start_with(|config| {
+        Self::start_over(SetOptions::default()).await
+    }
+
+    /// As [`Env::start`], over a database set for `options`.
+    pub async fn start_over(options: SetOptions) -> Self {
+        let configure = |config: &mut crate::config::Config| {
             let high = NonZeroU32::new(100_000).expect("non-zero");
             config.rate_limits.ip_rps = high;
             config.rate_limits.ip_burst = high;
@@ -67,8 +73,8 @@ impl Env {
             config.rate_limits.token_burst = high;
             config.rate_limits.authfail_per_min = high;
             config.rate_limits.authfail_burst = high;
-        })
-        .await;
+        };
+        let server = TestServer::start_over(options, configure, |_| {}).await;
         let admin = actor(&server, NewUser::new("admin-1").admin()).await;
         let owner = actor(&server, named("owner-1", "Olga Owner")).await;
         let member = actor(&server, named("member-1", "Mario Member")).await;

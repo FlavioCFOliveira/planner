@@ -26,18 +26,24 @@ tools:
 	@echo "tools: tpl $(TPL_VERSION), cargo-deny $(CARGO_DENY_VERSION), sqlx-cli $(SQLX_CLI_VERSION)"
 
 # End-to-end CLI tests (testing.md T3, T8; Linux and macOS) start the already-built server binary
-# named by PLANNER_E2E_SERVER_BIN; a test fails when the variable is absent. Docker required
-# (testcontainers MariaDB). The binary is where `server-bin` puts it: in CARGO_TARGET_DIR when
-# it is set (a relative one starts at this directory), else in target/.
+# named by PLANNER_E2E_SERVER_BIN; a test fails when the variable is absent. The binary is where
+# `server-bin` puts it: in CARGO_TARGET_DIR when it is set (a relative one starts at this directory),
+# else in target/.
 E2E_SERVER_BIN := $(abspath $(or $(CARGO_TARGET_DIR),target))/debug/planner-server
 E2E_ENV := PLANNER_E2E_SERVER_BIN=$(E2E_SERVER_BIN)
+
+# The certificate authority of the identity provider, for the OIDC tests: the file that dev/planner.env
+# names, as an absolute path, because a test runs in the directory of its crate.
+OIDC_ROOTS := $(shell sed -n 's/^SSL_CERT_FILE=//p' dev/planner.env 2>/dev/null)
+OIDC_ENV := $(if $(OIDC_ROOTS),SSL_CERT_FILE=$(abspath $(OIDC_ROOTS)))
 
 server-bin:
 	cargo build -p planner-server
 
-# The whole workspace, the CLI end-to-end tests included (so it needs the server binary).
+# The whole workspace, the CLI end-to-end tests included (so it needs the server binary). Needs the
+# development MariaDB running, and dev/planner.env.
 test: server-bin
-	$(E2E_ENV) cargo test --workspace
+	$(E2E_ENV) $(OIDC_ENV) cargo test --workspace
 
 # The CLI tests alone, end-to-end included.
 cli-e2e: server-bin

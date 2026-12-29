@@ -2,7 +2,7 @@
 //! T5, T10, T11).
 //!
 //! [`TestServer`] runs the real server in the test process: a fresh `planner-testkit` database
-//! set on the MariaDB 11.8 test container (T5), a temporary photo directory, the production
+//! set on the development MariaDB (T5), a temporary photo directory, the production
 //! [`Container`] built from a [`Config`], the startup sequence (steps 2–7, through the
 //! Maintenance unit) and the production router served on an ephemeral loopback listener
 //! (`127.0.0.1:0`). Rule tests reach it in two ways:
@@ -43,17 +43,15 @@
 //! `config.rs` brings its own unit tests along; they run again in each such binary.)
 //!
 //! Tests run on a multi-threaded runtime, `#[tokio::test(flavor = "multi_thread")]`, and end
-//! with [`TestServer::stop`]. The database set holds the container's lock, so the tests of one
-//! binary run one server at a time; a server dropped without `stop` is stopped by its `Drop`
-//! (on a multi-threaded runtime) before the lock is released, so the next server's instance
-//! guard (A1) finds the lock free.
+//! with [`TestServer::stop`]. Each server has a database set of its own, so servers run at the same
+//! time; one dropped without `stop` is stopped by its `Drop` (on a multi-threaded runtime) before its
+//! database set is removed.
 
 #![allow(dead_code, reason = "each test binary uses a part of the harness")]
 
 use std::fmt::Write as _;
 use std::io;
 use std::net::SocketAddr;
-use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -66,11 +64,12 @@ use planner_business_contracts::services::authentication::IAuthenticationService
 use planner_business_contracts::services::maintenance::IMaintenanceService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
+use planner_data_mariadb::config::MariaDbConfig;
 use planner_domain::values::IdpSubject;
 pub use planner_testkit::fixtures::{
     Fixtures, NewSession, NewToken, NewUser, RootSql, SessionFixture, TokenFixture,
 };
-use planner_testkit::{DbSet, TestMariaDb};
+use planner_testkit::{DbSet, SetOptions, TestMariaDb};
 use planner_web::api::auth::X_DEVICE_ID;
 use planner_web::http::p2_rate_limit::RateLimitConfig;
 use planner_web::http::p4_origin::PublicOrigin;
@@ -82,7 +81,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::config::{Config, DbAccountConfig, DbConfig, DbSslMode, OidcConfig};
-use crate::container::{AppServices, Container};
+use crate::container::{AppServices, Container, mariadb_config};
 use crate::listener;
 
 /// `PLANNER_PUBLIC_URL` of the test server: the origin the `Origin` check expects.
@@ -118,7 +117,7 @@ pub fn test_config(db: &DbSet, photo_dir: &Path) -> Config {
             runtime_host: db.account_host.clone(),
             provisioning: account(&db.provisioning),
             migration: account(&db.migration),
-            pool_max: NonZeroU32::new(32).expect("non-zero"),
+            pool_max: db.pool_max,
             ssl_mode: DbSslMode::Disabled,
             ssl_ca: None,
         },
@@ -169,7 +168,7 @@ impl Drop for PhotoDir {
 /// The real server, running in the test process (module documentation).
 ///
 /// Fields drop in declaration order: the container (with its instance guard connection) and
-/// the photo directory before the database set, whose drop releases the container's lock.
+/// the photo directory before the database set, whose drop removes its databases.
 pub struct TestServer {
     config: Config,
     container: Container,
@@ -194,13 +193,29 @@ impl TestServer {
     /// Panics when the container cannot be built, the startup sequence fails or the listener
     /// cannot bind: test support fails the test loudly.
     pub async fn start_with(configure: impl FnOnce(&mut Config)) -> Self {
-        let db = TestMariaDb::fresh_set().await;
+        Self::start_over(SetOptions::default(), configure, |_| {}).await
+    }
+
+    /// As [`TestServer::start_with`], over a database set for `options` and with the configuration of
+    /// the data layer changed by `data`: a shorter lock wait timeout (DA8), for a test that waits for it.
+    ///
+    /// # Panics
+    ///
+    /// As [`TestServer::start_with`].
+    pub async fn start_over(
+        options: SetOptions,
+        configure: impl FnOnce(&mut Config),
+        data: impl FnOnce(&mut MariaDbConfig),
+    ) -> Self {
+        let db = TestMariaDb::set_with(options).await;
         let photo_dir = PhotoDir::new();
         let mut config = test_config(&db, &photo_dir.0);
         configure(&mut config);
+        let mut data_config = mariadb_config(&config);
+        data(&mut data_config);
 
-        let container =
-            Container::build(&config).unwrap_or_else(|e| panic!("build the container: {e}"));
+        let container = Container::build_over(&config, &data_config)
+            .unwrap_or_else(|e| panic!("build the container: {e}"));
         // Steps 2–7 (architecture.md, Startup sequence), as `main` runs them.
         if let Err(error) = container.maintenance().startup().await {
             panic!(
@@ -321,7 +336,7 @@ impl TestServer {
         Fixtures::connect(&self.db).await
     }
 
-    /// A root connection to this server's database set, for rows no fixture writes (for
+    /// An administrator's connection to this server's database set, for rows no fixture writes (for
     /// example backdating a login code or a refresh credential, T10).
     pub async fn root(&self) -> RootSql {
         RootSql::connect(&self.db).await
@@ -438,7 +453,7 @@ impl Drop for TestServer {
             return;
         }
         // Not stopped (a forgotten `stop`, or a panic): stop here, before the database set
-        // releases the container's lock. Waiting needs a multi-threaded runtime.
+        // is removed. Waiting needs a multi-threaded runtime.
         if let Ok(handle) = Handle::try_current()
             && handle.runtime_flavor() == RuntimeFlavor::MultiThread
         {

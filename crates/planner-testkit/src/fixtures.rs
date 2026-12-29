@@ -27,7 +27,8 @@
 use crate::clock::now;
 use sqlx::{AssertSqlSafe, Connection, MySqlConnection, Row as _};
 
-use crate::mariadb::{DbSet, ROOT_PASSWORD};
+use crate::mariadb::{Conn, DbSet};
+use crate::set_name::SetName;
 
 /// The kind of a token (`tokens.kind`, FR-AUTH-062).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +305,8 @@ pub struct CentralEntry {
 /// fixture rows.
 pub struct Fixtures {
     conn: MySqlConnection,
+    /// `None` on an installation, whose names the statements have.
+    set: Option<SetName>,
 }
 
 impl Fixtures {
@@ -313,18 +316,25 @@ impl Fixtures {
     ///
     /// Panics when the connection fails: test support fails the test loudly.
     pub async fn connect(set: &DbSet) -> Self {
-        let url = format!("{}/planner", set.url(&set.runtime));
-        let conn = MySqlConnection::connect(&url)
-            .await
-            .expect("connect to planner as the runtime account");
-        Self { conn }
+        let conn = set.connect(&set.runtime, Some("planner")).await;
+        Self {
+            conn: conn.into_inner(),
+            set: Some(set.name.clone()),
+        }
     }
 
     /// Wraps a connection already open to `planner` as the runtime account (the performance
     /// seeder connects with the server's own configuration, T11).
     #[must_use]
     pub fn from_connection(conn: MySqlConnection) -> Self {
-        Self { conn }
+        Self { conn, set: None }
+    }
+
+    /// `sql`, or the name of a database, with the names of the set (`planner_<project>` in the text).
+    fn named(&self, sql: &str) -> String {
+        self.set
+            .as_ref()
+            .map_or_else(|| sql.to_owned(), |set| set.sql(sql))
     }
 
     /// Inserts a `users` row and returns its id.
@@ -539,6 +549,7 @@ impl Fixtures {
              FROM `planner_{project}`.board_cards \
              WHERE column_id = ? ORDER BY position, work_item_id"
         );
+        let sql = self.named(&sql);
         // MEDIUMINT UNSIGNED decodes through `u8` in sqlx 0.9: read both columns as BIGINT.
         let rows: Vec<(u64, u64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(column_id)
@@ -572,6 +583,7 @@ impl Fixtures {
             "UPDATE `planner_{project}`.board_cards SET position = ? \
              WHERE column_id = ? AND work_item_id = ?"
         );
+        let sql = self.named(&sql);
         let result = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(position)
             .bind(column_id)
@@ -593,6 +605,7 @@ impl Fixtures {
         &mut self,
         database: &str,
     ) -> (Option<String>, Option<String>) {
+        let database = self.named(database);
         let update = format!("UPDATE `{database}`.audit_log SET entityid = entityid + 1");
         let delete = format!("DELETE FROM `{database}`.audit_log");
         let update = sqlx::query(sqlx::AssertSqlSafe(update))
@@ -809,45 +822,40 @@ impl Fixtures {
 ///
 /// Panics when the connection or the read fails.
 pub async fn database_exists(set: &DbSet, name: &str) -> bool {
-    let mut conn = MySqlConnection::connect(&set.url(&set.provisioning))
-        .await
-        .expect("connect as the provisioning account");
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?",
-    )
-    .bind(name)
-    .fetch_one(&mut conn)
-    .await
-    .expect("read information_schema.SCHEMATA");
+    let mut conn = set.connect(&set.provisioning, None).await;
+    let count: i64 = conn
+        .scalar(&format!(
+            "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '{name}'"
+        ))
+        .await;
     conn.close()
         .await
         .expect("close the provisioning connection");
     count > 0
 }
 
-/// A connection to the test server as `root`, for the operations tests that put a database set
-/// in a state no account of planner can reach by itself: a project left by a crashed sequence,
-/// a database newer than the binary, a revoked privilege of the migration account, the general
-/// query log (testing.md › Integration tests: Migrations, Recovery).
+/// A connection as the administrator of a database set ([`DbSet::admin`]), for the operations tests that
+/// put it in a state no account of planner can reach by itself: a project left by a crashed sequence, a
+/// database newer than the binary, a revoked privilege of the migration account (testing.md ›
+/// Integration tests: Migrations, Recovery).
 ///
-/// Statements are SQL text written by the test itself (fixed names, no outside input). Every
+/// Statements are SQL text written by the test itself (fixed names, no outside input), with the names of an
+/// installation, `planner` and `planner_<project>`; so are the names in what is read back ([`Conn`]). Every
 /// value read back is read as text: the statement casts a non-text column (`CAST(x AS CHAR)`).
 pub struct RootSql {
-    conn: MySqlConnection,
+    conn: Conn,
 }
 
 impl RootSql {
-    /// Connects as `root` to the server of `set`, with no default database.
+    /// Connects as the administrator of `set`, with no default database.
     ///
     /// # Panics
     ///
     /// Panics when the connection fails: test support fails the test loudly.
     pub async fn connect(set: &DbSet) -> Self {
-        let url = format!("mysql://root:{ROOT_PASSWORD}@{}:{}", set.host, set.port);
-        let conn = MySqlConnection::connect(&url)
-            .await
-            .expect("connect as root");
-        Self { conn }
+        Self {
+            conn: set.connect_admin().await,
+        }
     }
 
     /// Runs `sql` (one statement, text protocol) and returns the affected row count.
@@ -856,9 +864,7 @@ impl RootSql {
     ///
     /// Panics when the statement fails.
     pub async fn execute(&mut self, sql: &str) -> u64 {
-        self.try_execute(sql)
-            .await
-            .unwrap_or_else(|e| panic!("{sql}: {e}"))
+        self.conn.execute(sql).await
     }
 
     /// Runs `sql` (one statement, text protocol); returns the affected row count or the
@@ -868,11 +874,10 @@ impl RootSql {
     ///
     /// The error text when the statement fails.
     pub async fn try_execute(&mut self, sql: &str) -> Result<u64, String> {
-        sqlx::raw_sql(AssertSqlSafe(sql))
-            .execute(&mut self.conn)
+        self.conn
+            .try_execute(sql)
             .await
-            .map(|done| done.rows_affected())
-            .map_err(|e| e.to_string())
+            .map_err(|e| self.conn.installed(&e.to_string()))
     }
 
     /// The single integer `sql` returns (for example a `COUNT(*)`); a `NULL` reads as 0.
@@ -881,10 +886,7 @@ impl RootSql {
     ///
     /// Panics when the read fails or returns no row.
     pub async fn count(&mut self, sql: &str) -> i64 {
-        let value: Option<i64> = sqlx::query_scalar(AssertSqlSafe(sql))
-            .fetch_one(&mut self.conn)
-            .await
-            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let value: Option<i64> = self.conn.scalar(sql).await;
         value.unwrap_or(0)
     }
 
@@ -895,8 +897,9 @@ impl RootSql {
     ///
     /// Panics when the read fails or a column is not text.
     pub async fn rows(&mut self, sql: &str) -> Vec<Vec<Option<String>>> {
-        let rows = sqlx::query(AssertSqlSafe(sql))
-            .fetch_all(&mut self.conn)
+        let statement = self.conn.sql(sql);
+        let rows = sqlx::query(AssertSqlSafe(statement))
+            .fetch_all(&mut *self.conn)
             .await
             .unwrap_or_else(|e| panic!("{sql}: {e}"));
         rows.iter()
@@ -905,10 +908,29 @@ impl RootSql {
                     .map(|i| {
                         row.try_get::<Option<String>, _>(i)
                             .unwrap_or_else(|e| panic!("{sql}: column {i}: {e}"))
+                            .map(|text| self.conn.installed(&text))
                     })
                     .collect()
             })
             .collect()
+    }
+
+    /// Whether a transaction of the set waits for a row lock ([`Conn::waits_for_a_lock`]).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn waits_for_a_lock(&mut self) -> bool {
+        self.conn.waits_for_a_lock().await
+    }
+
+    /// The last deadlock that the server found ([`Conn::latest_deadlock`]).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the read fails.
+    pub async fn latest_deadlock(&mut self) -> String {
+        self.conn.latest_deadlock().await
     }
 
     /// Closes the connection.
@@ -917,7 +939,7 @@ impl RootSql {
     ///
     /// Panics when the close fails.
     pub async fn close(self) {
-        self.conn.close().await.expect("close the root connection");
+        self.conn.close().await.expect("close the connection");
     }
 }
 

@@ -1,4 +1,4 @@
-//! Support of the concurrency tests (`tests/concurrency.rs`, `tests/deadlocks.rs`; testing.md ›
+//! Support of the concurrency tests (`tests/races/`; testing.md ›
 //! Integration tests, Concurrency and Retry; data-integrity-and-concurrency.md L1–L7).
 //!
 //! * [`TxCounter`]: a `tracing` layer installed once per test binary that counts the
@@ -19,8 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use planner_business_contracts::error::{BusinessError, Code};
@@ -38,6 +37,9 @@ use planner_data_mariadb::repositories::project::{
 use planner_domain::enums::BoardColumnKind;
 use planner_domain::ids::{BoardColumnId, WorkItemId};
 use planner_domain::values::ProjectName;
+use planner_testkit::SetOptions;
+use planner_testkit::tap::Tap;
+use tokio::runtime::Handle;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Metadata, Subscriber};
@@ -47,14 +49,21 @@ use tracing_subscriber::registry::LookupSpan;
 
 use crate::support::TestServer;
 
+/// The database set of a race: as many connections as an installation has.
+pub const SET: SetOptions = SetOptions { wide: true };
+
 // --- retry counting ---------------------------------------------------------------------------
 
-/// Transaction spans opened by the runner since the binary started.
-static TRANSACTIONS: AtomicU64 = AtomicU64::new(0);
-/// Sum of the `retries` values recorded on them.
-static RETRIES: AtomicU64 = AtomicU64::new(0);
-/// Transactions whose `retries` was at least 1.
-static RETRIED: AtomicU64 = AtomicU64::new(0);
+/// The counts of [`TxCounter`], by the runtime that opened the spans: every test has its own, so the
+/// tests that run at the same time do not count one another's transactions.
+static COUNTS: Mutex<BTreeMap<String, TxCounts>> = Mutex::new(BTreeMap::new());
+
+/// Runs `f` on the counts of the current runtime.
+fn with_counts<T>(f: impl FnOnce(&mut TxCounts) -> T) -> T {
+    let runtime = Handle::try_current().map_or_else(|_| String::new(), |h| h.id().to_string());
+    let mut counts = COUNTS.lock().unwrap_or_else(PoisonError::into_inner);
+    f(counts.entry(runtime).or_default())
+}
 
 /// The counts of [`TxCounter`] at one moment; [`TxCounts::since`] gives the counts of a race.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -68,14 +77,10 @@ pub struct TxCounts {
 }
 
 impl TxCounts {
-    /// The counts now.
+    /// The counts of this test now.
     #[must_use]
     pub fn now() -> Self {
-        Self {
-            transactions: TRANSACTIONS.load(Ordering::SeqCst),
-            retries: RETRIES.load(Ordering::SeqCst),
-            retried: RETRIED.load(Ordering::SeqCst),
-        }
+        with_counts(|counts| *counts)
     }
 
     /// The counts accumulated since `earlier`.
@@ -90,72 +95,22 @@ impl TxCounts {
     }
 }
 
-/// `Innodb_deadlocks` (deadlocks detected, error 1213 given to a victim) of the test container
-/// of this process, read with `docker exec` as root; `None` when the Docker CLI or the
-/// container is not available. The SQL client crate is reserved to the data layer and the
-/// testkit (LA26), so the server tests read the server counter from outside.
-#[must_use]
-pub fn innodb_deadlocks() -> Option<u64> {
-    root_query("SHOW GLOBAL STATUS LIKE 'Innodb_deadlocks'")?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()
-}
-
 /// The report of the last deadlock (`SHOW ENGINE INNODB STATUS`): the two transactions, their
 /// statements and the locks they held and waited for. For the message of a failed assertion.
-#[must_use]
-pub fn latest_deadlock() -> String {
-    root_query("SHOW ENGINE INNODB STATUS")
-        .and_then(|status| {
-            let status = status.replace("\\n", "\n");
-            let (_, report) = status.split_once("LATEST DETECTED DEADLOCK")?;
-            Some(report.split("\nTRANSACTIONS\n").next()?.to_owned())
-        })
-        .unwrap_or_default()
+pub async fn latest_deadlock(server: &TestServer) -> String {
+    let mut root = server.root().await;
+    let report = root.latest_deadlock().await;
+    root.close().await;
+    report
 }
 
-/// The answer of the test container of this process to `sql`, run as root with `docker exec`.
-pub fn root_query(sql: &str) -> Option<String> {
-    use planner_testkit::mariadb::{PID_LABEL, ROOT_PASSWORD};
-    use std::process::Command;
-    let listed = Command::new("docker")
-        .args([
-            "ps",
-            "-q",
-            "--filter",
-            &format!("label={PID_LABEL}={}", std::process::id()),
-        ])
-        .output()
-        .ok()?;
-    let id = String::from_utf8(listed.stdout).ok()?.trim().to_owned();
-    if id.is_empty() || id.contains('\n') {
-        return None;
-    }
-    let status = Command::new("docker")
-        .args([
-            "exec",
-            &id,
-            "mariadb",
-            "-uroot",
-            &format!("-p{ROOT_PASSWORD}"),
-            "-N",
-            "-B",
-            "-e",
-            sql,
-        ])
-        .output()
-        .ok()?;
-    Some(String::from_utf8_lossy(&status.stdout).into_owned())
-}
-
-/// The counts of a race: transactions and retries ([`TxCounts`]) and deadlocks
-/// ([`innodb_deadlocks`]).
+/// The counts of a race: transactions and retries ([`TxCounts`]) and the deadlocks (error 1213) that the
+/// connections of the server's database set were victims of ([`Tap::deadlocks`]).
 #[derive(Debug, Clone, Copy)]
-pub struct Counts {
+pub struct Counts<'a> {
+    tap: &'a Tap,
     tx: TxCounts,
-    deadlocks: Option<u64>,
+    deadlocks: u64,
 }
 
 /// What a race accumulated between [`Counts::start`] and [`Counts::finish`].
@@ -163,17 +118,19 @@ pub struct Counts {
 pub struct RaceCounts {
     /// Transactions, retries and retried transactions.
     pub tx: TxCounts,
-    /// Deadlocks (1213) the server detected; `None` when the counter could not be read.
-    pub deadlocks: Option<u64>,
+    /// Deadlocks (1213).
+    pub deadlocks: u64,
 }
 
-impl Counts {
-    /// The counts now.
+impl<'a> Counts<'a> {
+    /// The counts now. `server` runs over a [`SET`].
     #[must_use]
-    pub fn start() -> Self {
+    pub fn start(server: &'a TestServer) -> Self {
+        let tap = server.db().tap();
         Self {
+            tap,
             tx: TxCounts::now(),
-            deadlocks: innodb_deadlocks(),
+            deadlocks: tap.deadlocks(),
         }
     }
 
@@ -182,10 +139,7 @@ impl Counts {
     pub fn finish(self) -> RaceCounts {
         RaceCounts {
             tx: TxCounts::since(self.tx),
-            deadlocks: self
-                .deadlocks
-                .zip(innodb_deadlocks())
-                .map(|(before, after)| after - before),
+            deadlocks: self.tap.deadlocks() - self.deadlocks,
         }
     }
 }
@@ -222,7 +176,7 @@ where
 {
     fn on_new_span(&self, attrs: &Attributes<'_>, _id: &Id, _ctx: Context<'_, S>) {
         if is_transaction(attrs.metadata()) {
-            TRANSACTIONS.fetch_add(1, Ordering::SeqCst);
+            with_counts(|counts| counts.transactions += 1);
         }
     }
 
@@ -234,10 +188,10 @@ where
         let mut visitor = RetriesVisitor(None);
         values.record(&mut visitor);
         if let Some(retries) = visitor.0 {
-            RETRIES.fetch_add(retries, Ordering::SeqCst);
-            if retries > 0 {
-                RETRIED.fetch_add(1, Ordering::SeqCst);
-            }
+            with_counts(|counts| {
+                counts.retries += retries;
+                counts.retried += u64::from(retries > 0);
+            });
         }
     }
 }
@@ -344,16 +298,14 @@ impl Tally {
     pub fn report(&self, name: &str, counts: RaceCounts) -> String {
         let iterations: u32 = self.0.values().sum();
         let outcomes: Vec<String> = self.0.iter().map(|(k, v)| format!("{k}: {v}")).collect();
-        let deadlocks = counts
-            .deadlocks
-            .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
         let line = format!(
             "RACE {name}: iterations={iterations}, outcomes {{{}}}, transactions={}, \
-             retries={}, retried={}, deadlocks={deadlocks}",
+             retries={}, retried={}, deadlocks={}",
             outcomes.join(", "),
             counts.tx.transactions,
             counts.tx.retries,
-            counts.tx.retried
+            counts.tx.retried,
+            counts.deadlocks
         );
         eprintln!("{line}");
         line

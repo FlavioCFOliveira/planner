@@ -487,7 +487,7 @@ FR-VIEW-116…121. They count Work Items of every kind.
 
 #### Slices of a donut
 
-So that every kind can be seen and pointed at, a slice is not an exact share. (Coordinator, 2026-12-29) One function, `slice_lengths` of `internal/outputs.rs`, integer arithmetic only:
+So that every kind can be seen and pointed at, a slice is not an exact share. (OQ-268: coordinator default, confirmed: U, 2026-12-29; the function: coordinator, 2026-12-29) One function, `slice_lengths` of `internal/outputs.rs`, integer arithmetic only:
 
 | Aspect | Rule |
 |--------|------|

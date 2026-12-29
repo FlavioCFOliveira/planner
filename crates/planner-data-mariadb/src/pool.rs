@@ -8,13 +8,14 @@
 //! The types of this module wrap the sqlx ones so that no `sqlx` type appears in a public
 //! signature (LA25).
 
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use planner_data::error::DataError;
-use sqlx::Connection;
 use sqlx::mysql::{
     MySqlConnectOptions, MySqlConnection, MySqlPool, MySqlPoolOptions, MySqlSslMode,
 };
+use sqlx::{AssertSqlSafe, Connection};
 
 use crate::config::{DbAccount, MariaDbConfig, SslMode};
 use crate::error_map::map_error;
@@ -23,26 +24,14 @@ use crate::error_map::map_error;
 /// [`DataError::PoolExhausted`].
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The single literal of DA8, shared by [`LOCK_WAIT_TIMEOUT_S`] and the session statement.
-macro_rules! lock_wait_timeout_s {
-    () => {
-        5
-    };
-}
-
 /// `innodb_lock_wait_timeout` of every session, in seconds (architecture.md DA8,
-/// database-schema.md Required server settings). Error 1205 is then retried under L4.
-pub const LOCK_WAIT_TIMEOUT_S: u32 = lock_wait_timeout_s!();
+/// database-schema.md Required server settings): the value of [`MariaDbConfig::new`], and the only
+/// one the server runs with. Error 1205 is then retried under L4.
+pub const LOCK_WAIT_TIMEOUT_S: NonZeroU32 = NonZeroU32::new(5).expect("5 is not zero");
 
 /// Prepared-statement cache per connection (architecture.md DA6): the sqlx default, set
 /// explicitly so that a change of that default cannot move it.
 pub const STATEMENT_CACHE_CAPACITY: usize = 100;
-
-/// The DA8 session statement, run on every new connection.
-const SET_LOCK_WAIT_TIMEOUT: &str = concat!(
-    "SET SESSION innodb_lock_wait_timeout = ",
-    lock_wait_timeout_s!()
-);
 
 /// The runtime pool (architecture.md DA1): runtime account, serving both kinds of database, so a
 /// transaction can span `planner` and `planner_<project>`.
@@ -92,10 +81,7 @@ impl RuntimePool {
 /// fail.
 pub async fn open_pool(config: &MariaDbConfig) -> Result<RuntimePool, DataError> {
     let options = connect_options(config, &config.runtime);
-    let inner = MySqlPoolOptions::new()
-        .max_connections(config.pool_max.get())
-        .acquire_timeout(ACQUIRE_TIMEOUT)
-        .after_connect(|conn, _meta| Box::pin(async move { apply_session_settings(conn).await }))
+    let inner = pool_options(config)
         .connect_with(options)
         .await
         .map_err(map_error)?;
@@ -116,12 +102,20 @@ pub async fn open_pool(config: &MariaDbConfig) -> Result<RuntimePool, DataError>
 #[must_use]
 pub fn lazy_pool(config: &MariaDbConfig) -> RuntimePool {
     let options = connect_options(config, &config.runtime);
-    let inner = MySqlPoolOptions::new()
+    let inner = pool_options(config).connect_lazy_with(options);
+    RuntimePool { inner }
+}
+
+/// The options of the runtime pool: its maximum (DA5), the acquire timeout (DA7) and the session
+/// settings of each new connection (DA8).
+fn pool_options(config: &MariaDbConfig) -> MySqlPoolOptions {
+    let lock_wait_timeout_s = config.lock_wait_timeout_s;
+    MySqlPoolOptions::new()
         .max_connections(config.pool_max.get())
         .acquire_timeout(ACQUIRE_TIMEOUT)
-        .after_connect(|conn, _meta| Box::pin(async move { apply_session_settings(conn).await }))
-        .connect_lazy_with(options);
-    RuntimePool { inner }
+        .after_connect(move |conn, _meta| {
+            Box::pin(async move { apply_session_settings(conn, lock_wait_timeout_s).await })
+        })
 }
 
 /// A short-lived connection of the migration account (architecture.md DA1), outside the pool.
@@ -165,7 +159,9 @@ pub(crate) async fn open_single(
     let mut conn = MySqlConnection::connect_with(&options)
         .await
         .map_err(map_error)?;
-    apply_session_settings(&mut conn).await.map_err(map_error)?;
+    apply_session_settings(&mut conn, config.lock_wait_timeout_s)
+        .await
+        .map_err(map_error)?;
     Ok(conn)
 }
 
@@ -198,8 +194,12 @@ fn ssl_mode(mode: SslMode) -> MySqlSslMode {
 
 /// Runs the DA8 session statement on a new connection (text protocol, so it takes no slot of the
 /// statement cache).
-async fn apply_session_settings(conn: &mut MySqlConnection) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(SET_LOCK_WAIT_TIMEOUT)
+async fn apply_session_settings(
+    conn: &mut MySqlConnection,
+    lock_wait_timeout_s: NonZeroU32,
+) -> Result<(), sqlx::Error> {
+    let sql = format!("SET SESSION innodb_lock_wait_timeout = {lock_wait_timeout_s}");
+    sqlx::raw_sql(AssertSqlSafe(sql))
         .execute(&mut *conn)
         .await?;
     Ok(())

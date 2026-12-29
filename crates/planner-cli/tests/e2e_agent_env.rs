@@ -28,6 +28,9 @@
 //! The server then runs until a file `stop` appears in the directory; the test removes it,
 //! copies the server's log to `server-last.log`, stops the server and exits. Killing the test process instead leaves the server running:
 //! kill the `server_pid` of `seed.json` as well.
+//!
+//! It holds the MariaDB that every test shares (testing.md T5) while it runs: other tests with a database
+//! wait until it stops. After a kill, the next one takes the database away from the server left running.
 
 mod support;
 

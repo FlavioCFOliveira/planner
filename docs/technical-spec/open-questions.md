@@ -64,8 +64,8 @@ Verification (rmp #230, 2026-12-10). Each claim was checked by a local test; non
 | Claim | Result | Evidence |
 |-------|--------|----------|
 | `+` as a space | Confirmed: `form_urlencoded` 1.2.3 under `serde_html_form` 0.2.8 decodes `search=a+b%2Bc` to `a b+c`, and `not%5btag%5D` (lower-case hex) to `not[tag]` | `planner-web/tests/api.rs` `w21_plus_is_a_space_and_the_api_never_redirects` |
-| Unfiltered count from `ix_board_cards_order` | Confirmed on MariaDB 11.8.9: with 604 cards, `EXPLAIN` of the unfiltered `COUNT(*) … WHERE column_id IN (…) GROUP BY column_id` gives `type` `range`, `key` `ix_board_cards_order`, `Extra` `Using where; Using index` (index only) | `planner-data-mariadb/tests/repo_work_item_query.rs` `fr_kbn_034_035_column_counts_and_card_pages_under_a_query` |
-| Migration 4 and the runtime grant | Confirmed on MariaDB 11.8.9: both steps load, a resumption after each step is a no-op, the runtime account sets, reads and clears `wip_limit` (65,535 included) with no `columns_priv` row, and `ck_board_columns_wip` refuses `open`, `closed` and 0 | `planner-data-mariadb/tests/migration_wip_limit.rs`; `schema.rs` `ck_board_columns_wip` |
+| Unfiltered count from `ix_board_cards_order` | Confirmed on MariaDB 11.8.9: with 604 cards, `EXPLAIN` of the unfiltered `COUNT(*) … WHERE column_id IN (…) GROUP BY column_id` gives `type` `range`, `key` `ix_board_cards_order`, `Extra` `Using where; Using index` (index only) | `planner-data-mariadb/tests/integration/repo_work_item_query.rs` `fr_kbn_034_035_column_counts_and_card_pages_under_a_query` |
+| Migration 4 and the runtime grant | Confirmed on MariaDB 11.8.9: both steps load, a resumption after each step is a no-op, the runtime account sets, reads and clears `wip_limit` (65,535 included) with no `columns_priv` row, and `ck_board_columns_wip` refuses `open`, `closed` and 0 | `planner-data-mariadb/tests/integration/migration_wip_limit.rs`; `schema.rs` `ck_board_columns_wip` |
 | Esc under `forceFallback` | Confirmed in Chromium (Playwright 1.65.1): a card dragged into another column and a tag-column header dragged over others, then Esc, return to their places; the network log holds no write request | Browser check of rmp #230 (screenshot `esc-card-drag-in-progress.png`) |
 | `revealed` in a scrolling column | Confirmed in Chromium (Playwright 1.65.1): with the pager of a 60-card column below the column's own scroll area, scrolling that list (not the window) loads the next page once (50 → 60 cards; the test predates the `offset` parameter). Not checked in Firefox or Safari | Browser check of rmp #230 (screenshot `revealed-column-page.png`) |
 
@@ -84,8 +84,8 @@ Verification (rmp #233, 2026-12-27), on the `mariadb:11.8` image; neither confir
 
 | Claim | Result | Evidence |
 |-------|--------|----------|
-| `OFFSET` 2⁶⁴ − 1 | Confirmed: accepted as a bound unsigned 64-bit parameter; no items and the correct total, in both orders | `planner-data-mariadb/tests/repo_pagination.rs` `assert_intervals` |
-| Unfiltered counts from a secondary index | Confirmed at 5,000 rows per table: `EXPLAIN` reads only a secondary index, `uq_work_items_id_kind` for `work_items`, `ix_audit_log_entity` for the project and central `audit_log` | `planner-data-mariadb/tests/repo_pagination.rs` `toq_057_the_unfiltered_counts_read_a_secondary_index` |
+| `OFFSET` 2⁶⁴ − 1 | Confirmed: accepted as a bound unsigned 64-bit parameter; no items and the correct total, in both orders | `planner-data-mariadb/tests/integration/repo_pagination.rs` `assert_intervals` |
+| Unfiltered counts from a secondary index | Confirmed at 5,000 rows per table: `EXPLAIN` reads only a secondary index, `uq_work_items_id_kind` for `work_items`, `ix_audit_log_entity` for the project and central `audit_log` | `planner-data-mariadb/tests/integration/repo_pagination.rs` `toq_057_the_unfiltered_counts_read_a_secondary_index` |
 | Count of the audit log at 500,000 entries | Open: not measured | — |
 | Offset rule of a board column | Open: browser check not done | — |
 
@@ -129,7 +129,7 @@ Verification (rmp #308, 2026-12-29):
 | Claim | Result | Evidence |
 |-------|--------|----------|
 | Menu shown whole | Confirmed in headless Chrome at 320, 768 and 1440 px, with 0 and 1 rows, and in the drawer. Other browsers: open | Browser check of rmp #308 |
-| Page of 1,000 rows | Measured for the Work Item list, single runs of a debug build. Other lists: open | [web-api.md](web-api.md#cost-of-an-offset); `planner-server/tests/board_read.rs` `nfr_perf_003_a_page_of_1000_rows` |
+| Page of 1,000 rows | Measured for the Work Item list, single runs of a debug build. Other lists: open | [web-api.md](web-api.md#cost-of-an-offset); `planner-server/tests/integration/board_read.rs` `nfr_perf_003_a_page_of_1000_rows` |
 
 ### TOQ-064: Unverified claims of the Overview page
 

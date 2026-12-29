@@ -49,7 +49,7 @@ use planner_data_mariadb::backend::{DataSource, MariaDb};
 use planner_data_mariadb::config::{DbAccount, MariaDbConfig, SslMode};
 use planner_data_mariadb::guard::InstanceGuard;
 use planner_data_mariadb::migrator::SchemaMigrator;
-use planner_data_mariadb::pool::{RuntimePool, lazy_pool};
+use planner_data_mariadb::pool::{LOCK_WAIT_TIMEOUT_S, RuntimePool, lazy_pool};
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_data_mariadb::repositories::{central, project};
 use planner_web::http::p1_client_address::TrustedProxies;
@@ -180,23 +180,31 @@ impl Container {
     /// # Errors
     ///
     /// [`ContainerError`] naming the component that could not be built.
+    pub fn build(config: &Config) -> Result<Self, ContainerError> {
+        Self::build_over(config, &mariadb_config(config))
+    }
+
+    /// As [`Container::build`], over the data layer that `db` describes: a test gives one with a shorter
+    /// lock wait timeout (DA8), which is no setting of the server.
+    ///
+    /// # Errors
+    ///
+    /// As [`Container::build`].
     #[expect(
         clippy::too_many_lines,
         reason = "one constructor call per unit, in one place, is the container (LA20)"
     )]
-    pub fn build(config: &Config) -> Result<Self, ContainerError> {
-        let db = mariadb_config(config);
-
+    pub fn build_over(config: &Config, db: &MariaDbConfig) -> Result<Self, ContainerError> {
         // Steps 2–3 dependencies: guard, migrator, provisioner.
         let guard = Arc::new(InstanceGuard::new(db.clone()));
         // The migrator opens its connection at its first operation, startup step 3, after the
         // instance guard of step 2 (architecture.md, Startup sequence): none here.
-        let migrator = Arc::new(SchemaMigrator::new(&db));
+        let migrator = Arc::new(SchemaMigrator::new(db));
         // The provisioner opens a short-lived connection per operation (DA1): none here.
-        let provisioner = Arc::new(ProjectProvisioner::new(&db));
+        let provisioner = Arc::new(ProjectProvisioner::new(db));
 
         // Step 4 onwards: the pool (lazy) and everything over it.
-        let pool = lazy_pool(&db);
+        let pool = lazy_pool(db);
         let source = Arc::new(DataSource::new(pool.clone()));
         let central = Arc::new(central_repositories(&pool));
         let project = Arc::new(project_repositories(&pool));
@@ -376,8 +384,8 @@ fn project_repositories(pool: &RuntimePool) -> Project {
     )
 }
 
-/// `MariaDbConfig` from the `PLANNER_DB_*` values (LA25).
-fn mariadb_config(config: &Config) -> MariaDbConfig {
+/// `MariaDbConfig` from the `PLANNER_DB_*` values (LA25), with the lock wait timeout of DA8.
+pub fn mariadb_config(config: &Config) -> MariaDbConfig {
     let account = |a: &DbAccountConfig| DbAccount {
         user: a.user.clone(),
         password: a.password.clone(),
@@ -399,6 +407,7 @@ fn mariadb_config(config: &Config) -> MariaDbConfig {
             DbSslMode::VerifyIdentity => SslMode::VerifyIdentity,
         },
         ssl_ca: db.ssl_ca.clone(),
+        lock_wait_timeout_s: LOCK_WAIT_TIMEOUT_S,
     }
 }
 

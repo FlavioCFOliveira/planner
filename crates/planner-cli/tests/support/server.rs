@@ -1,5 +1,5 @@
-//! The real `planner-server` binary over a fresh `planner-testkit` database set (testing.md,
-//! End-to-end CLI tests; T3, T8).
+//! The real server process over a fresh `planner-testkit` database set (testing.md, End-to-end CLI
+//! tests; T3, T8).
 //!
 //! The binary is built before the tests (`cargo build -p planner-server`) and named by
 //! `PLANNER_E2E_SERVER_BIN`; a test fails when the variable is absent. The server listens on
@@ -14,8 +14,8 @@
 //! by an administrator session (`POST /admin/projects`), so the server provisions their
 //! databases itself (T11).
 //!
-//! The database set holds the shared container's lock, so the servers of one test binary run
-//! one at a time. Dropping the [`TestServer`] kills the process before the lock is released.
+//! Each server has a database set, ports and directories of its own, so servers run at the same time.
+//! Dropping the [`TestServer`] kills the process before its database set is removed.
 
 use std::fs::File;
 use std::net::{TcpListener, TcpStream};
@@ -81,7 +81,7 @@ impl TestServer {
         let bin = std::env::var_os(SERVER_BIN).unwrap_or_else(|| {
             panic!(
                 "{SERVER_BIN} is not set: build the server (`cargo build -p planner-server`) and \
-                 set it to the binary's path (testing.md, End-to-end CLI tests)"
+                 set it to the path of `planner-server` (testing.md, End-to-end CLI tests)"
             )
         });
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -482,7 +482,7 @@ impl TestServer {
                 "planner-server not ready after {STARTUP_TIMEOUT:?}: {}",
                 self.log_text()
             );
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -644,6 +644,7 @@ fn spawn(
         .env("PLANNER_DB_MIGRATION_USER", &db.migration.user)
         .env("PLANNER_DB_MIGRATION_PASSWORD", &db.migration.password)
         .env("PLANNER_DB_SSL_MODE", "disabled")
+        .env("PLANNER_DB_POOL_MAX", db.pool_max.to_string())
         .env("PLANNER_OIDC_ISSUER", "https://idp.invalid/realms/planner")
         .env("PLANNER_OIDC_CLIENT_ID", "planner")
         .env("PLANNER_OIDC_CLIENT_SECRET", "planner-test-secret")

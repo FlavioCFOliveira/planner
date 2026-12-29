@@ -62,7 +62,10 @@ https://localhost:8443 {
 
 Then run `caddy run --config dev/data/Caddyfile`, and accept the browser's certificate warning once.
 
-The automatic tests do not use that identity provider: the OIDC tests start their own in containers, from [`dev/idp/`](dev/idp) (the schema of its release, [`schema.sql`](dev/idp/schema.sql), and the test client and accounts, [`seed.sql`](dev/idp/seed.sql)). Its image `registry.flavio.dev/resoc-idp-frontend` comes from a private registry: `docker login registry.flavio.dev` first. The values of `seed.sql` are published: never apply them to another identity provider.
+The automatic tests use this same environment, and start nothing of their own ([testing.md](docs/technical-spec/testing.md#the-test-database)):
+
+- MariaDB: the server that `DATABASE_URL` in `dev/planner.env` names, as `root`. The tests create databases and accounts whose names start with `pt`, and remove them. They never touch `planner`, `planner_<project>` or the three accounts, so the server and your data can stay in use.
+- Identity provider: the issuer, the client and `PLANNER_PUBLIC_URL` of `dev/planner.env`. Copy [`dev/test-accounts.env.example`](dev/test-accounts.env.example) to `dev/data/quality-idp/test-accounts.env` (git-ignored, mode 600) and fill in the two test accounts that it describes. Until then, the tests that sign in fail and name that file.
 
 Server configuration: copy [`dev/planner.env.example`](dev/planner.env.example) to `dev/planner.env` (git-ignored, mode 600) and fill in the values in `<>`. The variables are documented in [operations.md](docs/technical-spec/operations.md#configuration).
 
@@ -138,8 +141,8 @@ Every gate runs locally on this machine, Linux or macOS; there is no hosted CI. 
 | Dependencies, licences, advisories, crate bans | `cargo deny check` | `make deny` |
 | Pinned tools (tpl, cargo-deny, sqlx-cli) at their versions | — | `make tools` |
 | Server binary for the CLI end-to-end tests | `cargo build -p planner-server` | `make server-bin` |
-| Tests, CLI end-to-end included (Docker required) | `PLANNER_E2E_SERVER_BIN=target/debug/planner-server cargo test --workspace`, after `make server-bin` | `make test` |
-| CLI tests, end-to-end included (Docker required) | `PLANNER_E2E_SERVER_BIN=target/debug/planner-server cargo test -p planner-cli`, after `make server-bin` | `make cli-e2e` |
+| Tests, CLI end-to-end included ([local environment](#local-environment) running) | `SSL_CERT_FILE=$PWD/dev/data/quality-idp/ca-bundle.crt PLANNER_E2E_SERVER_BIN=target/debug/planner-server cargo test --workspace`, after `make server-bin` (`SSL_CERT_FILE` on Linux only) | `make test` |
+| CLI tests, end-to-end included (MariaDB running) | `PLANNER_E2E_SERVER_BIN=target/debug/planner-server cargo test -p planner-cli`, after `make server-bin` | `make cli-e2e` |
 | CLI tests that need no server | `cargo test -p planner-cli -- --skip e2e::` | `make cli-no-server` |
 | Offline query metadata is current | `cargo sqlx prepare --workspace --check` | `make sqlx-check` |
 | Regenerate `.sqlx/` | `cargo sqlx prepare --workspace` | `make sqlx-prepare` |
@@ -147,7 +150,7 @@ Every gate runs locally on this machine, Linux or macOS; there is no hosted CI. 
 | Regenerate `.tpl/context/` | — | `make tpl-context` |
 | OCI image | `docker build -t planner:dev .` | — |
 
-The test binaries and the server run natively on both systems; Docker runs only the containers the tests start (MariaDB and the identity provider). On macOS, with an engine that does not listen on `/var/run/docker.sock`, set `DOCKER_HOST`, for example `unix://$HOME/.colima/default/docker.sock`. With `CARGO_TARGET_DIR` set, the Make targets take the server binary from there; the commands of the table assume `target/`.
+The test binaries and the server run natively on both systems; no test starts a container. With `CARGO_TARGET_DIR` set, the Make targets take the server binary from there; the commands of the table assume `target/`.
 
 On macOS the CLI tests differ from Linux in one point: the CLI opens no browser there, so the browser of a login is played without an opener.
 

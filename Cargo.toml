@@ -42,7 +42,6 @@ directories = "=6.0.0"
 windows-sys = "=0.101.0"
 # CLI configuration file format (cli.md, Configuration and credentials: format B).
 toml = "=1.2.3"
-testcontainers = "=0.28.0"
 # WEBSITE build-dependencies of planner-web (architecture.md A13).
 brotli = "=9.1.6"
 flate2 = "=1.1.11"
@@ -92,6 +91,11 @@ pedantic = { level = "warn", priority = -1 }
 # Explicit allows: pedantic lints that conflict with the project conventions.
 module_name_repetitions = "allow" # I<Name>Repository inside `repositories` (LA2)
 missing_errors_doc = "allow"      # error semantics live in the specification, not per fn
+
+# File and line in backtraces, without the variables and types a debugger shows: linking the tests takes
+# far less time, memory and disk (testing.md T12). For a debugger: CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
 
 [profile.release]
 lto = "fat"

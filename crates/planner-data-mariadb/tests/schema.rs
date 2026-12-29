@@ -8,15 +8,16 @@
 //! * every named `CHECK`, `UNIQUE` and `FOREIGN KEY` of database-schema.md has one test showing
 //!   the error code (and constraint name) that rejects its counter-example, including the
 //!   cases of [S22], the D28 trailing-newline cases and BR-WI-015, BR-TAG-001, BR-TAG-002;
-//! * D3 defaults, `DATETIME` under another session time zone (D6), `AUTO_INCREMENT` across a
-//!   restart (D2), and `deviceid` only in `tokens` and the `audit_log` tables (BR-AUTH-003,
-//!   BR-AUD-002).
+//! * D3 defaults, `DATETIME` under another session time zone (D6), and `deviceid` only in `tokens`
+//!   and the `audit_log` tables (BR-AUTH-003, BR-AUD-002). `AUTO_INCREMENT` ids that are never reused
+//!   (D2) are in `integration/auto_increment.rs`.
 //!
-//! The central schema is built once per binary; central tests use values of their own. Each
+//! The tests of the binary share one database set, so the central schema is built once; central tests use values of their own. Each
 //! project test provisions a database of its own, so tests do not share project rows.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Weak};
 
 use planner_data::migrator::{ISchemaMigrator, SchemaState, SchemaTarget};
 use planner_data::provisioner::IProjectProvisioner;
@@ -28,12 +29,10 @@ use planner_data_mariadb::migrator::SchemaMigrator;
 use planner_data_mariadb::provisioner::ProjectProvisioner;
 use planner_domain::values::ProjectName;
 use planner_testkit::clock::now;
-use planner_testkit::mariadb::{
-    ACCOUNT_HOST, Account, DbSet, ROOT_PASSWORD, TestMariaDb, start_mariadb,
-};
-use sqlx::mysql::{MySqlConnection, MySqlDatabaseError};
-use sqlx::{AssertSqlSafe, Connection as _};
-use tokio::sync::OnceCell;
+use planner_testkit::mariadb::{Account, Conn, DbSet, SetOptions, TestMariaDb};
+use sqlx::AssertSqlSafe;
+use sqlx::mysql::MySqlDatabaseError;
+use tokio::sync::Mutex;
 
 /// database-schema.md, read at compile time so that a spec change rebuilds this test.
 const SCHEMA_DOC: &str = include_str!("../../../docs/technical-spec/database-schema.md");
@@ -141,17 +140,42 @@ const TESTED: &[&str] = &[
 // Support
 // ---------------------------------------------------------------------------------------------
 
-/// The database set of this binary, with the central schema at the expected version. It keeps
-/// the testkit lock for the life of the binary: every test here uses this one set.
-static SET: OnceCell<DbSet> = OnceCell::const_new();
+/// The database set that the tests now running share, with the central schema at the expected version.
+/// Each of them holds it, and the last one removes it: a static is never dropped.
+static SET: Mutex<Weak<DbSet>> = Mutex::const_new(Weak::new());
 
-async fn set() -> &'static DbSet {
-    SET.get_or_init(|| async {
-        let set = TestMariaDb::fresh_set().await;
-        migrate_central(&config(&set)).await;
-        set
-    })
-    .await
+async fn set() -> Arc<DbSet> {
+    let mut shared = SET.lock().await;
+    if let Some(set) = shared.upgrade() {
+        return set;
+    }
+    let set = Arc::new(
+        // Every test at once has a connection, and one more while it provisions its project.
+        TestMariaDb::set_with(SetOptions { wide: true }).await,
+    );
+    migrate_central(&config(&set)).await;
+    *shared = Arc::downgrade(&set);
+    set
+}
+
+/// A connection of a test, which keeps the set for as long as it is open.
+struct SchemaConn {
+    conn: Conn,
+    _set: Arc<DbSet>,
+}
+
+impl Deref for SchemaConn {
+    type Target = Conn;
+
+    fn deref(&self) -> &Conn {
+        &self.conn
+    }
+}
+
+impl DerefMut for SchemaConn {
+    fn deref_mut(&mut self) -> &mut Conn {
+        &mut self.conn
+    }
 }
 
 fn account(account: &Account) -> DbAccount {
@@ -171,6 +195,7 @@ fn config(set: &DbSet) -> MariaDbConfig {
         account(&set.migration),
     );
     config.port = set.port;
+    config.pool_max = set.pool_max;
     config
 }
 
@@ -218,63 +243,60 @@ async fn provision(config: &MariaDbConfig, name: &str) {
 
 /// A connection of the migration account (it may write every table, including the bookkeeping
 /// tables) with `database` as default database and the session time zone of D6.
-async fn connect(set: &DbSet, database: &str) -> MySqlConnection {
-    let url = format!("{}/{database}", set.url(&set.migration));
-    let mut conn = MySqlConnection::connect(&url)
-        .await
-        .unwrap_or_else(|error| panic!("connect to {database}: {error}"));
+async fn connect(set: Arc<DbSet>, database: &str) -> SchemaConn {
+    let mut conn = set.connect(&set.migration, Some(database)).await;
     exec(&mut conn, "SET time_zone = '+00:00'").await;
-    conn
+    SchemaConn { conn, _set: set }
 }
 
 /// A connection to the central database.
-async fn central() -> MySqlConnection {
+async fn central() -> SchemaConn {
     connect(set().await, "planner").await
 }
 
 /// A connection to a new project database `planner_<name>`, built by the provisioner.
-async fn project(name: &str) -> MySqlConnection {
+async fn project(name: &str) -> SchemaConn {
     let set = set().await;
-    provision(&config(set), name).await;
+    provision(&config(&set), name).await;
     connect(set, &format!("planner_{name}")).await
 }
 
 /// Runs `sql`, panicking on error.
-async fn exec(conn: &mut MySqlConnection, sql: &str) {
-    sqlx::raw_sql(AssertSqlSafe(sql))
-        .execute(&mut *conn)
-        .await
-        .unwrap_or_else(|error| panic!("{sql}: {error}"));
+async fn exec(conn: &mut Conn, sql: &str) {
+    conn.execute(sql).await;
 }
 
 /// Runs an `INSERT` and returns its `AUTO_INCREMENT` id.
-async fn insert(conn: &mut MySqlConnection, sql: &str) -> u64 {
-    sqlx::query(AssertSqlSafe(sql))
-        .execute(&mut *conn)
+async fn insert(conn: &mut Conn, sql: &str) -> u64 {
+    let statement = conn.sql(sql);
+    sqlx::query(AssertSqlSafe(statement))
+        .execute(&mut **conn)
         .await
         .unwrap_or_else(|error| panic!("{sql}: {error}"))
         .last_insert_id()
 }
 
 /// One text value of `sql`.
-async fn text(conn: &mut MySqlConnection, sql: &str) -> String {
-    sqlx::query_scalar(AssertSqlSafe(sql))
-        .fetch_one(&mut *conn)
-        .await
-        .unwrap_or_else(|error| panic!("{sql}: {error}"))
+async fn text(conn: &mut Conn, sql: &str) -> String {
+    let answer: String = conn.scalar(sql).await;
+    conn.installed(&answer)
 }
 
 /// Pairs of text values of `sql`.
-async fn pairs(conn: &mut MySqlConnection, sql: &str) -> Vec<(String, String)> {
-    sqlx::query_as(AssertSqlSafe(sql))
-        .fetch_all(&mut *conn)
+async fn pairs(conn: &mut Conn, sql: &str) -> Vec<(String, String)> {
+    let statement = conn.sql(sql);
+    let rows: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(statement))
+        .fetch_all(&mut **conn)
         .await
-        .unwrap_or_else(|error| panic!("{sql}: {error}"))
+        .unwrap_or_else(|error| panic!("{sql}: {error}"));
+    rows.iter()
+        .map(|(a, b)| (conn.installed(a), conn.installed(b)))
+        .collect()
 }
 
 /// Runs `sql`, which must fail with server error `number` and a message containing `fragment`.
-async fn refused(conn: &mut MySqlConnection, sql: &str, number: u16, fragment: &str) {
-    let Err(error) = sqlx::raw_sql(AssertSqlSafe(sql)).execute(&mut *conn).await else {
+async fn refused(conn: &mut Conn, sql: &str, number: u16, fragment: &str) {
+    let Err(error) = conn.try_execute(sql).await else {
         panic!("accepted, expected error {number}: {sql}");
     };
     let server = error
@@ -290,27 +312,27 @@ async fn refused(conn: &mut MySqlConnection, sql: &str, number: u16, fragment: &
 }
 
 /// `sql` is refused by the `UNIQUE` key `key` (1062).
-async fn duplicate(conn: &mut MySqlConnection, sql: &str, key: &str) {
+async fn duplicate(conn: &mut Conn, sql: &str, key: &str) {
     refused(conn, sql, DUPLICATE, &format!("for key '{key}'")).await;
 }
 
 /// `sql` is refused by the `CHECK` `name` (4025).
-async fn check(conn: &mut MySqlConnection, sql: &str, name: &str) {
+async fn check(conn: &mut Conn, sql: &str, name: &str) {
     refused(conn, sql, CHECK_FAILED, &format!("CONSTRAINT `{name}`")).await;
 }
 
 /// `sql` is refused by the foreign key `name` because the parent is missing (1452).
-async fn no_parent(conn: &mut MySqlConnection, sql: &str, name: &str) {
+async fn no_parent(conn: &mut Conn, sql: &str, name: &str) {
     refused(conn, sql, NO_PARENT, &format!("CONSTRAINT `{name}`")).await;
 }
 
 /// `sql` is refused by the foreign key `name` because a child still references the row (1451).
-async fn referenced(conn: &mut MySqlConnection, sql: &str, name: &str) {
+async fn referenced(conn: &mut Conn, sql: &str, name: &str) {
     refused(conn, sql, REFERENCED, &format!("CONSTRAINT `{name}`")).await;
 }
 
 /// A new central user with `IdP` subject `subject`; returns its id.
-async fn user(conn: &mut MySqlConnection, subject: &str) -> u64 {
+async fn user(conn: &mut Conn, subject: &str) -> u64 {
     insert(
         conn,
         &format!("INSERT INTO users (idp_subject) VALUES ('{subject}')"),
@@ -319,7 +341,7 @@ async fn user(conn: &mut MySqlConnection, subject: &str) -> u64 {
 }
 
 /// A new central project named `name`; returns its id.
-async fn central_project(conn: &mut MySqlConnection, name: &str) -> u64 {
+async fn central_project(conn: &mut Conn, name: &str) -> u64 {
     insert(
         conn,
         &format!("INSERT INTO projects (name, state) VALUES ('{name}', 'active')"),
@@ -345,7 +367,7 @@ fn token_sql(
 }
 
 /// A new valid token of `user_id` whose access hash is SHA-256 of `seed`; returns its id.
-async fn token(conn: &mut MySqlConnection, user_id: u64, seed: &str) -> u64 {
+async fn token(conn: &mut Conn, user_id: u64, seed: &str) -> u64 {
     insert(
         conn,
         &token_sql(
@@ -397,7 +419,7 @@ fn code_with(user_id: u64, seed: &str, index: usize, change: &str) -> String {
 }
 
 /// Inserts a Work Item with explicit `id` and `kind`.
-async fn work_item(conn: &mut MySqlConnection, id: u32, kind: &str) {
+async fn work_item(conn: &mut Conn, id: u32, kind: &str) {
     exec(
         conn,
         &format!(
@@ -846,95 +868,6 @@ async fn datetime_is_not_shifted_by_the_session_time_zone() {
     )
     .await;
     assert_eq!(read, "2026-01-01 12:00:00");
-}
-
-/// D2 [S22]: `AUTO_INCREMENT` counters survive a server restart, so a deleted highest id is never
-/// reused. Runs on a container of its own, which it restarts.
-#[tokio::test]
-async fn auto_increment_survives_a_restart() {
-    let db = start_mariadb().await;
-    let root = DbAccount {
-        user: "root".to_owned(),
-        password: ROOT_PASSWORD.to_owned(),
-    };
-    let runtime = DbAccount {
-        user: "planner_runtime".to_owned(),
-        password: "runtime".to_owned(),
-    };
-    let mut config = MariaDbConfig::new(db.host(), runtime, ACCOUNT_HOST, root.clone(), root);
-    config.port = db.port();
-    let root_url = |port: u16| format!("mysql://root:{ROOT_PASSWORD}@{}:{port}", db.host());
-
-    let mut conn = MySqlConnection::connect(&root_url(db.port()))
-        .await
-        .expect("root connection");
-    exec(
-        &mut conn,
-        "CREATE DATABASE planner CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
-    )
-    .await;
-    exec(
-        &mut conn,
-        "CREATE USER 'planner_runtime'@'%' IDENTIFIED BY 'runtime'",
-    )
-    .await;
-    migrate_central(&config).await;
-    provision(&config, "restart").await;
-    exec(&mut conn, "USE planner").await;
-    for subject in ["r1", "r2", "r3"] {
-        user(&mut conn, subject).await;
-    }
-    exec(&mut conn, "DELETE FROM users WHERE idp_subject = 'r3'").await;
-    for _ in 0..3 {
-        exec(
-            &mut conn,
-            "INSERT INTO planner_restart.work_items (kind, title, description) \
-             VALUES ('task', 't', 'd')",
-        )
-        .await;
-    }
-    exec(
-        &mut conn,
-        "DELETE FROM planner_restart.work_items WHERE id = 3",
-    )
-    .await;
-    conn.close().await.expect("close before the restart");
-
-    db.container()
-        .stop_with_timeout(Some(60))
-        .await
-        .expect("stop the container");
-    db.container().start().await.expect("restart the container");
-    let port = db
-        .container()
-        .get_host_port_ipv4(3306)
-        .await
-        .expect("port after the restart");
-    let mut conn = reconnect(&format!("{}/planner", root_url(port))).await;
-
-    assert_eq!(
-        user(&mut conn, "r4").await,
-        4,
-        "users counter after the restart"
-    );
-    let id = insert(
-        &mut conn,
-        "INSERT INTO planner_restart.work_items (kind, title, description) \
-         VALUES ('task', 't', 'd')",
-    )
-    .await;
-    assert_eq!(id, 4, "work_items counter after the restart");
-}
-
-/// Connects to `url`, retrying while the restarted server starts (at most two minutes).
-async fn reconnect(url: &str) -> MySqlConnection {
-    for _ in 0..240 {
-        if let Ok(conn) = MySqlConnection::connect(url).await {
-            return conn;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    panic!("the restarted server does not accept connections");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1523,7 +1456,7 @@ fn audit(entity: &str, device: &str) -> String {
 }
 
 /// `ck_audit_log_deviceid` on the `audit_log` of `conn`'s database.
-async fn assert_audit_deviceid(conn: &mut MySqlConnection, entity: &str) {
+async fn assert_audit_deviceid(conn: &mut Conn, entity: &str) {
     exec(conn, &audit(entity, "'GUI'")).await;
     exec(conn, &audit(entity, &format!("'{DEVICE}'"))).await;
     for device in [
@@ -1539,12 +1472,13 @@ async fn assert_audit_deviceid(conn: &mut MySqlConnection, entity: &str) {
 
 #[tokio::test]
 async fn ck_audit_log_deviceid_central() {
-    assert_audit_deviceid(&mut central().await, "user").await;
+    let mut conn = central().await;
+    assert_audit_deviceid(&mut conn, "user").await;
 }
 
 /// `ck_audit_log_changes` (D31) on the `audit_log` of `conn`'s database: NULL and a JSON array
 /// pass, text that is not JSON is refused.
-async fn assert_audit_changes(conn: &mut MySqlConnection, entity: &str) {
+async fn assert_audit_changes(conn: &mut Conn, entity: &str) {
     let insert = |changes: &str| {
         format!(
             "INSERT INTO audit_log (createddt, user_id, deviceid, action, entity, entityid, \
@@ -1561,12 +1495,14 @@ async fn assert_audit_changes(conn: &mut MySqlConnection, entity: &str) {
 
 #[tokio::test]
 async fn ck_audit_log_changes_central() {
-    assert_audit_changes(&mut central().await, "user").await;
+    let mut conn = central().await;
+    assert_audit_changes(&mut conn, "user").await;
 }
 
 #[tokio::test]
 async fn ck_audit_log_changes_project() {
-    assert_audit_changes(&mut project("ck_audit_changes").await, "workitem").await;
+    let mut conn = project("ck_audit_changes").await;
+    assert_audit_changes(&mut conn, "workitem").await;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2281,7 +2217,7 @@ async fn ck_boards_name() {
 }
 
 /// A project with board 1 and tags 1 and 2.
-async fn board_project(name: &str) -> MySqlConnection {
+async fn board_project(name: &str) -> SchemaConn {
     let mut conn = project(name).await;
     exec(&mut conn, "INSERT INTO boards (id, name) VALUES (1, 'b')").await;
     exec(
@@ -2439,5 +2375,6 @@ async fn fk_board_cards_work_item() {
 
 #[tokio::test]
 async fn ck_audit_log_deviceid_project() {
-    assert_audit_deviceid(&mut project("ck_audit_device").await, "workitem").await;
+    let mut conn = project("ck_audit_device").await;
+    assert_audit_deviceid(&mut conn, "workitem").await;
 }

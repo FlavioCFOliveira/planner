@@ -1872,8 +1872,8 @@ fn fr_idn_006_animated_input_uses_frame_1() {
 //
 // `IdentityProvider` runs against a loopback HTTP stub of a provider: discovery document (or
 // none, for explicit endpoints), JWKS with one P-256 key, and a token endpoint that answers
-// every code with the ID Token the test forged. The resoc IdP of the server tests cannot mint
-// HS256 or `none` ID tokens, nor advertise algorithms at will.
+// every code with the ID Token the test forged. The identity provider of the server tests signs with
+// ES256 for the client of the tests, and advertises what it does.
 
 mod idp_algs {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -2008,6 +2008,29 @@ mod idp_algs {
         (key, jwks)
     }
 
+    /// An RSA signing key of 2048 bits and the JWKS holding its public key under [`KID`].
+    fn rs256_key() -> (rcgen::KeyPair, Value) {
+        let key =
+            rcgen::KeyPair::generate_rsa_for(&rcgen::PKCS_RSA_SHA256, rcgen::RsaKeySize::_2048)
+                .expect("generate an RSA key");
+        // RSAPublicKey (RFC 8017 A.1.1): a SEQUENCE of the INTEGERs n (257 bytes, the first one zero)
+        // and e (65537).
+        let der = key.public_key_raw();
+        let (head, rest) = der.split_at(4 + 4 + 1);
+        assert_eq!(head[4..], [0x02, 0x82, 0x01, 0x01, 0x00], "INTEGER n");
+        let (n, e) = rest.split_at(256);
+        assert_eq!(e, [0x02, 0x03, 0x01, 0x00, 0x01], "INTEGER e");
+        let jwks = json!({ "keys": [{
+            "kty": "RSA",
+            "use": "sig",
+            "alg": "RS256",
+            "kid": KID,
+            "n": URL_SAFE_NO_PAD.encode(n),
+            "e": URL_SAFE_NO_PAD.encode(&e[2..]),
+        }]});
+        (key, jwks)
+    }
+
     /// The ES256 JWS signature (RFC 7518 §3.4: `r || s`, 32 bytes each) of the ASN.1 DER
     /// `ECDSA-Sig-Value` that `rcgen` produces.
     fn der_to_jws_p256(der: &[u8]) -> Vec<u8> {
@@ -2050,6 +2073,8 @@ mod idp_algs {
     enum Signing<'a> {
         /// ES256 with `key`, whose public key is in the JWKS.
         Es256(&'a rcgen::KeyPair),
+        /// RS256 with `key`, whose public key is in the JWKS.
+        Rs256(&'a rcgen::KeyPair),
         /// HS256 with the client secret: what a provider would do for a client registered
         /// with a symmetric algorithm, and what an attacker who learnt the secret could do.
         Hs256,
@@ -2061,6 +2086,7 @@ mod idp_algs {
     fn id_token(issuer: &str, signing: &Signing<'_>) -> String {
         let header = match signing {
             Signing::Es256(_) => json!({ "alg": "ES256", "kid": KID }),
+            Signing::Rs256(_) => json!({ "alg": "RS256", "kid": KID }),
             Signing::Hs256 => json!({ "alg": "HS256" }),
             Signing::None => json!({ "alg": "none" }),
         };
@@ -2073,6 +2099,7 @@ mod idp_algs {
             Signing::Es256(key) => {
                 der_to_jws_p256(&key.sign(input.as_bytes()).expect("ES256 signature"))
             }
+            Signing::Rs256(key) => key.sign(input.as_bytes()).expect("RS256 signature"),
             Signing::Hs256 => CoreHmacKey::new(CLIENT_SECRET.as_bytes())
                 .sign(&CoreJwsSigningAlgorithm::HmacSha256, input.as_bytes())
                 .expect("HS256 signature"),
@@ -2139,6 +2166,14 @@ mod idp_algs {
     async fn fr_idn_024_explicit_endpoints_accept_es256() {
         let (key, jwks) = es256_key();
         assert_accepted(complete(None, &Signing::Es256(&key), &jwks).await);
+    }
+
+    /// FR-IDN-024, explicit endpoints: an ID Token signed with RS256 by a key of the configured JWKS
+    /// is accepted as well.
+    #[tokio::test]
+    async fn fr_idn_024_explicit_endpoints_accept_an_rs256_id_token() {
+        let (key, jwks) = rs256_key();
+        assert_accepted(complete(None, &Signing::Rs256(&key), &jwks).await);
     }
 
     /// FR-IDN-024, explicit endpoints: an ID Token signed with HS256 (with the client secret)

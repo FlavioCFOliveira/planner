@@ -3,7 +3,7 @@
 //! value outside them.
 //!
 //! They repeat what the business layer decides, which this crate cannot name:
-//! `planner-server/tests/limits.rs` compares each one with it.
+//! `planner-server/tests/integration/limits.rs` compares each one with it.
 
 /// The kinds of a Work Item (FR-WI-001).
 pub const WORK_ITEM_KINDS: [&str; 8] = [

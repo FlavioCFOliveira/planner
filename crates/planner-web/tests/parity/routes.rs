@@ -68,7 +68,7 @@ const UNREADABLE: [&str; 6] = [
 
 /// The routes registered in the files of `src/<application>/`.
 fn read(application: &str) -> BTreeSet<Route> {
-    // `planner-server/tests/parity.rs`, level 2, compiles this file too.
+    // `planner-server/tests/integration/parity.rs`, level 2, compiles this file too.
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../planner-web/src");
     let mut files = Vec::new();
     rust_files(&src, &mut files);
