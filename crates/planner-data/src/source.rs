@@ -13,6 +13,13 @@ pub trait IDataSource<B: IDataBackend>: Send + Sync {
     /// Begins a transaction on a pooled connection.
     fn begin(&self) -> impl Future<Output = Result<B::Tx<'static>, DataError>> + Send;
 
+    /// Begins a transaction in which every statement reads the latest committed rows: a locking
+    /// read locks the rows it finds and no gap between them, and a plain read has a snapshot of
+    /// its own (READ COMMITTED; data-integrity-and-concurrency.md L10).
+    fn begin_read_committed(
+        &self,
+    ) -> impl Future<Output = Result<B::Tx<'static>, DataError>> + Send;
+
     /// Commits `tx` and returns its connection to the pool.
     fn commit(&self, tx: B::Tx<'static>) -> impl Future<Output = Result<(), DataError>> + Send;
 

@@ -94,6 +94,8 @@ impl<T> OnTable<T> for Result<T, DataError> {
 #[derive(Debug)]
 pub struct TxRunner<'a, B, D> {
     source: &'a D,
+    /// Whether its transactions read the latest committed rows (L10).
+    read_committed: bool,
     backend: PhantomData<fn() -> B>,
 }
 
@@ -107,7 +109,29 @@ where
     pub const fn new(source: &'a D) -> Self {
         Self {
             source,
+            read_committed: false,
             backend: PhantomData,
+        }
+    }
+
+    /// A runner over `source` whose transactions read the latest committed rows
+    /// (`IDataSource::begin_read_committed`): those that write the rows of a project
+    /// (data-integrity-and-concurrency.md L10).
+    #[must_use]
+    pub const fn read_committed(source: &'a D) -> Self {
+        Self {
+            source,
+            read_committed: true,
+            backend: PhantomData,
+        }
+    }
+
+    /// Begins one transaction of this runner.
+    async fn begin(&self) -> Result<B::Tx<'static>, DataError> {
+        if self.read_committed {
+            self.source.begin_read_committed().await
+        } else {
+            self.source.begin().await
         }
     }
 
@@ -124,7 +148,7 @@ where
         async {
             let mut retries = 0;
             let outcome = loop {
-                let failure = match self.source.begin().await {
+                let failure = match self.begin().await {
                     Err(error) => (error, None),
                     Ok(tx) => match operation(tx).await {
                         (tx, Ok(value)) => match self.source.commit(tx).await {

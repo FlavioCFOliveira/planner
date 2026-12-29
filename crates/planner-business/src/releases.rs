@@ -11,7 +11,7 @@ use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, Fie
 use planner_business_contracts::services::releases::IReleaseService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::LockMode;
-use planner_data::repositories::{ReleaseFilter, WorkItemFilter};
+use planner_data::repositories::{AssignedTo, ReleaseFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{EntityError, NewRelease, Release};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity};
@@ -26,7 +26,7 @@ use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::input::{Fields, invalid_field, page_request, project_path, trimmed};
 use crate::internal::permission::Need;
-use crate::internal::plumbing::project::{releases, work_items};
+use crate::internal::plumbing::project::releases;
 use crate::internal::refusal::{conflict, entity_refusal, from_op, has_items, internal, not_found};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tx_runner::OpError;
@@ -243,14 +243,11 @@ where
             // FR-REL-016: under the X on the Release, an S locking read of every Work Item
             // assigned to it, open and closed (data-integrity-and-concurrency.md, Rule
             // enforcement); `fk_work_items_release` stays as safety net.
-            let assigned = work_items::list_locked::<B, P::WorkItems>(
+            let assigned = calls::lock_ids_assigned::<B, P::WorkItems>(
                 repositories.work_items(),
                 &mut *tx,
                 name,
-                &WorkItemFilter {
-                    release: Some(id),
-                    ..WorkItemFilter::default()
-                },
+                AssignedTo::Release(id),
                 LockMode::Shared,
             )
             .await?;

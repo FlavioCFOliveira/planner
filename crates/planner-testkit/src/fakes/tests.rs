@@ -795,16 +795,21 @@ async fn boards_are_read_with_columns_and_cards_paged() {
     let mut tx = source.begin().await.expect("begin");
     assert_eq!(
         cards
-            .lock_max_position(&mut tx, &project, open, LockMode::Shared)
+            .max_position(&mut tx, &project, open)
             .await
             .expect("max"),
         Some(3)
     );
     source.rollback(tx).await.expect("rollback");
     cards
-        .renumber(None, &project, open, &[wiids[2], wiids[0], wiids[1]])
+        .set_positions(
+            None,
+            &project,
+            open,
+            &[(wiids[2], 1), (wiids[0], 2), (wiids[1], 3)],
+        )
         .await
-        .expect("renumber");
+        .expect("set the positions");
     let filter = WorkItemQuery::default();
     let order = [wiids[2], wiids[0], wiids[1]];
     for (offset, expected) in [
@@ -835,7 +840,7 @@ async fn boards_are_read_with_columns_and_cards_paged() {
     let mut tx = source.begin().await.expect("begin");
     assert_eq!(
         cards
-            .lock_max_position(&mut tx, &project, open, LockMode::Exclusive)
+            .max_position(&mut tx, &project, open)
             .await
             .expect("max"),
         None

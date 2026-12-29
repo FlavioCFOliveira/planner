@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 
 use planner_business_contracts::dto::WorkItemDetail;
 use planner_data::backend::IDataBackend;
-use planner_data::page::LockMode;
 use planner_data::repositories::BlockingFilter;
 use planner_domain::entities::{Blocking, WorkItem};
 use planner_domain::ids::WorkItemId;
@@ -51,9 +50,9 @@ pub fn link_sets(
 /// The [`WorkItemDetail`] of `item` for a caller with `permission`: its assignee's name by a plain
 /// read (FR-WI-037), its tags with their rows (one statement) and its blocking links.
 ///
-/// In the transaction `tx`, after its writes, the links come by a locking read (L7), so that the
-/// detail is current (FR-KBN-028); without one, by a plain read (reads that decide nothing,
-/// layered-architecture.md Transactions).
+/// Plain reads, which decide nothing (layered-architecture.md Transactions). In the transaction `tx`
+/// of a write, after its writes, each reads the latest rows (L10), so that the detail is current
+/// (FR-KBN-028).
 ///
 /// # Errors
 ///
@@ -81,22 +80,11 @@ where
     .into_iter()
     .map(|(_, tag)| tag)
     .collect();
-    let links = if let Some(tx) = tx {
-        calls::lock_links_of::<B, P::Blockings>(
-            repositories.blockings(),
-            tx,
-            name,
-            item.id,
-            LockMode::Shared,
-        )
-        .await?
-    } else {
-        let filter = BlockingFilter {
-            involving: Some(item.id),
-        };
-        blockings::list_all::<B, P::Blockings>(repositories.blockings(), None, name, &filter)
-            .await?
+    let filter = BlockingFilter {
+        involving: Some(item.id),
     };
+    let links =
+        blockings::list_all::<B, P::Blockings>(repositories.blockings(), tx, name, &filter).await?;
     let (blocked_by, blocks) = link_sets(&links, item.id);
     let (can_close, can_reopen, can_block) = flags(&item, permission.allows(Need::Write));
     Ok(WorkItemDetail {

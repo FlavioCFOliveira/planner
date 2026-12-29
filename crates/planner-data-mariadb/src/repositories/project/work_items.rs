@@ -7,10 +7,10 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, Page, PageRequest};
-use planner_data::query::WorkItemQuery;
+use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{
-    AssignedTo, AssignedWorkItem, ChildProgress, IWorkItemRepository, OutlineScope, WorkItemFilter,
-    WorkItemOutline,
+    AssignedTo, AssignedWorkItem, ChildProgress, DatedWorkItem, IWorkItemRepository, OutlineScope,
+    WorkItemFilter, WorkItemOutline,
 };
 use planner_domain::entities::{NewWorkItem, ParentRef, WorkItem};
 use planner_domain::enums::WorkItemKind;
@@ -18,6 +18,7 @@ use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
 use planner_domain::time::{UtcDate, UtcDateTimeMs};
 use planner_domain::values::{LongText, ProjectName, Title};
 use sqlx::AssertSqlSafe;
+use sqlx::types::time::{Date, PrimitiveDateTime};
 
 use super::mapping::{self, run};
 use super::work_item_query::{self, bind_all};
@@ -131,6 +132,32 @@ fn assigned(row: &AssignedRow) -> Result<AssignedWorkItem, DataError> {
     })
 }
 
+/// A row of the dated Work Items query: `id`, `title`, `planstart`, `planend`, `starteddt`,
+/// `closeddt`.
+type DatedRow = (
+    u32,
+    String,
+    Option<Date>,
+    Option<Date>,
+    Option<PrimitiveDateTime>,
+    Option<PrimitiveDateTime>,
+);
+
+fn dated(row: &DatedRow) -> Result<DatedWorkItem, DataError> {
+    let (id, title, planstart, planend, starteddt, closeddt) = row;
+    let instant = |value: &Option<PrimitiveDateTime>| {
+        value.map(|v| mapping::datetime_ms(TABLE, v)).transpose()
+    };
+    Ok(DatedWorkItem {
+        id: work_item_id(*id)?,
+        title: Title::new(title).map_err(mapping::corrupt)?,
+        planstart: planstart.map(mapping::date),
+        planend: planend.map(mapping::date),
+        starteddt: instant(starteddt)?,
+        closeddt: instant(closeddt)?,
+    })
+}
+
 const fn key(id: WorkItemId) -> base::Key {
     base::Key { id: id.get() }
 }
@@ -197,6 +224,38 @@ pub(super) fn count(value: u64) -> Result<u32, DataError> {
     u32::try_from(value).map_err(mapping::corrupt)
 }
 
+/// The count of the Work Items of `{db}` under `conditions`, the rendering of `query`.
+///
+/// `ix_work_items_state` is named when the state is asked for with nothing else but the kind, which it
+/// covers (D35). The optimiser picks it by itself, but only at the first execution of a prepared
+/// statement: when a connection executes the statement of the page and this one again, as each request
+/// does, MariaDB 11.8 no longer takes the index as covering and reads the whole table (rmp #304).
+fn count_sql(db: &str, query: &WorkItemQuery, conditions: &work_item_query::Rendered) -> String {
+    let by_state = query.search.is_none()
+        && query
+            .conditions
+            .iter()
+            .any(|c| matches!(c, Condition::Open | Condition::Closed))
+        && query.conditions.iter().all(|c| {
+            matches!(
+                c,
+                Condition::Open
+                    | Condition::Closed
+                    | Condition::KindIn(_)
+                    | Condition::KindNotIn(_)
+            )
+        });
+    let index = if by_state {
+        " FORCE INDEX (`ix_work_items_state`)"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT CAST(COUNT(*) AS UNSIGNED) FROM {db}.`work_items` AS w{index} WHERE TRUE{}",
+        conditions.sql
+    )
+}
+
 /// Checks a parameter of a specific method against its column (R7, LA19).
 fn check(column: &'static str, value: u64) -> Result<(), DataError> {
     validation::check(
@@ -206,20 +265,21 @@ fn check(column: &'static str, value: u64) -> Result<(), DataError> {
     )
 }
 
-/// The ids of the open Work Items matching `condition` (one `?`, bound to `value`), locked
-/// with `mode`, in ascending id (R5).
-async fn lock_open_ids(
+/// The ids of the Work Items matching `condition` (one `?`, bound to `value`), locked with `mode`, in
+/// ascending id (R5). `index` covers the statement, so with S only its entries are locked, no row
+/// (L3); forced, because the order by id would let the optimiser read the primary key instead.
+async fn lock_ids(
     tx: &mut Tx<'_>,
     project: &ProjectName,
-    condition: &str,
+    (index, condition): (&str, &str),
     value: u32,
     mode: LockMode,
 ) -> Result<Vec<WorkItemId>, DataError> {
     let db = project_database(project);
     let lock = mapping::lock_clause(mode);
     let ids: Vec<u32> = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT t.`id` FROM {db}.`work_items` AS t \
-         WHERE {condition} AND t.`closeddt` IS NULL ORDER BY t.`id` ASC {lock}"
+        "SELECT t.`id` FROM {db}.`work_items` AS t FORCE INDEX ({index}) \
+         WHERE {condition} ORDER BY t.`id` ASC {lock}"
     )))
     .bind(value)
     .fetch_all(&mut **tx)
@@ -355,7 +415,17 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
     ) -> Result<Vec<WorkItemId>, DataError> {
         check("parent_id", u64::from(parent.get()))?;
         // `ix_work_items_parent` (parent_id, parent_kind, closeddt): the range is the parent's.
-        lock_open_ids(tx, project, "t.`parent_id` = ?", parent.get(), mode).await
+        lock_ids(
+            tx,
+            project,
+            (
+                "ix_work_items_parent",
+                "t.`parent_id` = ? AND t.`closeddt` IS NULL",
+            ),
+            parent.get(),
+            mode,
+        )
+        .await
     }
 
     async fn lock_open_of_sprint(
@@ -366,10 +436,13 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
         mode: LockMode,
     ) -> Result<Vec<WorkItemId>, DataError> {
         // `ix_work_items_sprint` (sprint_id, closeddt).
-        lock_open_ids(
+        lock_ids(
             tx,
             project,
-            "t.`sprint_id` = ?",
+            (
+                "ix_work_items_sprint",
+                "t.`sprint_id` = ? AND t.`closeddt` IS NULL",
+            ),
             u32::from(sprint.get()),
             mode,
         )
@@ -384,14 +457,31 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
         mode: LockMode,
     ) -> Result<Vec<WorkItemId>, DataError> {
         // `ix_work_items_release` (release_id, closeddt).
-        lock_open_ids(
+        lock_ids(
             tx,
             project,
-            "t.`release_id` = ?",
+            (
+                "ix_work_items_release",
+                "t.`release_id` = ? AND t.`closeddt` IS NULL",
+            ),
             u32::from(release.get()),
             mode,
         )
         .await
+    }
+
+    async fn lock_ids_assigned(
+        &self,
+        tx: &mut Tx<'_>,
+        project: &ProjectName,
+        to: AssignedTo,
+        mode: LockMode,
+    ) -> Result<Vec<WorkItemId>, DataError> {
+        let (place, id) = match to {
+            AssignedTo::Sprint(id) => (("ix_work_items_sprint", "t.`sprint_id` = ?"), id.get()),
+            AssignedTo::Release(id) => (("ix_work_items_release", "t.`release_id` = ?"), id.get()),
+        };
+        lock_ids(tx, project, place, u32::from(id), mode).await
     }
 
     async fn list_outline(
@@ -483,12 +573,8 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
             let total = if let Some(total) = known_total(page, rows.len()) {
                 total
             } else {
-                let sql = format!(
-                    "SELECT CAST(COUNT(*) AS UNSIGNED) FROM {db}.`work_items` AS w WHERE TRUE{}",
-                    conditions.sql
-                );
                 bind_all!(
-                    sqlx::query_scalar::<_, u64>(AssertSqlSafe(sql)),
+                    sqlx::query_scalar::<_, u64>(AssertSqlSafe(count_sql(&db, query, &conditions))),
                     &conditions.binds
                 )
                 .fetch_one(&mut **tx)
@@ -500,6 +586,62 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
                 total: count(total)?,
             })
         })
+    }
+
+    async fn count_view(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        query: &WorkItemQuery,
+    ) -> Result<u32, DataError> {
+        let db = project_database(project);
+        let conditions = work_item_query::render(query, &db)?;
+        let statement = bind_all!(
+            sqlx::query_scalar::<_, u64>(AssertSqlSafe(count_sql(&db, query, &conditions))),
+            &conditions.binds
+        );
+        count(run!(statement, fetch_one, tx, self.pool)?)
+    }
+
+    async fn list_dated(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &WorkItemFilter,
+    ) -> Result<Vec<DatedWorkItem>, DataError> {
+        // One scan of the primary key, or the range of a Sprint or a Release, without
+        // `description`, the one wide column.
+        let filter = self::filter(filter);
+        let db = project_database(project);
+        let mut conditions = String::new();
+        for (column, given) in [
+            ("sprint_id", filter.sprint.is_some()),
+            ("release_id", filter.release.is_some()),
+            ("parent_id", filter.parent.is_some()),
+        ] {
+            if given {
+                conditions.push_str(" AND `");
+                conditions.push_str(column);
+                conditions.push_str("` = ?");
+            }
+        }
+        let mut query = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT `id`, `title`, `planstart`, `planend`, `starteddt`, `closeddt` \
+             FROM {db}.`work_items` WHERE (`planstart` IS NOT NULL OR `planend` IS NOT NULL \
+             OR `starteddt` IS NOT NULL OR `closeddt` IS NOT NULL){conditions} ORDER BY `id`"
+        )));
+        for id in [
+            filter.sprint.map(u32::from),
+            filter.release.map(u32::from),
+            filter.parent,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            query = query.bind(id);
+        }
+        let rows: Vec<DatedRow> = run!(query, fetch_all, tx, self.pool)?;
+        rows.iter().map(dated).collect()
     }
 
     async fn child_progress(
@@ -582,7 +724,7 @@ impl IWorkItemRepository<MariaDb> for WorkItemRepository {
         let db = project_database(project);
         run!(
             sqlx::query(AssertSqlSafe(format!(
-                "UPDATE {db}.`work_items` SET `parent_id` = NULL, `parent_kind` = NULL \
+                "UPDATE {db}.`work_items` FORCE INDEX (`ix_work_items_parent`) SET `parent_id` = NULL, `parent_kind` = NULL \
                  WHERE `parent_id` = ?"
             )))
             .bind(parent.get()),

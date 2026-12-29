@@ -192,9 +192,10 @@ impl IBlockingRepository<MariaDb> for BlockingRepository {
         // locking read locks the rows it reads in both tables (data-integrity-and-concurrency.md
         // Rule enforcement, BR-CLS-002).
         let ids: Vec<u32> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT w.`id` FROM {db}.`blockings` AS b \
-             JOIN {db}.`work_items` AS w ON w.`id` = b.`blocker_id` \
-             WHERE b.`blocked_id` = ? AND w.`closeddt` IS NULL ORDER BY w.`id` ASC {lock}"
+            "SELECT STRAIGHT_JOIN w.`id` FROM {db}.`blockings` AS b \
+             FORCE INDEX (ix_blockings_blocked) \
+             JOIN {db}.`work_items` AS w FORCE INDEX (PRIMARY) ON w.`id` = b.`blocker_id` \
+             WHERE b.`blocked_id` = ? AND w.`closeddt` IS NULL ORDER BY b.`blocker_id` ASC {lock}"
         )))
         .bind(blocked.get())
         .fetch_all(&mut **tx)
@@ -219,10 +220,10 @@ impl IBlockingRepository<MariaDb> for BlockingRepository {
         // is in one range only, except none: `ck_blockings_not_self` forbids a self link.
         let mut rows = sqlx::query_as::<_, base::Row>(AssertSqlSafe(format!(
             "(SELECT b.`blocker_id`, b.`blocker_kind`, b.`blocked_id` FROM {db}.`blockings` AS b \
-              WHERE b.`blocker_id` = ? {lock}) \
+              FORCE INDEX (PRIMARY) WHERE b.`blocker_id` = ? {lock}) \
              UNION ALL \
              (SELECT b.`blocker_id`, b.`blocker_kind`, b.`blocked_id` FROM {db}.`blockings` AS b \
-              WHERE b.`blocked_id` = ? {lock})"
+              FORCE INDEX (ix_blockings_blocked) WHERE b.`blocked_id` = ? {lock})"
         )))
         .bind(wiid.get())
         .bind(wiid.get())

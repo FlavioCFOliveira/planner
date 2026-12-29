@@ -14,7 +14,8 @@ use planner_data::capabilities::{ICreateRepository, IReadRepository, IUpdateRepo
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::query::{Condition, Search, WorkItemQuery};
 use planner_data::repositories::{
-    IBlockingRepository, IBoardCardRepository, IWorkItemRepository, IWorkItemTagRepository,
+    BoardCardFilter, IBlockingRepository, IBoardCardRepository, IWorkItemRepository,
+    IWorkItemTagRepository,
 };
 use planner_data_mariadb::repositories::project::{
     BlockingRepository, BoardCardRepository, BoardColumnRepository, BoardRepository,
@@ -394,23 +395,18 @@ async fn card_page_joins_work_items_and_an_offset_at_the_end_gives_an_empty_page
         "no page of 0 (LA19)"
     );
 
-    // Inferred source (FR-KBN-029): the columns among the board's holding the card.
-    let mut tx = env.begin().await;
-    let holding = cards
-        .lock_columns_of_work_item(&mut tx, &p, w[1], &[open, closed], LockMode::Exclusive)
-        .await
-        .expect("columns of card");
-    env.rollback(tx).await;
-    assert_eq!(holding, [open]);
+    // The cards of one Work Item, by column: the source of a move (FR-KBN-029).
     cards
         .create(None, &p, &BoardCard::new(closed, w[1], 1))
         .await
         .expect("second card");
-    let mut tx = env.begin().await;
-    let holding = cards
-        .lock_columns_of_work_item(&mut tx, &p, w[1], &[open, closed], LockMode::Exclusive)
-        .await
-        .expect("columns of card");
-    env.rollback(tx).await;
-    assert_eq!(holding, [open, closed]);
+    let filter = BoardCardFilter {
+        column: None,
+        wiid: Some(w[1]),
+    };
+    let holding = cards.list_all(None, &p, &filter).await.expect("cards");
+    assert_eq!(
+        holding.iter().map(BoardCard::column).collect::<Vec<_>>(),
+        [open, closed]
+    );
 }

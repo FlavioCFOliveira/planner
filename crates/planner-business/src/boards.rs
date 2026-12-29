@@ -20,12 +20,12 @@ use planner_business_contracts::error::{
 use planner_business_contracts::services::boards::IBoardService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::{LockMode, PageRequest};
-use planner_data::query::WorkItemQuery;
+use planner_data::query::{Condition, WorkItemQuery};
 use planner_data::repositories::{BoardCardFilter, BoardFilter, ReleaseFilter, TagFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    Board, BoardCard, BoardCardKey, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, Place,
-    Tag, WorkItem, check_tag_columns,
+    Board, BoardCard, BoardColumn, EntityError, MAX_TAG_COLUMNS, NewBoard, Place, Tag, WorkItem,
+    check_tag_columns,
 };
 use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, WorkItemKind};
 use planner_domain::ids::{BoardColumnId, BoardId, ReleaseId, TagId, UserId, WorkItemId};
@@ -35,6 +35,7 @@ use planner_domain::values::{Name200, ProjectName, WipLimit};
 use crate::internal::assignee::CardAssignee;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
+use crate::internal::cards::{self, CardPosition};
 use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
 use crate::internal::designators;
@@ -53,9 +54,13 @@ use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::rows::{self, RowContext};
 use crate::internal::tag_names::{self, AppliedTags};
 use crate::internal::tx_runner::OpError;
-use crate::internal::unit::{ProjectDeps, check_read_in, check_write, write_audit};
+use crate::internal::unit::{
+    ProjectDeps, check_read_in, check_write, check_write_alone, write_audit,
+};
 use crate::internal::work_item_detail;
-use crate::internal::work_item_edit::{close_locked, lock_assigned, reopen_locked};
+use crate::internal::work_item_edit::{
+    close_locked, lock_assigned, reopen_locked, state_change_mode,
+};
 
 /// The `Boards` unit (LA2 naming: `IBoardService` / `BoardService`), over the data source `D`,
 /// the clock `C`, the central repositories `R` and the project repositories `P`
@@ -128,11 +133,6 @@ where
     Ok(check_tag_columns(tags).map_err(entity_refusal)?)
 }
 
-/// The position of a card move (FR-KBN-026): the neighbour's raw `wiid` and the side. The
-/// neighbour is not checked here: one that names no card of the target column when the move
-/// is applied sends the card to the bottom (web-api.md, Board column pages).
-type CardPosition = (u32, Place);
-
 /// The side `place` names, when it is given: a text other than `before` or `after` is `MALFORMED`
 /// on `place`, citing `requirement`.
 fn side(place: Option<&str>, requirement: &'static str, fields: &mut Fields) -> Option<Place> {
@@ -166,36 +166,6 @@ fn card_position(
         fields.number("anchor", anchor, "FR-KBN-026")
     };
     anchor.zip(side)
-}
-
-/// The order of a column's cards after a positioned move (FR-KBN-026;
-/// data-integrity-and-concurrency.md, Board card maintenance): `order` without `moved`, with
-/// `moved` inserted immediately before or after the neighbour when the neighbour is in it,
-/// otherwise at the end.
-fn place_card(
-    order: &[WorkItemId],
-    moved: WorkItemId,
-    (anchor, place): CardPosition,
-) -> Vec<WorkItemId> {
-    let mut placed: Vec<WorkItemId> = order.iter().copied().filter(|w| *w != moved).collect();
-    let at = placed
-        .iter()
-        .position(|w| w.get() == anchor)
-        .map_or(placed.len(), |i| match place {
-            Place::Before => i,
-            Place::After => i + 1,
-        });
-    placed.insert(at, moved);
-    placed
-}
-
-/// The card filter of `column`: its cards, every Work Item (the card order is that of the
-/// unfiltered column, BR-KBN-006).
-const fn column_filter(column: BoardColumnId) -> BoardCardFilter {
-    BoardCardFilter {
-        column: Some(column),
-        wiid: None,
-    }
 }
 
 /// The tag columns of `board` by tag.
@@ -560,9 +530,62 @@ where
     })
 }
 
+/// The number of cards of each of `columns` of `board` whose Work Item satisfies `query`, a column
+/// without one absent (FR-KBN-034, FR-KBN-035). Without a filter, one count of the cards. With one,
+/// the cards of the other columns are counted with their Work Items, and those of `closed`, which are
+/// the closed Work Items of the project (FR-KBN-006), as Work Items: they are most of a project, and
+/// counting them needs no card.
+async fn card_counts<B, P>(
+    tx: &mut B::Tx<'_>,
+    repositories: &P,
+    name: &ProjectName,
+    board: &Board,
+    columns: &[BoardColumnId],
+    query: &WorkItemQuery,
+) -> Result<BTreeMap<BoardColumnId, u32>, OpError>
+where
+    B: IDataBackend,
+    P: IProjectRepositories<B>,
+{
+    let filter = (!query.is_empty()).then_some(query);
+    let closed = board
+        .columns()
+        .iter()
+        .find(|c| c.kind == BoardColumnKind::Closed && filter.is_some() && columns.contains(&c.id))
+        .map(|c| c.id);
+    let of_cards: Vec<BoardColumnId> = columns
+        .iter()
+        .copied()
+        .filter(|column| Some(*column) != closed)
+        .collect();
+    let mut counts = calls::count_by_column::<B, P::BoardCards>(
+        repositories.board_cards(),
+        Some(&mut *tx),
+        name,
+        &of_cards,
+        filter,
+    )
+    .await?;
+    if let Some(column) = closed {
+        let mut closed_items = query.clone();
+        closed_items.conditions.push(Condition::Closed);
+        let count = calls::count_view::<B, P::WorkItems>(
+            repositories.work_items(),
+            Some(&mut *tx),
+            name,
+            &closed_items,
+        )
+        .await?;
+        if count > 0 {
+            counts.insert(column, count);
+        }
+    }
+    Ok(counts)
+}
+
 /// The board read of `id` in `tx`, every statement on its one connection: the permission check,
 /// the board with its columns, the filter (refusal steps 1–6, view `Board`), the project's
-/// Sprints and Releases, every column's count under the filter in one statement, each tag
+/// Sprints and Releases, every column's count under the filter ([`card_counts`]), each tag
 /// column's tag, each column's first card page (four statements each), and the switcher's board
 /// scan. The statement count depends on the number of columns, never on the number of cards
 /// (business-outputs.md Board read; NFR-PERF-003).
@@ -602,13 +625,13 @@ where
     .await?;
     let context = CardContext::read::<B, P>(&mut *tx, repositories, name, clock.today()).await?;
     let column_ids: Vec<BoardColumnId> = board.columns().iter().map(|c| c.id).collect();
-    let query = (!resolved.query.is_empty()).then_some(&resolved.query);
-    let counts = calls::count_by_column::<B, P::BoardCards>(
-        repositories.board_cards(),
-        Some(&mut *tx),
+    let counts = card_counts::<B, P>(
+        &mut *tx,
+        repositories,
         name,
+        &board,
         &column_ids,
-        query,
+        &resolved.query,
     )
     .await?;
     let can_write = grant.permission.allows(Need::Write);
@@ -707,12 +730,13 @@ where
     )
     .await?;
     let context = CardContext::read::<B, P>(&mut *tx, repositories, name, clock.today()).await?;
-    let counts = calls::count_by_column::<B, P::BoardCards>(
-        repositories.board_cards(),
-        Some(&mut *tx),
+    let counts = card_counts::<B, P>(
+        &mut *tx,
+        repositories,
         name,
+        &board,
         &[column],
-        (!resolved.query.is_empty()).then_some(&resolved.query),
+        &resolved.query,
     )
     .await?;
     let page = card_page::<B, R, P>(
@@ -766,12 +790,13 @@ where
     )
     .await?;
     let column_ids: Vec<BoardColumnId> = board.columns().iter().map(|c| c.id).collect();
-    let counts = calls::count_by_column::<B, P::BoardCards>(
-        repositories.board_cards(),
-        Some(&mut *tx),
+    let counts = card_counts::<B, P>(
+        &mut *tx,
+        repositories,
         name,
+        &board,
         &column_ids,
-        (!resolved.query.is_empty()).then_some(&resolved.query),
+        &resolved.query,
     )
     .await?;
     let cards = board_cards::list_all::<B, P::BoardCards>(
@@ -1170,7 +1195,8 @@ where
 }
 
 /// The transaction of a board configuration change: the permission check with the owner's
-/// rights (FR-KBN-016, FR-KBN-023), X on the board before its columns are read (FR-KBN-024),
+/// rights (FR-KBN-016, FR-KBN-023), which leaves the operation alone in the project (L11), X on the
+/// board before its columns are read (FR-KBN-024),
 /// the change and its `board` entry. Returns the board, `None` after a deletion.
 async fn configure_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
@@ -1185,7 +1211,7 @@ where
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
-    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::OwnerWrite).await?;
+    check_write_alone::<B, R, C>(&mut *tx, central, clock, caller, name, Need::OwnerWrite).await?;
     let mut audit = AuditWriter::for_caller(caller);
     let board = match change {
         Configure::Create(board_name, given) => {
@@ -1286,18 +1312,17 @@ where
 }
 
 /// The transaction of a card move (UC-KBN-001; data-integrity-and-concurrency.md, Other
-/// composite operations), locks in L3 order: S on every board and X on every column; S on the
-/// Work Item's Sprint and Release and X on the Work Item; the source column, when `from` is
-/// absent, inferred by an X locking read of the Work Item's cards on the board (FR-KBN-029,
-/// FR-KBN-030), otherwise the card must be in `from` (a locking read, L7); a close or reopen
-/// through the closing rules (FR-KBN-013, FR-KBN-014); S on the target column's tag and on the
-/// range of its name; the Work Item's tag set locked X (L8); the clock read (L9); the tag changes
-/// of FR-KBN-008…012 and the removal of the other tags of the target tag's name (only those,
-/// FR-KBN-019); the cards synced, the Work Item entering `to` at its bottom
-/// (FR-KBN-021); with a position, the card then placed in `to` and that column renumbered
-/// `1…n` (FR-KBN-026); one `modify` `workitem` entry with `tags`, `closeddt` when it changed and
-/// `board_column` (FR-AUD-021). A move to the column the card is in changes nothing. Returns
-/// the moved card's Work Item read last, in the transaction (FR-KBN-028).
+/// composite operations), locks in L3 order: the relations, when the move closes or reopens the Work
+/// Item (L12); S on its Sprint and Release and X on it; the source column, when `from` is
+/// absent, the one that holds its card on the board (FR-KBN-029, FR-KBN-030), otherwise the card
+/// must be in `from`; a close or reopen through the closing rules (FR-KBN-013, FR-KBN-014); S on the
+/// target column's tag and on the tags of its name; the Work Item's tag set locked X (L8); the clock
+/// read (L9); the tag changes of FR-KBN-008…012 and the removal of the other tags of the target tag's
+/// name (only those, FR-KBN-019); one `modify` `workitem` entry with `tags`, `closeddt` when it
+/// changed and `board_column` (FR-AUD-021); the answer, the moved card's Work Item with every change
+/// but its cards, which it does not show (FR-KBN-028); and last, since they lock columns, the cards:
+/// the Work Item enters `to` at its bottom (FR-KBN-021) or, with a position, at it, and that column is
+/// numbered `1…n` (FR-KBN-026). A move to the column the card is in changes nothing.
 #[expect(
     clippy::too_many_lines,
     reason = "the move's steps in their L3 lock order, in one transaction (data-integrity-and-\
@@ -1319,10 +1344,7 @@ where
     P: IProjectRepositories<B>,
 {
     let grant = check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
-    let all_boards = repositories
-        .cards()
-        .lock_boards::<B>(&mut *tx, name)
-        .await?;
+    let all_boards = repositories.cards().boards::<B>(&mut *tx, name).await?;
     let board = all_boards
         .iter()
         .find(|b| b.id == board_id)
@@ -1335,20 +1357,32 @@ where
     }
     let to_kind = column_kind(board, to).map_err(gone)?;
     let mut assigned =
-        lock_assigned::<B, P>(&mut *tx, repositories, name, wiid, None, None).await?;
+        lock_assigned::<B, P>(&mut *tx, repositories, name, wiid, (None, None), |item| {
+            state_change_mode(
+                item.closeddt().is_some(),
+                to_kind == BoardColumnKind::Closed,
+            )
+        })
+        .await?;
+    // The columns of the board that hold the card. A plain read, as in the card maintenance: only
+    // an operation that holds X on the Work Item changes them, and cards are locked after columns.
+    let holding: BTreeSet<BoardColumnId> = board_cards::list_all::<B, P::BoardCards>(
+        repositories.board_cards(),
+        Some(&mut *tx),
+        name,
+        &BoardCardFilter {
+            column: None,
+            wiid: Some(wiid),
+        },
+    )
+    .await?
+    .iter()
+    .map(BoardCard::column)
+    .filter(|column| board.columns().iter().any(|c| c.id == *column))
+    .collect();
     let from = match from {
         Some(from) => {
-            // X: the sync deletes this card when the Work Item leaves `from` (no S then X, L3).
-            let in_from = board_cards::get_locked::<B, P::BoardCards>(
-                repositories.board_cards(),
-                &mut *tx,
-                name,
-                &BoardCardKey { column: from, wiid },
-                LockMode::Exclusive,
-            )
-            .await?
-            .is_some();
-            if !in_from {
+            if !holding.contains(&from) {
                 // FR-KBN-031, W19: the card is not in the named source column; nothing changes.
                 return Err(BusinessError::validation(
                     "The card is not in the source column.",
@@ -1361,7 +1395,7 @@ where
             }
             from
         }
-        None => infer_source::<B, P>(&mut *tx, repositories, name, board, wiid).await?,
+        None => infer_source::<B, P>(&mut *tx, repositories, name, board, &holding).await?,
     };
     let from_kind = column_kind(board, from)?;
     if from == to {
@@ -1417,13 +1451,6 @@ where
         work_items::update::<B, P::WorkItems>(repositories.work_items(), &mut *tx, name, &item)
             .await?;
     }
-    repositories
-        .cards()
-        .sync_work_item::<B>(&mut *tx, name, &all_boards, &item)
-        .await?;
-    if let Some(position) = position {
-        place_in_column::<B, P>(&mut *tx, repositories, name, (to, wiid), position).await?;
-    }
     let mut audit = AuditWriter::for_caller(caller);
     audit.project_modify(
         ProjectAuditEntity::WorkItem,
@@ -1438,52 +1465,47 @@ where
         .finish_at(now)?
         .write_project::<B, P::AuditLog>(&mut *tx, repositories.audit_log(), name)
         .await?;
-    work_item_detail::read::<B, R, P>(
-        Some(tx),
+    let moved = work_item_detail::read::<B, R, P>(
+        Some(&mut *tx),
         (central, repositories),
         name,
-        item,
+        item.clone(),
         &grant.permission,
     )
-    .await
+    .await?;
+    repositories
+        .cards()
+        .sync_work_item::<B>(tx, name, &all_boards, &item, position.map(|at| (to, at)))
+        .await?;
+    Ok(moved)
 }
 
 /// The source column of a move that omits it (FR-KBN-029, FR-KBN-030; data-integrity-and-
-/// concurrency.md, Card move without `from`): an X locking read of the Work Item's cards in the
-/// columns of `board`, under the move's X on every column, so the set cannot change before the
-/// commit. One column: the source. Two or more: `KBN_SOURCE_AMBIGUOUS` with those columns in
-/// board order. None: `KBN_CARD_NOT_ON_BOARD`.
+/// concurrency.md, Card move without `from`), `holding` being the columns of `board` that hold the
+/// card, which cannot change before the commit. One column: the source. Two or more:
+/// `KBN_SOURCE_AMBIGUOUS` with those columns in board order. None: `KBN_CARD_NOT_ON_BOARD`.
 async fn infer_source<B, P>(
     tx: &mut B::Tx<'_>,
     repositories: &P,
     name: &ProjectName,
     board: &Board,
-    wiid: WorkItemId,
+    holding: &BTreeSet<BoardColumnId>,
 ) -> Result<BoardColumnId, OpError>
 where
     B: IDataBackend,
     P: IProjectRepositories<B>,
 {
-    let columns: Vec<BoardColumnId> = board.columns().iter().map(|c| c.id).collect();
-    let holding = calls::lock_columns_of_work_item::<B, P::BoardCards>(
-        repositories.board_cards(),
-        &mut *tx,
-        name,
-        wiid,
-        &columns,
-        LockMode::Exclusive,
-    )
-    .await?;
-    match holding.as_slice() {
-        [one] => Ok(*one),
-        [] => Err(BusinessError::new(
+    let mut columns = holding.iter();
+    match (columns.next(), columns.next()) {
+        (Some(one), None) => Ok(*one),
+        (None, _) => Err(BusinessError::new(
             ErrorKind::Conflict,
             Code::KbnCardNotOnBoard,
             "The card is in no column of the board.",
         )
         .with_requirement("FR-KBN-030")
         .into()),
-        _ => {
+        (Some(_), Some(_)) => {
             let mut tag_rows = BTreeMap::new();
             for column in board.columns().iter().filter(|c| holding.contains(&c.id)) {
                 if let Some(tag) = column.kind.tag_id() {
@@ -1523,43 +1545,6 @@ where
             .into())
         }
     }
-}
-
-/// The placement of a positioned move (FR-KBN-026; data-integrity-and-concurrency.md, Board
-/// card maintenance), after the move's card maintenance and under the X lock on the column's
-/// `board_columns` row the move holds (L3): an X locking read of the column's cards (L7) in
-/// the order `(position, work_item_id)`; when the moved card is among them, it is placed at
-/// the position (or at the end when the neighbour is not in the column, or is the card itself)
-/// and the column is renumbered `1…n`. A card not in the column (BR-KBN-003) leaves it
-/// untouched. No `board` entry: the move's `modify` `workitem` covers it (FR-AUD-014).
-async fn place_in_column<B, P>(
-    tx: &mut B::Tx<'_>,
-    repositories: &P,
-    name: &ProjectName,
-    (column, wiid): (BoardColumnId, WorkItemId),
-    position: CardPosition,
-) -> Result<(), OpError>
-where
-    B: IDataBackend,
-    P: IProjectRepositories<B>,
-{
-    let mut cards = board_cards::list_locked::<B, P::BoardCards>(
-        repositories.board_cards(),
-        &mut *tx,
-        name,
-        &column_filter(column),
-        LockMode::Exclusive,
-    )
-    .await?;
-    if !cards.iter().any(|c| c.wiid() == wiid) {
-        return Ok(());
-    }
-    cards.sort_by_key(|c| (c.position(), c.wiid()));
-    let order: Vec<WorkItemId> = cards.iter().map(BoardCard::wiid).collect();
-    let order = place_card(&order, wiid, position);
-    calls::renumber::<B, P::BoardCards>(repositories.board_cards(), &mut *tx, name, column, &order)
-        .await?;
-    Ok(())
 }
 
 /// An end of a column (FR-KBN-043).
@@ -1706,7 +1691,7 @@ where
     R: ICentralRepositories<B>,
     P: IProjectRepositories<B>,
 {
-    check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::OwnerWrite).await?;
+    check_write_alone::<B, R, C>(&mut *tx, central, clock, caller, name, Need::OwnerWrite).await?;
     let mut board = lock_board::<B, P>(&mut *tx, repositories, name, board_id).await?;
     let Some((changed, before)) = board.set_wip_limit(column, limit).map_err(entity_refusal)?
     else {
@@ -1747,12 +1732,12 @@ fn wip_limit_input(patch: &ColumnPatch) -> Result<Option<WipLimit>, BusinessErro
 }
 
 /// The transaction of a column reorder (FR-KBN-015, FR-KBN-025; web-api.md, Board column
-/// pages): S on the board and X on its columns in one step (L3), X on the column's cards; a named card that is not in the
+/// pages): the board read, X on this one column, X on its cards; a named card that is not in the
 /// column is `NOT_IN_COLUMN`, a card named twice `REPEATED` (one `VALIDATION_FAILED`); the
 /// named cards take, in the order given, the places those same cards occupy in the card order
 /// `(position, work_item_id)`, every other card keeps its place, and the column is renumbered
-/// `1…n` in that order (database-schema.md, `board_cards.position` growth); `modify` `board`. An
-/// order equal to the present one writes nothing.
+/// `1…n` in that order (database-schema.md, `board_cards.position` growth), only the cards whose
+/// number changes being written; `modify` `board`. An order equal to the present one writes nothing.
 async fn reorder_in_tx<B, C, R, P>(
     tx: &mut B::Tx<'_>,
     (central, clock, repositories): (&R, &C, &P),
@@ -1768,27 +1753,17 @@ where
     P: IProjectRepositories<B>,
 {
     check_write::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Write).await?;
-    let board = calls::lock_board::<B, P::Boards>(
-        repositories.boards(),
-        &mut *tx,
-        name,
-        board_id,
-        (LockMode::Shared, LockMode::Exclusive),
-    )
-    .await?
-    .ok_or_else(board_not_found)?;
+    // The project row, held S, keeps the board and its columns as read (L11).
+    let board = boards::get::<B, P::Boards>(repositories.boards(), Some(&mut *tx), name, &board_id)
+        .await?
+        .ok_or_else(board_not_found)?;
     // As in a card move: the requirement tells the column from the board.
     column_kind(&board, column).map_err(|error| error.with_requirement("FR-KBN-025"))?;
-    let mut cards = board_cards::list_locked::<B, P::BoardCards>(
-        repositories.board_cards(),
-        &mut *tx,
-        name,
-        &column_filter(column),
-        LockMode::Exclusive,
-    )
-    .await?;
-    cards.sort_by_key(|c| (c.position(), c.wiid()));
-    let current: Vec<WorkItemId> = cards.iter().map(BoardCard::wiid).collect();
+    let cards = repositories
+        .cards()
+        .lock_order::<B>(&mut *tx, name, column)
+        .await?;
+    let current = cards::wiids(&cards);
     let order = match reorder {
         Reorder::Subset(wiids) => subset_order(&current, wiids)?,
         Reorder::End(raw, end) => end_order(&current, *raw, *end)?,
@@ -1799,7 +1774,9 @@ where
     if order == current {
         return Ok(());
     }
-    calls::renumber::<B, P::BoardCards>(repositories.board_cards(), &mut *tx, name, column, &order)
+    repositories
+        .cards()
+        .number::<B>(&mut *tx, name, column, &cards, &order)
         .await?;
     let mut audit = AuditWriter::for_caller(caller);
     audit.project_modify(
@@ -1858,7 +1835,7 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let (name, change) = (&name, &change);
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = configure_in_tx::<B, C, R, P>(
                     &mut tx,
@@ -2184,7 +2161,7 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let name = &name;
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = move_in_tx::<B, C, R, P>(
                     &mut tx,
@@ -2215,7 +2192,7 @@ where
             (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
         let (name, reorder) = (&name, &reorder_of(input)?);
         self.deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = reorder_in_tx::<B, C, R, P>(
                     &mut tx,
@@ -2253,7 +2230,7 @@ where
         let name_ref = &name;
         let board = self
             .deps
-            .runner()
+            .write_runner()
             .run(|mut tx| async move {
                 let result = wip_limit_in_tx::<B, C, R, P>(
                     &mut tx,
@@ -2323,33 +2300,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn ids(raw: &[u32]) -> Vec<WorkItemId> {
-        raw.iter()
-            .map(|r| WorkItemId::new(*r).expect("test ids are non-zero"))
-            .collect()
-    }
-
-    #[test]
-    fn place_card_before_after_and_fallback() {
-        let order = ids(&[1, 2, 3]);
-        let x = WorkItemId::new(9).expect("non-zero");
-        assert_eq!(
-            place_card(&order, x, (1, Place::Before)),
-            ids(&[9, 1, 2, 3])
-        );
-        assert_eq!(place_card(&order, x, (1, Place::After)), ids(&[1, 9, 2, 3]));
-        assert_eq!(place_card(&order, x, (3, Place::After)), ids(&[1, 2, 3, 9]));
-        assert_eq!(
-            place_card(&order, x, (7, Place::Before)),
-            ids(&[1, 2, 3, 9])
-        );
-        // The moved card already in the column, as its own neighbour: the end (FR-KBN-026).
-        let with = ids(&[1, 9, 2]);
-        assert_eq!(place_card(&with, x, (9, Place::Before)), ids(&[1, 2, 9]));
-        assert_eq!(place_card(&with, x, (2, Place::After)), ids(&[1, 2, 9]));
-        assert_eq!(place_card(&with, x, (1, Place::Before)), ids(&[9, 1, 2]));
-    }
 
     #[test]
     fn card_position_validation() {

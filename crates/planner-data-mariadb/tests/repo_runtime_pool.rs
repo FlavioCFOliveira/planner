@@ -14,7 +14,7 @@ use planner_data::capabilities::{
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
 use planner_data::source::IDataSource;
-use planner_data_mariadb::pool::{ACQUIRE_TIMEOUT, LOCK_WAIT_TIMEOUT_S};
+use planner_data_mariadb::pool::{ACQUIRE_TIMEOUT, LOCK_WAIT_TIMEOUT_S, open_pool};
 use planner_data_mariadb::repositories::central::UserRepository;
 use planner_domain::entities::NewUser;
 use planner_domain::ids::UserId;
@@ -195,4 +195,52 @@ async fn ping_fails_after_close() {
         Err(DataError::Other(_)) => {}
         other => panic!("expected a DataError::Other from a closed pool, got {other:?}"),
     }
+}
+
+/// L10: in a transaction of `begin_read_committed` a read sees what others committed since the first
+/// one, a locking read of it is no snapshot conflict, and the next transaction of the connection is
+/// again one of REPEATABLE READ.
+#[tokio::test]
+async fn l10_read_committed_reads_the_latest_rows_for_one_transaction() {
+    let env = Env::central_with_pool_max(NonZeroU32::new(1).expect("1 is not zero")).await;
+    let other = open_pool(&env.config).await.expect("a second pool");
+    let repo = UserRepository::new(env.pool.clone());
+    let elsewhere = UserRepository::new(other);
+    let u = user(&repo, "u").await;
+    let set_admin = async |admin| {
+        let mut changed = elsewhere
+            .get(None, &S, &u)
+            .await
+            .expect("read")
+            .expect("exists");
+        changed.set_admin(admin);
+        assert!(elsewhere.update(None, &S, &changed).await.expect("update"));
+    };
+
+    let mut tx = env
+        .source
+        .begin_read_committed()
+        .await
+        .expect("begin read committed");
+    let read = repo.get(Some(&mut tx), &S, &u).await.expect("read");
+    assert!(!read.expect("exists").is_admin());
+    set_admin(true).await;
+    let read = repo.get(Some(&mut tx), &S, &u).await.expect("read");
+    assert!(read.expect("exists").is_admin(), "the committed change");
+    set_admin(false).await;
+    let locked = repo
+        .get_locked(&mut tx, &S, &u, LockMode::Exclusive)
+        .await
+        .expect("no snapshot conflict");
+    assert!(!locked.expect("exists").is_admin());
+    env.rollback(tx).await;
+
+    // The pool has one connection, the same one.
+    let mut tx = env.begin().await;
+    repo.get(Some(&mut tx), &S, &u).await.expect("read");
+    set_admin(true).await;
+    let read = repo.get(Some(&mut tx), &S, &u).await.expect("read");
+    assert!(!read.expect("exists").is_admin(), "the snapshot");
+    assert_retryable(repo.get_locked(&mut tx, &S, &u, LockMode::Exclusive).await);
+    env.rollback(tx).await;
 }

@@ -5,26 +5,27 @@
 //! only reads them, in pages in either order (web-api.md W3). Each entry carries its
 //! actor as a [`UserRef`]; the readable description is presentation (LA30).
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{AuditEntryView, PageInput, ResultPage, UserRef};
+use planner_business_contracts::dto::{AuditEntryView, PageInput, ResultPage};
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::audit::IAuditService;
 use planner_data::backend::IDataBackend;
-use planner_data::repositories::{CentralAuditLogFilter, ProjectAuditLogFilter};
+use planner_data::repositories::{AuditPage, CentralAuditLogFilter};
 use planner_data::source::IDataSource;
-use planner_domain::entities::AuditEntry;
+use planner_domain::entities::{AuditEntry, Project};
 use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity};
 use planner_domain::ids::UserId;
 
 use crate::internal::actor;
+use crate::internal::calls;
 use crate::internal::clock::IClock;
 use crate::internal::input::page_request;
 use crate::internal::outputs::user_ref;
 use crate::internal::permission::Need;
-use crate::internal::plumbing::{central, project};
+use crate::internal::plumbing::central;
 use crate::internal::refusal::{from_op, internal};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::unit::ProjectDeps;
@@ -61,27 +62,71 @@ where
         &self,
         entries: Vec<AuditEntry<E>>,
     ) -> Result<Vec<AuditEntryView<E>>, BusinessError> {
-        let users = self.deps.central.users();
-        let mut actors: BTreeMap<UserId, UserRef> = BTreeMap::new();
-        let mut views = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let id = entry.user();
-            let user = if let Some(user) = actors.get(&id) {
-                user.clone()
-            } else {
-                let user = central::users::get::<B, R::Users>(users, None, &id)
-                    .await
-                    .map_err(from_op)?
+        let named: BTreeSet<UserId> = entries.iter().map(AuditEntry::user).collect();
+        let named: Vec<UserId> = named.into_iter().collect();
+        let actors = calls::users_by_ids::<B, R::Users>(self.deps.central.users(), None, &named)
+            .await
+            .map_err(from_op)?;
+        entries
+            .into_iter()
+            .map(|entry| {
+                let user = actors
+                    .get(&entry.user())
+                    .map(user_ref)
                     .ok_or_else(|| internal("an audit entry names a user without a profile"))?;
-                let user = user_ref(&user);
-                actors.insert(id, user.clone());
-                user
-            };
-            views.push(AuditEntryView { entry, user });
-        }
-        Ok(views)
+                Ok(AuditEntryView { entry, user })
+            })
+            .collect()
+    }
+
+    /// Stores the count of the entries that the log of `project` has now, so that the next totals
+    /// count only those written later (data-integrity-and-concurrency.md, Total of the audit log).
+    /// X on the project row, which every write holds S until its commit, says that none is in
+    /// progress: every entry up to the last one is there and none can come before it any more. The
+    /// lock is asked for once and only if it is free, so this never waits for a write nor holds one
+    /// back behind it; otherwise nothing is done, and the next page tries again. It is given back
+    /// before the entries are counted.
+    async fn store_count(&self, project: &Project) -> Result<(), BusinessError> {
+        let (central, repositories) = (&*self.deps.central, &*self.deps.project);
+        let last = self
+            .deps
+            .write_runner()
+            .run(|mut tx| async move {
+                let result = async {
+                    let alone = calls::lock_project_if_free::<B, R::Projects>(
+                        central.projects(),
+                        &mut tx,
+                        project.id,
+                    )
+                    .await?;
+                    if !alone {
+                        return Ok(None);
+                    }
+                    calls::last_audit_id::<B, P::AuditLog>(
+                        repositories.audit_log(),
+                        &mut tx,
+                        project.name(),
+                    )
+                    .await
+                }
+                .await;
+                (tx, result)
+            })
+            .await?;
+        let Some(last) = last else {
+            return Ok(());
+        };
+        calls::store_audit_count::<B, P::AuditLog>(repositories.audit_log(), project.name(), last)
+            .await
+            .map(|_| ())
+            .map_err(from_op)
     }
 }
+
+/// The entries that a total may count one by one before the page that read it stores a new count. A
+/// few milliseconds of reading; the lock of `AuditService::store_count` is then taken once in so many
+/// entries.
+const COUNTED_AT_MOST: u32 = 5_000;
 
 impl<B, D, C, R, P> IAuditService for AuditService<B, D, C, R, P>
 where
@@ -101,15 +146,23 @@ where
         // Any role in the project or an administrator, through the WEBSITE or a token with
         // `read` (FR-AUD-010, FR-AUD-012).
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let page = project::audit_log::list::<B, P::AuditLog>(
+        let AuditPage { page, counted } = calls::audit_page::<B, P::AuditLog>(
             self.deps.project.audit_log(),
-            None,
             grant.project.name(),
-            &ProjectAuditLogFilter {},
             &request,
         )
         .await
         .map_err(from_op)?;
+        if counted >= COUNTED_AT_MOST
+            && let Err(error) = self.store_count(&grant.project).await
+        {
+            // The page is right without it; the next one tries again.
+            tracing::warn!(
+                code = error.code().as_str(),
+                detail = error.detail(),
+                "the count of the audit log could not be stored"
+            );
+        }
         Ok(ResultPage {
             items: self.views(page.items).await?,
             total: page.total,

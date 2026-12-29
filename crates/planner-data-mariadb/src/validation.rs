@@ -579,9 +579,23 @@ pub(crate) mod central_checks {
 pub(crate) mod project_checks {
     use super::{holds, is_cli_device_id, is_tag_token};
     use crate::repositories::base::project::{
-        audit_log, blockings, board_columns, project_settings, schema_version, sprints, tags,
-        work_items,
+        audit_checkpoint, audit_log, blockings, board_columns, project_settings, schema_version,
+        sprints, tags, work_items,
     };
+
+    /// `ck_audit_checkpoint_single`: `id = 1`.
+    pub(crate) fn ck_audit_checkpoint_single(
+        row: &audit_checkpoint::CheckRow,
+    ) -> Result<(), &'static str> {
+        holds(row.id == 1, "id")
+    }
+
+    /// `ck_audit_checkpoint_entries`: `entries <= upto_id` (D34).
+    pub(crate) fn ck_audit_checkpoint_entries(
+        row: &audit_checkpoint::CheckRow,
+    ) -> Result<(), &'static str> {
+        holds(row.entries <= row.upto_id, "entries")
+    }
 
     /// `ck_audit_log_deviceid`: `deviceid = 'GUI' OR deviceid REGEXP '^[A-Za-z0-9]{24}$'`.
     pub(crate) fn ck_audit_log_deviceid(row: &audit_log::CheckRow<'_>) -> Result<(), &'static str> {
@@ -868,7 +882,7 @@ mod tests {
                 "users",
             ]
         );
-        assert_eq!(PROJECT_TABLES.len(), 14);
+        assert_eq!(PROJECT_TABLES.len(), 15);
     }
 
     #[test]

@@ -201,6 +201,20 @@ impl IProjectRepository<MariaDb> for ProjectRepository {
             .transpose()
     }
 
+    async fn lock_if_free(&self, tx: &mut Tx<'_>, id: ProjectId) -> Result<bool, DataError> {
+        let found = sqlx::query_scalar!(
+            "SELECT t.`id` FROM `planner`.`projects` AS t WHERE t.`id` = ? FOR UPDATE NOWAIT",
+            id.get()
+        )
+        .fetch_optional(&mut **tx)
+        .await;
+        match found {
+            Ok(row) => Ok(row.is_some()),
+            Err(error) if crate::error_map::is_lock_not_free(&error) => Ok(false),
+            Err(error) => Err(crate::error_map::map_error(error)),
+        }
+    }
+
     async fn list_by_state(
         &self,
         tx: Option<&mut Tx<'_>>,

@@ -118,6 +118,7 @@ impl Table {
             Self::Central(C::AuditLog) | Self::Project(P::AuditLog) => "audit entry",
             Self::Central(C::SchemaVersion) | Self::Project(P::SchemaVersion) => "schema version",
             Self::Central(C::SchemaMigrations) | Self::Project(P::SchemaMigrations) => "migration",
+            Self::Project(P::AuditCheckpoint) => "count of the audit log",
             Self::Project(P::ProjectSettings) => "project configuration",
             Self::Project(P::Sprints) => "Sprint",
             Self::Project(P::Releases) => "Release",

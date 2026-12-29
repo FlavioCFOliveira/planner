@@ -1,7 +1,7 @@
 ---
 title: Database schema
 status: draft
-last-reviewed: 2026-12-28
+last-reviewed: 2026-12-29
 related: [domain-model.md, data-integrity-and-concurrency.md, architecture.md, security.md, open-questions.md, web-api.md, ../functional-spec/multi-project.md, ../functional-spec/overview.md, ../functional-spec/audit-log.md, ../functional-spec/kanban-boards.md]
 ---
 
@@ -51,6 +51,9 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | D33 | A tag column's WIP limit (FR-KBN-036) is the column `board_columns.wip_limit SMALLINT UNSIGNED NULL`, NULL = no limit, with `CONSTRAINT ck_board_columns_wip CHECK (wip_limit IS NULL OR (kind = 'tag' AND wip_limit >= 1))`. Technical maximum: 65,535, the type's range. Rejected: a separate table (one optional value per column); `0` for "no limit", as GitLab stores it (OQ-149). | FR-KBN-036 leaves the maximum to this specification; a column holds at most the project's Work Items, and 65,535 exceeds the NFR-PERF-005 volume of 10,000. The column lives and dies with its `board_columns` row, so FR-KBN-036's removal with the column is the existing cascade (FR-KBN-017) and `DELETE`. The CHECK backs FR-KBN-036's refusal on `open` and `closed` and of a limit below 1 (LA22). | P, rmp #223 |
 | D27 | A migration's checksum is the SHA-256 of the template text of its steps, before configured values are substituted. A configured value appears in the template as a placeholder, e.g. `'{runtime_user}'@'{runtime_host}'` for the runtime account in GRANT and REVOKE steps. | The checksum is identical on every installation, and changing a configured value, such as the runtime account name or host, is not a `checksum_mismatch`. | U (2026-11-30) |
 
+| D34 | The number of the oldest entries of a project's `audit_log` is stored in `audit_checkpoint`, one row: `entries` is the number of entries with an id up to `upto_id`. The total of the list is `entries` plus the count of the entries after `upto_id`. Runtime privileges: `SELECT, UPDATE`; the row is written by the migration. Rejected: a counter that every write updates, one or several rows ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#total-of-the-audit-log)); two columns of `project_settings`, whose row is the lock of the relations (L12). | FR-PLT-025 requires the exact total, and `COUNT(*)` reads one index entry per row of a log that only grows. The entries before the point never change (FR-AUD-006). | P, rmp #304 |
+| D35 | `ix_work_items_state (closeddt, kind)` on `work_items`. | It gives the open Work Items (`closeddt IS NULL`) and the closed ones as a range, with their `kind`, so the counts of the list and of the `closed` column of a board read only the entries they count. Without it the server read an entry, or a whole row, of every Work Item. Cost: one more entry for a creation, and one moved for a close or a reopen, which already move one in each index that contains `closeddt`; measured with 16,628 Work Items, 4,160 of them open, creations, closes and reopens take the same time with it and without it, the list of the open ones takes 1.5 ms instead of 2.1 ms, and that of the closed ones gains almost nothing. | P, rmp #304 |
+
 ### Required server settings
 
 | Setting | Value | Reason |
@@ -58,10 +61,11 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 | `sql_mode` | Must include `STRICT_TRANS_TABLES`. This is the default [S11]. | Invalid ENUM values and over-long strings become errors, not silent coercion or truncation [S19, S10]. |
 | `time_zone` (session) | `'+00:00'` on every connection. The default is `SYSTEM` [S11]. | D6. |
 | `max_allowed_packet` | ≥ 64 MiB on the server. Default 16 MiB, range 1 KiB – 1 GiB [S11]. | One MEDIUMTEXT value can reach 16 MiB − 1 byte (D7). Text-protocol escaping can double it, and the statement adds overhead. 16 MiB cannot carry one maximal value. |
+| `binlog_format` | `MIXED` (the default) or `ROW` when the binary log is on; never `STATEMENT`. | The transactions of [L10](data-integrity-and-concurrency.md#locking-protocol) run at READ COMMITTED, whose writes a statement-based binary log cannot record (P, rmp #303). |
 | `innodb_snapshot_isolation` | Default `ON` since 11.6.2 [S14]. Kept. | The application retries on error 1020 ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)). |
 | `innodb_lock_wait_timeout` (session) | `5` seconds, set by the server on every connection. Global default 50; Global and Session scope, dynamic [S14]. | A request waits at most 5 s for a row lock; error 1205 is then retried under L4 ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#locking-protocol)). 50 s would hold a request far beyond NFR-PERF-003. (U) |
 | `max_connections` | ≥ runtime pool maximum + 3. Default 151 [S11]. | The pool ([architecture.md](architecture.md#database-access)), the instance guard connection, and one migration and one provisioning connection. The default covers the default pool of 32. |
-| `table_definition_cache`, `table_open_cache` | Each ≥ the number of tables on the instance (14 per project + 10 central, counting `schema_version` and `schema_migrations` in each database). Defaults 400 and 2,000 [S11]. (B) | NFR-PERF-001 requires ≥ 500 projects, that is ≥ 7,010 tables. Below that, table metadata is evicted and reloaded under normal traffic, against NFR-PERF-003. The performance test confirms the values ([testing.md](testing.md#performance-test)). |
+| `table_definition_cache`, `table_open_cache` | Each ≥ the number of tables on the instance (15 per project + 10 central, counting `schema_version` and `schema_migrations` in each database). Defaults 400 and 2,000 [S11]. (B) | NFR-PERF-001 requires ≥ 500 projects, that is ≥ 7,010 tables. Below that, table metadata is evicted and reloaded under normal traffic, against NFR-PERF-003. The performance test confirms the values ([testing.md](testing.md#performance-test)). |
 | `innodb_buffer_pool_size` | `4G` (4 GiB). Default 128 MiB; Global, dynamic [S14]. (U, 2026-12-08) | At the NFR-PERF-001/NFR-PERF-005 volume (500 projects, 47.8 GB of data) on the development Raspberry Pi 5, the default pool gave 89.3 % buffer-pool hits and ~1 s stalls on disk reads that dropped iterations; with 4 GiB, 99.1 % hits and every threshold of the [performance test](testing.md#performance-test) passed (diagnostic run D3, [full-volume run](../benchmarks/performance.md#full-volume-run-on-the-raspberry-pi-5-2026-12-08)). 4 GiB is the value verified at full volume. |
 
 ## Central database `planner`
@@ -257,6 +261,14 @@ CREATE TABLE schema_version (       -- identical to the central table
 
 -- schema_migrations: identical to the central table
 
+CREATE TABLE audit_checkpoint (                          -- D34
+  id      TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+  upto_id INT UNSIGNED NOT NULL,
+  entries INT UNSIGNED NOT NULL,
+  CONSTRAINT ck_audit_checkpoint_single CHECK (id = 1),
+  CONSTRAINT ck_audit_checkpoint_entries CHECK (entries <= upto_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE project_settings (
   id          TINYINT UNSIGNED NOT NULL PRIMARY KEY,
   description MEDIUMTEXT NULL,
@@ -312,6 +324,7 @@ CREATE TABLE work_items (
   KEY ix_work_items_sprint  (sprint_id, closeddt),
   KEY ix_work_items_release (release_id, closeddt),
   KEY ix_work_items_assignee (assignee_id),
+  KEY ix_work_items_state (closeddt, kind),           -- D35
   CONSTRAINT fk_work_items_parent FOREIGN KEY (parent_id, parent_kind)
     REFERENCES work_items (id, kind) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT fk_work_items_sprint  FOREIGN KEY (sprint_id)  REFERENCES sprints (id)
@@ -456,6 +469,7 @@ Column notes (project):
 | `board_columns.wip_limit` | D33. Set, changed and cleared only through `Board::set_wip_limit` ([domain-model.md](domain-model.md#board-aggregate-with-columns)), under the X lock of a board configuration change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)). A `PATCH` of the board's `tags` keeps the row, and so the limit, of every tag it lists ([web-api.md](web-api.md#resource-map), Board configuration). Read with the columns; the count it is compared with is computed per read ([web-api.md](web-api.md#board-column-pages)), never stored. |
 | `board_cards` | Persisted manual card order (FR-KBN-015). `position` is not unique: InnoDB checks uniqueness per row, which would make swaps fail. Ties are ordered by `work_item_id`. Maintenance: [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance). |
 | `board_cards.position` growth | An entering card takes `MAX(position) + 1`. Positions are never compacted, except that a manual reorder renumbers its column `1…n` in the column's order, every card not named keeping its place in that order (FR-KBN-025; U, 2026-12-02), and a move that names a position renumbers its target column `1…n` (FR-KBN-026, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)). A column's maximum therefore grows by at most 1 per card entry since its last renumbering. `INT UNSIGNED` (max 4,294,967,295) allows over 429,000 entries per Work Item into one column at the NFR-PERF-005 volume of 10,000 Work Items, without any reorder. If the bound were reached, the business layer refuses the operation with `KBN_POSITION_EXHAUSTED` before writing ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)); behind it, the data layer's range check and strict mode (error 1264) [S11, S22, S26] keep any out-of-range value from being written, so no position is corrupted. A manual reorder of the column, or a move into it that names a position, restores the headroom. |
+| `audit_checkpoint` | One row (`id = 1`), from the migration. Read with every page of the project audit log whose total the page itself does not give; moved by `IProjectAuditLogRepository::store_count`. D34. |
 | `project_settings` | One row (`id = 1`) holding the project `desc` (FR-PRJ-004, FR-PRJ-010; decision U). Its edits are audited as `modify` `project`, with `entityid` = central `projects.id` (FR-AUD-015). |
 | `audit_log` | Append-only (FR-AUD-006, BR-AUD-001): see [Privileges](#privileges). `'GUI'` cannot match the 24-character pattern, so the two `deviceid` forms are disjoint (FR-AUTH-016, FR-AUTH-023). Card reorder is `modify` `board`. Tag (un)assignment and blocking-link changes are `modify` `workitem` for each Work Item affected (FR-AUD-014). `createddt` holds milliseconds (D30). `changes` (D31): the JSON array of [web-api.md](web-api.md#audit-entries), written by the data layer from the domain `AuditChange` values ([domain-model.md](domain-model.md#auditentry)) in the same `INSERT` as its entry; NULL for `create` and `delete`, and for the `modify` entries written before the migration, which keep it (U, 2026-12-07, TOQ-051). The data layer refuses a value that is not valid JSON (LA19, the hand-written check of CG9) before the CHECK can. |
 
@@ -467,7 +481,7 @@ Three accounts (D17). Each is a separate credential in the server configuration 
 
 | Account | Grants | Used by |
 |---------|--------|---------|
-| Runtime | In `planner`, per table: `SELECT, INSERT, UPDATE, DELETE` on `users`, `projects`, `project_roles`, `tokens`, `refresh_credentials`, `auth_codes`, `sessions`; `SELECT, INSERT` on `audit_log`; `SELECT` on `schema_version`. Granted by migration steps in `planner` (D19). In each `planner_<project>`, per table, granted by the provisioning account at creation and by migration steps for tables added later: `SELECT, INSERT, UPDATE, DELETE` on every table except `audit_log`, `schema_version` and `schema_migrations`; `SELECT, INSERT` on `audit_log`; `SELECT` on `schema_version`; nothing on `schema_migrations` (in either database). | The connection pool, which serves every request; the instance guard ([architecture.md](architecture.md#startup-sequence)), which needs no privilege [S48]. |
+| Runtime | In `planner`, per table: `SELECT, INSERT, UPDATE, DELETE` on `users`, `projects`, `project_roles`, `tokens`, `refresh_credentials`, `auth_codes`, `sessions`; `SELECT, INSERT` on `audit_log`; `SELECT` on `schema_version`. Granted by migration steps in `planner` (D19). In each `planner_<project>`, per table, granted by the provisioning account at creation and by migration steps for tables added later: `SELECT, INSERT, UPDATE, DELETE` on every table except `audit_log`, `audit_checkpoint`, `schema_version` and `schema_migrations`; `SELECT, INSERT` on `audit_log`; `SELECT, UPDATE` on `audit_checkpoint` (D34); `SELECT` on `schema_version`; nothing on `schema_migrations` (in either database). | The connection pool, which serves every request; the instance guard ([architecture.md](architecture.md#startup-sequence)), which needs no privilege [S48]. |
 | Provisioning | On `` `planner\_%`.* ``: `CREATE, ALTER, DROP, SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION`. | Project creation, deletion and recovery ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#project-provisioning-and-deletion)). Each provisioning operation opens its own connection and closes it ([architecture.md](architecture.md#database-access) DA1). |
 | Migration | On `planner`.* and on `` `planner\_%`.* ``: `CREATE, ALTER, DROP`, and `SELECT, INSERT, UPDATE, DELETE` `WITH GRANT OPTION`. No `INDEX` (U, 2026-11-30). | Startup migration only, including the runtime grants on the tables it creates (D19). The connection is closed before requests are accepted ([Schema versioning](#schema-versioning)). |
 
@@ -595,7 +609,7 @@ D30, D31. `CENTRAL_SCHEMA_VERSION` becomes 3 (D23). (P, rmp #206)
 
 ### Project migration 2 `ms_dates_audit_changes`
 
-D30, D31. `PROJECT_SCHEMA_VERSION` becomes 2 (D23). Run on every project database at startup; provisioning replays it after migration 1 ([Project creation](#project-creation)); the DDL of [Project database](#project-database-planner_project) is the schema after this migration and migrations [3](#project-migration-3-work_item_assignee) and [4](#project-migration-4-board_wip_limit). (P, rmp #206)
+D30, D31. `PROJECT_SCHEMA_VERSION` becomes 2 (D23). Run on every project database at startup; provisioning replays it after migration 1 ([Project creation](#project-creation)); the DDL of [Project database](#project-database-planner_project) is the schema after this migration and migrations [3](#project-migration-3-work_item_assignee), [4](#project-migration-4-board_wip_limit) and [5](#project-migration-5-list_totals). (P, rmp #206)
 
 | Step | Kind | Statement |
 |------|------|-----------|
@@ -669,6 +683,27 @@ Regeneration, in the commit that adds the migration (CG3, CG4, CG8, CG9):
 - `.tpl/templates/_model.jinja`: `board_columns` `mutable` gains `wip_limit`. `ck_board_columns_wip` is not a clause shape CG9 translates, so the generated validation calls a hand-written check of that name: `wip_limit` NULL, or `kind` `tag` and `wip_limit` ≥ 1.
 - `work_items` and `board_cards` `filter` lose the view conditions (`kinds`, `title`, `open_only`, `closed_only`, `assignee`, `no_assignee`; `sprint`, `release` of `board_cards`): the view filter is the hand-written [Work Item query](layered-architecture.md#work-item-query). `work_items` keeps `sprint`, `release` and `parent`, which the rule checks use with `list_locked`.
 - `.sqlx`: unchanged; no central statement changes.
+
+### Project migration 5 `list_totals`
+
+D34, D35. `PROJECT_SCHEMA_VERSION` becomes 5 (D23); provisioning replays it after migration 4 ([Project creation](#project-creation)). FR-PLT-025, FR-PLT-029, FR-KBN-035. (P, rmp #304)
+
+| Step | Kind | Statement |
+|------|------|-----------|
+| 1 | DDL | `CREATE TABLE IF NOT EXISTS audit_checkpoint (…)` as above |
+| 2 | GRANT | `GRANT SELECT, UPDATE ON planner_{project}.audit_checkpoint TO '{runtime_user}'@'{runtime_host}'` |
+| 3 | DML | `INSERT INTO audit_checkpoint (id, upto_id, entries) SELECT 1, COALESCE(MAX(id), 0), COUNT(*) FROM audit_log ON DUPLICATE KEY UPDATE id = 1` |
+| 4 | DDL | `ALTER TABLE work_items ADD INDEX IF NOT EXISTS ix_work_items_state (closeddt, kind)` [S24] |
+
+| Aspect | Rule |
+|--------|------|
+| Existing data | No row changes. The log of the project is counted once, by step 3: a migration runs before any request is served and one instance runs at a time, so no entry is being written, and the first page after the upgrade already has its count. |
+| Idempotency | No step changes anything when it runs again. In a migration, step 3 commits with its counter (D20) and runs once; provisioning repeats every step over a database that it left half made, and there the row stays as it is. |
+| `app_version` | `0.2.1`, the release that ships it (U, 2026-12-29). |
+| Cost | One count of the log and one index over `work_items`, for each project, at the startup that applies it (D16). |
+| Proof | Migration test ([testing.md](testing.md#integration-tests)). |
+
+Regeneration, in the commit that adds the migration (CG3, CG4): `make tpl-context` for `.tpl/context/project.json`; the two CHECKs of `audit_checkpoint` have hand-written checks in `validation.rs` (CG9), as those of the other one-row tables. `_model.jinja` names no repository for the table: that of `audit_log` reads and writes its row by hand. `.sqlx` gains the statement of `IUserRepository::list_by_ids`, which is no part of the migration.
 
 ## Deviations from the brief
 
@@ -862,3 +897,4 @@ Consulted 2026-11-23. Documentation pages describe current releases. Version-spe
 | S175 | Consulted 2026-12-27 (rmp #274). W3C, ARIA Authoring Practices Guide, "Select-Only Combobox Example", keyboard support, roles, properties and states: <https://www.w3.org/WAI/ARIA/apg/patterns/combobox/examples/combobox-select-only/>. MDN browser-compat-data 8.1.14, `api/HTMLElement.json`: `popover`, `showPopover` and `hidePopover` since Chrome and Edge 114, Firefox 125, Safari 17: <https://github.com/mdn/browser-compat-data/blob/main/api/HTMLElement.json> |
 | S176 | Inspection of vendored files, 2026-12-27 (rmp #278), by the technical writer. `tabler-1.8.0.min.js` [S104]: `Offcanvas.show()` sets `aria-modal="true"` and `role="dialog"` on the element at once; the end of a hide removes both. `htmx-4.0.2.min.js` [S103]: after `htmx:after:request`, a response whose `ctx.target` is not connected is dropped before the swap, so its out-of-band elements are not swapped either; `hx-sync` `queue last` keeps only the latest waiting request, `queue all` sends the waiting ones in order. |
 | S177 | Consulted 2026-12-27 (rmp #278). W3C, CSS Color Adjustment Module Level 1, Candidate Recommendation Snapshot, 16 December 2025: in forced colours mode `background-color` is among the properties forced, and `forced-color-adjust: none` leaves the element's colours as the author set them: <https://www.w3.org/TR/css-color-adjust-1/>. WHATWG HTML Living Standard, "Web storage", last updated 21 December 2026: `setItem()` and `removeItem()` dispatch a `storage` event to the other `Storage` objects of the same origin, not to the one changed; `setItem()` with the value already stored dispatches none: <https://html.spec.whatwg.org/multipage/webstorage.html>; "Common microsyntaxes", same date: a valid normalized local date and time string takes the shortest time string, "omitting the seconds component entirely if the given time is zero seconds past the minute": <https://html.spec.whatwg.org/multipage/common-microsyntaxes.html>. |
+| S179 | Local tests on MariaDB 11.8.9 (docker image `mariadb:11.8`), 2026-12-28 and 2026-12-29 (rmp #303). (a) Two transactions at REPEATABLE READ that each hold `FOR UPDATE` on the rows of a different value of the first key column, next to each other in the index, and then each insert a row at the edge of the other's: error 1213; at READ COMMITTED both inserts complete at once. (b) A locking read of a row that another transaction changed after the first consistent read of this one: error 1020 at REPEATABLE READ with `innodb_snapshot_isolation=ON`; the changed row at READ COMMITTED. (c) Release 0.2.0 with the error number of each retry written to its log, 32 and 64 users on one project of 8,000 Work Items for 10 s each: 800 retries, all 1020, 797 on `board_cards`; no deadlock; 172 answers 503, all of a column reorder. (d) `UPDATE work_items SET closeddt = …`, the foreign-key columns written with the values they had: the report of a deadlock (`SHOW ENGINE INNODB STATUS`) shows it waiting for an S record lock on the primary key of `releases`, the parent table of the index `(release_id, closeddt)`, with its new entry of that index still to insert. |

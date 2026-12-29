@@ -13,12 +13,12 @@ use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
 use planner_data::query::WorkItemQuery;
 use planner_data::repositories::{
-    ActivityFilter, ActivityPage, AssignedTo, AssignedWorkItem, ChildProgress, IAuthCodeRepository,
-    IBlockingRepository, IBoardCardRepository, IBoardRepository, ICommentRepository,
-    IProjectAuditLogRepository, IProjectRepository, IProjectRoleRepository,
-    IRefreshCredentialRepository, ISessionRepository, ISprintRepository, ITagRepository,
-    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, OutlineScope,
-    UserFound, UserSearch, WorkItemEnds, WorkItemOutline,
+    ActivityFilter, ActivityPage, AssignedTo, AssignedWorkItem, AuditPage, ChildProgress,
+    DatedWorkItem, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
+    IBoardRepository, ICommentRepository, IProjectAuditLogRepository, IProjectRepository,
+    IProjectRoleRepository, IRefreshCredentialRepository, ISessionRepository, ISprintRepository,
+    ITagRepository, ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository,
+    OutlineScope, UserFound, UserSearch, WorkItemEnds, WorkItemFilter, WorkItemOutline,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -111,6 +111,30 @@ where
             .lock_active(tx, project, mode)
             .await
             .on(sprints::TABLE)
+    }
+}
+
+/// `IWorkItemRepository::lock_ids_assigned` (FR-SPR-021, FR-REL-016).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn lock_ids_assigned<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    to: AssignedTo,
+    mode: LockMode,
+) -> impl Future<Output = Result<Vec<WorkItemId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .lock_ids_assigned(tx, project, to, mode)
+            .await
+            .on(work_items::TABLE)
     }
 }
 
@@ -257,30 +281,6 @@ where
     }
 }
 
-/// `IBoardCardRepository::renumber` in `tx` (FR-KBN-015).
-#[expect(
-    clippy::manual_async_fn,
-    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
-)]
-pub fn renumber<'a, B, R>(
-    repository: &'a R,
-    tx: &'a mut B::Tx<'_>,
-    project: &'a ProjectName,
-    column: BoardColumnId,
-    wiids: &'a [WorkItemId],
-) -> impl Future<Output = Result<(), OpError>> + Send + 'a
-where
-    B: IDataBackend,
-    R: IBoardCardRepository<B> + Sync,
-{
-    async move {
-        repository
-            .renumber(Some(tx), project, column, wiids)
-            .await
-            .on(board_cards::TABLE)
-    }
-}
-
 /// `IBoardCardRepository::page`, plain read, in `tx` when given: each card with its Work Item,
 /// one statement, without the total (business-outputs.md Board read).
 #[expect(
@@ -385,6 +385,165 @@ where
     }
 }
 
+/// `IWorkItemRepository::count_view`, plain read in `tx` when given: the Work Items that match
+/// `query`, open and closed (FR-VIEW-062, FR-KBN-035).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn count_view<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    project: &'a ProjectName,
+    query: &'a WorkItemQuery,
+) -> impl Future<Output = Result<u32, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .count_view(tx, project, query)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
+/// `IWorkItemRepository::list_dated`, plain read: the Work Items of `filter` that have a date, for
+/// the Gantt chart (FR-VIEW-003).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn dated_work_items<'a, B, R>(
+    repository: &'a R,
+    project: &'a ProjectName,
+    filter: &'a WorkItemFilter,
+) -> impl Future<Output = Result<Vec<DatedWorkItem>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IWorkItemRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_dated(None, project, filter)
+            .await
+            .on(work_items::TABLE)
+    }
+}
+
+/// `IUserRepository::list_by_ids`, plain read in `tx` when given: the users that one answer names,
+/// by id, in one statement.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn users_by_ids<'a, B, R>(
+    repository: &'a R,
+    tx: Option<&'a mut B::Tx<'_>>,
+    ids: &'a [UserId],
+) -> impl Future<Output = Result<BTreeMap<UserId, User>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IUserRepository<B> + Sync,
+{
+    async move {
+        Ok(repository
+            .list_by_ids(tx, ids)
+            .await
+            .on(users::TABLE)?
+            .into_iter()
+            .map(|user| (user.id, user))
+            .collect())
+    }
+}
+
+/// `IProjectAuditLogRepository::page`, plain read: a page of the project's log, its exact total and
+/// how many entries the total had to count (FR-AUD-010, FR-PLT-025).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn audit_page<'a, B, R>(
+    repository: &'a R,
+    project: &'a ProjectName,
+    page: &'a PageRequest,
+) -> impl Future<Output = Result<AuditPage, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectAuditLogRepository<B> + Sync,
+{
+    async move {
+        repository
+            .page(None, project, page)
+            .await
+            .on(audit_log::TABLE)
+    }
+}
+
+/// `IProjectRepository::lock_if_free` in `tx`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn lock_project_if_free<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    id: ProjectId,
+) -> impl Future<Output = Result<bool, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRepository<B> + Sync,
+{
+    async move { repository.lock_if_free(tx, id).await.on(projects::TABLE) }
+}
+
+/// `IProjectAuditLogRepository::last_id` in `tx`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn last_audit_id<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+) -> impl Future<Output = Result<Option<AuditEntryId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectAuditLogRepository<B> + Sync,
+{
+    async move {
+        repository
+            .last_id(Some(tx), project)
+            .await
+            .on(audit_log::TABLE)
+    }
+}
+
+/// `IProjectAuditLogRepository::store_count`, on a pooled connection: `upto` is the last entry of a
+/// moment at which no write of the project was in progress (data-integrity-and-concurrency.md, Total
+/// of the audit log).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn store_audit_count<'a, B, R>(
+    repository: &'a R,
+    project: &'a ProjectName,
+    upto: AuditEntryId,
+) -> impl Future<Output = Result<bool, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectAuditLogRepository<B> + Sync,
+{
+    async move {
+        repository
+            .store_count(None, project, upto)
+            .await
+            .on(audit_log::TABLE)
+    }
+}
+
 /// `IWorkItemRepository::child_progress`, plain read in `tx` when given: `(closed, total)` of
 /// the children of each of `parents` that has children (FR-KBN-040).
 #[expect(
@@ -483,32 +642,6 @@ where
             .find_by_name_value(tx, project, name, value)
             .await
             .on(tags::TABLE)
-    }
-}
-
-/// `IBoardCardRepository::lock_columns_of_work_item`: the columns among `columns` holding the
-/// card of `wiid` (FR-KBN-029).
-#[expect(
-    clippy::manual_async_fn,
-    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
-)]
-pub fn lock_columns_of_work_item<'a, B, R>(
-    repository: &'a R,
-    tx: &'a mut B::Tx<'_>,
-    project: &'a ProjectName,
-    wiid: WorkItemId,
-    columns: &'a [BoardColumnId],
-    mode: LockMode,
-) -> impl Future<Output = Result<Vec<BoardColumnId>, OpError>> + Send + 'a
-where
-    B: IDataBackend,
-    R: IBoardCardRepository<B> + Sync,
-{
-    async move {
-        repository
-            .lock_columns_of_work_item(tx, project, wiid, columns, mode)
-            .await
-            .on(board_cards::TABLE)
     }
 }
 

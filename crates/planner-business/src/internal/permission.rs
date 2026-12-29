@@ -292,6 +292,14 @@ impl LockModes {
         role: LockMode::Shared,
         token: LockMode::Shared,
     };
+
+    /// X on the project, S on the other rows: an operation that changes the boards, their columns or
+    /// the name of a tag runs alone in its project, because every other write holds S on the
+    /// project until it commits (data-integrity-and-concurrency.md L11).
+    pub const ALONE_IN_PROJECT: Self = Self {
+        project: LockMode::Exclusive,
+        ..Self::SHARED
+    };
 }
 
 impl Default for LockModes {

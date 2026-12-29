@@ -38,6 +38,18 @@ impl IDataSource<MariaDb> for DataSource {
         self.pool.inner().begin().await.map_err(map_error)
     }
 
+    async fn begin_read_committed(&self) -> Result<Transaction<'static, MySql>, DataError> {
+        // One round trip: the level is that of the next transaction only, so the connection goes
+        // back to the pool with the level of the session.
+        self.pool
+            .inner()
+            .begin_with(
+                "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; START TRANSACTION READ WRITE",
+            )
+            .await
+            .map_err(map_error)
+    }
+
     async fn commit(&self, tx: Transaction<'static, MySql>) -> Result<(), DataError> {
         tx.commit().await.map_err(map_error)
     }

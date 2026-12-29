@@ -21,7 +21,7 @@ use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
     ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
 };
-use planner_domain::time::UtcDateTime;
+use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
     CliDeviceId, CredentialHash, IdpSubject, PhotoKey, ProjectName, SessionIdHash, TagName,
     TagValue, Title,
@@ -114,6 +114,14 @@ pub trait IUserRepository<B: IDataBackend>:
         tx: Option<&mut B::Tx<'_>>,
     ) -> impl Future<Output = Result<Vec<(UserId, String)>, DataError>> + Send;
 
+    /// The users of `ids` that exist, each once, in ascending id, by primary key, in one statement
+    /// whatever their number: the people that one answer names. Plain read.
+    fn list_by_ids(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        ids: &[UserId],
+    ) -> impl Future<Output = Result<Vec<User>, DataError>> + Send;
+
     /// Every non-NULL `photo_key` (photo sweep, architecture.md Periodic tasks).
     fn list_photo_keys(
         &self,
@@ -144,6 +152,15 @@ pub trait IProjectRepository<B: IDataBackend>:
         tx: Option<&mut B::Tx<'_>>,
         name: &ProjectName,
     ) -> impl Future<Output = Result<Option<Project>, DataError>> + Send;
+
+    /// Takes X on the project `id` when nobody holds or waits for a lock on it: false, at once and
+    /// with nothing locked, otherwise, and when there is no such project (`FOR UPDATE NOWAIT`). For
+    /// an operation that can do without it and must stop no other.
+    fn lock_if_free(
+        &self,
+        tx: &mut B::Tx<'_>,
+        id: ProjectId,
+    ) -> impl Future<Output = Result<bool, DataError>> + Send;
 
     /// Every project in `state`, in ascending id.
     fn list_by_state(
@@ -574,6 +591,24 @@ pub struct AssignedWorkItem {
     pub assignee: Option<UserId>,
 }
 
+/// The dates of one Work Item and the title that names them: a fact row (R4), not an entity, read
+/// by [`IWorkItemRepository::list_dated`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatedWorkItem {
+    /// The Work Item id.
+    pub id: WorkItemId,
+    /// The title.
+    pub title: Title,
+    /// The planned start.
+    pub planstart: Option<UtcDate>,
+    /// The planned end.
+    pub planend: Option<UtcDate>,
+    /// The start.
+    pub starteddt: Option<UtcDateTimeMs>,
+    /// The close.
+    pub closeddt: Option<UtcDateTimeMs>,
+}
+
 /// Repository of `planner_<project>`.`work_items` (R C U D).
 pub trait IWorkItemRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = WorkItemId, Entity = WorkItem, Filter = WorkItemFilter>
@@ -612,6 +647,18 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         mode: LockMode,
     ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
 
+    /// The ids of every Work Item assigned to `to`, open and closed, locked with `mode` in
+    /// `ix_work_items_sprint` or `ix_work_items_release` alone, in ascending id (FR-SPR-021,
+    /// FR-REL-016). A change of a Work Item locks its row and then its index entries, so a read that
+    /// went from the entry to the row could wait for it while it waits for the read (L3).
+    fn lock_ids_assigned(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        to: AssignedTo,
+        mode: LockMode,
+    ) -> impl Future<Output = Result<Vec<WorkItemId>, DataError>> + Send;
+
     /// The outline of every Work Item of `scope`, open and closed, in ascending id, unpaginated:
     /// one primary-key scan for the Work Item tree (layered-architecture.md Work Item outline;
     /// FR-VIEW-021…025).
@@ -644,6 +691,26 @@ pub trait IWorkItemRepository<B: IDataBackend>:
         query: &WorkItemQuery,
         page: &PageRequest,
     ) -> impl Future<Output = Result<Page<WorkItem>, DataError>> + Send;
+
+    /// The number of Work Items matching `query` (R1; the counts of the Work Item list and of the
+    /// `closed` column of a board, FR-VIEW-062, FR-KBN-035), through `ix_work_items_state` when the
+    /// query states the state. Plain read. Refuses an invalid query (LA19).
+    fn count_view(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        query: &WorkItemQuery,
+    ) -> impl Future<Output = Result<u32, DataError>> + Send;
+
+    /// Every Work Item matching `filter` that has at least one of its four dates, with no more than
+    /// a chart of dates shows, in ascending id, unpaginated, in one statement (FR-VIEW-003, FR-VIEW-015).
+    /// Plain read.
+    fn list_dated(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        filter: &WorkItemFilter,
+    ) -> impl Future<Output = Result<Vec<DatedWorkItem>, DataError>> + Send;
 
     /// For each Work Item of `parents` that has at least one child, its children's total and
     /// closed count, in ascending parent id: one `GROUP BY parent_id` statement through
@@ -771,9 +838,9 @@ pub trait ITagRepository<B: IDataBackend>:
     ) -> impl Future<Output = Result<Option<Tag>, DataError>> + Send;
 
     /// The ids of every tag with this name, simple and scoped, ascending, by an S locking read of
-    /// the range of `name` in `uq_tags_name_value`, its gaps included: until the commit no other
-    /// transaction renames a tag into or out of `name`, creates one with it or deletes one of
-    /// them (data-integrity-and-concurrency.md, One tag of each name). Always S and never the
+    /// the range of `name` in `uq_tags_name_value`: until the commit no other transaction renames
+    /// or deletes one of them, nor, at REPEATABLE READ, which locks the gaps too, renames a tag into
+    /// `name` or creates one with it (data-integrity-and-concurrency.md, One tag of each name). Always S and never the
     /// `tags` rows themselves, which a rename holds X while it waits for this range: a read that
     /// also locked the rows would deadlock with it.
     fn lock_ids_of_name(
@@ -887,10 +954,10 @@ pub struct BoardFilter {}
 /// mode.
 ///
 /// The boards and columns step of L3 (data-integrity-and-concurrency.md) locks the `boards`
-/// rows and their `board_columns` rows in one step, each with its own mode: S on the boards
-/// and X on the columns for an operation that maintains cards or reorders a column, S on both
-/// for a Work Item deletion, X on both for a board configuration change or a tag deletion. A
-/// column is never locked S by a transaction that later needs it X.
+/// rows and their `board_columns` rows in one step, each with its own mode: X on both for a
+/// board configuration change or a tag deletion. An operation that only maintains cards reads the
+/// boards without a lock (the project row it holds S keeps them, L11) and locks, later, only the
+/// columns whose cards it orders.
 pub trait IBoardRepository<B: IDataBackend>:
     IRepository<Scope = ProjectName, Id = BoardId, Entity = Board, Filter = BoardFilter>
     + IReadRepository<B>
@@ -981,20 +1048,30 @@ pub trait IBoardCardRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
-    /// `MAX(position)` of `column`, `None` when the column has no card (FR-KBN-021), by a
-    /// locking read: the column's last cards are locked with `mode`, so the maximum is current
-    /// whatever the transaction's snapshot (data-integrity-and-concurrency.md L7).
-    fn lock_max_position(
+    /// `MAX(position)` of `column`, `None` when the column has no card (FR-KBN-021). Plain read, in
+    /// a transaction of `IDataSource::begin_read_committed` that holds X on the column, which keeps
+    /// every other writer of its positions out: a lock on its last card would only stop the
+    /// operation that takes this card away (data-integrity-and-concurrency.md L10).
+    fn max_position(
         &self,
         tx: &mut B::Tx<'_>,
         project: &ProjectName,
         column: BoardColumnId,
-        mode: LockMode,
     ) -> impl Future<Output = Result<Option<u32>, DataError>> + Send;
+
+    /// Every card of `column`, each row locked X through the primary key and through no other index,
+    /// in ascending Work Item id. The deletion of a card locks its row and then its index entries, so
+    /// a read that took an index entry first could wait for it while it waits for the read (L3).
+    fn lock_cards_of_column(
+        &self,
+        tx: &mut B::Tx<'_>,
+        project: &ProjectName,
+        column: BoardColumnId,
+    ) -> impl Future<Output = Result<Vec<BoardCard>, DataError>> + Send;
 
     /// Inserts a card in `column` for each of `wiids`, in order, at `first_position`,
     /// `first_position + 1`, … (FR-KBN-021). The business layer computes `first_position` from
-    /// [`IBoardCardRepository::lock_max_position`] under the X lock on the column (R6, L7).
+    /// [`IBoardCardRepository::max_position`] under the X lock on the column (R6, L7).
     fn append(
         &self,
         tx: Option<&mut B::Tx<'_>>,
@@ -1004,13 +1081,16 @@ pub trait IBoardCardRepository<B: IDataBackend>:
         wiids: &[WorkItemId],
     ) -> impl Future<Output = Result<(), DataError>> + Send;
 
-    /// Rewrites the positions of `column` to `1…n` in the order of `wiids` (FR-KBN-015).
-    fn renumber(
+    /// Sets the position of each card of `positions` in `column`, in statements of many rows; the
+    /// other cards of the column are not read or written, and a card that is not there is passed
+    /// over. The business layer computes the positions (FR-KBN-015, FR-KBN-025) and gives only
+    /// those that change, under the X lock on the column.
+    fn set_positions(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
         column: BoardColumnId,
-        wiids: &[WorkItemId],
+        positions: &[(WorkItemId, u32)],
     ) -> impl Future<Output = Result<(), DataError>> + Send;
 
     /// At most `limit` cards of `column` whose Work Item matches `query`, after skipping
@@ -1054,18 +1134,6 @@ pub trait IBoardCardRepository<B: IDataBackend>:
         columns: &[BoardColumnId],
         query: Option<&WorkItemQuery>,
     ) -> impl Future<Output = Result<Vec<(BoardColumnId, u32)>, DataError>> + Send;
-
-    /// The columns among `columns` that hold a card of `wiid`, by a locking read of the
-    /// Work Item's `board_cards` rows (`ix_board_cards_work_item`) with `mode`, in ascending
-    /// column id (the inferred source column of a move, FR-KBN-029, FR-KBN-030).
-    fn lock_columns_of_work_item(
-        &self,
-        tx: &mut B::Tx<'_>,
-        project: &ProjectName,
-        wiid: WorkItemId,
-        columns: &[BoardColumnId],
-        mode: LockMode,
-    ) -> impl Future<Output = Result<Vec<BoardColumnId>, DataError>> + Send;
 }
 
 // --- audit_log (project) ---------------------------------------------------------------------
@@ -1116,8 +1184,19 @@ pub struct WorkItemEnds {
     pub newest: Option<AuditEntry<ProjectAuditEntity>>,
 }
 
+/// One page of a project audit log, read by [`IProjectAuditLogRepository::page`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditPage {
+    /// The page, with the exact total of the log (FR-PLT-025).
+    pub page: Page<AuditEntry<ProjectAuditEntity>>,
+    /// The entries that the total had to count one by one: those after the stored count
+    /// ([`IProjectAuditLogRepository::store_count`]); 0 when the page itself gave the total.
+    pub counted: u32,
+}
+
 /// Repository of `planner_<project>`.`audit_log` (R C). No update or delete exists
-/// (FR-AUD-006).
+/// (FR-AUD-006). The number of its oldest entries is stored in `audit_checkpoint` (D34), so that
+/// a total does not count the whole log.
 pub trait IProjectAuditLogRepository<B: IDataBackend>:
     IRepository<
         Scope = ProjectName,
@@ -1135,6 +1214,33 @@ pub trait IProjectAuditLogRepository<B: IDataBackend>:
         project: &ProjectName,
         entries: &[NewAuditEntry<ProjectAuditEntity>],
     ) -> impl Future<Output = Result<(), DataError>> + Send;
+
+    /// A page of the log and its exact total, as `list` (R1), with how many entries the total
+    /// counted. Refuses `limit` = 0 (LA19).
+    fn page(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<AuditPage, DataError>> + Send;
+
+    /// The highest id in the log, `None` when it is empty. Plain read.
+    fn last_id(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+    ) -> impl Future<Output = Result<Option<AuditEntryId>, DataError>> + Send;
+
+    /// Stores the number of entries up to `upto`, counting only those after the point stored
+    /// before; false when that point is not before `upto`, or when another call moved it meanwhile.
+    /// No transaction may still insert an entry with an id up to `upto`: the caller makes sure of
+    /// it (data-integrity-and-concurrency.md, Total of the audit log), and no entry is ever deleted.
+    fn store_count(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        upto: AuditEntryId,
+    ) -> impl Future<Output = Result<bool, DataError>> + Send;
 
     /// A page of the activity of `wiid`: its comments and its own audit entries (entity
     /// `workitem`), merged in ascending (`createddt` truncated to the second, entry before

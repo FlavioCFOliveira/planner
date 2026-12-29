@@ -41,17 +41,28 @@ mod support;
 
 mod race_support;
 
+use std::time::Duration;
+
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
-    BoardBase, BoardPatch, ColumnOrderInput, NewBoardInput, NewTagInput, NewWorkItemInput, TagPatch,
+    BoardBase, BoardPatch, CardMoveInput, ColumnOrderInput, NewBoardInput, NewCommentInput,
+    NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, TagPatch,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::boards::IBoardService;
+use planner_business_contracts::services::comments::ICommentService;
 use planner_business_contracts::services::registry::IServices;
+use planner_business_contracts::services::releases::IReleaseService;
+use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
+use planner_data::capabilities::IReadRepository;
+use planner_data::page::LockMode;
+use planner_data::repositories::CommentFilter;
+use planner_data_mariadb::repositories::project::{CommentRepository, WorkItemRepository};
 use planner_domain::enums::BoardColumnKind;
+use planner_domain::ids::WorkItemId;
 use planner_domain::values::ProjectName;
 use race_support::{
     Counts, Direct, RaceCounts, Tally, assert_no_failure, count_transactions, outcome, race,
@@ -208,7 +219,12 @@ fn finish(name: &str, tally: &Tally, counts: RaceCounts, shared_positions: usize
     let line = tally.report(name, counts);
     eprintln!("RACE {name}: positions shared after the repetitions: {shared_positions}");
     if let Some(deadlocks) = counts.deadlocks {
-        assert_eq!(deadlocks, 0, "no deadlock (1213): {line}");
+        assert_eq!(
+            deadlocks,
+            0,
+            "no deadlock (1213): {line}\n{}",
+            race_support::latest_deadlock()
+        );
     }
 }
 
@@ -406,5 +422,241 @@ async fn tag_apply_vs_rename_into_and_out_of_its_name() {
         counts.finish(),
         shared,
     );
+    world.stop().await;
+}
+
+/// The move of the card of `wiid` to the column `to`, after the card `after` when given.
+fn moved(wiid: u32, to: u16, after: Option<u32>) -> CardMoveInput {
+    CardMoveInput {
+        wiid: Some(wiid.to_string()),
+        from: None,
+        to: Some(to.to_string()),
+        anchor: after.map(|id| id.to_string()),
+        place: after.map(|_| "after".to_owned()),
+    }
+}
+
+/// The last cards of two columns change places, and a card is dropped at a position of the column
+/// that the last card leaves (rmp #303): a move that locked the last card of the column it enters
+/// waited for the other one, and the other one for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn moves_that_meet_on_the_last_card_of_a_column() {
+    let world = World::start().await;
+    let doing = world.tag("doing").await;
+    let board = world.board("flow", &[doing]).await;
+    let id = board.id.get();
+    let (open, column) = (board.columns[0].id.get(), board.columns[1].id.get());
+    let boards = world.server.services().boards();
+    let mut first = world.task("first").await;
+    let mut second = world.task("second").await;
+    let anchor = world.task("anchor").await;
+    for wiid in [anchor, second] {
+        boards
+            .move_card(&world.owner, P, id, &moved(wiid, column, None))
+            .await
+            .expect("move to doing");
+    }
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        // `first` is the last card of `open` and `second` that of `doing`.
+        let after = (i % 2 == 1).then_some(anchor);
+        let (down, up) = (moved(first, column, after), moved(second, open, None));
+        let (a, b) = race(
+            i / 2,
+            boards.move_card(&world.owner, P, id, &down),
+            boards.move_card(&world.owner, P, id, &up),
+        )
+        .await;
+        assert_both_ok("two last cards", i, &a, &b, &mut tally);
+        world.check_cards(&format!("#{i}")).await;
+        std::mem::swap(&mut first, &mut second);
+    }
+    let shared = world.check_cards("end").await;
+    finish(
+        "moves_that_meet_on_the_last_card",
+        &tally,
+        counts.finish(),
+        shared,
+    );
+    world.stop().await;
+}
+
+/// The deletion of a Sprint, or of a Release, while a Work Item assigned to it is closed (FR-SPR-021,
+/// FR-REL-016): the deletion is refused, the close succeeds, and neither waits for a row that the
+/// other holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn deletion_of_a_sprint_or_a_release_vs_close() {
+    let world = World::start().await;
+    let services = world.server.services();
+    let text = |value: &str| Some(value.to_owned());
+    let sprint = NewSprintInput {
+        name: text("S"),
+        startdt: text("2026-01-01"),
+        enddt: text("2026-01-14"),
+        ..NewSprintInput::default()
+    };
+    let sprint = services
+        .sprints()
+        .create_sprint(&world.owner, P, &sprint)
+        .await
+        .expect("sprint")
+        .sprint
+        .id
+        .get();
+    let release = NewReleaseInput {
+        name: text("R"),
+        ..NewReleaseInput::default()
+    };
+    let release = services
+        .releases()
+        .create_release(&world.owner, P, &release)
+        .await
+        .expect("release")
+        .release
+        .id
+        .get();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N {
+        let input = NewWorkItemInput {
+            kind: text("task"),
+            title: text("assigned"),
+            desc: text("d"),
+            sprint: Some(sprint.to_string()),
+            release: Some(release.to_string()),
+            ..NewWorkItemInput::default()
+        };
+        let wiid = services
+            .work_items()
+            .create_work_item(&world.owner, P, &input)
+            .await
+            .expect("create")
+            .item
+            .id
+            .get();
+        let (deleted, closed) = race(
+            i / 2,
+            async {
+                if i % 2 == 0 {
+                    services
+                        .sprints()
+                        .delete_sprint(&world.owner, P, sprint)
+                        .await
+                } else {
+                    services
+                        .releases()
+                        .delete_release(&world.owner, P, release)
+                        .await
+                }
+            },
+            services.work_items().close_work_item(&world.owner, P, wiid),
+        )
+        .await;
+        assert_no_failure("deletion", &deleted);
+        assert_no_failure("close", &closed);
+        let expected = if i % 2 == 0 {
+            "SPR_HAS_ITEMS"
+        } else {
+            "REL_HAS_ITEMS"
+        };
+        assert_eq!(
+            (outcome(&deleted), outcome(&closed)),
+            (expected, "ok"),
+            "#{i}"
+        );
+        tally.add(outcome(&deleted), outcome(&closed));
+    }
+    let shared = world.check_cards("end").await;
+    finish("deletion_vs_close", &tally, counts.finish(), shared);
+    world.stop().await;
+}
+
+/// A child closed while its parent is (BR-CLS-001): the parent is refused or, when it comes after,
+/// closes too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_and_its_parent_closed_at_once() {
+    let world = World::start().await;
+    let items = world.server.services().work_items();
+    let counts = Counts::start();
+    let mut tally = Tally::default();
+    for i in 0..N * 2 {
+        let mut made = Vec::new();
+        for kind in ["userstory", "task"] {
+            let input = NewWorkItemInput {
+                kind: Some(kind.to_owned()),
+                title: Some("family".to_owned()),
+                desc: Some("d".to_owned()),
+                parent: made.first().map(ToString::to_string),
+                ..NewWorkItemInput::default()
+            };
+            let created = items.create_work_item(&world.owner, P, &input).await;
+            made.push(created.expect("create").item.id.get());
+        }
+        let (parent, child) = race(
+            // The two at the same moment, or one of them 1 ms later.
+            [0, 5, 1, 4][usize::try_from(i % 4).expect("small")],
+            items.close_work_item(&world.owner, P, made[0]),
+            items.close_work_item(&world.owner, P, made[1]),
+        )
+        .await;
+        assert_no_failure("close the parent", &parent);
+        assert_eq!(outcome(&child), "ok", "#{i}");
+        assert!(["ok", "CLS_OPEN_CHILDREN"].contains(&outcome(&parent)));
+        tally.add(outcome(&parent), outcome(&child));
+    }
+    finish("child_and_parent", &tally, counts.finish(), 0);
+    world.stop().await;
+}
+
+/// L3 (rmp #306): the deletion of a comment takes its Work Item before the comment, as the deletion of the
+/// Work Item does. That one locks the entries of its comments and then their rows, and a comment that
+/// is deleted its row and then its entry, so the two would each hold what the other needs. Here the
+/// test holds the Work Item as its deletion does: the deletion of the comment waits, and holds nothing
+/// of the comment meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_is_deleted_after_its_work_item_is_free() {
+    let world = World::start().await;
+    let services = world.server.services();
+    let project = ProjectName::new(P).expect("project name");
+    let wiid = world.task("commented").await;
+    let input = NewCommentInput {
+        kind: Some("NOTE".to_owned()),
+        text: Some("t".to_owned()),
+    };
+    let made = services
+        .comments()
+        .create_comment(&world.owner, P, wiid, &input)
+        .await
+        .expect("comment");
+    let comment = made.comment.id.get();
+    let id = WorkItemId::new(wiid).expect("id");
+    let counts = Counts::start();
+    let mut held = world.direct.begin().await;
+    WorkItemRepository::new(world.direct.pool())
+        .get_locked(&mut held, &project, &id, LockMode::Exclusive)
+        .await
+        .expect("lock the Work Item");
+    let (deleted, ()) = tokio::join!(
+        services.comments().delete_comment(&world.owner, P, comment),
+        async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let of_item = CommentFilter {
+                work_item: Some(id),
+            };
+            let comments = CommentRepository::new(world.direct.pool());
+            let found = tokio::time::timeout(
+                Duration::from_secs(2),
+                comments.list_locked(&mut held, &project, &of_item, LockMode::Exclusive),
+            )
+            .await
+            .expect("nobody holds the comment")
+            .expect("no deadlock");
+            assert_eq!(found.len(), 1, "it is still there");
+            world.direct.rollback(held).await;
+        }
+    );
+    assert!(deleted.is_ok(), "{}", outcome(&deleted));
+    assert_eq!(counts.finish().deadlocks.unwrap_or(0), 0);
     world.stop().await;
 }
