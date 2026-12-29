@@ -31,7 +31,7 @@ pub struct UserSearchResult { pub items: Vec<UserRef>, pub more: bool }
 
 | Type | Field | Content | Source |
 |------|-------|---------|--------|
-| `ResultPage` | `items`, `total` | One page of a list and the number of elements of the whole list under its filter ([web-api.md](web-api.md#pagination) W3). Distinct from `planner_data::Page`, which the application layer cannot name. Every list output, present or future, is a `ResultPage` (U, 2026-12-27), except the board read, the Gantt view model, the planning items of a Sprint or a Release, the Work Item tree, the user searches, the filter options, the tag options and the switchers. | FR-PLT-025; [layered-architecture.md](layered-architecture.md#dependency-rules) |
+| `ResultPage` | `items`, `total` | One page of a list and the number of elements of the whole list under its filter ([web-api.md](web-api.md#pagination) W3). Distinct from `planner_data::Page`, which the application layer cannot name. Every list output, present or future, is a `ResultPage` (U, 2026-12-27), except the board read, the Gantt view model, the planning items of a Sprint or a Release, the blocks of the project overview, the user searches, the filter options, the tag options and the switchers. | FR-PLT-025; [layered-architecture.md](layered-architecture.md#dependency-rules) |
 | `ResultPage` | `order` | The order that the request gives, as read; `None` when it gives none. The addresses of the other pages carry it, so the application reads none. For the links drawn again into a list already shown, `IWorkItemService::list_order` reads the text of its address, and no data (P, rmp #302); it also reads the `activity_order` of the Work Item page ([web-api.md](web-api.md#list-pages)). `IWorkItemService::page_limit(Option<&str>) -> Result<Option<u16>, BusinessError>` does the same for a page size: `None` without a text, and the refusal of a list for a text that a list refuses (coordinator, 2026-12-29, rmp #308). | FR-PLT-030; [web-api.md](web-api.md#pagination) |
 | | `limit`, `offset` | The values applied, defaults included. The WEBSITE derives from `limit` the number of pages and the current value of the page size control (coordinator, 2026-12-29, rmp #307). | [web-api.md](web-api.md#pagination) W3 |
 | `PageInput` | `limit`, `offset`, `order` | The page parameters as text, `None` when absent; parsed and refused by the business layer (`internal/input.rs`, one function `page_request` for every list but the cards of a column, which have `card_page_request`). | FR-PLT-024; LA10 |
@@ -119,7 +119,7 @@ pub struct ColumnName     { pub id: BoardColumnId, pub kind: BoardColumnKind, pu
 | `WorkItemPanelView::detail` | As `get_work_item` returns it. | FR-KBN-073 |
 | `parent`, `sprint`, `release` | The `title` or `name` with the `id`; `None` without one, or when it was deleted between two of the reads. | FR-KBN-074 |
 | `open_blockers` | The number of open Issues that block it, as on its card; 0 without one. | FR-KBN-074, FR-WI-009 |
-| `children` | The `Progress` of its children ([Work Item tree](#work-item-tree)), `None` without children. A card has `(closed, total)`: it shows no percentage. | FR-KBN-073, FR-KBN-040 |
+| `children` | The [`Progress`](#progress) of its children, `None` without children. A card has `(closed, total)`: it shows no percentage. | FR-KBN-073, FR-KBN-040 |
 | `assignee_assignable` | The assignee may still be assigned; `false` without one. The option `(not assignable)` comes from it. Two more plain reads for a Work Item with an assignee, the role and the user. (P, rmp #295) | FR-WI-030, FR-WI-033, FR-WI-034 |
 | `WorkItemRowView` | One row of the Work Item list of the WEBSITE: only what the row shows. `assignee`, `assignee_has_photo`, `tags`, `sprint`, `overdue` and `open_blockers` as in `BoardCardView` ([Board read](#board-read)), read by the same code, `planner-business` `internal/rows.rs`. (P, rmp #282) | FR-VIEW-056 |
 | `WorkItemRowsView` | `page`: the rows under the filter, in the order asked; `filter`: the applied filter; `open`, `closed`: the Work Items in each state under the filter without its `state` token, whatever state is applied; `all`: both together; `empty`: why the page has no row, `None` when it has rows: `Project` for a project without Work Items, without a filter or under `state` `=` `open` alone; `Open` when every Work Item is closed and the filter is that token alone; `Filter` otherwise. Reads: [below](#work-item-rows). (P, rmp #282; `all`, `empty`: P, rmp #300) | FR-VIEW-052, FR-VIEW-055, FR-VIEW-062 |
@@ -288,7 +288,7 @@ pub struct RememberedBoard { pub board: BoardId, pub filter: AppliedFilter }
 | `assignee_has_photo` | `users.photo_key` is set, read with the assignee's `UserRef`; the WEBSITE then shows `/users/{id}/photo`, else a placeholder. | FR-KBN-040, FR-IDN-006 |
 | `overdue` | `planend` < the current UTC date (FR-PLT-005) and the Work Item open; computed with the clock, so by the business layer. | FR-KBN-040 |
 | `open_blockers` | The open Issues blocking the Work Item (`IBlockingRepository::open_blocker_counts`); 0 shows no indicator. | FR-KBN-040, FR-WI-009 |
-| `children` | `(closed, total)` of the Work Item's children (`IWorkItemRepository::child_progress`), `None` without children. Direct children only, unlike the Overview's descendant Tasks (FR-VIEW-025). | FR-KBN-040 |
+| `children` | `(closed, total)` of the Work Item's children (`IWorkItemRepository::child_progress`), `None` without children. Direct children only. | FR-KBN-040 |
 | `switcher` | `IBoardService::board_switcher(caller, project, recent, q)`: every board of the project (`IBoardRepository` scan of id and name), ordered by `name` after `str::to_lowercase` [S158], ties by id; `boards` the first 200 (of those whose lowered name contains the lowered `q`, trimmed of `White_Space`; empty is no search, FR-PLT-006), `more` when others match. `recent`: the given ids that still name a board of the project, in the given order, at most 4 (`dto::RECENT_BOARDS`), empty with a search and unless the project has more than 10 boards. The one rule of the search: the WEBSITE always passes the boards of the cookie and the text as typed, and `planner.js` searches nothing (P, rmp #300). The WEBSITE marks the current board. | FR-KBN-053, FR-KBN-054, FR-KBN-058 |
 | (remembered board) | `IBoardService::remembered_board(caller, project, board: u16, filter: FilterInput) -> Option<RememberedBoard>`: `None` when the board is not a board of the project; otherwise the filter resolved in mode `Remembered`, view `Board`. The caller is permitted by the read check; the result selects only among what that check allows (BR-KBN-007). Envelope: [security.md](security.md#remembered-board-cookie). | FR-KBN-061, FR-KBN-063 |
 | `set_wip_limit` | `IBoardService::set_wip_limit(caller, project, board, column, &ColumnPatch)` → `BoardSummary`; level **W**, role `owner`. `wip_limit`: the JSON number as text, the JSON text or the WEBSITE form field, as received; `null` or an empty text clears. The business layer parses it (whole number, 1–65,535, [web-api.md](web-api.md#board-column-pages)), applies `Board::set_wip_limit`, writes the column and the `modify` `board` entry. | FR-KBN-036, FR-KBN-039 |
@@ -420,39 +420,139 @@ pub struct PlanningItem  { pub id: WorkItemId, pub kind: WorkItemKind, pub title
 | `ongoing` | The open Work Items with an assignee, whatever the assignee's current role or state. | FR-SPR-030, FR-WI-033 |
 | `completed` | The closed Work Items, with or without an assignee. | FR-SPR-030 |
 | Order | Ascending `id` in each group; each Work Item in exactly one. | FR-SPR-030, FR-SPR-032 |
-| Counts | The groups are whole, so their lengths are the counts. `open` counts the first two together, for the link to the open Work Items (FR-SPR-035); the closed ones and the total are those of `progress` (P, rmp #300). `progress`, `None` when there is no Work Item, is the `Progress` of the [Work Item tree](#work-item-tree) (LA28). | FR-SPR-031, FR-SPR-033, FR-SPR-034 |
+| Counts | The groups are whole, so their lengths are the counts. `open` counts the first two together, for the link to the open Work Items (FR-SPR-035); the closed ones and the total are those of `progress` (P, rmp #300). `progress`, `None` when there is no Work Item, is a [`Progress`](#progress) (LA28). | FR-SPR-031, FR-SPR-033, FR-SPR-034 |
 
 Build: the rows of `IWorkItemRepository::list_assigned` ([layered-architecture.md](layered-architecture.md#assigned-work-items)), one statement, so the groups and the counts are of one moment; then the `UserRef` of each distinct assignee. With no row, the Sprint or Release is looked up, and an unknown one is refused with `NOT_FOUND`; a row proves that it exists (foreign keys).
 
-## Work Item tree
-
-The Work Item tree of the project Overview page (FR-VIEW-019…027, BR-VIEW-001, BR-VIEW-002). (U, 2026-12-03; rmp #196) Built by the Views unit ([layered-architecture.md](layered-architecture.md#business-units)), operation `IViewService::work_item_tree(caller, project)`; WEBSITE only, no `/api/v1` resource ([web-api.md](web-api.md#decisions) W5).
+### Progress
 
 ```rust
-pub struct WorkItemTree     { pub roots: Vec<WorkItemTreeNode>, pub no_parent: Vec<WorkItemTreeNode> }
-pub struct WorkItemTreeNode { pub id: WorkItemId, pub kind: WorkItemKind, pub title: Title,
-                              pub depth: u8, pub progress: Option<Progress> }
-pub struct Progress         { pub closed: u32, pub total: u32, pub percent: u8 }   // 0 ≤ closed ≤ total, total ≥ 1
+pub struct Progress { pub closed: u32, pub total: u32, pub percent: u8 }   // 0 ≤ closed ≤ total, total ≥ 1
+```
+
+`percent` = ⌊100 × `closed` / `total`⌋ (FR-SPR-034). One function, `progress` of `internal/outputs.rs`, gives every `Progress`: of the planning items, of the children of a Work Item and of the [project overview](#project-overview). It gives `None` when `total` is 0.
+
+## Project overview
+
+The blocks of the project Overview page (FR-VIEW-019, FR-VIEW-106…121). Built by the Views unit ([layered-architecture.md](layered-architecture.md#business-units)), operation `IViewService::project_overview(caller, project)`, level **R**; WEBSITE only, no `/api/v1` resource ([web-api.md](web-api.md#decisions) W5). The description comes from `IProjectService::get_settings`, not from here. (Blocks, the four totals, order of My work, administrators: U, 2026-12-29; the rest: coordinator, 2026-12-29)
+
+```rust
+pub struct ProjectOverview { pub totals: WorkItemTotals, pub my_work: Option<MyWork>,
+                             pub sprint: OverviewSprint, pub issues: OpenIssues }
+pub struct WorkItemTotals  { pub open: KindCounts, pub ongoing: u32, pub blocked: u32,
+                             pub completed: KindCounts, pub progress: Option<Progress>,
+                             pub backlog: KindCounts, pub backlog_kinds: Vec<WorkItemKind>,
+                             pub velocity: Option<Velocity> }
+pub struct KindCounts      { pub total: u32, pub kinds: Vec<KindCount> }
+pub struct KindCount       { pub kind: WorkItemKind, pub count: u32,          // count ≥ 1
+                             pub start: u32, pub length: u32 }                // thousandths of the circle
+pub struct Velocity        { pub tenths: u32, pub sprints: u32 }     // sprints 1 to 5
+pub struct MyWork          { pub rows: Vec<WorkItemRowView>, pub total: u32, pub overdue: u32,
+                             pub unassigned: Option<UnassignedWork> }
+pub enum   UnassignedWork  { CurrentSprint, Project }
+pub enum   OverviewSprint  { Active(ActiveSprint), Next(Sprint), None }
+pub struct ActiveSprint    { pub sprint: Sprint, pub time: SprintTime, pub progress: Option<Progress>,
+                             pub unstarted: u32, pub ongoing: u32, pub completed: u32 }
+pub enum   SprintTime      { Left(u32), EndsToday, EndedAgo(u32) }   // whole days, ≥ 1
+pub struct OpenIssues      { pub items: Vec<PlanningItem>, pub total: u32 }
 ```
 
 | Field | Content | Source |
 |-------|---------|--------|
-| `roots` | The root nodes, each followed by its subtree in pre-order: first every open Epic by ascending `id`, then every open Defect, Refactoring and Spike together by ascending `id`. | FR-VIEW-021, FR-VIEW-022 items 1–2, FR-VIEW-023 |
-| `no_parent` | The nodes of the "No parent" group, each followed by its subtree in pre-order: every open Feature, User Story and Task without a parent, by ascending `id`. Empty: the page shows no group. | FR-VIEW-022 item 3 |
-| Subtree | Below a node, a node for each open child by ascending `id`, recursively. Closed Work Items and Issues are never nodes. | FR-VIEW-021, FR-VIEW-023, BR-VIEW-001 |
-| `depth` | 0 for each root node and for each top node of `no_parent`; a child's `depth` is its parent's + 1. A node has a child node exactly when the next node of the same list has `depth` + 1. | FR-VIEW-023 |
-| `title` | The Work Item's `title`; the node links to the Work Item from `id`. | FR-VIEW-024 |
-| `progress` | `Some` when the Work Item has at least one descendant Task at any depth, open or closed: `total` = their number, `closed` = those closed, `percent` = ⌊100 × `closed` / `total`⌋. One function, `progress` of `internal/outputs.rs`, gives every `Progress`: this one, that of the [planning items](#planning-items) and that of the children of a Work Item. `None` otherwise, so always for a Task. The group itself carries none. | FR-VIEW-025, BR-VIEW-002 |
-| Empty tree | `roots` and `no_parent` both empty: the page shows "No open Work Items" in place of the tree. | FR-VIEW-027 |
+| `totals` | The four cards ([below](#totals)), the same for every caller. | FR-VIEW-116 |
+| `my_work` | `None`: the block is not shown ([below](#who-sees-my-work)). | FR-VIEW-110 |
+| `MyWork::rows` | At most 10 `WorkItemRowView`, in the [order of My work](#order-of-my-work), of the open Work Items of every kind assigned to the caller. | FR-VIEW-107…109 |
+| `MyWork::total`, `overdue` | Counted over all of them, not over `rows`. | FR-VIEW-109 |
+| `MyWork::unassigned` | `Some` only when `total` is 0: `CurrentSprint` when the `active` Sprint has an open Work Item without an assignee, else `Project` when the project has one; `None` when there is none. | FR-VIEW-110 |
+| `sprint` | `Active`: the `active` Sprint. `Next`, without one: the `planned` Sprint of lowest `startdt`, then lowest `id`. `None`: neither exists. | FR-VIEW-111, FR-VIEW-113 |
+| `ActiveSprint::unstarted`, `ongoing`, `completed` | The sizes of the groups of the [planning items](#planning-items), by the same function. | FR-VIEW-111, FR-SPR-030 |
+| `ActiveSprint::progress` | The [`Progress`](#progress) over the Work Items of the Sprint; `None` without any. | FR-VIEW-111, FR-SPR-034 |
+| `ActiveSprint::time` | `enddt` − the current UTC date of the business clock: `Left` above 0, `EndsToday` at 0, `EndedAgo` below 0. The application words it and calculates nothing. | FR-VIEW-112, FR-PLT-005 |
+| `OpenIssues` | `items`: the first 5 open Issues by ascending `id`; `total`: all of them. | FR-VIEW-114 |
 
-Build, in the Views unit, from the rows of `IWorkItemRepository::list_outline` ([layered-architecture.md](layered-architecture.md#work-item-outline)): every non-Issue Work Item, open and closed, in ascending `id`, read once with a plain read after the read permission check.
+### Totals
 
-1. Parent lookup: binary search of a parent `id` in the ascending rows.
-2. Progress: for each Task row, walk its parent chain to the top and add 1 to `total` of every ancestor, and to `closed` too when the Task is closed. The chain has at most 3 links (`ck_work_items_hierarchy`, [database-schema.md](database-schema.md#project-database-planner_project)), so the pass is linear in the rows. Closed rows are read for this step: a closed Task, or a closed User Story holding Tasks, still counts for its open ancestors (FR-VIEW-025).
-3. Children: each open row with a parent becomes a child of that parent, in ascending `id`. The parent is open (BR-VIEW-001) and present: one statement reads one consistent snapshot ([S95](database-schema.md#sources)), in which `fk_work_items_parent` holds and a parent is never an Issue.
-4. Lists: `roots` and `no_parent` by the rules above, each node followed by its subtree in pre-order.
+FR-VIEW-116…121. They count Work Items of every kind.
 
-Rejected: a `WITH RECURSIVE` query counting each Task once per ancestor, plus a second query for the open nodes. Two statements instead of one, the same rows scanned, and the tree still assembled in Rust from a flat list. At NFR-PERF-005 the single read returns at most 10,000 rows.
+| Field | Content | Source |
+|-------|---------|--------|
+| `open` | The open Work Items. | FR-VIEW-117 |
+| `ongoing` | Those of `open` with an assignee, by the rule of the [planning items](#planning-items). | FR-VIEW-117, FR-SPR-030 |
+| `blocked` | Those of `open` that at least one open Issue blocks, each once. One can be in `ongoing` too. | FR-VIEW-117, FR-WI-009 |
+| `completed`, `progress` | The closed Work Items; their [`Progress`](#progress) among all of them, `None` without any. | FR-VIEW-118 |
+| `backlog` | The open Work Items in no Sprint, of `backlog_kinds` only. | FR-VIEW-119 |
+| `backlog_kinds` | The kinds of `WorkItemKind::may_join_sprint`, so neither `epic` nor `feature` (FR-SPR-011). Given out so that the link of the card names the kinds counted and no template lists them (LA34). | FR-VIEW-119, FR-VIEW-121 |
+| `KindCounts` | `total`, and the kinds above 0 in FR-WI-001 order. `start` and `length` are the slice of the donut, in thousandths of the circle ([below](#slices-of-a-donut)). | FR-VIEW-121 |
+| `velocity` | [Below](#average-velocity); `None` without a `closed` Sprint. | FR-VIEW-120 |
+
+#### Slices of a donut
+
+So that every kind can be seen and pointed at, a slice is not an exact share. (Coordinator, 2026-12-29) One function, `slice_lengths` of `internal/outputs.rs`, integer arithmetic only:
+
+| Aspect | Rule |
+|--------|------|
+| Least length | Every slice takes 42 thousandths: about 3.7 px of the ring of a donut of 36 px, 6.6 px at 64 px. |
+| The rest | What is left of the 1000 is shared among all the slices in proportion to their counts, rounded down; the units left go to the greatest remainders, the first kind among equals. |
+| Result | The lengths add up to 1000; a single kind takes 1000; a greater count never has a shorter slice than a smaller one; equal counts differ by 1 at most. `start` is the sum of the lengths before it. |
+| Example | 30, 45, 40, 60, 2, 20, 1, 12 of 210: 137, 184, 169, 232, 48, 105, 45, 80. |
+
+The counts stay exact in the tooltip and in the accessible name. Rejected: exact shares, whose slice of 1 % is under one pixel at 36 px, where Chromium answers with its neighbour.
+
+#### Average velocity
+
+| Aspect | Rule |
+|--------|------|
+| Sprints | The `closed` Sprints of greatest `enddt`, then greatest `id`: at most 5; `sprints` is how many. |
+| Of one Sprint | Its closed Work Items ÷ its days, `enddt` − `startdt` + 1. A Sprint without Work Items counts as 0. The days are at least 1 (`ck_sprints_dates`). |
+| Average | The mean of those ratios, not the ratio of the sums: each Sprint weighs the same, whatever its length. |
+| Rounding | Once, on the average: to a tenth, half up. `tenths` is an integer, so the application divides and rounds nothing. |
+| Dates | The **planned** ones. planner stores no activation or closing date-time of a Sprint (FR-PLT-009), so a Sprint closed early or late counts its planned days. |
+
+Rejected: the actual dates, from the `modify` entries of `state` in the audit log. The log is a record, not a source of the domain's data; entries older than project migration 2 have no `changes` ([database-schema.md](database-schema.md#project-migration-2-ms_dates_audit_changes)); and no index serves a search by the field changed.
+
+### Order of My work
+
+FR-VIEW-108. The sort key is (group, `planend` absent, `planend`, `id`), all ascending; the first group that applies counts:
+
+| Group | Work Item |
+|-------|-----------|
+| 1 | Overdue, by the one rule of `internal/rows.rs` (FR-KBN-040), whatever its Sprint |
+| 2 | Of the `active` Sprint; empty without one |
+| 3 | Every other |
+
+An open blocker is shown on the row and does not change the order. The order, the limit and the counts are the business layer's: the [read of the data layer](layered-architecture.md#open-work-items-of-an-assignee) applies none of them (LA34).
+
+### Who sees My work
+
+FR-VIEW-110. The visibility follows the caller's **role** in the project, through `may_be_assigned` of `internal/assignee.rs` (FR-WI-030), never the permission: `can_write`, `can_manage_settings` and the permission check are true for every administrator (FR-ACC-006, BR-ACC-003), who still needs a role to be assigned work. (U, 2026-12-29)
+
+| Caller | Open Work Items assigned | None assigned |
+|--------|--------------------------|---------------|
+| Role `owner` or `member`, administrator or not | `Some` with rows | `Some`, `total` 0, with `unassigned` |
+| Role `viewer`, administrator or not | `Some` with rows (FR-WI-033) | `None` |
+| Administrator without a role | `Some` with rows (FR-WI-033) | `None` |
+
+No other block depends on the caller.
+
+### Build of the overview
+
+One permission check (`Need::Read`) and every read in one transaction, on one connection, with plain reads, so the blocks come from one snapshot and cannot contradict one another. The number of statements does not depend on the number of Work Items. At most 14: permission check 3 (project, user, role), Sprints 1, grouped counts 1, blocked 1, My work 5 (the flat read, the rows, tags, open blockers, the caller's `users` row), open Issues 3 (page, `COUNT(*)`, assignees). Those that a block without rows does not need are not issued. Measured with the general log of MariaDB 11.8 (2026-12-29, `board_read.rs`): 8 for an empty project, 14 with every block filled, 14 with 21 times the Work Items.
+
+| Read | Gives |
+|------|-------|
+| The Sprints of the project, once | the `active` Sprint, the next `planned` one, the `closed` ones of the velocity, and the Sprint names of the rows |
+| The [grouped counts](layered-architecture.md#work-item-counts) of the Work Items | every field of `totals` but `blocked`; the three counts and `progress` of the `active` Sprint |
+| The [count of the blocked Work Items](layered-architecture.md#work-item-counts) | `totals.blocked` |
+| `list_open_of_assignee` for the caller ([layered-architecture.md](layered-architecture.md#open-work-items-of-an-assignee)): `id`, `planend`, Sprint | order, `total`, `overdue`, and the ids of the first 10 |
+| Those at most 10 Work Items, by primary key, then `rows::read` | `MyWork::rows`, put back in the order above |
+| `list_view`, open Issues, ascending, `limit` 5, with its total | `OpenIssues` |
+| No read of its own: `unstarted` of the `active` Sprint, then the open Work Items without an assignee. Only for an empty My work that is shown | `unassigned` |
+
+The numbers of `totals`, of the `active` Sprint and of `unassigned` come from the grouped counts, one source, so they cannot differ. `OpenIssues::total` comes from its own page, in the same snapshot, so it equals the count of `issue` in `open`.
+
+Rejected: one operation per block. Each repeats the permission check and reads another snapshot.
+
+**`IAuditService::project_audit` MUST NOT feed this page.** It is not a pure read: a call whose total counted 5,000 entries or more (`COUNTED_AT_MOST`, `crates/planner-business/src/audit.rs`) then stores the count, for which it takes X on the `projects` row, which every write to the project holds S ([Total of the audit log](data-integrity-and-concurrency.md#total-of-the-audit-log)). The lock is taken only if free and given back at once, but the Overview is the page the WEBSITE home opens (FR-PRJ-017), so each visit could ask for it. The page needs no total of the log either. A block of recent activity would need a read of its own, without a total.
 
 ## Audit entries
 

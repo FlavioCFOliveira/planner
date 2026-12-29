@@ -130,3 +130,17 @@ Verification (rmp #308, 2026-12-29):
 |-------|--------|----------|
 | Menu shown whole | Confirmed in headless Chrome at 320, 768 and 1440 px, with 0 and 1 rows, and in the drawer. Other browsers: open | Browser check of rmp #308 |
 | Page of 1,000 rows | Measured for the Work Item list, single runs of a debug build. Other lists: open | [web-api.md](web-api.md#cost-of-an-offset); `planner-server/tests/board_read.rs` `nfr_perf_003_a_page_of_1000_rows` |
+
+### TOQ-064: Unverified claims of the Overview page
+
+| Claim | Where | Check |
+|-------|-------|-------|
+| The scroll timeline of `.planner-long` shows the control of a long text exactly when the clamp cuts the text, at every width, and the text can always be opened whole | [architecture.md](architecture.md#overview-page) | Browser check in Chrome, Firefox and Safari, with a short and a long text |
+
+Verification (2026-12-29), signed in on the real server under the SE7 policy:
+
+| Claim | Result | Evidence |
+|-------|--------|----------|
+| Control shown exactly when the clamp cuts the text | Confirmed in Chromium 159.0 (short, medium and long texts, at widths from 320 to 1920 px), Firefox 162.0 (short and long, at five widths from 500 to 1920 px) and WebKitGTK 2.52.6 (the same texts, at five widths from 320 to 1920 px) | Browser check: the control is visible if and only if the text is higher than its box |
+| The text can always be opened whole | Confirmed in the three; by keyboard, with Enter and Space, in Chromium and Firefox. With the `@supports` block removed in Chromium, as in a browser without scroll timelines, the control always shows and opens the text | Browser check |
+| Safari | Open: WebKitGTK shares its engine but is not Safari | Browser check in Safari on macOS and iOS |
