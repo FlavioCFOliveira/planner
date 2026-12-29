@@ -10,6 +10,8 @@
     writer, the checkboxes of the bulk edit, which the stylesheet shows WHILE it is on, and its
     panel, whose fields `planner.js` loads (FR-VIEW-090 to FR-VIEW-103). -#}
 <h1 class="visually-hidden">Work Items</h1>
+{%- let selector = "State" %}
+{%- let (ascending, descending) = ("oldest first", "newest first") +%}
 <div class="board-topbar wi-list-topbar">
 {%+ include "fragments/list_states.html" %}
 {%- let bar = self.bar() %}

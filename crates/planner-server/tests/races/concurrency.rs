@@ -27,7 +27,7 @@ use planner_business_contracts::dto::BoardSummary;
 use planner_business_contracts::dto::{
     BoardPatch, BulkEditInput, CardMoveInput, MemberPatch, NewBoardInput, NewColumnInput,
     NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, PageInput,
-    TagApplication, TagPatch, UserInput, WorkItemListInput, WorkItemPatch,
+    PlanningListInput, TagApplication, TagPatch, UserInput, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, ErrorExtension, ErrorKind};
 use planner_business_contracts::services::access::IAccessService;
@@ -232,10 +232,11 @@ impl World {
             .server
             .services()
             .access()
-            .list_members(&self.admin_caller, P, &PageInput::default())
+            .list_members(&self.admin_caller, P, &PlanningListInput::default())
             .await
             .expect("list members");
         members
+            .page
             .items
             .iter()
             .filter(|m| m.role == Role::Owner)
@@ -602,13 +603,17 @@ async fn two_adds_of_one_user_race() {
             .list_members(
                 &world.owner_caller,
                 P,
-                &PageInput {
-                    limit: Some("200".to_owned()),
-                    ..PageInput::default()
+                &PlanningListInput {
+                    page: PageInput {
+                        limit: Some("200".to_owned()),
+                        ..PageInput::default()
+                    },
+                    ..PlanningListInput::default()
                 },
             )
             .await
-            .expect("list members");
+            .expect("list members")
+            .page;
         let roles: Vec<Role> = members
             .items
             .iter()
@@ -1073,7 +1078,7 @@ async fn same_name_violations(direct: &Direct) -> Vec<(u32, Vec<String>)> {
     let project = World::project();
     let mut tx = direct.begin().await;
     let tags = TagRepository::new(direct.pool())
-        .list_locked(&mut tx, &project, &TagFilter {}, LockMode::Shared)
+        .list_locked(&mut tx, &project, &TagFilter::default(), LockMode::Shared)
         .await
         .expect("read the tags");
     let assignments = WorkItemTagRepository::new(direct.pool())
@@ -1700,9 +1705,10 @@ async fn owners_of(world: &World, project: &str) -> Vec<u32> {
         .server
         .services()
         .access()
-        .list_members(&world.admin_caller, project, &PageInput::default())
+        .list_members(&world.admin_caller, project, &PlanningListInput::default())
         .await
         .expect("list members")
+        .page
         .items
         .iter()
         .filter(|m| m.role == Role::Owner)

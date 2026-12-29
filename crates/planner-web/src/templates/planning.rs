@@ -17,28 +17,30 @@ use planner_business_contracts::dto::{
 use planner_domain::entities::{Release, Sprint};
 use planner_domain::enums::{ReleaseState, SprintState};
 
-use super::filter_bar::{StateBar, StateLink, StateListUrl};
+use super::filter_bar::{FieldBar, FieldListUrl, StateLink};
 use super::filters;
 use super::layout::PageCaller;
 use super::pagination::{ListAt, PageBlock};
 use super::planning_items::PlanningSection;
 use super::urls::project_url;
-use crate::filter::StateQuery;
+use crate::filter::{FieldQuery, ListField};
 
 /// The canonical query of the filter applied to the Sprint list (FR-SPR-044).
 #[must_use]
-pub fn sprint_query(list: &SprintListView) -> StateQuery<'_> {
-    StateQuery {
-        state: list.state.map(SprintState::as_str),
+pub fn sprint_query(list: &SprintListView) -> FieldQuery<'_> {
+    FieldQuery {
+        field: ListField::STATE,
+        value: list.state.map(SprintState::as_str),
         search: list.search.as_deref(),
     }
 }
 
 /// The canonical query of the filter applied to the Release list (FR-REL-032).
 #[must_use]
-pub fn release_query(list: &ReleaseListView) -> StateQuery<'_> {
-    StateQuery {
-        state: list.state.map(ReleaseState::as_str),
+pub fn release_query(list: &ReleaseListView) -> FieldQuery<'_> {
+    FieldQuery {
+        field: ListField::STATE,
+        value: list.state.map(ReleaseState::as_str),
         search: list.search.as_deref(),
     }
 }
@@ -81,8 +83,8 @@ pub struct SprintsPage<'a> {
 impl SprintsPage<'_> {
     /// The filter bar, whose links keep the order and the page size (FR-SPR-043, FR-SPR-044).
     #[must_use]
-    pub fn bar(&self) -> StateBar<'_> {
-        StateBar::new(
+    pub fn bar(&self) -> FieldBar<'_> {
+        FieldBar::new(
             project_url(&self.project.name, "/sprints"),
             sprint_query(self.list),
             SprintState::LITERALS,
@@ -92,7 +94,7 @@ impl SprintsPage<'_> {
 
     /// The state selector: `Active`, `Planned`, `Closed` and `All` (FR-SPR-042).
     #[must_use]
-    pub fn states(&self) -> [StateLink<StateListUrl<'_>>; 4] {
+    pub fn states(&self) -> [StateLink<FieldListUrl<'_>>; 4] {
         let bar = self.bar();
         [
             bar.link(Some(SprintState::Active.as_str()), self.list.active),
@@ -104,7 +106,7 @@ impl SprintsPage<'_> {
 
     /// The list in the other order (FR-SPR-041).
     #[must_use]
-    pub fn other_order(&self) -> StateListUrl<'_> {
+    pub fn other_order(&self) -> FieldListUrl<'_> {
         self.bar().other_order()
     }
 
@@ -117,7 +119,7 @@ impl SprintsPage<'_> {
     /// The pagination block of the list, whose links keep the filter and the order (FR-PLT-027,
     /// FR-SPR-044).
     #[must_use]
-    pub fn block(&self) -> PageBlock<StateListUrl<'_>> {
+    pub fn block(&self) -> PageBlock<FieldListUrl<'_>> {
         self.bar().block(&self.list.page)
     }
 }
@@ -216,8 +218,8 @@ pub struct ReleasesPage<'a> {
 impl ReleasesPage<'_> {
     /// The filter bar, as [`SprintsPage::bar`].
     #[must_use]
-    pub fn bar(&self) -> StateBar<'_> {
-        StateBar::new(
+    pub fn bar(&self) -> FieldBar<'_> {
+        FieldBar::new(
             project_url(&self.project.name, "/releases"),
             release_query(self.list),
             ReleaseState::LITERALS,
@@ -227,7 +229,7 @@ impl ReleasesPage<'_> {
 
     /// The state selector: `Unreleased`, `Released` and `All` (FR-REL-032).
     #[must_use]
-    pub fn states(&self) -> [StateLink<StateListUrl<'_>>; 3] {
+    pub fn states(&self) -> [StateLink<FieldListUrl<'_>>; 3] {
         let bar = self.bar();
         [
             bar.link(
@@ -241,7 +243,7 @@ impl ReleasesPage<'_> {
 
     /// The list in the other order.
     #[must_use]
-    pub fn other_order(&self) -> StateListUrl<'_> {
+    pub fn other_order(&self) -> FieldListUrl<'_> {
         self.bar().other_order()
     }
 
@@ -253,7 +255,7 @@ impl ReleasesPage<'_> {
 
     /// The pagination block of the list, as [`SprintsPage::block`].
     #[must_use]
-    pub fn block(&self) -> PageBlock<StateListUrl<'_>> {
+    pub fn block(&self) -> PageBlock<FieldListUrl<'_>> {
         self.bar().block(&self.list.page)
     }
 }

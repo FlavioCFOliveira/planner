@@ -1,0 +1,50 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT CAST(COUNT(IF(t.`role` = 'owner', 1, NULL)) AS UNSIGNED) AS `owner!: u64`, CAST(COUNT(IF(t.`role` = 'member', 1, NULL)) AS UNSIGNED) AS `member!: u64`, CAST(COUNT(IF(t.`role` = 'viewer', 1, NULL)) AS UNSIGNED) AS `viewer!: u64` FROM `planner`.`project_roles` AS t JOIN `planner`.`users` AS u ON u.`id` = t.`user_id` WHERE t.`project_id` = ? AND (? IS NULL OR t.`role` = ?) AND (? IS NULL OR t.`user_id` = ?) AND (? IS NULL OR COALESCE(u.`displayname`, u.`name`) COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR u.`email` COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') AND NOT ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owner!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "member!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "viewer!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6aa8436ea48b2c7f9bd5643f55ec876be4690911c0667f8a90fdb0822847ae9d"
+}

@@ -19,12 +19,12 @@ use planner_business_contracts::dto::{
     BulkEditFields, BulkEditInput, BulkEditParents, CardColumnView, CardMoveInput, CardPageInput,
     CardPlace, CardPlacesView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch,
     CreationOptions, EmptyPlanningList, FilterField, FilterInput, FilterOp, GanttFilterInput,
-    KindCounts, LinkRole, ListOrder, NewBoardInput, NewColumnInput, NewCommentInput,
-    NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput, NewWorkItemInput, OpenIssues,
-    OverviewSprint, PageInput, PlanningItem, PlanningItems, PlanningListInput, PlanningTarget,
-    Progress, ProjectOverview, ReleaseInput, ReleaseListView, ReleasePatch, SprintListView,
-    SprintPatch, SprintTime, TagPatch, UnassignedWork, UserInput, WorkItemCandidates,
-    WorkItemListInput, WorkItemPatch, WorkItemTotals,
+    KindCounts, LinkRole, ListOrder, MemberListView, MemberPatch, NewBoardInput, NewColumnInput,
+    NewCommentInput, NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput,
+    NewWorkItemInput, OpenIssues, OverviewSprint, PageInput, PlanningItem, PlanningItems,
+    PlanningListInput, PlanningTarget, Progress, ProjectOverview, ReleaseInput, ReleaseListView,
+    ReleasePatch, SprintListView, SprintPatch, SprintTime, TagListView, TagPatch, UnassignedWork,
+    UserInput, WorkItemCandidates, WorkItemListInput, WorkItemPatch, WorkItemTotals,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -37,7 +37,9 @@ use planner_business_contracts::services::sprints::ISprintService as _;
 use planner_business_contracts::services::tags::ITagService as _;
 use planner_business_contracts::services::views::IViewService as _;
 use planner_business_contracts::services::work_items::IWorkItemService as _;
-use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepository};
+use planner_data::capabilities::{
+    CentralScope, ICreateRepository, IReadRepository, IUpdateRepository,
+};
 use planner_data::error::DataError;
 use planner_data::migrator::{
     CatalogueDescription, ISchemaMigrator as _, MigrationChecksum, MigrationDescription,
@@ -46,13 +48,13 @@ use planner_data::migrator::{
 use planner_data::page::{Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore as _, PhotoFileName};
 use planner_data::repositories::BoardCardFilter;
-use planner_domain::entities::{NewProject, Session};
+use planner_domain::entities::{NewProject, NewUser, Session, Tag};
 use planner_domain::enums::{
     AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, ReleaseState, Role,
-    SprintState, WorkItemKind,
+    SprintState, TagType, WorkItemKind,
 };
 use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId, UserId};
-use planner_domain::values::{PhotoKey, ProjectName, SessionIdHash};
+use planner_domain::values::{IdpSubject, Name200, PhotoKey, ProjectName, SessionIdHash};
 use support::*;
 
 // =============================================================================================
@@ -7761,4 +7763,575 @@ async fn fr_view_041_the_parent_suggestions_are_those_of_the_free_text() {
         assert_eq!(listed(&q).await, want, "the list, {q:?}");
         assert_eq!(suggested(&q).await, want, "the suggestions, {q:?}");
     }
+}
+
+// =============================================================================================
+// The tag list and the member list
+// =============================================================================================
+
+/// The tag list, read by the viewer.
+async fn tag_list(p: &Proj, input: &PlanningListInput) -> TagListView {
+    p.w.tags_unit()
+        .list_tags(&p.viewer_c(), p.name, input)
+        .await
+        .expect("tags")
+}
+
+/// The ids of the page, its total and the counts `simple`, `scoped` and `all`.
+fn tag_figures(view: &TagListView) -> (Vec<u16>, u32, [u32; 3]) {
+    (
+        view.page.items.iter().map(|tag| tag.id.get()).collect(),
+        view.page.total,
+        [view.simple, view.scoped, view.all],
+    )
+}
+
+/// The tags `frontend`, `prioridade::1-critica`, `prioridade::2_alta` and `prioridade`.
+async fn four_tags(p: &Proj) -> [u16; 4] {
+    [
+        p.tag("frontend", None).await,
+        p.tag("prioridade", Some("1-critica")).await,
+        p.tag("prioridade", Some("2_alta")).await,
+        p.tag("prioridade", None).await,
+    ]
+}
+
+/// BR-TAG-004, FR-TAG-022: the type and the free text over the written form, alone and together,
+/// the total of the filtered list, and the counts under the filter without its type.
+#[tokio::test]
+async fn br_tag_004_the_tag_list_is_filtered_and_counted() {
+    let p = Proj::new().await;
+    let [front, one, two, plain] = four_tags(&p).await;
+    let every = vec![front, plain, one, two];
+    let by_id = format!("#{plain}");
+    let padded = format!(" #000{plain} ");
+    for (filter, ids, counts) in [
+        (&[][..], every.clone(), [2, 2, 4]),
+        (&[("type", "simple")], vec![front, plain], [2, 2, 4]),
+        (&[("type", "scoped")], vec![one, two], [2, 2, 4]),
+        // The same value given twice counts once.
+        (
+            &[("type", "scoped"), ("type", "scoped")],
+            vec![one, two],
+            [2, 2, 4],
+        ),
+        (
+            &[("search", " PRIORIDADE ")],
+            vec![plain, one, two],
+            [1, 2, 3],
+        ),
+        (
+            &[("search", " PRIORIDADE "), ("type", "scoped")],
+            vec![one, two],
+            [1, 2, 3],
+        ),
+        // Across the separator, and the separator alone.
+        (&[("search", "prioridade::1")], vec![one], [0, 1, 1]),
+        (&[("search", "e::2")], vec![two], [0, 1, 1]),
+        (&[("search", "::")], vec![one, two], [0, 2, 2]),
+        (&[("search", "Alta")], vec![two], [0, 1, 1]),
+        (
+            &[("search", "frontend"), ("type", "scoped")],
+            vec![],
+            [1, 0, 1],
+        ),
+        (&[("search", "_")], vec![two], [0, 1, 1]),
+        (&[("search", "%")], vec![], [0, 0, 0]),
+        (&[("search", "crítica")], vec![], [0, 0, 0]),
+        (&[("search", by_id.as_str())], vec![plain], [1, 0, 1]),
+        (&[("search", padded.as_str())], vec![plain], [1, 0, 1]),
+        (&[("search", "#999")], vec![], [0, 0, 0]),
+        (&[("search", "#65536")], vec![], [0, 0, 0]),
+        (&[("search", "#99999999999999999999999")], vec![], [0, 0, 0]),
+        (&[("search", " \t ")], every, [2, 2, 4]),
+    ] {
+        let view = tag_list(&p, &planning_input(filter)).await;
+        let total = u32::try_from(ids.len()).expect("small");
+        assert_eq!(tag_figures(&view), (ids, total, counts), "{filter:?}");
+        assert_eq!(
+            view.empty,
+            (total == 0).then_some(EmptyPlanningList::Filter),
+            "{filter:?}"
+        );
+    }
+    let applied = tag_list(
+        &p,
+        &planning_input(&[("type", "scoped"), ("search", " PRIO ")]),
+    )
+    .await;
+    assert_eq!(applied.tag_type, Some(TagType::Scoped));
+    assert_eq!(applied.search.as_deref(), Some("PRIO"));
+}
+
+/// A user with the `name`, the `displayname` and the `email` given.
+async fn person(
+    p: &Proj,
+    sub: &str,
+    name: Option<&str>,
+    display: Option<&str>,
+    email: Option<&str>,
+) -> u32 {
+    let new = NewUser::from_idp(IdpSubject::new(sub).expect("subject"), name, email, false);
+    let id =
+        p.w.users
+            .create(None, &CentralScope, &new)
+            .await
+            .expect("create user");
+    if let Some(display) = display {
+        let mut user = p.w.get_user(id).await;
+        user.displayname = Some(Name200::new(display).expect("name"));
+        p.w.users
+            .update(None, &CentralScope, &user)
+            .await
+            .expect("update user");
+    }
+    id.get()
+}
+
+/// The project `team`, whose members are, in the order added: the owner `José Ribeiro`; the member
+/// `ana`, whose `name` is `Maria Costa`; and a viewer without a name. The ids are in another order.
+async fn team(p: &Proj) -> [u32; 3] {
+    let ana = person(
+        p,
+        "a",
+        Some("Maria Costa"),
+        Some("ana"),
+        Some("ana@example.com"),
+    )
+    .await;
+    let jose = person(p, "j", Some("José Ribeiro"), None, None).await;
+    let nameless = person(p, "n", None, None, Some("x_1@example.com")).await;
+    let project = p.w.project("team").await;
+    for (id, role) in [
+        (jose, Role::Owner),
+        (ana, Role::Member),
+        (nameless, Role::Viewer),
+    ] {
+        p.w.role(project, UserId::new(id).expect("id"), role).await;
+    }
+    [jose, ana, nameless]
+}
+
+/// The member list of `team`, read by the administrator.
+async fn member_list(p: &Proj, input: &PlanningListInput) -> MemberListView {
+    p.w.access()
+        .list_members(&p.admin_c(), "team", input)
+        .await
+        .expect("members")
+}
+
+/// The user ids of the page, its total and the counts `owner`, `member`, `viewer` and `all`.
+fn member_figures(view: &MemberListView) -> (Vec<u32>, u32, [u32; 4]) {
+    (
+        view.page.items.iter().map(|m| m.user.id.get()).collect(),
+        view.page.total,
+        [view.owner, view.member, view.viewer, view.all],
+    )
+}
+
+/// BR-ACC-004, FR-ACC-028: the role and the free text, over the name to display and the `email`
+/// without letter case and accents, alone and together, and the counts under the filter without its
+/// role. The order is that of the names to display.
+#[tokio::test]
+async fn br_acc_004_the_member_list_is_filtered_and_counted() {
+    let p = Proj::new().await;
+    let [jose, ana, nameless] = team(&p).await;
+    let every = vec![ana, jose, nameless];
+    let by_id = format!("#{nameless}");
+    let shown = format!("User #{nameless}");
+    let outsider = format!("#{}", p.outsider.get());
+    for (filter, ids, counts) in [
+        (&[][..], every.clone(), [1, 1, 1, 3]),
+        (&[("role", "owner")], vec![jose], [1, 1, 1, 3]),
+        (&[("role", "member")], vec![ana], [1, 1, 1, 3]),
+        (&[("role", "viewer")], vec![nameless], [1, 1, 1, 3]),
+        (&[("search", " JOSE ")], vec![jose], [1, 0, 0, 1]),
+        (&[("search", "josé")], vec![jose], [1, 0, 0, 1]),
+        (&[("search", "Ána")], vec![ana], [0, 1, 0, 1]),
+        (&[("search", "example")], vec![ana, nameless], [0, 1, 1, 2]),
+        (
+            &[("search", "example"), ("role", "member")],
+            vec![ana],
+            [0, 1, 1, 2],
+        ),
+        (
+            &[("search", "example"), ("role", "owner")],
+            vec![],
+            [0, 1, 1, 2],
+        ),
+        // The `name` behind a `displayname` is not shown, so not searched.
+        (&[("search", "costa")], vec![], [0, 0, 0, 0]),
+        (&[("search", "_")], vec![nameless], [0, 0, 1, 1]),
+        (&[("search", "%")], vec![], [0, 0, 0, 0]),
+        (&[("search", by_id.as_str())], vec![nameless], [0, 0, 1, 1]),
+        (&[("search", shown.as_str())], vec![], [0, 0, 0, 0]),
+        // A user of the platform who is not a member, and ids beyond the range.
+        (&[("search", outsider.as_str())], vec![], [0, 0, 0, 0]),
+        (&[("search", "#16777216")], vec![], [0, 0, 0, 0]),
+        (&[("search", "#99999999999999999999")], vec![], [0, 0, 0, 0]),
+        // No minimum length.
+        (&[("search", "x")], vec![ana, nameless], [0, 1, 1, 2]),
+        (&[("search", " ")], every, [1, 1, 1, 3]),
+    ] {
+        let view = member_list(&p, &planning_input(filter)).await;
+        let total = u32::try_from(ids.len()).expect("small");
+        assert_eq!(member_figures(&view), (ids, total, counts), "{filter:?}");
+        assert_eq!(
+            view.empty,
+            (total == 0).then_some(EmptyPlanningList::Filter),
+            "{filter:?}"
+        );
+    }
+    let applied = member_list(
+        &p,
+        &planning_input(&[("role", "member"), ("search", " Ana ")]),
+    )
+    .await;
+    assert_eq!(applied.role, Some(Role::Member));
+    assert_eq!(applied.search.as_deref(), Some("Ana"));
+}
+
+/// FR-TAG-022, FR-ACC-028: the pages of the filtered lists in both orders, a page beyond the end
+/// included; a change of role keeps the place of a member.
+#[tokio::test]
+async fn fr_acc_028_the_pages_of_the_tag_and_member_lists() {
+    let p = Proj::new().await;
+    let [_, one, two, plain] = four_tags(&p).await;
+    let [jose, ana, nameless] = team(&p).await;
+    let patch = MemberPatch {
+        role: Some(Some("owner".into())),
+    };
+    p.w.access()
+        .update_member(&p.admin_c(), "team", &UserInput::from(ana), &patch)
+        .await
+        .expect("a second owner");
+    for (order, offset, tags, members) in [
+        (None, "0", vec![plain, one], vec![ana, jose]),
+        (Some("asc"), "2", vec![two], vec![nameless]),
+        (Some("desc"), "0", vec![two, one], vec![nameless, jose]),
+        (Some("desc"), "2", vec![plain], vec![ana]),
+        (Some("asc"), "4", vec![], vec![]),
+    ] {
+        let asked = |filter: &[(&str, &str)]| {
+            let mut input = planning_input(filter);
+            input.page.limit = Some("2".to_owned());
+            input.page.offset = Some(offset.to_owned());
+            input.page.order = order.map(str::to_owned);
+            input
+        };
+        let empty = tags.is_empty().then_some(EmptyPlanningList::Filter);
+        let view = tag_list(&p, &asked(&[("search", "prioridade")])).await;
+        assert_eq!(tag_figures(&view), (tags, 3, [1, 2, 3]));
+        assert_eq!(view.empty, empty);
+        let view = member_list(&p, &asked(&[])).await;
+        assert_eq!(member_figures(&view), (members, 3, [2, 0, 1, 3]));
+        assert_eq!(view.empty, empty);
+        assert_eq!(view.page.limit, 2);
+        assert_eq!(view.page.order.map(ListOrder::as_param), order);
+    }
+}
+
+/// FR-ACC-028: by the name to display, letter case and accents ignored, equal names by user id; a
+/// member without a name as `User #<id>`; `desc` is the exact reverse, and a new name moves the
+/// member.
+#[tokio::test]
+async fn fr_acc_028_the_members_are_ordered_by_name() {
+    let p = Proj::new().await;
+    let project = p.w.project("team").await;
+    let mut ids = Vec::new();
+    for (sub, name, display) in [
+        ("m1", Some("Álvaro"), None),
+        ("m2", None, None),
+        ("m3", Some("ana"), None),
+        ("m4", Some("bruno"), None),
+        ("m5", Some("Zita"), Some("Ana")),
+        ("m6", Some("Vera"), None),
+    ] {
+        let id = person(&p, sub, name, display, None).await;
+        ids.push(id);
+    }
+    // Added in the reverse order.
+    for id in ids.iter().rev() {
+        let id = UserId::new(*id).expect("id");
+        p.w.role(project, id, Role::Viewer).await;
+    }
+    let of = |at: &[usize]| -> Vec<u32> { at.iter().map(|i| ids[*i]).collect() };
+    let listed = async |order: &str| {
+        let mut input = planning_input(&[]);
+        input.page.order = Some(order.to_owned());
+        member_figures(&member_list(&p, &input).await).0
+    };
+    assert_eq!(listed("asc").await, of(&[0, 2, 4, 3, 1, 5]));
+    assert_eq!(listed("desc").await, of(&[5, 1, 3, 4, 2, 0]));
+    let mut user = p.w.get_user(UserId::new(ids[0]).expect("id")).await;
+    user.displayname = Some(Name200::new("Zé").expect("name"));
+    p.w.users
+        .update(None, &CentralScope, &user)
+        .await
+        .expect("a new name");
+    assert_eq!(listed("asc").await, of(&[2, 4, 3, 1, 5, 0]));
+}
+
+/// FR-TAG-022: by `name`, then by `value`, each by code point: the written form does not order.
+#[tokio::test]
+async fn fr_tag_022_the_tags_are_ordered_by_name_and_value() {
+    let p = Proj::new().await;
+    for (name, value) in [
+        ("ab", None),
+        ("qa-x", None),
+        ("qa", Some("b")),
+        ("a", Some("z")),
+        ("qa", Some("a")),
+        ("qa", None),
+    ] {
+        p.tag(name, value).await;
+    }
+    let mut want = ["a::z", "ab", "qa", "qa::a", "qa::b", "qa-x"];
+    for order in [None, Some("desc")] {
+        let mut input = planning_input(&[]);
+        input.page.order = order.map(str::to_owned);
+        let view = tag_list(&p, &input).await;
+        let written = view.page.items.iter().map(Tag::written);
+        assert_eq!(written.collect::<Vec<_>>(), want, "{order:?}");
+        want.reverse();
+    }
+}
+
+/// Why the tag and the member lists are empty, as the other planning lists.
+#[tokio::test]
+async fn fr_tag_022_why_the_tag_and_member_lists_are_empty() {
+    use planner_business_contracts::dto::EmptyPlanningList::{Filter, Project};
+    let p = Proj::new().await;
+    p.w.project("team").await;
+    for (filter, empty) in [(&[][..], Project), (&[("search", "x")], Filter)] {
+        let input = planning_input(filter);
+        assert_eq!(tag_list(&p, &input).await.empty, Some(empty));
+        assert_eq!(member_list(&p, &input).await.empty, Some(empty));
+    }
+    let simple = tag_list(&p, &planning_input(&[("type", "simple")])).await;
+    assert_eq!(simple.empty, Some(Filter));
+    p.tag("a", None).await;
+    assert_eq!(tag_list(&p, &planning_input(&[])).await.empty, None);
+}
+
+/// FR-TAG-022, FR-ACC-028: the refusals of the two filters name the key and the value given, and
+/// state the values accepted; the field of one list is unknown to the other.
+#[tokio::test]
+async fn fr_tag_022_the_refusals_of_the_tag_and_member_filters() {
+    let p = Proj::new().await;
+    let (tags, access) = (p.w.tags_unit(), p.w.access());
+    let caller = p.viewer_c();
+    let refused = async |filter: &[(&str, &str)]| {
+        let input = planning_input(filter);
+        let of_tags = tags.list_tags(&caller, p.name, &input).await;
+        let of_members = access.list_members(&caller, p.name, &input).await;
+        [
+            (of_tags.expect_err("refused"), "FR-TAG-022"),
+            (of_members.expect_err("refused"), "FR-ACC-028"),
+        ]
+        .map(|(error, requirement)| {
+            assert_eq!(error.code(), Code::ValidationFailed, "{filter:?}");
+            let entries: Vec<_> = error
+                .errors()
+                .iter()
+                .map(|e| {
+                    assert_eq!(e.requirement, requirement, "{filter:?}");
+                    (e.field.to_string(), e.code, e.value.clone())
+                })
+                .collect();
+            (entries, error.detail().to_owned())
+        })
+    };
+    let entry = |field: &str, code: FieldCode, value: Option<&str>| {
+        (field.to_owned(), code, value.map(str::to_owned))
+    };
+    for (field, own, values, wrong) in [
+        ("type", 0, "simple, scoped", ["Scoped", "other", ""]),
+        ("role", 1, "owner, member, viewer", ["Owner", "admin", ""]),
+    ] {
+        for value in wrong {
+            let answers = refused(&[(field, value)]).await;
+            let (entries, detail) = &answers[own];
+            assert_eq!(
+                *entries,
+                [entry(field, FieldCode::Malformed, Some(value))],
+                "{field} {value:?}"
+            );
+            assert!(detail.contains(values), "{detail}");
+            let (entries, _) = &answers[1 - own];
+            assert_eq!(*entries, [entry(field, FieldCode::UnknownField, None)]);
+        }
+        let (not, or) = (format!("not[{field}]"), format!("or[{field}]"));
+        let input = [(not.as_str(), "x"), (or.as_str(), "y")];
+        let (entries, _) = &refused(&input).await[own];
+        assert_eq!(
+            *entries,
+            [
+                entry(&not, FieldCode::OperatorNotAllowed, None),
+                entry(&or, FieldCode::OperatorNotAllowed, None),
+            ]
+        );
+    }
+    let single = |field| entry(field, FieldCode::SingleValue, None);
+    let [of_tags, _] = refused(&[
+        ("type", "simple"),
+        ("type", "scoped"),
+        ("search", "a"),
+        ("search", "b"),
+    ])
+    .await;
+    assert_eq!(of_tags.0, [single("type"), single("search")]);
+    let [_, of_members] = refused(&[("role", "owner"), ("role", "viewer")]).await;
+    assert_eq!(of_members.0, [single("role")]);
+    for key in ["state", "not[search]", "kind"] {
+        for (entries, _) in refused(&[(key, "x")]).await {
+            assert_eq!(entries, [entry(key, FieldCode::UnknownField, None)]);
+        }
+    }
+}
+
+/// FR-TAG-022, FR-ACC-028: every role reads the lists; the page is judged before the role, and the
+/// role before the filter.
+#[tokio::test]
+async fn fr_tag_022_who_reads_the_tag_and_member_lists() {
+    let p = Proj::new().await;
+    let (tags, access) = (p.w.tags_unit(), p.w.access());
+    let all = planning_input(&[]);
+    for caller in [p.owner_c(), p.member_c(), p.viewer_c(), p.admin_c()] {
+        let view = tags.list_tags(&caller, p.name, &all).await.expect("tags");
+        assert_eq!(view.page.total, 0);
+        let view = access
+            .list_members(&caller, p.name, &all)
+            .await
+            .expect("members");
+        assert_eq!(view.page.total, 3);
+    }
+    let outsider = p.outsider_c();
+    let mut wrong = planning_input(&[("colour", "x")]);
+    assert_role_refusal(
+        tags.list_tags(&outsider, p.name, &wrong).await,
+        None,
+        Role::Viewer,
+    );
+    assert_role_refusal(
+        access.list_members(&outsider, p.name, &wrong).await,
+        None,
+        Role::Viewer,
+    );
+    assert_code(
+        tags.list_tags(&outsider, "nowhere", &all).await,
+        Code::NotFound,
+    );
+    assert_code(
+        access.list_members(&outsider, "nowhere", &all).await,
+        Code::NotFound,
+    );
+    wrong.page.limit = Some("0".to_owned());
+    assert_field(
+        tags.list_tags(&outsider, p.name, &wrong).await,
+        "limit",
+        FieldCode::OutOfRange,
+    );
+    assert_field(
+        access.list_members(&outsider, p.name, &wrong).await,
+        "limit",
+        FieldCode::OutOfRange,
+    );
+}
+
+/// FR-ACC-030, FR-IDN-006: whether a member has a photo, in the list and in the answer of every
+/// operation that returns a member.
+#[tokio::test]
+async fn fr_acc_030_a_member_tells_whether_it_has_a_photo() {
+    let p = Proj::new().await;
+    let access = p.w.access();
+    let owner = p.owner_c();
+    let mut row = p.w.get_user(p.outsider).await;
+    row.photo = Some(PhotoKey::new([7; 16]));
+    p.w.users
+        .update(None, &CentralScope, &row)
+        .await
+        .expect("photo");
+    let input = NewMemberInput {
+        user: Some(UserInput::from(p.outsider.get())),
+        role: Some("viewer".into()),
+    };
+    let added = access
+        .add_member(&owner, p.name, &input)
+        .await
+        .expect("added");
+    let patch = MemberPatch {
+        role: Some(Some("member".into())),
+    };
+    let user = UserInput::from(p.outsider.get());
+    let changed = access
+        .update_member(&owner, p.name, &user, &patch)
+        .await
+        .expect("changed");
+    let read = access
+        .get_member(&owner, p.name, &user)
+        .await
+        .expect("read");
+    assert!(added.has_photo && changed.has_photo);
+    assert_eq!(read, changed);
+    let list = access
+        .list_members(&owner, p.name, &planning_input(&[]))
+        .await
+        .expect("members");
+    // The list is ordered by name (FR-ACC-028), which is not what this test is about.
+    let mut photos: Vec<_> = list
+        .page
+        .items
+        .iter()
+        .map(|m| (m.user.id, m.has_photo))
+        .collect();
+    let mut want = [
+        (p.owner, false),
+        (p.member, false),
+        (p.viewer, false),
+        (p.outsider, true),
+    ];
+    photos.sort_unstable();
+    want.sort_unstable();
+    assert_eq!(photos, want);
+}
+
+/// FR-ACC-033: one member is read by whoever may manage the membership; the project, the caller and
+/// the user are refused as by the change of role.
+#[tokio::test]
+async fn fr_acc_033_one_member_is_read_with_the_refusals_of_its_change() {
+    let p = Proj::new().await;
+    let access = p.w.access();
+    let member = UserInput::from(p.member.get());
+    let entries = p.w.central_log().await.len();
+    for caller in [p.owner_c(), p.admin_c()] {
+        let read = access
+            .get_member(&caller, p.name, &member)
+            .await
+            .expect("member");
+        assert_eq!((read.user.id, read.role), (p.member, Role::Member));
+        assert_eq!(read.user.display.as_deref(), Some("member"));
+    }
+    let patch = MemberPatch {
+        role: Some(Some("viewer".into())),
+    };
+    let id = |id: u32| UserInput::from(id);
+    let text = |text: &str| UserInput::IdOrEmail(text.to_owned());
+    for (caller, project, user, code) in [
+        (p.owner_c(), "nowhere", member.clone(), Code::NotFound),
+        (p.owner_c(), "No Name", member.clone(), Code::NotFound),
+        (p.member_c(), p.name, member.clone(), Code::Forbidden),
+        (p.viewer_c(), p.name, id(0), Code::Forbidden),
+        (p.outsider_c(), p.name, text("x@y"), Code::Forbidden),
+        (p.owner_c(), p.name, id(p.outsider.get()), Code::NotFound),
+        (p.owner_c(), p.name, id(999_999), Code::NotFound),
+        (p.owner_c(), p.name, id(u32::MAX), Code::NotFound),
+        (p.owner_c(), p.name, text("x@y"), Code::NotFound),
+    ] {
+        let read = access.get_member(&caller, project, &user).await;
+        let changed = access.update_member(&caller, project, &user, &patch).await;
+        assert_eq!(read, changed, "{project} {user:?}");
+        assert_code(read, code);
+    }
+    assert_eq!(p.w.central_log().await.len(), entries, "nothing is written");
 }

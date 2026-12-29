@@ -43,7 +43,7 @@ use operations::{Input, ONE_PATH_ONLY, Operation, operations};
 use outcome::{Outcome, web_api_outcome, website_outcome};
 use planner_business_contracts::error::{BusinessError, FieldCode, FieldError};
 use planner_business_contracts::services::registry::IServices;
-use planner_domain::enums::{ReleaseState, SprintState};
+use planner_domain::enums::{ReleaseState, Role, SprintState};
 use serde_json::Value;
 
 /// The two outcomes of a case.
@@ -236,19 +236,23 @@ async fn a_null_in_a_change_reaches_the_business_layer() {
     );
 }
 
-/// The ids of the addresses `/projects/demo/{list}/{id}` in `html`.
-fn linked_ids(html: &str, list: &str) -> BTreeSet<u64> {
-    html.split(&format!("/projects/demo/{list}/"))
+/// The ids that the rows of the list in `html` state, `#<id>`, to every reader.
+fn row_ids(html: &str) -> BTreeSet<u64> {
+    html.split("data-plan-row ")
         .skip(1)
-        .filter_map(|rest| {
-            let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
-            rest[..digits].parse().ok()
+        .map(|row| {
+            let (_, id) = row
+                .split_once("<span class=\"wi-row-item\">#")
+                .expect("#id");
+            let (id, _) = id.split_once('<').expect("the end of the id");
+            id.parse().expect("an id")
         })
         .collect()
 }
 
-/// FR-SPR-038, FR-SPR-039, FR-REL-031: under the same filter the WEBSITE and the WEB API give the same
-/// Sprints and the same Releases, and the refusal of a wrong state names the same field.
+/// FR-SPR-038, FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028: under the same filter the WEBSITE and
+/// the WEB API give the same Sprints, Releases, tags and members, and the refusal of a wrong value
+/// names the same field.
 #[tokio::test]
 async fn a_filtered_planning_list_is_the_same_in_both_applications() {
     let world = World::new(Variant::Typical);
@@ -259,13 +263,23 @@ async fn a_filtered_planning_list_is_the_same_in_both_applications() {
     let mut releases =
         common::release_list(common::whole(vec![world.releases.page.items[1].clone()]));
     releases.state = Some(ReleaseState::Released);
-    releases.search = search;
+    releases.search.clone_from(&search);
+    let mut tags = common::tag_list(common::whole(vec![world.tags.page.items[1].clone()]));
+    tags.tag_type = Some(tags.page.items[0].tag_type());
+    tags.search.clone_from(&search);
+    let mut members = common::member_list(common::whole(vec![world.members.page.items[1].clone()]));
+    members.role = Some(Role::Member);
+    members.search = search;
     let sprint = u64::from(sprints.page.items[0].sprint.id.get());
     let release = u64::from(releases.page.items[0].release.id.get());
+    let tag = u64::from(tags.page.items[0].id.get());
+    let member = u64::from(members.page.items[0].user.id.get());
 
-    for (list, state, id) in [
-        ("sprints", "active", sprint),
-        ("releases", "released", release),
+    for (list, field, value, requirement, id) in [
+        ("sprints", "state", "active", "FR-SPR-039", sprint),
+        ("releases", "state", "released", "FR-REL-031", release),
+        ("tags", "type", "scoped", "FR-TAG-022", tag),
+        ("members", "role", "member", "FR-ACC-028", member),
     ] {
         let app = App::bare();
         harness::script_all(&app.services, &world);
@@ -277,7 +291,12 @@ async fn a_filtered_planning_list_is_the_same_in_both_applications() {
             .releases()
             .list_releases
             .set_default(Ok(releases.clone()));
-        let address = format!("/projects/demo/{list}?state={state}&search=0");
+        app.services.tags().list_tags.set_default(Ok(tags.clone()));
+        app.services
+            .access()
+            .list_members
+            .set_default(Ok(members.clone()));
+        let address = format!("/projects/demo/{list}?{field}={value}&search=0");
         let website = app.send(Req::get(&address).session()).await;
         assert_eq!(website.status, 200, "{address}: {}", website.text());
         let web_api = app
@@ -289,19 +308,20 @@ async fn a_filtered_planning_list_is_the_same_in_both_applications() {
             .as_array()
             .expect("items")
             .iter()
-            .map(|item| item["id"].as_u64().expect("id"))
+            .map(|item| {
+                // A member is designated by its user.
+                let id = item.get("id").unwrap_or(&item["user"]["id"]);
+                id.as_u64().expect("id")
+            })
             .collect();
         assert_eq!(ids, BTreeSet::from([id]), "{address}");
-        assert_eq!(linked_ids(website.text(), list), ids, "{address}");
+        assert_eq!(row_ids(website.text()), ids, "{address}");
         assert_eq!(answer["total"], 1, "{address}");
 
-        let refusal = || {
+        let refusal = move || {
             BusinessError::validation(
-                "The state is not one of the list.",
-                vec![
-                    FieldError::new("state", FieldCode::Malformed, "FR-SPR-039")
-                        .with_value("Closed"),
-                ],
+                "The value is not one of the list.",
+                vec![FieldError::new(field, FieldCode::Malformed, requirement).with_value("Wrong")],
             )
         };
         app.services
@@ -312,14 +332,23 @@ async fn a_filtered_planning_list_is_the_same_in_both_applications() {
             .releases()
             .list_releases
             .set_default_with(move || Err(refusal()));
-        let address = format!("/projects/demo/{list}?state=Closed");
+        app.services
+            .tags()
+            .list_tags
+            .set_default_with(move || Err(refusal()));
+        app.services
+            .access()
+            .list_members
+            .set_default_with(move || Err(refusal()));
+        let address = format!("/projects/demo/{list}?{field}=Wrong");
         let website = app.send(Req::get(&address).session()).await;
         let web_api = app
             .send(Req::get(&format!("/api/v1{address}")).bearer())
             .await;
         let refused = outcome::web_api_refusal(&web_api);
         assert_eq!(
-            refused, "refused 400 VALIDATION_FAILED [state MALFORMED FR-SPR-039]",
+            refused,
+            format!("refused 400 VALIDATION_FAILED [{field} MALFORMED {requirement}]"),
             "{address}"
         );
         assert_eq!(outcome::website_refusal(&website), refused, "{address}");

@@ -23,6 +23,10 @@ pub mod ids {
     pub const FORMER: u32 = 6;
     /// A user without a name to display.
     pub const NAMELESS: u32 = 7;
+    /// `Ána Zulmira`, without a role; the users 8 to 32 are those that a search finds.
+    pub const ACCENTED: u32 = 33;
+    /// `ana zulmira`, without a role.
+    pub const PLAIN_NAME: u32 = 34;
 
     pub const EPIC: u32 = 1;
     /// Child of [`EPIC`].
@@ -202,10 +206,7 @@ pub enum Shown {
     Releases,
     Release,
     Boards,
-    /// The members, as the owner sees them.
     Members,
-    /// The members as any other caller sees them: the page names no id.
-    MembersWithoutId,
     Comments,
     Comment,
     Audit,
@@ -586,6 +587,9 @@ fn projects_and_members() -> Vec<Case> {
             "ACC_ALREADY_MEMBER"),
         write("member: add without a field", Owner, "POST /members", json!({}),
             "[user REQUIRED FR-ACC-009, role REQUIRED FR-ACC-002]"),
+        // FR-ACC-032: the role that the form shows at first is not a default of the operation.
+        write("member: add without a role", Owner, "POST /members", json!({"user": OUTSIDER}),
+            "[role REQUIRED FR-ACC-002]"),
         write("member: add with a wrong role as a member", Member, "POST /members",
             json!({"user": OUTSIDER, "role": "chief"}), "VALIDATION_FAILED"),
         write("member: add as a member", Member, "POST /members", json!({"user": OUTSIDER,
@@ -1413,6 +1417,30 @@ fn cards() -> Vec<Case> {
     ]
 }
 
+/// `case`, in a project that also has the tags `priority`, `ab`, `a::z` and `priority-x`, created in
+/// this order.
+fn named_tags(case: Case) -> Case {
+    [
+        json!({"name": "priority"}),
+        json!({"name": "ab"}),
+        json!({"name": "a", "value": "z"}),
+        json!({"name": "priority-x"}),
+    ]
+    .into_iter()
+    .fold(case, |case, tag| case.after(Member, "POST /tags", tag))
+}
+
+/// `case`, in a project that also has as members a user without a name and two whose names differ
+/// only in letter case and accents.
+fn named_members(case: Case) -> Case {
+    [NAMELESS, PLAIN_NAME, ACCENTED]
+        .into_iter()
+        .fold(case, |case, user| {
+            let member = json!({"user": user, "role": "viewer"});
+            case.after(Owner, "POST /members", member)
+        })
+}
+
 /// Requests that one application, or both, cannot read as they are written (FR-PLT-034,
 /// FR-PLT-036): nothing given is dropped or changed.
 #[rustfmt::skip]
@@ -1500,11 +1528,23 @@ fn reads() -> Vec<Case> {
             ("limit=30&page=2", "limit=30&offset=30"), r#"["31", "32""#),
         read("list Work Items without a role", Outsider, Shown::WorkItems, "/workitems", FIRST,
             "FORBIDDEN"),
-        read("list tags", Member, Shown::Tags, "/tags", FIRST, "of 6"),
+        // bug, doing, priority::high, priority::low, review, spare (FR-TAG-022).
+        read("list tags", Member, Shown::Tags, "/tags", FIRST,
+            r#"["5", "1", "3", "4", "2", "6"] of 6"#),
+        named_tags(read("list tags: by name", Viewer, Shown::Tags, "/tags", FIRST,
+            r#"["9", "8", "5", "1", "7", "3", "4", "10", "2", "6"] of 10"#)),
+        named_tags(read("list tags: from Z to A, the second page", Viewer, Shown::Tags, "/tags",
+            ("page=2&order=desc&limit=4", "offset=4&order=desc&limit=4"), r#"["3", "7", "1", "5"] of 10"#)),
         read("list Sprints", Viewer, Shown::Sprints, "/sprints", same("order=desc"), "of 4"),
         read("list Releases", Viewer, Shown::Releases, "/releases", FIRST, "of 3"),
         read("list boards", Viewer, Shown::Boards, "/boards", ("all=1", ""), "of 2"),
-        read("list members", Owner, Shown::Members, "/members", FIRST, "of 3"),
+        read("list members", Owner, Shown::Members, "/members", FIRST, r#"["3", "2", "4"] of 3"#),
+        // Ána Zulmira, ana zulmira, Mario Member, Olga Owner, User #7, Vera Viewer (FR-ACC-028).
+        named_members(read("list members: by name", Viewer, Shown::Members, "/members", FIRST,
+            r#"["33", "34", "3", "2", "7", "4"] of 6"#)),
+        named_members(read("list members: from Z to A, the second page", Viewer, Shown::Members,
+            "/members", ("page=2&order=desc&limit=4", "offset=4&order=desc&limit=4"),
+            r#"["34", "33"] of 6"#)),
         read("list comments", Viewer, Shown::Comments, &comments, FIRST, r#"["1", "2"] of 2"#),
         read("list comments: newest first", Viewer, Shown::Comments, &comments, same("order=desc"),
             r#"["2", "1"] of 2"#),
@@ -1652,7 +1692,7 @@ fn fields_of_reads() -> Vec<Case> {
             format!("/boards/{PLAIN_BOARD}"), FIRST, "shows 5: ["),
         marked(read("fields of the cards", Viewer, Shown::Cards,
             format!("/boards/{BOARD}/columns/{C_DOING}/cards"), FIRST, r#"["4", "11"]"#)),
-        read("fields of the members: as a viewer", Viewer, Shown::MembersWithoutId, "/members", FIRST,
+        read("fields of the members: as a viewer", Viewer, Shown::Members, "/members", FIRST,
             "of 3"),
         read("fields of a comment", Member, Shown::Comment, format!("/comments/{COMMENT}"), FIRST,
             "editeddt=none"),

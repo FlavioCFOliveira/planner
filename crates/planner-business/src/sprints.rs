@@ -176,10 +176,10 @@ where
     let grant =
         check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
     let can_write = grant.permission.allows(Need::Write);
-    let asked = PlanningFilter::<SprintState>::parse(input, "FR-SPR-039")?;
+    let asked = PlanningFilter::<SprintState>::parse(input, "state", "FR-SPR-039")?;
     let filter = SprintFilter {
-        state: asked.state,
-        search: asked.name_search(SprintId::new),
+        state: asked.value,
+        search: asked.name_search(|id| Some(SprintId::new(id))),
     };
     let page = sprints::list::<B, P::Sprints>(
         repositories.sprints(),
@@ -207,7 +207,7 @@ where
     let empty = page.items.is_empty().then(|| asked.why_empty(all));
     Ok(SprintListView {
         page: result_page(page, request, |item| view(item, can_write)),
-        state: asked.state,
+        state: asked.value,
         search: asked.search,
         planned: counts.planned,
         active: counts.active,

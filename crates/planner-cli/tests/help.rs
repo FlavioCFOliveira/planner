@@ -395,6 +395,55 @@ fn fr_cli_027_the_help_of_the_planning_lists_states_the_filter() {
     }
 }
 
+/// FR-CLI-028: the help of `tag list` and of `member list` states both filter options, the values of
+/// `--type` or `--role`, what `--search` looks in, and the order; that of `member list` and of
+/// `member search` tells the two apart.
+#[test]
+fn fr_cli_028_the_help_of_the_lists_of_tags_and_members_states_the_filter() {
+    // The help is wrapped: its words are compared.
+    let words = |path: &[&str]| help(path).split_whitespace().collect::<Vec<_>>().join(" ");
+    let both = [
+        "--search <TEXT>",
+        "`#<id>` selects only the",
+        "two different texts are refused (`SINGLE_VALUE`)",
+        "combine with AND",
+    ];
+    for (noun, parts) in [
+        (
+            "tag",
+            &[
+                "--type <TYPE>",
+                "- simple:",
+                "- scoped:",
+                "whose written form, `name` or `name::value`, contains this text",
+                "ignoring letter case",
+                "Order by name, then by value, not by id",
+            ][..],
+        ),
+        (
+            "member",
+            &[
+                "--role <ROLE>",
+                "- owner:",
+                "- member:",
+                "- viewer:",
+                "whose name to display (`display`) or `email` contains this text",
+                "ignoring letter case and accents",
+                "unlike the --search of the other lists",
+                "Order by name to display, ignoring letter case and accents",
+                "`member search` finds those",
+            ],
+        ),
+    ] {
+        let text = words(&[noun, "list"]);
+        for part in both.iter().chain(parts) {
+            assert!(text.contains(part), "{noun}: {part}: {text}");
+        }
+    }
+    let search = words(&["member", "search"]);
+    assert!(search.contains("use `member list --search`"), "{search}");
+}
+
 /// The help texts the agent-driven test asked for (FR-SPR-009, FR-REL-005, FR-CLS-002/003/006,
 /// FR-KBN-031, FR-WI-014, FR-AUTH-064).
 #[test]

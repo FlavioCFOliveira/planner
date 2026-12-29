@@ -3,10 +3,10 @@
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/projects/{p}/tags` | GET (`page`, `limit`, `order`), POST | page: tags (paged) / `HX-Refresh` |
-//! | `/projects/{p}/tags/new` | GET | fragment: create form |
+//! | `/projects/{p}/tags` | GET (the filter, `order`, `limit`, `page`), POST | page: list and filter bar (paged), 303 to the canonical address / `HX-Refresh` |
+//! | `/projects/{p}/tags/new` | GET | fragment: create dialog |
 //! | `/projects/{p}/tags/{id}` | GET, PATCH, DELETE | fragment: tag row / `HX-Refresh` |
-//! | `/projects/{p}/tags/{id}/edit` | GET | fragment: edit form |
+//! | `/projects/{p}/tags/{id}/edit` | GET | fragment: edit dialog |
 //! | `/projects/{p}/sprints` | GET (the filter, `order`, `limit`, `page`), POST | page: list and filter bar (paged), 303 to the canonical address / `HX-Refresh` |
 //! | `/projects/{p}/sprints/new` | GET | fragment: create dialog |
 //! | `/projects/{p}/sprints/{id}` | GET, PATCH, DELETE | page: Sprint, its progress and its Work Items (whole) / fragment: Sprint / `HX-Refresh` from the list page |
@@ -21,7 +21,8 @@
 //!
 //! `HX-Current-URL` tells whether a request of a Sprint or of a Release comes from its list. From the
 //! list, every change is answered with `HX-Refresh`, and `edit` with a dialog (FR-SPR-049, FR-SPR-050,
-//! FR-REL-032); from the item page, with the fragment above (FR-SPR-051, FR-REL-035).
+//! FR-REL-032); from the item page, with the fragment above (FR-SPR-051, FR-REL-035). A tag has no item
+//! page (FR-TAG-025), so its changes all come from its list.
 
 use axum::Router;
 use axum::extract::State;
@@ -37,7 +38,6 @@ use planner_business_contracts::services::releases::IReleaseService;
 use planner_business_contracts::services::sprints::ISprintService;
 use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::views::IViewService;
-use planner_domain::entities::Tag;
 
 use super::boards::split_query;
 use super::extract::{
@@ -51,7 +51,7 @@ use crate::templates::planning::{
     SprintForm, SprintFragment, SprintPage, SprintsPage, release_query, sprint_query,
 };
 use crate::templates::planning_items::PlanningSection;
-use crate::templates::tags::{TagForm, TagRow, TagsPage};
+use crate::templates::tags::{TagDialog, TagRow, TagsPage, tag_query};
 
 /// The routes of this module.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
@@ -102,22 +102,21 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
 // Tags
 // ---------------------------------------------------------------------------------------------
 
-/// `GET /projects/{p}/tags`: the tags page (`page`, `limit`, `order`; web-api.md List pages).
+/// `GET /projects/{p}/tags`: the tag list under the filter of the address (FR-TAG-022…027), as
+/// [`sprints`].
 async fn tags<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
+    uri: Uri,
 ) -> WebResult {
-    let request = web.list(&query)?;
+    let (request, input) = planning_request(&web, query)?;
     let list = web
-        .run(
-            web.services
-                .tags()
-                .list_tags(&web.caller, &p, &request.input),
-        )
+        .run(web.services.tags().list_tags(&web.caller, &p, &input))
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/tags")?, "", &list) {
-        return Ok(last);
+    let path = web.in_project(&p, "/tags")?;
+    if let Some(canonical) = request.canonical(&uri, &path, tag_query(&list), &list.page) {
+        return Ok(canonical);
     }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -126,20 +125,8 @@ async fn tags<S: IServices>(
         &TagsPage {
             caller: &web.ctx,
             project: &project,
-            page: &list,
-            at: request.at(&list),
-        },
-    ))
-}
-
-/// The row of `tag`.
-async fn tag_row<S: IServices>(web: &Web<S>, p: &str, tag: &Tag) -> WebResult {
-    let project = web.project(p).await?;
-    Ok(fragment(
-        StatusCode::OK,
-        &TagRow {
-            project: &project,
-            tag,
+            list: &list,
+            at: request.at(&list.page),
         },
     ))
 }
@@ -179,14 +166,14 @@ async fn create_tag<S: IServices>(
     Ok(refresh())
 }
 
-/// `GET /projects/{p}/tags/new`: the create form, with the level of the `POST`.
+/// `GET /projects/{p}/tags/new`: the create dialog, with the level of the `POST`.
 async fn new_tag<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
     let project = web
         .run(web.services.projects().write_context(&web.caller, &p))
         .await?;
     Ok(fragment(
         StatusCode::OK,
-        &TagForm {
+        &TagDialog {
             project: &project,
             tag: None,
             csrf_token: web.csrf(),
@@ -200,10 +187,17 @@ async fn tag<S: IServices>(web: Web<S>, WebPath((p, tag)): WebPath<(String, Stri
     let tag = web
         .run(web.services.tags().get_tag(&web.caller, &p, &tag))
         .await?;
-    tag_row(&web, &p, &tag).await
+    let project = web.project(&p).await?;
+    Ok(fragment(
+        StatusCode::OK,
+        &TagRow {
+            project: &project,
+            tag: &tag,
+        },
+    ))
 }
 
-/// `PATCH /projects/{p}/tags/{id}`: the tag's row. With `color_none` the colour is cleared,
+/// `PATCH /projects/{p}/tags/{id}`: `HX-Refresh`. With `color_none` the colour is cleared,
 /// as `null` clears it (W7, Tag colour); without it the colour is the well's value.
 async fn update_tag<S: IServices>(
     WebPath((p, tag)): WebPath<(String, String)>,
@@ -220,14 +214,13 @@ async fn update_tag<S: IServices>(
         },
         value: form.patch_text("value"),
     };
-    let tag = web
-        .run(
-            web.services
-                .tags()
-                .update_tag(&web.caller, &p, &tag, &patch),
-        )
-        .await?;
-    tag_row(&web, &p, &tag).await
+    web.run(
+        web.services
+            .tags()
+            .update_tag(&web.caller, &p, &tag, &patch),
+    )
+    .await?;
+    Ok(refresh())
 }
 
 /// `DELETE /projects/{p}/tags/{id}`: `HX-Refresh` from the list page, else empty.
@@ -246,7 +239,7 @@ async fn delete_tag<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/tags/{id}/edit`: the edit form, with the level of the `PATCH`.
+/// `GET /projects/{p}/tags/{id}/edit`: the edit dialog, with the level of the `PATCH`.
 async fn edit_tag<S: IServices>(
     web: Web<S>,
     WebPath((p, tag)): WebPath<(String, String)>,
@@ -259,7 +252,7 @@ async fn edit_tag<S: IServices>(
         .await?;
     Ok(fragment(
         StatusCode::OK,
-        &TagForm {
+        &TagDialog {
             project: &project,
             tag: Some(&tag),
             csrf_token: web.csrf(),
@@ -267,13 +260,13 @@ async fn edit_tag<S: IServices>(
     ))
 }
 
-/// The request of the Sprint list or of the Release list: the pairs of `query` that are no page
-/// parameter are the filter, passed on as given (LA10).
+/// The request of a list filtered by one field and a free text (Sprints, Releases, tags, members): the
+/// pairs of `query` that are no page parameter are the filter, passed on as given (LA10).
 ///
 /// # Errors
 ///
 /// 400 `INVALID_REQUEST` for a page parameter given twice or a malformed `page` (P6).
-fn planning_request<S: IServices>(
+pub(super) fn planning_request<S: IServices>(
     web: &Web<S>,
     query: Fields,
 ) -> Result<(ListRequest, PlanningListInput), WebError> {

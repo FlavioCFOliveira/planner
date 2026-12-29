@@ -50,7 +50,10 @@ pub struct ProjectContext  { pub name: ProjectName, pub role: Option<Role>,
                              pub can_write: bool, pub can_manage_settings: bool }
 pub struct ReadableProject { pub name: ProjectName, pub role: Option<Role> }
 pub struct ProjectSwitcher { pub projects: Vec<ReadableProject>, pub current: Option<ProjectName> }
-pub struct ProjectMember   { pub user: UserRef, pub email: Option<String>, pub role: Role }
+pub struct ProjectMember   { pub user: UserRef, pub email: Option<String>, pub role: Role, pub has_photo: bool }
+pub struct MemberListView  { pub page: ResultPage<ProjectMember>, pub role: Option<Role>, pub search: Option<String>,
+                             pub owner: u32, pub member: u32, pub viewer: u32, pub all: u32,
+                             pub empty: Option<EmptyPlanningList> }
 ```
 
 | Type | Field | Content | Source |
@@ -66,8 +69,10 @@ pub struct ProjectMember   { pub user: UserRef, pub email: Option<String>, pub r
 | `ProjectSwitcher` | `projects` | The caller's project list, unpaged, ordered by name: sorted by the business layer as `str`, which Rust orders lexicographically by byte values, that is by code point [S130]; names are ASCII (FR-PRJ-005) and unique (FR-PRJ-006), so this is FR-PRJ-011's order with no tie. Feeds the switcher and the project list page. | FR-PRJ-011, FR-PRJ-012, FR-PRJ-018 |
 | | `current` | `remembered` when it parses as a `ProjectName` and names an item of `projects`; otherwise the first item's name; `None` when `projects` is empty. | FR-PRJ-016 |
 | | (operation) | `IProjectService::project_switcher(caller, remembered: Option<&str>)`, called once per full WEBSITE page. `remembered`: the page's project on a project page, otherwise the raw [remembered-project cookie](security.md#remembered-project-cookie). Session callers only; a token `Caller` is refused with 403 `FORBIDDEN` (FR-PRJ-023, FR-AUTH-024). Reads what `list_projects` reads: the caller's role rows and the active projects. | FR-PRJ-015…018, FR-PRJ-023; B (coordinator, 2026-12-03) |
-| `ProjectMember` | `user`, `role` | Item of the member list, `ResultPage<ProjectMember>`, read by every role (**R**). A deactivated user holds no role row (FR-IDN-012), so is never listed. | FR-ACC-001, FR-ACC-009, FR-ACC-027, FR-IDN-026 |
+| `ProjectMember` | `user`, `role` | Item of the member list, `MemberListView::page` ([Tag and member lists](#tag-and-member-lists)), read by every role (**R**). A deactivated user holds no role row (FR-IDN-012), so is never listed. | FR-ACC-001, FR-ACC-009, FR-ACC-027, FR-IDN-026 |
 | | `email` | The member's `users.email`, `None` when absent; the member list is its only read through a token besides `GET /api/v1/me` ([security.md](security.md#authorisation)). Shown to every role, viewers and tokens included (U, 2026-12-09). Also the response of the membership writes, which return `ProjectMember`. | FR-ACC-027 |
+| | `has_photo` | `users.photo_key` is set, a fact of the `users` row that the operation reads for the name and the `email`: no further statement. For the WEBSITE; the answer of `/api/v1` does not carry it. | FR-ACC-030, FR-IDN-006 |
+| | (operation) | `IAccessService::get_member(caller, project, user: &UserInput)`, for the form that changes the role, WEBSITE only: plain reads in one transaction. It refuses the project, the right to manage the membership and a user who is not a member by the code of `update_member`. | FR-ACC-033 |
 
 ## Work Items and comments
 
@@ -263,9 +268,28 @@ pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
 
 `CreationOptions`, of `IViewService::creation_options(caller, project, parent)`, level **W**, is all that the create dialog reads: `kinds`, those that `parent` (text) admits, or every kind without one; the Sprints and Releases as `FilterOptions`; `assignees` as `AssigneeOptions::members`. Refusals: a `parent` that is no number (`VALIDATION_FAILED`), that does not exist (`NOT_FOUND`), whose kind admits no child (`WI_PARENT_NOT_ALLOWED`, with every kind that admits one, FR-WI-016). (P, rmp #295; FR-VIEW-063, FR-VIEW-076)
 
-`TagOptions` holds every tag of the project, unpaged, for the tag list of the board drawer and of the Work Item page, the tag lists of the bulk edit, and the `tag` suggestions of the filter bar (FR-TAG-005, FR-KBN-076, FR-VIEW-047, FR-VIEW-095). The board forms take `BoardTagOptions` ([Board read](#board-read)). The tag and board list pages are paged (`ResultPage<Tag>`, `ResultPage<BoardSummary>`). (U, 2026-12-01)
+`TagOptions` holds every tag of the project, unpaged, for the tag list of the board drawer and of the Work Item page, the tag lists of the bulk edit, and the `tag` suggestions of the filter bar (FR-TAG-005, FR-KBN-076, FR-VIEW-047, FR-VIEW-095). The board forms take `BoardTagOptions` ([Board read](#board-read)). The tag and board list pages are paged (`TagListView::page`, `ResultPage<BoardSummary>`). (U, 2026-12-01)
 
 `IViewService::search_tags(caller, project, q: Option<&str>)`, level **R**, WEBSITE only, gives as `TagOptions` the tags whose written form contains `q`, for the search of those tag lists: all of them, in the order of `TagOptions`, every tag when `q` is absent or only spaces. It compares with the same code as the `tag` suggestions of `filter_suggestions` ([Work Item filter](#work-item-filter)): letter case and the spaces around `q` do not count. (P, rmp #300; FR-KBN-076, FR-VIEW-073, FR-VIEW-095)
+
+### Tag and member lists
+
+`ITagService::list_tags(caller, project, PlanningListInput)` gives `TagListView`, and `IAccessService::list_members`, with the same input, `MemberListView` ([Caller and projects](#caller-and-projects)); level **R**; one operation each for `/api/v1`, which returns `page` only, and the WEBSITE. They follow the table of [Sprints and Releases](#sprints-and-releases), read by the same code, with these differences:
+
+```rust
+pub struct TagListView { pub page: ResultPage<Tag>, pub tag_type: Option<TagType>, pub search: Option<String>,
+                         pub simple: u32, pub scoped: u32, pub all: u32,
+                         pub empty: Option<EmptyPlanningList> }
+```
+
+| Aspect | Tags | Members | Source |
+|--------|------|---------|--------|
+| Field | `type`, one literal of `TagType` | `role`, one literal of `Role` | BR-TAG-004, BR-ACC-004 |
+| `search` | Over the written form, by the rules of FR-VIEW-041 | Over the name to display or the `email`, letter case and accents ignored; `#<digits>` is a user `id`. `User #<id>`, shown for a user without a name, is not searched. | BR-TAG-004, BR-ACC-004 |
+| Order | `name`, then `value` | The name to display, letter case and accents ignored, `User #<id>` without one; then the user `id` | FR-TAG-022, FR-ACC-028 |
+| Counts | `simple`, `scoped`, under the filter without its `type` | `owner`, `member`, `viewer`, under the filter without its `role` | FR-TAG-022, FR-ACC-028 |
+| Statements | As the Sprint list | As the Sprint list, and one read of the `users` of the page | R1 |
+| Refusals cite | FR-TAG-022 | FR-ACC-028 | |
 
 ## Board read
 

@@ -15,7 +15,7 @@ use planner_business_contracts::dto::{
     MAX_BULK_ITEMS, MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS,
 };
 use planner_domain::entities::MAX_TAG_COLUMNS;
-use planner_domain::enums::{ReleaseState, SprintState};
+use planner_domain::enums::{ReleaseState, Role, SprintState, TagType};
 use planner_domain::values::{
     CliDeviceId, Email, LONG_TEXT_MAX_BYTES, Name64, Name200, ProjectName, TagName, TagValue,
     Title, WipLimit,
@@ -209,6 +209,8 @@ fn field_messages() -> Vec<FieldMessage> {
             "FR-REL-031",
             one_of(ReleaseState::LITERALS),
         ),
+        cited("MALFORMED", "type", "FR-TAG-022", one_of(TagType::LITERALS)),
+        cited("MALFORMED", "role", "FR-ACC-028", one_of(Role::LITERALS)),
         on("MALFORMED", "add_tags", FROM_LIST),
         on("MALFORMED", "remove_tags", FROM_LIST),
         on("MALFORMED", "parent", WORK_ITEM_ID),

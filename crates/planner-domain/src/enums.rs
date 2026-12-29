@@ -216,6 +216,24 @@ impl ReleaseState {
 }
 
 literal_enum! {
+    /// Type of a tag, which its `value` gives (BR-TAG-004): [`Tag::tag_type`].
+    ///
+    /// [`Tag::tag_type`]: crate::entities::Tag::tag_type
+    TagType {
+        Simple => "simple",
+        Scoped => "scoped",
+    }
+}
+
+impl TagType {
+    /// Whether a tag of this type has a `value` (BR-TAG-004): how the storage tells the types apart.
+    #[must_use]
+    pub const fn has_value(self) -> bool {
+        matches!(self, Self::Scoped)
+    }
+}
+
+literal_enum! {
     /// Project role of a user (FR-ACC-002, BR-ACC-001).
     Role {
         Owner => "owner",

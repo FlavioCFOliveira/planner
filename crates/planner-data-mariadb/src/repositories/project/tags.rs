@@ -9,8 +9,10 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{ITagRepository, TagFilter};
+use planner_data::query::NameSearch;
+use planner_data::repositories::{ITagRepository, TagCounts, TagFilter};
 use planner_domain::entities::{NewTag, Tag};
+use planner_domain::enums::TagType;
 use planner_domain::ids::TagId;
 use planner_domain::values::{Color, LongText, ProjectName, TagName, TagValue};
 use sqlx::AssertSqlSafe;
@@ -19,7 +21,7 @@ use super::mapping::{self, Tx, run};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::tags as base;
-use crate::repositories::base::project_database;
+use crate::repositories::base::{name_pattern, project_database, total};
 use crate::validation::{self, Value};
 
 /// The stored `value` of a simple tag.
@@ -92,6 +94,22 @@ fn new_row(new: &NewTag) -> base::NewRef<'_> {
     }
 }
 
+/// The base filter of `filter`, `pattern` being the pattern of its search.
+fn filter<'a>(filter: &TagFilter, pattern: Option<&'a str>) -> base::Filter<'a> {
+    base::Filter {
+        simple: filter
+            .tag_type
+            .is_some_and(|tag_type| !tag_type.has_value()),
+        scoped: filter.tag_type.is_some_and(TagType::has_value),
+        id: match filter.search {
+            Some(NameSearch::Id(id)) => Some(id.get()),
+            _ => None,
+        },
+        written: pattern,
+        nothing: matches!(filter.search, Some(NameSearch::Nothing)),
+    }
+}
+
 impl IRepository for TagRepository {
     type Scope = ProjectName;
     type Id = TagId;
@@ -125,10 +143,12 @@ impl IReadRepository<MariaDb> for TagRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
-        _filter: &TagFilter,
+        filter: &TagFilter,
         page: &PageRequest,
     ) -> Result<Page<Tag>, DataError> {
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
+        let pattern = name_pattern(filter.search.as_ref());
+        let filter = self::filter(filter, pattern.as_deref());
+        let rows = base::list(tx, &self.pool, scope, &filter, page).await?;
         mapping::page(rows, |row| entity(&row))
     }
 
@@ -136,9 +156,11 @@ impl IReadRepository<MariaDb> for TagRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
-        _filter: &TagFilter,
+        filter: &TagFilter,
     ) -> Result<Vec<Tag>, DataError> {
-        base::list_all(tx, &self.pool, scope, &base::Filter)
+        let pattern = name_pattern(filter.search.as_ref());
+        let filter = self::filter(filter, pattern.as_deref());
+        base::list_all(tx, &self.pool, scope, &filter)
             .await?
             .iter()
             .map(entity)
@@ -162,10 +184,12 @@ impl IReadRepository<MariaDb> for TagRepository {
         &self,
         tx: &mut Tx<'_>,
         scope: &ProjectName,
-        _filter: &TagFilter,
+        filter: &TagFilter,
         mode: LockMode,
     ) -> Result<Vec<Tag>, DataError> {
-        base::list_locked(tx, scope, &base::Filter, mode)
+        let pattern = name_pattern(filter.search.as_ref());
+        let filter = self::filter(filter, pattern.as_deref());
+        base::list_locked(tx, scope, &filter, mode)
             .await?
             .iter()
             .map(entity)
@@ -263,5 +287,40 @@ impl ITagRepository<MariaDb> for TagRepository {
         .map_err(crate::error_map::map_error)?;
         ids.sort_unstable();
         Ok(ids.into_iter().map(TagId::new).collect())
+    }
+
+    async fn list_by_name(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &TagFilter,
+        page: &PageRequest,
+    ) -> Result<Page<Tag>, DataError> {
+        let pattern = name_pattern(filter.search.as_ref());
+        let filter = self::filter(filter, pattern.as_deref());
+        // The order of `uq_tags_name_value`: both columns are `ascii_nopad_bin`, compared by code
+        // point, and the `''` of a simple tag comes first.
+        let rows = base::list_by_name(tx, &self.pool, project, &filter, page).await?;
+        mapping::page(rows, |row| entity(&row))
+    }
+
+    async fn count_by_type(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &TagFilter,
+    ) -> Result<TagCounts, DataError> {
+        let pattern = name_pattern(filter.search.as_ref());
+        let filter = self::filter(filter, pattern.as_deref());
+        let mut counts = TagCounts::default();
+        for (has_value, count) in base::count_by_type(tx, &self.pool, project, &filter).await? {
+            let of_type = if has_value {
+                &mut counts.scoped
+            } else {
+                &mut counts.simple
+            };
+            *of_type = total(count)?;
+        }
+        Ok(counts)
     }
 }

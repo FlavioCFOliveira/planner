@@ -1,8 +1,9 @@
 {#- The fields of the form of a Sprint, on its item page and in the dialog of the Sprint list: `filled()`
-    of the page gives the Sprint that they show, none for a new one. -#}
+    of the page gives the Sprint that they show, none for a new one. With `in_dialog`, set by both, the name takes the
+    focus as the dialog opens. -#}
 <div class="mb-3">
 <label class="form-label" for="sprint-name">Name</label>
-<input type="text" class="form-control" id="sprint-name" name="name" required value="{% if let Some(s) = self.filled() %}{{ s.name().as_str() }}{% endif %}">
+<input type="text" class="form-control" id="sprint-name" name="name" required{% if in_dialog +%} data-dialog-focus{% endif +%} value="{% if let Some(s) = self.filled() %}{{ s.name().as_str() }}{% endif %}">
 </div>
 <div class="mb-3">
 <label class="form-label" for="sprint-goal">Goal</label>

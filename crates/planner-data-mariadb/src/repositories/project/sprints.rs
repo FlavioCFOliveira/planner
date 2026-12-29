@@ -21,7 +21,7 @@ use super::mapping::{self, Tx, run};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::sprints as base;
-use crate::repositories::base::{project_database, total};
+use crate::repositories::base::{name_pattern, project_database, total};
 
 const TABLE: &str = "sprints";
 
@@ -129,7 +129,7 @@ impl IReadRepository<MariaDb> for SprintRepository {
         filter: &SprintFilter,
         page: &PageRequest,
     ) -> Result<Page<Sprint>, DataError> {
-        let pattern = mapping::name_pattern(filter.search.as_ref());
+        let pattern = name_pattern(filter.search.as_ref());
         let rows = base::list(
             tx,
             &self.pool,
@@ -147,7 +147,7 @@ impl IReadRepository<MariaDb> for SprintRepository {
         scope: &ProjectName,
         filter: &SprintFilter,
     ) -> Result<Vec<Sprint>, DataError> {
-        let pattern = mapping::name_pattern(filter.search.as_ref());
+        let pattern = name_pattern(filter.search.as_ref());
         base::list_all(
             tx,
             &self.pool,
@@ -180,7 +180,7 @@ impl IReadRepository<MariaDb> for SprintRepository {
         filter: &SprintFilter,
         mode: LockMode,
     ) -> Result<Vec<Sprint>, DataError> {
-        let pattern = mapping::name_pattern(filter.search.as_ref());
+        let pattern = name_pattern(filter.search.as_ref());
         base::list_locked(tx, scope, &self::filter(filter, pattern.as_deref()), mode)
             .await?
             .iter()
@@ -272,7 +272,7 @@ impl ISprintRepository<MariaDb> for SprintRepository {
         project: &ProjectName,
         filter: &SprintFilter,
     ) -> Result<SprintCounts, DataError> {
-        let pattern = mapping::name_pattern(filter.search.as_ref());
+        let pattern = name_pattern(filter.search.as_ref());
         let filter = self::filter(filter, pattern.as_deref());
         let mut counts = SprintCounts::default();
         for (literal, count) in base::count_by_state(tx, &self.pool, project, &filter).await? {

@@ -218,8 +218,9 @@
  // section[data-wi-list][data-project], are cards here, in the one group that the list is; "board"
  // and "card" below stand for the list and its rows too, unless a comment says otherwise. host():
  // the board or the list of the page; groupOf(): the column of a card, or the list.
- // The Sprint list and the Release list (FR-SPR-047, FR-REL-032), section[data-plan-list], have the
- // same rows without a drawer: PLAN, li[data-plan-row], each opening its item page. LISTS: the three
+ // The lists of Sprints, Releases, tags and members (FR-SPR-047, FR-REL-032, FR-TAG-025, FR-ACC-031),
+ // section[data-plan-list], have the same rows without a drawer: PLAN, li[data-plan-row], each opening
+ // its item page, or what its button [data-row-edit] opens when it has no page. LISTS: all the lists
  var PLAN = "[data-plan-list] > .wi-rows > [data-plan-row]", LISTS = "[data-wi-list], [data-plan-list]";
  var CARD = ":is(.board-cards, .wi-rows) > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
   mem = {}, act = null, closing = false;
@@ -722,10 +723,13 @@
   c = l.find(function (x) { return where(x).col === o.col; }) || l[0];
   if (c) return c;
   k = b.matches("[data-wi-list]") ? b : b.querySelector(':scope > [data-column-id="' + CSS.escape(o.col) + '"]');
-  l = k ? shownCards(k) : [];
-  if (l.length) return l[Math.min(o.i, l.length - 1)];
-  b.tabIndex = -1;
-  return b;
+  return nth(k ? shownCards(k) : [], o.i);
+ }
+ // The entry of l at the place i, else the last one; without any, the board or the list
+ function nth(l, i) {
+  if (l.length) return l[Math.min(i, l.length - 1)];
+  host().tabIndex = -1;
+  return host();
  }
  function sit(t) { t.focus({ preventScroll: true }); t.scrollIntoView({ block: "nearest", inline: "nearest" }); }
  // Below 576 px the drawer covers the page, which then takes no focus. A dialog of the page itself,
@@ -842,10 +846,13 @@
   if (a) window.open(a.href, "_blank", "noopener");
  }
  // A click on the card outside its links, buttons, forms and menus, or Enter: it opens or closes the
- // drawer; the row of a Sprint or of a Release opens its item page
+ // drawer; a row without a drawer opens its item page, else the dialog that edits it. For who may not
+ // edit, a row without an item page has nothing to open
  function choose(c) {
+  var b = c.querySelector("[data-row-edit]");
   if (!c.matches(PLAN)) { if (!bulk()) togglePanel(c); }
   else if (titleOf(c)) location.href = titleOf(c).href;
+  else if (b) b.click();
  }
  d.addEventListener("click", function (e) {
   var c = chosenBy(e);
@@ -1410,7 +1417,7 @@
   var b = e.persisted && host();
   if (e.persisted) faceShow();
   if (e.persisted && page()) { stale = true; update(); }
-  // The Sprints and the Releases, and their counts, are those of now (FR-SPR-050)
+  // The rows of the other lists, and their counts, are those of now (FR-SPR-050)
   if (b && b.matches("[data-plan-list]")) { location.reload(); return; }
   if (!b || !b.matches("[data-wi-list]")) return;
   if (bulk()) bulkOff(); // FR-VIEW-094: nothing is selected
@@ -1418,6 +1425,71 @@
   if (act && !closing && !lost.size) loadPanel(act);
   refresh();
  });
+ // These lists are loaded again after a change, and by Back and Forward: the place in the rows and in
+ // the window, and the row that had the focus, are kept across it, as renewList() does for the Work
+ // Items. sessionStorage, by address: planner.list.<address> = {top, page, row, i}, row the name of
+ // the row in the page and i its place, which another row has when that one is gone
+ function placeKey() { return "planner.list." + location.pathname + location.search; }
+ // The row with the focus, or the one whose button opened the dialog m, which has it meanwhile
+ function rowNow() {
+  var m = d.querySelector(".modal.show"), a = m ? (slotOf(m) ? by : d.querySelector('[data-bs-target="#' + CSS.escape(m.id) + '"]')) : d.activeElement;
+  return a && a.closest(PLAN);
+ }
+ function rowName(c) { return c.getAttribute("aria-labelledby"); }
+ // The control that creates or adds, of who may do it
+ function adder() { return d.querySelector('.wi-list-topbar [hx-get][hx-target$="-dialog-slot"]'); }
+ // The row at the place i of l; without any, that control, else the list
+ function rowAt(l, i) { return (!l.length && adder()) || nth(l, i); }
+ // A write answered with HX-Refresh leaves planner.list.changed for the page that follows, which reads
+ // it once: {at, path} is the address of the list, which changes when its last page is gone; u or t
+ // is what a dialog created, the user added or the texts of the title of the row, one on each line
+ var CHANGED = "planner.list.changed", change = null;
+ d.addEventListener("htmx:after:request", function (e) {
+  var c = e.detail && e.detail.ctx, f = c && c.sourceElement, l;
+  if (!c || !c.hx || !c.hx.refresh || !d.querySelector("[data-plan-list]")) return;
+  change = { at: placeKey(), path: location.pathname };
+  if (c.request.method.toUpperCase() !== "POST" || !slotOf(modalOf(f))) return;
+  l = f.elements;
+  if (l.user) change.u = l.user.value;
+  else change.t = [l.name, l.value].map(function (i) { return i ? i.value.trim() : ""; }).filter(Boolean).join("\n");
+ });
+ // The title of the row c; that of a tag has its name and its value apart
+ function titled(c) {
+  var t = c.querySelector("[data-card-title]"), p = t.querySelectorAll(".planner-tag-name, .planner-tag-value");
+  return [].map.call(p.length ? p : [t], function (n) { return n.textContent.trim(); }).join("\n");
+ }
+ function created(l, x) {
+  return l.find(function (c) {
+   return x.u ? rowName(c) === "member-row-" + x.u + "-title" : titled(c) === x.t;
+  });
+ }
+ window.addEventListener("pagehide", function () {
+  var b = d.querySelector("[data-plan-list]"), c = b && rowNow(), x = b && b.querySelector(".wi-rows");
+  if (!b) return;
+  try {
+   sessionStorage.setItem(placeKey(), JSON.stringify({ top: x.scrollTop, page: window.scrollY, row: c && rowName(c), i: c ? shownCards(b).indexOf(c) : null }));
+   if (change) sessionStorage.setItem(CHANGED, JSON.stringify(change));
+  } catch (y) { /* the list starts at its first row */ }
+ });
+ // A link to the list opens it at its first row. The focus goes to what was created, when the page has
+ // it, else to the control that creates; after another write to the same row, else to the one at its
+ // place, or to the last one of the page that took the place of the last page
+ function placeBack() {
+  var b = d.querySelector("[data-plan-list]"), n = performance.getEntriesByType("navigation")[0], v = null, x = null, l;
+  try {
+   x = JSON.parse(sessionStorage.getItem(CHANGED));
+   sessionStorage.removeItem(CHANGED);
+   v = JSON.parse(sessionStorage.getItem(placeKey()));
+  } catch (y) { /* as above */ }
+  if (!b) return;
+  l = shownCards(b);
+  if (x && x.path === location.pathname && x.at !== placeKey()) { sit(rowAt(l, l.length)); return; }
+  if (!v || !n || n.type === "navigate") return;
+  b.querySelector(".wi-rows").scrollTop = v.top;
+  window.scrollTo({ top: v.page, behavior: "instant" });
+  if (x && (x.u || x.t)) { sit(created(l, x) || adder() || rowAt(l, 0)); return; }
+  if (v.row) sit(l.find(function (c) { return rowName(c) === v.row; }) || rowAt(l, v.i));
+ }
  // Board refresh (FR-KBN-079; architecture.md, Board refresh): with the drawer closed and no write
  // or drag in progress, the page's own address, filter included, is read again, and the columns
  // that the Work Items of dirty entered or left, or whose cards are others or in another order, take
@@ -2011,7 +2083,7 @@
  // token its suggestion carries in template[data-filter-token], rendered by the server. Text
  // typed while the fields are listed is the free text: it is put aside while a token is built
  // and comes back once the token is chosen or abandoned.
- // The bar of the Sprint and Release lists has no address of suggestions: its three steps are in the
+ // The bar of the lists of Sprints, Releases, tags and members has no address of suggestions: its three steps are in the
  // page, template[data-filter-step] (FR-SPR-043)
  var fst = new WeakMap();
  function fel(f, a) { return f.querySelector("[data-filter-" + a + "]"); }
@@ -2204,7 +2276,7 @@
   t.innerHTML = s.snap;
   fel(f, "tokens").replaceChildren(t.content);
  });
- d.addEventListener("DOMContentLoaded", function () { bind(d); faceKeep(); boardInit(); itemInit(); bulkInit(); });
+ d.addEventListener("DOMContentLoaded", function () { bind(d); faceKeep(); boardInit(); placeBack(); itemInit(); bulkInit(); });
  d.addEventListener("htmx:after:process", function (e) { bind(e.target); });
  // Tag picker (FR-KBN-072; architecture.md, Board page, Tag picker; macro tag_picker): a select-only
  // combobox (WAI-ARIA APG). The button [data-tag-picker] keeps the focus and holds the value; its
@@ -2434,7 +2506,8 @@
   t = typeof c.target === "string" ? d.querySelector(c.target) : c.target;
   m = t && t.matches && t.matches("[data-dialog-slot]") && t.querySelector(":scope > .modal");
   if (!m) return;
-  by = opener(c.sourceElement);
+  // A row chosen as a whole keeps the focus for itself (FR-TAG-025, FR-ACC-031)
+  by = d.activeElement && d.activeElement.matches(PLAN) ? d.activeElement : opener(c.sourceElement);
   M.getOrCreateInstance(m).show();
  });
  d.addEventListener("shown.bs.modal", function (e) {
@@ -2477,9 +2550,11 @@
   pend = null; cs = false; ret = null; went = null;
   if (!s || s >= 400) return;
   src = c.sourceElement;
-  hide(modalOf(src)); // a confirm dialog closes as the response replaces its content
   k = main(e);
   t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
+  // A dialog closes as the response replaces what is around it; an answer into a part of the dialog, as
+  // that of its user search (FR-ACC-032), leaves it open
+  if (!t || (k.swapSpec && k.swapSpec.style === "none") || !modalOf(src) || !modalOf(src).contains(t)) hide(modalOf(src));
   cs = !!t && t.id === "comments" && src !== t;
   if (t && page() && page().contains(t)) went = { id: t.id, k: trace(d.activeElement, t), p: src.matches(".page-link, [data-page-size]") };
   if (t && sent.has(c) && t !== area() && area().contains(t)) {

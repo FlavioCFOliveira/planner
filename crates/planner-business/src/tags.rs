@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{NewTagInput, PageInput, ResultPage, TagPatch};
+use planner_business_contracts::dto::{
+    FilterInput, NewTagInput, PlanningListInput, TagListView, TagPatch,
+};
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::tags::ITagService;
 use planner_data::backend::IDataBackend;
@@ -13,7 +15,7 @@ use planner_data::page::LockMode;
 use planner_data::repositories::{TagFilter, WorkItemTagFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{Board, NewTag, Tag};
-use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity};
+use planner_domain::enums::{AuditAction, BoardColumnKind, ProjectAuditEntity, TagType};
 use planner_domain::ids::{BoardColumnId, BoardId, TagId, WorkItemId};
 use planner_domain::values::{
     Color, LongText, ProjectName, TagName, TagValue, ValueError, ValueRule,
@@ -24,7 +26,8 @@ use crate::internal::calls;
 use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
 use crate::internal::designators;
-use crate::internal::input::{Fields, page_request, project_path};
+use crate::internal::filter::PlanningFilter;
+use crate::internal::input::{Fields, PageAsked, page_request, project_path};
 use crate::internal::permission::Need;
 use crate::internal::plumbing::project::{tags, work_item_tags};
 use crate::internal::refusal::{entity_refusal, from_op, internal};
@@ -32,7 +35,7 @@ use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
 use crate::internal::tag_names;
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{
-    ProjectDeps, check_write, check_write_alone, result_page, write_audit,
+    ProjectDeps, check_read_in, check_write, check_write_alone, result_page, write_audit,
 };
 
 /// The `Tags` unit (LA2 naming: `ITagService` / `TagService`), over the data source `D`, the
@@ -51,6 +54,49 @@ impl<B, D, C, R, P> TagService<B, D, C, R, P> {
             deps: ProjectDeps::new(source, clock, central, project),
         }
     }
+}
+
+/// The transaction of the tag list, with plain reads: the page and the counts by type see one
+/// snapshot, in a number of statements that does not depend on the list (FR-TAG-022, BR-TAG-004).
+async fn list_in_tx<B, C, R, P>(
+    tx: &mut B::Tx<'_>,
+    (central, clock, repositories): (&R, &C, &P),
+    caller: &Caller,
+    name: &ProjectName,
+    (input, request): (&FilterInput, &PageAsked),
+) -> Result<TagListView, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+    P: IProjectRepositories<B>,
+{
+    check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let asked = PlanningFilter::<TagType>::parse(input, "type", "FR-TAG-022")?;
+    let filter = TagFilter {
+        tag_type: asked.value,
+        search: asked.name_search(|id| Some(TagId::new(id))),
+    };
+    let page =
+        calls::tags_by_name::<B, P::Tags>(repositories.tags(), &mut *tx, name, &filter, request)
+            .await?;
+    let any_type = TagFilter {
+        tag_type: None,
+        ..filter
+    };
+    let counts =
+        calls::tags_by_type::<B, P::Tags>(repositories.tags(), &mut *tx, name, &any_type).await?;
+    let all = counts.simple.saturating_add(counts.scoped);
+    let empty = page.items.is_empty().then(|| asked.why_empty(all));
+    Ok(TagListView {
+        page: result_page(page, request, |tag| tag),
+        tag_type: asked.value,
+        search: asked.search,
+        simple: counts.simple,
+        scoped: counts.scoped,
+        all,
+        empty,
+    })
 }
 
 /// The requirement of a refused tag `name` or `value`: the character set (FR-TAG-012) or the
@@ -400,20 +446,27 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput,
-    ) -> Result<ResultPage<Tag>, BusinessError> {
-        let request = page_request(page)?;
-        let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let page = tags::list::<B, P::Tags>(
-            self.deps.project.tags(),
-            None,
-            grant.project.name(),
-            &TagFilter {},
-            &request,
-        )
-        .await
-        .map_err(from_op)?;
-        Ok(result_page(page, &request, |tag| tag))
+        input: &PlanningListInput,
+    ) -> Result<TagListView, BusinessError> {
+        let request = page_request(&input.page)?;
+        let name = project_path(project)?;
+        let (central, clock, repositories) =
+            (&*self.deps.central, &*self.deps.clock, &*self.deps.project);
+        let (name, request) = (&name, &request);
+        self.deps
+            .runner()
+            .run(|mut tx| async move {
+                let result = list_in_tx::<B, C, R, P>(
+                    &mut tx,
+                    (central, clock, repositories),
+                    caller,
+                    name,
+                    (&input.filter, request),
+                )
+                .await;
+                (tx, result)
+            })
+            .await
     }
 
     async fn create_tag(

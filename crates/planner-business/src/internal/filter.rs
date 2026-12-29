@@ -9,8 +9,8 @@
 //! `Request` the first failing step refuses, every entry of that step together; in mode
 //! `Remembered` a failing token is dropped and the others kept (FR-KBN-063).
 //!
-//! [`PlanningFilter`] reads the filter of the Sprint list and of the Release list by the same keys and
-//! steps (FR-SPR-039, FR-REL-031).
+//! [`PlanningFilter`] reads the filter of the Sprint, the Release, the tag and the member lists by the
+//! same keys and steps (FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028).
 
 use std::cmp::Ordering;
 
@@ -60,15 +60,23 @@ fn key(key: &str) -> Option<Key> {
     if key == SEARCH {
         return Some(Key::Search);
     }
-    let (op, name) = if let Some(inner) = key.strip_prefix("not[").and_then(|k| k.strip_suffix(']'))
-    {
-        (FilterOp::IsNot, inner)
-    } else if let Some(inner) = key.strip_prefix("or[").and_then(|k| k.strip_suffix(']')) {
-        (FilterOp::IsOneOf, inner)
+    let (op, name) = operator(key);
+    FilterField::from_name(name).map(|field| Key::Token(field, op))
+}
+
+/// The operator of `key` and the name that it is applied to.
+fn operator(key: &str) -> (FilterOp, &str) {
+    let inside = |prefix| {
+        key.strip_prefix(prefix)
+            .and_then(|key: &str| key.strip_suffix(']'))
+    };
+    if let Some(name) = inside("not[") {
+        (FilterOp::IsNot, name)
+    } else if let Some(name) = inside("or[") {
+        (FilterOp::IsOneOf, name)
     } else {
         (FilterOp::Is, key)
-    };
-    FilterField::from_name(name).map(|field| Key::Token(field, op))
+    }
 }
 
 /// The fields of `view`, in table order (FR-VIEW-042).
@@ -460,43 +468,49 @@ fn one_search(searches: &[String], requirement: &'static str, step: &mut Step) -
     }
 }
 
-/// The filter of the Sprint list or of the Release list, `S` being the state of the entity
-/// (BR-SPR-004, BR-REL-003).
+/// The filter of a list with one field and a free text, `S` being the type of the field: the state of
+/// a Sprint or of a Release, the type of a tag, or the role of a member (BR-SPR-004, BR-REL-003,
+/// BR-TAG-004, BR-ACC-004).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanningFilter<S> {
-    /// The state to keep.
-    pub state: Option<S>,
+    /// The value of the field to keep.
+    pub value: Option<S>,
     /// The free text, trimmed and not empty.
     pub search: Option<String>,
 }
 
 impl<S: ILiteralEnum> PlanningFilter<S> {
     /// Reads `input` by the keys, the steps and the codes of the Work Item filter ([`parse`]), with
-    /// `state` as its only field and `=` as its only operator (FR-SPR-039, FR-REL-031).
+    /// `field` as its only field and `=` as its only operator (FR-SPR-039, FR-REL-031, FR-TAG-022,
+    /// FR-ACC-028).
     ///
     /// # Errors
     ///
     /// `VALIDATION_FAILED` with every entry of the first failing step, each citing `requirement`:
     /// `UNKNOWN_FIELD`, `OPERATOR_NOT_ALLOWED`, `MALFORMED`, whose detail states the values
     /// accepted, or `SINGLE_VALUE`.
-    pub fn parse(input: &FilterInput, requirement: &'static str) -> Result<Self, BusinessError> {
+    pub fn parse(
+        input: &FilterInput,
+        field: &'static str,
+        requirement: &'static str,
+    ) -> Result<Self, BusinessError> {
         // `no_assignee` is an alias of the Work Item filter: here it is a key like any other.
         let (groups, _, _) = group(&input.pairs, false);
 
         let mut step = Step::default();
         let mut operators = Step::default();
-        let mut states = Vec::new();
+        let mut given = Vec::new();
         let mut searches = Vec::new();
         for group in groups {
-            match key(&group.key) {
-                Some(Key::Search) => searches = group.values,
-                Some(Key::Token(FilterField::State, FilterOp::Is)) => states = group.values,
-                Some(Key::Token(FilterField::State, _)) => operators.push(FieldError::new(
+            match operator(&group.key) {
+                (FilterOp::Is, SEARCH) => searches = group.values,
+                (FilterOp::Is, name) if name == field => given = group.values,
+                (_, name) if name == field => operators.push(FieldError::new(
                     group.key,
                     FieldCode::OperatorNotAllowed,
                     requirement,
                 )),
-                Some(Key::Token(..)) | None => step.push(FieldError::new(
+                _ => step.push(FieldError::new(
                     group.key,
                     FieldCode::UnknownField,
                     requirement,
@@ -506,20 +520,19 @@ impl<S: ILiteralEnum> PlanningFilter<S> {
         step.finish(FilterMode::Request)?;
         operators.finish(FilterMode::Request)?;
 
-        let state = FilterField::State.as_str();
-        let mut read = Vec::with_capacity(states.len());
+        let mut read = Vec::with_capacity(given.len());
         let mut malformed = Vec::new();
-        for text in states {
+        for text in given {
             match S::from_literal(&text) {
                 Some(value) => read.push(value),
                 None => malformed.push(
-                    FieldError::new(state, FieldCode::Malformed, requirement).with_value(text),
+                    FieldError::new(field, FieldCode::Malformed, requirement).with_value(text),
                 ),
             }
         }
         if !malformed.is_empty() {
             let detail = format!(
-                "The filter is invalid: {state} is one of {}.",
+                "The filter is invalid: {field} is one of {}.",
                 S::LITERALS.join(", ")
             );
             return Err(BusinessError::validation(detail, malformed));
@@ -527,33 +540,39 @@ impl<S: ILiteralEnum> PlanningFilter<S> {
 
         let mut step = Step::default();
         if read.len() > 1 {
-            step.push(FieldError::new(state, FieldCode::SingleValue, requirement));
+            step.push(FieldError::new(field, FieldCode::SingleValue, requirement));
         }
         let search = one_search(&searches, requirement, &mut step);
         step.finish(FilterMode::Request)?;
         Ok(Self {
-            state: read.pop(),
+            value: read.pop(),
             search,
         })
     }
 
     /// Why a page of the list under this filter is empty, `all` being the entities under it
-    /// without its state.
+    /// without the value of its field.
     #[must_use]
     pub const fn why_empty(&self, all: u32) -> EmptyPlanningList {
-        if self.state.is_none() && self.search.is_none() && all == 0 {
+        if self.value.is_none() && self.search.is_none() && all == 0 {
             EmptyPlanningList::Project
         } else {
             EmptyPlanningList::Filter
         }
     }
 
-    /// The search of the names, an id being read by `id` from its number (BR-SPR-004, BR-REL-003).
+    /// The free text as a search, an id being made by `id` from its number, `None` for a number
+    /// beyond the id range (BR-SPR-004, BR-REL-003, BR-TAG-004, BR-ACC-004).
     #[must_use]
-    pub fn name_search<I>(&self, id: impl FnOnce(u16) -> I) -> Option<NameSearch<I>> {
+    pub fn name_search<N: TryFrom<u64>, I>(
+        &self,
+        id: impl FnOnce(N) -> Option<I>,
+    ) -> Option<NameSearch<I>> {
         self.search.as_deref().map(|text| match id_digits(text) {
             None => NameSearch::Name(text.to_owned()),
-            Some(digits) => whole(digits).map_or(NameSearch::Nothing, |n| NameSearch::Id(id(n))),
+            Some(digits) => whole(digits)
+                .and_then(id)
+                .map_or(NameSearch::Nothing, NameSearch::Id),
         })
     }
 }

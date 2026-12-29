@@ -12,6 +12,7 @@
 <div class="modal-body">
 <div data-error-box tabindex="-1"></div>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{%- let in_dialog = true %}
 {%+ include "fragments/sprint_fields.html" +%}
 </div>
 <div class="modal-footer">

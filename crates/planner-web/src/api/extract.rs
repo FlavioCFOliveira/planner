@@ -127,9 +127,10 @@ impl<S> Api<S> {
         })
     }
 
-    /// The input of the Sprint list or of the Release list: every parameter but those of the page is
-    /// the filter, passed on as given for the business layer to accept or refuse (web-api.md Sprint
-    /// and Release filter; FR-SPR-038, FR-SPR-039, FR-REL-031).
+    /// The input of the lists of Sprints, Releases, tags and members: every parameter but those of
+    /// the page is the filter, passed on as given for the business layer to accept or refuse
+    /// (web-api.md Sprint and Release filter, Tag and member filter; FR-SPR-038, FR-SPR-039,
+    /// FR-REL-031, FR-TAG-022, FR-ACC-028).
     ///
     /// # Errors
     ///

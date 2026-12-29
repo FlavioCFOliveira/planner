@@ -18,7 +18,7 @@ use planner_data::repositories::{
     IBoardRepository, ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository,
     IReleaseRepository, ISprintRepository, ITagRepository, IWorkItemRepository,
     IWorkItemTagRepository, OpenWorkItem, ProjectAuditLogFilter, ProjectSettingsFilter,
-    ReleaseCounts, ReleaseFilter, SprintCounts, SprintFilter, TagFilter, WorkItemCount,
+    ReleaseCounts, ReleaseFilter, SprintCounts, SprintFilter, TagCounts, TagFilter, WorkItemCount,
     WorkItemEnds, WorkItemFilter, WorkItemTagFilter,
 };
 use planner_domain::entities::{
@@ -27,7 +27,7 @@ use planner_domain::entities::{
     NewWorkItem, ProjectSettings, Release, Sprint, Tag, WorkItem, WorkItemTag, WorkItemTagKey,
 };
 use planner_domain::enums::{
-    AuditAction, BoardColumnKind, ProjectAuditEntity, ReleaseState, SprintState,
+    AuditAction, BoardColumnKind, ProjectAuditEntity, ReleaseState, SprintState, TagType,
 };
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId,
@@ -473,7 +473,7 @@ fn work_item_matches(item: &WorkItem, filter: &WorkItemFilter) -> bool {
             .is_none_or(|p| item.parent().is_some_and(|parent| parent.id == p))
 }
 
-/// Whether `search` finds the Sprint or the Release `id` named `name`; every one without a search.
+/// Whether `search` finds the Sprint, the Release or the tag `id` named or written `name`; every one without a search.
 fn finds<I: PartialEq>(search: Option<&NameSearch<I>>, id: &I, name: &str) -> bool {
     search.is_none_or(|search| match search {
         NameSearch::Name(text) => text_contains(name, text),
@@ -1221,8 +1221,11 @@ impl View for FakeTagRepository {
         Ok(clone_rows(&state.project(scope)?.tags.rows))
     }
 
-    fn matches(_: &State, _: &ProjectName, _: &Tag, _: &TagFilter) -> bool {
-        true
+    fn matches(_: &State, _: &ProjectName, tag: &Tag, filter: &TagFilter) -> bool {
+        filter
+            .tag_type
+            .is_none_or(|tag_type| tag.tag_type() == tag_type)
+            && finds(filter.search.as_ref(), &tag.id, &tag.written())
     }
 }
 
@@ -1346,6 +1349,50 @@ impl ITagRepository<FakeBackend> for FakeTagRepository {
                 .filter(|t| t.name == *name)
                 .map(|t| t.id)
                 .collect())
+        })
+    }
+
+    async fn list_by_name(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &TagFilter,
+        page: &PageRequest,
+    ) -> Result<Page<Tag>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, page.limit)?;
+        self.data.read(tx, |state| {
+            let mut tags: Vec<Tag> = filtered::<Self>(state, project, filter)?
+                .into_iter()
+                .map(|(_, tag)| tag)
+                .collect();
+            tags.sort_by(|a, b| {
+                let by_value = || {
+                    let (a, b) = (a.value.as_ref(), b.value.as_ref());
+                    a.map(TagValue::as_str).cmp(&b.map(TagValue::as_str))
+                };
+                a.name.as_str().cmp(b.name.as_str()).then_with(by_value)
+            });
+            Ok(page_of(tags, page))
+        })
+    }
+
+    async fn count_by_type(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &TagFilter,
+    ) -> Result<TagCounts, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let mut counts = TagCounts::default();
+            for (_, tag) in filtered::<Self>(state, project, filter)? {
+                match tag.tag_type() {
+                    TagType::Simple => counts.simple += 1,
+                    TagType::Scoped => counts.scoped += 1,
+                }
+            }
+            Ok(counts)
         })
     }
 }

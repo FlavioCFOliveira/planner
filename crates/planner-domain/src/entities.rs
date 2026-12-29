@@ -19,7 +19,7 @@ use time::Duration;
 
 use crate::enums::{
     AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity,
-    ProjectState, ReleaseState, Role, SprintState, TokenKind, WorkItemKind,
+    ProjectState, ReleaseState, Role, SprintState, TagType, TokenKind, WorkItemKind,
 };
 use crate::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
@@ -883,6 +883,16 @@ pub struct Tag {
 }
 
 impl Tag {
+    /// The type of the tag: `scoped` with a `value`, `simple` without one (BR-TAG-004).
+    #[must_use]
+    pub const fn tag_type(&self) -> TagType {
+        if self.value.is_some() {
+            TagType::Scoped
+        } else {
+            TagType::Simple
+        }
+    }
+
     /// The written form of the tag: `name`, or `name::value` (BR-TAG-002).
     #[must_use]
     pub fn written(&self) -> String {

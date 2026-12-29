@@ -261,7 +261,7 @@ pub(super) fn request(command: SprintCommand) -> Result<ApiRequest, CliError> {
         SprintCommand::List(a) => {
             let list = ApiRequest::get(&["projects", &a.project.project, "sprints"]);
             a.page
-                .apply(args::planning_filter(list, &a.state, &a.search))
+                .apply(args::list_filter(list, "state", &a.state, &a.search))
         }
         SprintCommand::Show(a) => ApiRequest::get(&sprint(&a.project, &a.id, None)),
         SprintCommand::Create(a) => {

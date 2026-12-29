@@ -5,7 +5,7 @@ use planner_domain::entities::{
     Blocking, BlockingKey, BoardCard, BoardCardKey, Comment, EntityError, NewComment, NewTag,
     NewWorkItem, ParentRef, ProjectSettings, Tag, WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{CommentKind, WorkItemKind};
+use planner_domain::enums::{CommentKind, TagType, WorkItemKind};
 use planner_domain::ids::{
     BoardColumnId, CommentId, ReleaseId, SprintId, TagId, UserId, WorkItemId,
 };
@@ -494,8 +494,12 @@ fn fr_tag_009_tag_fields_are_editable() {
     tag.color = Some(Color::from_rgb(1).unwrap());
     tag.desc = Some(LongText::new("d").unwrap());
     assert_eq!(tag.written(), "b::v", "BR-TAG-002");
+    assert_eq!(tag.tag_type(), TagType::Scoped, "BR-TAG-004");
+    assert!(tag.tag_type().has_value());
     tag.value = None;
     assert_eq!(tag.written(), "b", "BR-TAG-002");
+    assert_eq!(tag.tag_type(), TagType::Simple, "BR-TAG-004");
+    assert!(!tag.tag_type().has_value());
     tag.value = Some(TagValue::new("v").unwrap());
     assert_eq!(tag.name.as_str(), "b");
     assert_eq!(tag.value.as_ref().map(TagValue::as_str), Some("v"));

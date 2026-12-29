@@ -285,7 +285,14 @@ async fn r1_r8_every_project_list_pages_by_offset_with_its_total() {
         |r| r.id,
     )
     .await;
-    assert_lists("tags", repos!(TagRepository), &p, &TagFilter {}, |t| t.id).await;
+    assert_lists(
+        "tags",
+        repos!(TagRepository),
+        &p,
+        &TagFilter::default(),
+        |t| t.id,
+    )
+    .await;
     let of_sprint = WorkItemFilter {
         sprint: Some(planner_domain::ids::SprintId::new(1)),
         ..WorkItemFilter::default()
@@ -445,7 +452,7 @@ async fn r8_list_all_returns_every_row_beyond_one_page() {
     )
     .await;
     let tags = TagRepository::new(env.pool.clone())
-        .list_all(None, &p, &TagFilter {})
+        .list_all(None, &p, &TagFilter::default())
         .await
         .expect("list_all");
     assert_eq!(tags.len(), 450);

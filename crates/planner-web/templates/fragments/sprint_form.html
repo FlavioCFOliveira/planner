@@ -7,6 +7,7 @@
 </div>
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="card-body">
+{%- let in_dialog = false %}
 {%+ include "fragments/sprint_fields.html" +%}
 </div>
 <div class="card-footer">

@@ -1289,7 +1289,7 @@ mod tests {
     /// FR-SPR-044, FR-PLT-032: the canonical address is answered, any other sent to it.
     #[test]
     fn a_filtered_list_is_shown_at_its_canonical_address() {
-        use crate::filter::StateQuery;
+        use crate::filter::{FieldQuery, ListField};
 
         let shown = ResultPage {
             items: vec![0_u8],
@@ -1298,8 +1298,9 @@ mod tests {
             offset: 0,
             order: None,
         };
-        let filter = StateQuery {
-            state: Some("active"),
+        let filter = FieldQuery {
+            field: ListField::STATE,
+            value: Some("active"),
             search: Some("a b"),
         };
         for (page, query, want) in [

@@ -8,9 +8,9 @@
 //! * `validate` on `RowRef` / `NewRef`: the LA19 checks of the whole row ([`crate::validation`]).
 //! * For a table with a repository (`.tpl/templates/_model.jinja`), its `Filter` (R2) and the
 //!   capability operations its Caps allow: `get`, `exists`, `list` (R1), `list_all` (R8),
-//!   `get_locked`, `list_locked` (R5), `count_by_<n>` where the model asks for it, `create`, `update` of the mutable columns (R6, LA27), `delete`. Each
-//!   takes `tx: Option<&mut Transaction>` and a pool (LA4), or the transaction for a locking
-//!   read; `create` and `update` validate before any statement (R7); driver errors are mapped
+//!   `get_locked`, `list_locked` (R5), `list_by_<n>` and `count_by_<n>` where the model asks for
+//!   them, `create`, `update` of the mutable columns (R6, LA27), `delete`. Each takes
+//!   `tx: Option<&mut Transaction>` and a pool (LA4), or the transaction for a locking read; `create` and `update` validate before any statement (R7); driver errors are mapped
 //!   by [`crate::error_map`] (LA13). Central SQL uses the `query!` family (DA3) and project SQL
 //!   the runtime `query` functions on `` `planner_<project>`.`<table>` `` (DA2, DA3).
 //!
@@ -19,6 +19,7 @@
 
 use planner_data::error::DataError;
 use planner_data::page::PageRequest;
+use planner_data::query::NameSearch;
 use planner_domain::values::ProjectName;
 
 use crate::migrator::PROJECT_DATABASE_PREFIX;
@@ -65,6 +66,14 @@ pub(crate) fn known_total(page: &PageRequest, read: usize) -> Option<u64> {
 /// `DataError::Other` beyond `u32`, which no table reaches: every id is at most `INT UNSIGNED`.
 pub(crate) fn total(count: u64) -> Result<u32, DataError> {
     u32::try_from(count).map_err(|e| DataError::Other(Box::new(e)))
+}
+
+/// The `LIKE` pattern of `search` (FR-VIEW-041), when it searches a text.
+pub(crate) fn name_pattern<I>(search: Option<&NameSearch<I>>) -> Option<String> {
+    match search {
+        Some(NameSearch::Name(text)) => Some(crate::like_pattern(text)),
+        Some(NameSearch::Id(_) | NameSearch::Nothing) | None => None,
+    }
 }
 
 /// Bases of the tables of the central database `planner`. Left out under the cfg

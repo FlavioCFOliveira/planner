@@ -6,14 +6,14 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AdminUserView, MIN_SEARCH_CHARS, MemberPatch, NewMemberInput, PageInput, ProjectMember,
-    ResultPage, USER_SEARCH_RESULTS, UserInput, UserSearchResult,
+    AdminUserView, FilterInput, MIN_SEARCH_CHARS, MemberListView, MemberPatch, NewMemberInput,
+    PlanningListInput, ProjectMember, USER_SEARCH_RESULTS, UserInput, UserSearchResult,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
 use planner_data::backend::IDataBackend;
-use planner_data::page::LockMode;
-use planner_data::repositories::{ProjectRoleFilter, UserSearch};
+use planner_data::page::{LockMode, Page};
+use planner_data::repositories::{MemberFilter, UserSearch};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewProjectRole, ProjectRole, User};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
@@ -26,9 +26,12 @@ use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::designators::{NamedUser, user_of_email};
-use crate::internal::input::{Fields, invalid_field, page_request, project_path, user_path};
+use crate::internal::filter::PlanningFilter;
+use crate::internal::input::{
+    Fields, PageAsked, invalid_field, page_request, project_path, user_path,
+};
 use crate::internal::last_holders::{Leaving, keep_an_administrator, keep_an_owner};
-use crate::internal::outputs::{NAMELESS_PREFIX, admin_user_view, found_user_ref, user_ref};
+use crate::internal::outputs::{NAMELESS_PREFIX, admin_user_view, found_user_ref, project_member};
 use crate::internal::permission::{LockModes, Need, PermissionGrant};
 use crate::internal::plumbing::central::{project_roles, users};
 use crate::internal::refusal::{
@@ -37,6 +40,7 @@ use crate::internal::refusal::{
 };
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::tx_runner::{OpError, TxRunner};
+use crate::internal::unit::{check_read_in, result_page};
 
 /// The rows a user search returns at most: its results and one more to know whether more exist
 /// (web-api.md User search; FR-ACC-020).
@@ -194,18 +198,7 @@ where
                     )
                     .await?
                     else {
-                        // FR-ACC-023: an id of no user is told apart from a user who is not a
-                        // member. Users are never deleted (FR-IDN-011): a plain read suffices.
-                        let exists =
-                            users::get::<B, R::Users>(central.users(), Some(&mut tx), &user)
-                                .await?
-                                .is_some();
-                        return Err(if exists {
-                            not_found("The user is not a member of the project.")
-                        } else {
-                            no_user(user.get(), "FR-ACC-023")
-                        }
-                        .into());
+                        return Err(no_member::<B, R>(&mut tx, central, user).await?.into());
                     };
                     let demotes = role.role == Role::Owner && change != Change::Set(Role::Owner);
                     if demotes {
@@ -253,11 +246,7 @@ where
                         Change::Remove => Ok(None),
                         Change::Set(_) => {
                             let member = member_user::<B, R>(&mut tx, central, user).await?;
-                            Ok(Some(ProjectMember {
-                                user: user_ref(&member),
-                                email: member.email().map(str::to_owned),
-                                role: role.role,
-                            }))
+                            Ok(Some(project_member(&member, role.role)))
                         }
                     }
                 }
@@ -327,6 +316,97 @@ where
     users::get::<B, R::Users>(central.users(), Some(tx), &user)
         .await?
         .ok_or_else(|| internal("a project role names a user without a users row").into())
+}
+
+/// The user that the path of a membership operation names (web-api.md Member designation, step 1).
+fn user_designated(user: &UserInput) -> Result<NamedUser, BusinessError> {
+    let mut fields = Fields::new();
+    let user = fields.user("user", Some(user), "FR-ACC-009");
+    fields.finish()?;
+    user.ok_or_else(|| internal("membership input accepted without a value"))
+}
+
+/// The refusal of `user`, who holds no role in the project: an id of no user is told apart from a
+/// user who is not a member (FR-ACC-023). Users are never deleted (FR-IDN-011): a plain read
+/// suffices.
+async fn no_member<B, R>(
+    tx: &mut B::Tx<'_>,
+    central: &R,
+    user: UserId,
+) -> Result<BusinessError, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+{
+    let found = users::get::<B, R::Users>(central.users(), Some(tx), &user).await?;
+    Ok(if found.is_some() {
+        not_found("The user is not a member of the project.")
+    } else {
+        no_user(user.get(), "FR-ACC-023")
+    })
+}
+
+/// The transaction of the member list, with plain reads: the page, the users that it names, read in
+/// one statement with their photo, and the counts by role see one snapshot, in a number of
+/// statements that does not depend on the list (FR-ACC-028, BR-ACC-004).
+async fn list_in_tx<B, C, R>(
+    tx: &mut B::Tx<'_>,
+    (central, clock): (&R, &C),
+    caller: &Caller,
+    name: &ProjectName,
+    (input, request): (&FilterInput, &PageAsked),
+) -> Result<MemberListView, OpError>
+where
+    B: IDataBackend,
+    C: IClock,
+    R: ICentralRepositories<B>,
+{
+    let grant =
+        check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
+    let asked = PlanningFilter::<Role>::parse(input, "role", "FR-ACC-028")?;
+    let filter = MemberFilter {
+        project: grant.project.id,
+        role: asked.value,
+        search: asked.name_search(|id| UserId::new(id).ok()),
+    };
+    let roles = central.project_roles();
+    let page = calls::members::<B, R::ProjectRoles>(roles, &mut *tx, &filter, request).await?;
+    let ids: Vec<UserId> = page.items.iter().map(ProjectRole::user).collect();
+    let named = calls::users_by_ids::<B, R::Users>(central.users(), Some(&mut *tx), &ids).await?;
+    let any_role = MemberFilter {
+        role: None,
+        ..filter
+    };
+    let counts = calls::members_by_role::<B, R::ProjectRoles>(roles, &mut *tx, &any_role).await?;
+    let all = counts
+        .owner
+        .saturating_add(counts.member)
+        .saturating_add(counts.viewer);
+    let empty = page.items.is_empty().then(|| asked.why_empty(all));
+    let items = page
+        .items
+        .iter()
+        .map(|held| {
+            let user = named
+                .get(&held.user())
+                .ok_or_else(|| internal("a project role names a user without a users row"))?;
+            Ok(project_member(user, held.role))
+        })
+        .collect::<Result<Vec<_>, BusinessError>>()?;
+    let page = Page {
+        items,
+        total: page.total,
+    };
+    Ok(MemberListView {
+        page: result_page(page, request, |member| member),
+        role: asked.value,
+        search: asked.search,
+        owner: counts.owner,
+        member: counts.member,
+        viewer: counts.viewer,
+        all,
+        empty,
+    })
 }
 
 /// The locks of an administrator removal: X on every administrator row, ascending id
@@ -409,44 +489,25 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput,
-    ) -> Result<ResultPage<ProjectMember>, BusinessError> {
-        let request = page_request(page)?;
-        let grant = self.check_read(caller, project, Need::Read).await?;
-        let central = &*self.central;
-        let roles = project_roles::list::<B, R::ProjectRoles>(
-            central.project_roles(),
-            None,
-            &ProjectRoleFilter {
-                project: Some(grant.project.id),
-                user: None,
-            },
-            &request,
-        )
-        .await
-        .map_err(from_op)?;
-        let ids: Vec<UserId> = roles.items.iter().map(ProjectRole::user).collect();
-        let named = calls::users_by_ids::<B, R::Users>(central.users(), None, &ids)
+        input: &PlanningListInput,
+    ) -> Result<MemberListView, BusinessError> {
+        let request = page_request(&input.page)?;
+        let name = project_path(project)?;
+        let (central, clock) = (&*self.central, &*self.clock);
+        let (name, request) = (&name, &request);
+        TxRunner::<B, D>::new(&*self.source)
+            .run(|mut tx| async move {
+                let result = list_in_tx::<B, C, R>(
+                    &mut tx,
+                    (central, clock),
+                    caller,
+                    name,
+                    (&input.filter, request),
+                )
+                .await;
+                (tx, result)
+            })
             .await
-            .map_err(from_op)?;
-        let mut items = Vec::with_capacity(roles.items.len());
-        for role in &roles.items {
-            let user = named
-                .get(&role.user())
-                .ok_or_else(|| internal("a project role names a user without a users row"))?;
-            items.push(ProjectMember {
-                user: user_ref(user),
-                email: user.email().map(str::to_owned),
-                role: role.role,
-            });
-        }
-        Ok(ResultPage {
-            items,
-            total: roles.total,
-            limit: request.limit,
-            offset: request.offset,
-            order: request.given,
-        })
     }
 
     async fn add_member(
@@ -531,11 +592,49 @@ where
                         .finish(clock)?
                         .write_central::<B, R::AuditLog>(&mut tx, central.audit_log())
                         .await?;
-                    Ok(ProjectMember {
-                        user: user_ref(&member),
-                        email: member.email().map(str::to_owned),
-                        role,
-                    })
+                    Ok(project_member(&member, role))
+                }
+                .await;
+                (tx, result)
+            })
+            .await
+    }
+
+    async fn get_member(
+        &self,
+        caller: &Caller,
+        project: &str,
+        user: &UserInput,
+    ) -> Result<ProjectMember, BusinessError> {
+        let name = project_path(project)?;
+        let user = self
+            .member_id(caller, project, user_designated(user)?)
+            .await?;
+        let (central, clock, name) = (&*self.central, &*self.clock, &name);
+        TxRunner::<B, D>::new(&*self.source)
+            .run(|mut tx| async move {
+                let result = async {
+                    let grant = check_read_in::<B, R, C>(
+                        &mut tx,
+                        central,
+                        clock,
+                        caller,
+                        name,
+                        Need::OwnerWrite,
+                    )
+                    .await?;
+                    let held = calls::role_of::<B, R::ProjectRoles>(
+                        central.project_roles(),
+                        &mut tx,
+                        grant.project.id,
+                        user,
+                    )
+                    .await?;
+                    let Some(held) = held else {
+                        return Err(no_member::<B, R>(&mut tx, central, user).await?.into());
+                    };
+                    let member = member_user::<B, R>(&mut tx, central, user).await?;
+                    Ok(project_member(&member, held.role))
                 }
                 .await;
                 (tx, result)
@@ -576,11 +675,9 @@ where
         user: &UserInput,
     ) -> Result<(), BusinessError> {
         let name = project_path(project)?;
-        let mut fields = Fields::new();
-        let user = fields.user("user", Some(user), "FR-ACC-009");
-        fields.finish()?;
-        let user = user.ok_or_else(|| internal("membership input accepted without a value"))?;
-        let user = self.member_id(caller, project, user).await?;
+        let user = self
+            .member_id(caller, project, user_designated(user)?)
+            .await?;
         self.change_member(caller, &name, user, Change::Remove)
             .await
             .map(|_| ())

@@ -19,14 +19,16 @@ use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
     ActivityItem, ActivityNames, ActivityShow, AppliedFilter, BoardColumnSummary, BoardTagOption,
     BoardTagOptions, BulkEditFields, BulkEditParents, CardPlacesView, CreationOptions, EmptyList,
-    EmptyPlanningList, FilterField, FilterOp, FilterValue, GanttRow, GanttView, LinkRole, MyWork,
-    OpenIssues, OverviewSprint, PlanningItems, PlanningTarget, ProjectContext, ProjectOverview,
-    ReleaseListView, SpecialValue, SprintListView, SprintTime, UnassignedWork, UserCard, Velocity,
-    WorkItemCandidates, WorkItemPageView, WorkItemRowView, WorkItemRowsView, WorkItemState,
-    WorkItemTotals,
+    EmptyPlanningList, FilterField, FilterOp, FilterValue, GanttRow, GanttView, LinkRole,
+    MemberListView, MyWork, OpenIssues, OverviewSprint, PlanningItems, PlanningTarget,
+    ProjectContext, ProjectOverview, ReleaseListView, SpecialValue, SprintListView, SprintTime,
+    TagListView, UnassignedWork, UserCard, Velocity, WorkItemCandidates, WorkItemPageView,
+    WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemTotals,
 };
 use planner_domain::entities::{AuditChange, AuditValue, Release, Sprint, Tag};
-use planner_domain::enums::{BoardColumnKind, ReleaseState, SprintState, WorkItemKind};
+use planner_domain::enums::{
+    BoardColumnKind, ReleaseState, Role, SprintState, TagType, WorkItemKind,
+};
 use planner_domain::values::DeviceId;
 use planner_web::templates as t;
 use planner_web::templates::activity::{Activity, ActivityAt, ActivitySection};
@@ -45,8 +47,10 @@ use planner_web::templates::pagination::ListOrder;
 use planner_web::templates::planning::{
     ReleaseFragment, ReleasePage, ReleasesPage, SprintFragment, SprintPage, SprintsPage,
 };
-use planner_web::templates::projects::{MemberRow, Members, ProjectDesc, ProjectPage, UserSearch};
-use planner_web::templates::tags::{TagForm, TagsPage};
+use planner_web::templates::projects::{
+    MEMBER_ADD_FORM, MemberAddDialog, MemberDialog, Members, ProjectDesc, ProjectPage, UserSearch,
+};
+use planner_web::templates::tags::{TagDialog, TagsPage};
 use planner_web::templates::tokens::TokenRow;
 use planner_web::templates::work_items::{
     ChildrenAt, PanelPlace, PanelSection, RowPlace, WorkItemBulk, WorkItemBulkFields,
@@ -601,8 +605,8 @@ fn can_write_drives_the_project_controls() {
                 &TagsPage {
                     caller: &w.caller,
                     project: &with(on),
-                    page: &w.tags,
-                    at: at(&w.tags, None),
+                    list: &w.tags,
+                    at: at(&w.tags.page, None),
                 },
             ))
         },
@@ -671,11 +675,10 @@ fn can_manage_settings_drives_the_settings_controls() {
     flags(
         "members",
         [&[
-            "hx-get /projects/demo/user-search",
-            "hx-post /projects/demo/members",
-            "hx-patch /projects/demo/members/2",
+            "hx-get /projects/demo/members/new",
+            "hx-get /projects/demo/members/2/edit",
             "hx-delete /projects/demo/members/2",
-            "hx-patch /projects/demo/members/3",
+            "hx-get /projects/demo/members/3/edit",
             "hx-delete /projects/demo/members/3",
         ]],
         |[on]| {
@@ -684,8 +687,8 @@ fn can_manage_settings_drives_the_settings_controls() {
                 &Members {
                     caller: &w.caller,
                     project: &with(on),
-                    page: &w.members,
-                    at: at(&w.members, None),
+                    list: &w.members,
+                    at: at(&w.members.page, None),
                 },
             ))
         },
@@ -844,14 +847,15 @@ fn a_nameless_user_reads_user_hash_id() {
     );
     assert_eq!(
         user_texts(&render(
-            "member_row",
-            &MemberRow {
+            "members",
+            &Members {
+                caller: &w.caller,
                 project: &w.project,
-                member: &w.member,
-                csrf_token: CSRF
+                list: &common::member_list(common::whole(vec![w.member.clone()])),
+                at: t::pagination::ListAt::FIRST,
             }
         )),
-        ["User #2"]
+        ["User #1", "User #2"]
     );
     assert_eq!(
         user_texts(&render(
@@ -875,7 +879,7 @@ fn a_nameless_user_reads_user_hash_id() {
         &UserSearch {
             result: &m.search,
             field: "user",
-            form: "member-add",
+            form: MEMBER_ADD_FORM,
             multiple: false,
         },
     );
@@ -1641,8 +1645,8 @@ fn tag_pills_follow_a17() {
         &TagsPage {
             caller: &w.caller,
             project: &w.project,
-            page: &w.tags,
-            at: at(&w.tags, None),
+            list: &w.tags,
+            at: at(&w.tags.page, None),
         },
     );
     let pills = with_class(&dom, "planner-tag");
@@ -1847,14 +1851,14 @@ fn plain(menu: &[SizeView]) -> Vec<(&str, bool, &str)> {
 fn fr_plt_039_the_page_size_control() {
     let w = world(Variant::Typical);
     let menu_of = |total, page, limit: u16, given: Option<u16>| {
-        let mut list = common::paged(w.tags.items.clone(), total, 1);
-        list.limit = limit;
+        let mut list = common::tag_list(common::paged(w.tags.page.items.clone(), total, 1));
+        list.page.limit = limit;
         let dom = render(
             "tags",
             &TagsPage {
                 caller: &w.caller,
                 project: &w.project,
-                page: &list,
+                list: &list,
                 at: t::pagination::ListAt {
                     page,
                     order: Some(ListOrder::Desc),
@@ -1941,14 +1945,14 @@ fn fr_plt_040_the_order_of_the_audit_log_keeps_the_page_size() {
 /// The tags page of a list of `total` tags at `page`.
 fn tags_page(total: u32, page: u32) -> Dom {
     let w = world(Variant::Typical);
-    let list = common::paged(w.tags.items.clone(), total, page);
+    let list = common::tag_list(common::paged(w.tags.page.items.clone(), total, page));
     check(
         &format!("pagination_{total}_records_page_{page}"),
         &TagsPage {
             caller: &w.caller,
             project: &w.project,
-            page: &list,
-            at: at(&list, None),
+            list: &list,
+            at: at(&list.page, None),
         },
     )
 }
@@ -2783,8 +2787,8 @@ fn the_tag_form_offers_the_colour_well_and_no_colour() {
         (Some(&plain), None, true),
     ] {
         let dom = render(
-            "tag_form",
-            &TagForm {
+            "tag_dialog",
+            &TagDialog {
                 project: &w.project,
                 tag,
                 csrf_token: CSRF,
@@ -3902,53 +3906,44 @@ fn admin_projects_and_project_description_resolve_their_fields() {
 fn members_resolve_role_and_the_user_anchor() {
     let w = world(Variant::Maximal);
     let dom = render(
-        "members",
-        &Members {
-            caller: &w.caller,
+        "member_add_dialog",
+        &MemberAddDialog {
             project: &w.project,
-            page: &w.members,
-            at: at(&w.members, None),
+            csrf_token: CSRF,
         },
     );
     family(
-        "members",
+        "member_add_dialog",
         &dom,
-        ("id", "member-add"),
+        ("id", MEMBER_ADD_FORM),
         &[
             ("role", Some("#member-add-role")),
             ("user", Some("#member-search")),
         ],
         &[],
     );
-    let dom = render(
-        "member_row",
-        &MemberRow {
+    // User searches (step 3): the search input itself is the control named `q`. The form that adds
+    // the member does not send it.
+    let searches: Vec<Node> = with_attr(&dom, "name", "q");
+    assert_eq!(searches.len(), 1);
+    assert!(attr(&searches[0], "hx-get").is_some());
+    assert!(form_owner(&dom, &searches[0]).is_none());
+    family(
+        "member_dialog",
+        &member_dialog_dom(w),
+        ("hx-patch", "/members/"),
+        &[("role", Some("#member-role"))],
+        &[],
+    );
+}
+
+fn member_dialog_dom(w: &World) -> Dom {
+    render(
+        "member_dialog",
+        &MemberDialog {
             project: &w.project,
             member: &w.member,
             csrf_token: CSRF,
-        },
-    );
-    family(
-        "member_row",
-        &dom,
-        ("hx-patch", "/members/"),
-        &[("role", Some("name=role"))],
-        &[],
-    );
-    // User searches (step 3): the search input itself is the control named `q`.
-    let searches: Vec<Node> = with_attr(&dom_of_members(w), "name", "q");
-    assert_eq!(searches.len(), 1);
-    assert!(attr(&searches[0], "hx-get").is_some());
-}
-
-fn dom_of_members(w: &World) -> Dom {
-    render(
-        "members",
-        &Members {
-            caller: &w.caller,
-            project: &w.project,
-            page: &w.members,
-            at: at(&w.members, None),
         },
     )
 }
@@ -4046,15 +4041,15 @@ fn comments_and_tags_resolve_their_fields() {
     for variant in Variant::ALL {
         let w = world(variant);
         let dom = render(
-            "tag_form",
-            &TagForm {
+            "tag_dialog",
+            &TagDialog {
                 project: &w.project,
                 tag: w.edited_tag.as_ref(),
                 csrf_token: CSRF,
             },
         );
         family(
-            "tag_form",
+            "tag_dialog",
             &dom,
             (
                 if w.edited_tag.is_some() {
@@ -4586,40 +4581,19 @@ fn fr_wi_038_the_create_form_has_the_assignee_select() {
     );
 }
 
-/// FR-ACC-027: the members page shows each member's e-mail, nothing when absent.
+/// FR-ACC-027, FR-ACC-030: a row of the member list shows the e-mail, nothing when absent.
 #[test]
 fn fr_acc_027_the_member_list_shows_the_email() {
     let w = world(Variant::Typical);
-    let dom = render(
-        "members",
-        &Members {
-            caller: &w.caller,
-            project: &w.project,
-            page: &w.members,
-            at: at(&w.members, None),
-        },
-    );
-    let headers: Vec<String> = elements(&dom, "th").iter().map(text).collect();
-    assert!(headers.iter().any(|h| h == "E-mail"), "{headers:?}");
-    let rows: Vec<Vec<String>> = elements(&dom, "tr")
-        .iter()
-        .skip(1)
-        .map(|tr| {
-            let mut cells = Vec::new();
-            html::walk(tr, &mut |n| {
-                if html::tag(n).as_deref() == Some("td") {
-                    cells.push(text(n));
-                }
-            });
-            cells
-        })
-        .filter(|cells| cells.len() > 1)
-        .collect();
+    let dom = members_dom(w, &w.project, &w.members, at(&w.members.page, None));
+    let shown: Vec<Vec<String>> = plan_rows(&dom).iter().map(plan_row_parts).collect();
     assert_eq!(
-        rows[0][..2],
-        ["Ana Silva".to_owned(), "ana.silva@example.com".to_owned()]
+        shown,
+        [
+            vec!["Ana Silva", "#2", "ana.silva@example.com", "owner"],
+            vec!["Rui Costa", "#3", w.members.page.items[1].role.as_str()],
+        ]
     );
-    assert_eq!(rows[1][..2], ["Rui Costa".to_owned(), String::new()]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4710,15 +4684,6 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
             },
         );
         assert_form_cancel(&name("release_form"), &dom, true);
-        let dom = render(
-            "tag_form",
-            &TagForm {
-                project: &w.project,
-                tag: w.edited_tag.as_ref(),
-                csrf_token: CSRF,
-            },
-        );
-        assert_form_cancel(&name("tag_form"), &dom, w.edited_tag.is_some());
         let edits = [
             render(
                 "comment_edit",
@@ -4819,16 +4784,20 @@ fn fr_plt_015_every_form_slot_is_marked() {
             ),
         ),
         (
-            "tag-form-slot",
+            "tag-dialog-slot",
             render(
                 "tags",
                 &TagsPage {
                     caller: &w.caller,
                     project: &project,
-                    page: &w.tags,
-                    at: at(&w.tags, None),
+                    list: &w.tags,
+                    at: at(&w.tags.page, None),
                 },
             ),
+        ),
+        (
+            "member-dialog-slot",
+            members_dom(w, &project, &w.members, at(&w.members.page, None)),
         ),
         (
             "board-form-slot",
@@ -4887,6 +4856,8 @@ fn fr_plt_015_every_form_slot_is_marked() {
             "wi-dialog-slot"
                 | "sprint-dialog-slot"
                 | "release-dialog-slot"
+                | "tag-dialog-slot"
+                | "member-dialog-slot"
                 | "board-form-slot"
                 | "board-config-slot"
         );
@@ -5529,31 +5500,6 @@ fn fr_plt_016_020_add_and_role_forms_reset() {
             );
         }
     };
-    // The member add form (FR-PLT-016): the user search and its results are cleared too.
-    let mut project = w.project.clone();
-    project.can_manage_settings = true;
-    let dom = render(
-        "members",
-        &Members {
-            caller: &w.caller,
-            project: &project,
-            page: &w.members,
-            at: at(&w.members, None),
-        },
-    );
-    let add = by_id(&dom, "member-add");
-    let add_cancels: Vec<Node> = cancels(&dom)
-        .into_iter()
-        .filter(|c| inside(c, &add))
-        .collect();
-    assert_eq!(add_cancels.len(), 1, "member add: one Cancel");
-    assert_eq!(attr(&add_cancels[0], "type").as_deref(), Some("reset"));
-    assert_eq!(
-        attr(&add_cancels[0], "data-cancel").as_deref(),
-        Some("clear")
-    );
-    assert!(attr(&by_id(&dom, "member-search"), "data-clear").is_some());
-    assert!(attr(&by_id(&dom, "member-search-results"), "data-clear").is_some());
     // The comment form of the item page (FR-VIEW-084).
     let dom = render(
         "comment_form",
@@ -5566,18 +5512,9 @@ fn fr_plt_016_020_add_and_role_forms_reset() {
         },
     );
     resets("comment_form", &dom, 1);
-    // The role form (FR-PLT-020): no submission on change; Save and Cancel; the role last
-    // saved is the rendered `selected` option, which the reset gives back.
-    let mut project = w.project.clone();
-    project.can_manage_settings = true;
-    let dom = render(
-        "member_row",
-        &MemberRow {
-            project: &project,
-            member: &w.member,
-            csrf_token: CSRF,
-        },
-    );
+    // The role form (FR-PLT-020, FR-ACC-033): no submission on change; Save, and the Cancel of a
+    // dialog; the role last saved is the one chosen.
+    let dom = member_dialog_dom(w);
     let forms = elements(&dom, "form");
     assert_eq!(forms.len(), 1);
     assert_eq!(
@@ -5591,7 +5528,6 @@ fn fr_plt_016_020_add_and_role_forms_reset() {
         .collect();
     assert_eq!(saves.len(), 1);
     assert_eq!(text(&saves[0]).trim(), "Save");
-    resets("member_row", &dom, 1);
     let selected: Vec<Node> = elements(&dom, "option")
         .into_iter()
         .filter(|o| attr(o, "selected").is_some())
@@ -8968,7 +8904,8 @@ fn fr_view_084_087_a_comment_of_the_activity() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The Sprint list and the Release list (FR-SPR-040 to FR-SPR-050, FR-REL-032 to FR-REL-034)
+// The lists of Sprints, Releases, tags and members (FR-SPR-040 to FR-SPR-050, FR-REL-032 to
+// FR-REL-034, FR-TAG-023 to FR-TAG-026, FR-ACC-029 to FR-ACC-034)
 // ---------------------------------------------------------------------------------------------
 
 fn sprints_dom(
@@ -9027,18 +8964,63 @@ fn release_dialog_dom(w: &World, release: Option<&Release>) -> Dom {
     )
 }
 
-/// Both lists of `w`, as the address without a parameter shows them: name, the path, the DOM.
-fn planning_lists(w: &World, project: &ProjectContext) -> [(&'static str, String, Dom); 2] {
+fn tags_dom(
+    w: &World,
+    project: &ProjectContext,
+    list: &TagListView,
+    at: t::pagination::ListAt,
+) -> Dom {
+    render(
+        "tags",
+        &TagsPage {
+            caller: &w.caller,
+            project,
+            list,
+            at,
+        },
+    )
+}
+
+fn members_dom(
+    w: &World,
+    project: &ProjectContext,
+    list: &MemberListView,
+    at: t::pagination::ListAt,
+) -> Dom {
+    render(
+        "members",
+        &Members {
+            caller: &w.caller,
+            project,
+            list,
+            at,
+        },
+    )
+}
+
+/// The four lists of `w`, as the address without a parameter shows them: name, the path, the DOM.
+fn planning_lists(w: &World, project: &ProjectContext) -> [(&'static str, String, Dom); 4] {
+    let path = |list: &str| format!("/projects/{}/{list}", project.name.as_str());
     [
         (
             "sprint",
-            format!("/projects/{}/sprints", project.name.as_str()),
+            path("sprints"),
             sprints_dom(w, project, &w.sprints, at(&w.sprints.page, None)),
         ),
         (
             "release",
-            format!("/projects/{}/releases", project.name.as_str()),
+            path("releases"),
             releases_dom(w, project, &w.releases, at(&w.releases.page, None)),
+        ),
+        (
+            "tag",
+            path("tags"),
+            tags_dom(w, project, &w.tags, at(&w.tags.page, None)),
+        ),
+        (
+            "member",
+            path("members"),
+            members_dom(w, project, &w.members, at(&w.members.page, None)),
         ),
     ]
 }
@@ -9062,7 +9044,7 @@ fn state_links(dom: &Dom) -> Vec<(String, String, bool)> {
         .collect()
 }
 
-/// FR-SPR-040, FR-SPR-046, FR-REL-032: the lists fill the content area, as the Work Item list:
+/// FR-SPR-040, FR-SPR-046, FR-REL-032, FR-TAG-023, FR-ACC-029: the lists fill the content area, as the Work Item list:
 /// a hidden `h1`, the top bar, then the one list; no table, no page header, no drawer.
 #[test]
 fn fr_spr_040_the_planning_lists_have_the_shape_of_the_work_item_list() {
@@ -9104,7 +9086,10 @@ fn plan_row_parts(row: &Node) -> Vec<String> {
     for info in all_in(row, |n| has_class(n, "wi-row-info")) {
         parts.extend(element_children(&info));
     }
-    parts.extend(all_in(row, |n| has_class(n, "badge")));
+    let title = parts[0].clone();
+    parts.extend(all_in(row, |n| {
+        has_class(n, "badge") && !has_class(n, "badge-dot") && !inside(n, &title)
+    }));
     parts.iter().map(words).collect()
 }
 
@@ -9340,17 +9325,19 @@ fn fr_spr_041_every_address_of_the_sprint_list_keeps_the_rest() {
     }
 }
 
-/// FR-SPR-043, FR-REL-032: the suggestions are in the page: the one field `state`, its one operator
+/// FR-SPR-043, FR-REL-032, FR-TAG-023, FR-ACC-029: the suggestions are in the page: the one field, its one operator
 /// `=`, and every value of the domain, each with the token it adds, which takes the place of the one
 /// there is. The bar states no address of suggestions.
 #[test]
 fn fr_spr_043_the_suggestions_are_in_the_page() {
     let w = world(Variant::Typical);
     let lists = planning_lists(w, &w.project);
-    for ((name, _, dom), literals) in lists
-        .iter()
-        .zip([SprintState::LITERALS, ReleaseState::LITERALS])
-    {
+    for ((name, _, dom), (field, literals)) in lists.iter().zip([
+        ("state", SprintState::LITERALS),
+        ("state", ReleaseState::LITERALS),
+        ("type", TagType::LITERALS),
+        ("role", Role::LITERALS),
+    ]) {
         let bar = &with_any_attr(dom, "data-filter-bar")[0];
         assert_eq!(attr(bar, "data-filter-values-url"), None, "{name}");
         let steps: Vec<Option<String>> = with_any_attr(dom, "data-filter-step")
@@ -9368,11 +9355,11 @@ fn fr_spr_043_the_suggestions_are_in_the_page() {
         let of = |a: &str| -> Vec<Option<String>> {
             with_any_attr(dom, a).iter().map(|n| attr(n, a)).collect()
         };
-        assert_eq!(of("data-filter-field"), [Some("state".to_owned())]);
+        assert_eq!(of("data-filter-field"), [Some(field.to_owned())]);
         assert_eq!(of("data-filter-op").len(), 1, "{name}");
         assert_eq!(
             of("data-filter-key"),
-            vec![Some("state".to_owned()); literals.len()]
+            vec![Some(field.to_owned()); literals.len()]
         );
         assert_eq!(of("data-filter-single").len(), literals.len(), "{name}");
         let values: Vec<Option<String>> = literals.iter().map(|l| Some((*l).to_owned())).collect();
@@ -9655,16 +9642,18 @@ fn fr_spr_049_the_forms_of_the_lists_are_dialogs() {
     }
 }
 
-/// FR-SPR-039, FR-REL-031: the message of a refused `state` gives the values accepted, those of the
-/// domain; the state of a Work Item keeps its own.
+/// FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028: the message of a refused `state`, `type` or `role`
+/// gives the values accepted, those of the domain; the state of a Work Item keeps its own.
 #[test]
 fn a_refused_state_names_the_values_accepted() {
-    for (requirement, literals) in [
-        ("FR-SPR-039", SprintState::LITERALS),
-        ("FR-REL-031", ReleaseState::LITERALS),
+    for (field, requirement, literals) in [
+        ("state", "FR-SPR-039", SprintState::LITERALS),
+        ("state", "FR-REL-031", ReleaseState::LITERALS),
+        ("type", "FR-TAG-022", TagType::LITERALS),
+        ("role", "FR-ACC-028", Role::LITERALS),
     ] {
         assert_eq!(
-            messages::field_message("MALFORMED", "state", Some(requirement)),
+            messages::field_message("MALFORMED", field, Some(requirement)),
             format!("Use one of these values: {}.", literals.join(", "))
         );
     }
@@ -9674,7 +9663,8 @@ fn a_refused_state_names_the_values_accepted() {
     );
 }
 
-/// FR-SPR-040, FR-REL-032: the entries of the navigation ask for the newest first, without a filter.
+/// FR-SPR-040, FR-REL-032: the entries of the navigation ask for the newest first, without a filter;
+/// FR-TAG-023, FR-ACC-029: those of the tags and the members state no order either.
 #[test]
 fn the_navigation_opens_the_planning_lists_newest_first() {
     let w = world(Variant::Typical);
@@ -9688,9 +9678,493 @@ fn the_navigation_opens_the_planning_lists_newest_first() {
     for (path, current) in [
         ("/projects/demo/sprints?order=desc", Some("page")),
         ("/projects/demo/releases?order=desc", None),
+        ("/projects/demo/tags", None),
+        ("/projects/demo/members", None),
     ] {
         let links = with_attr(&dom, "href", path);
         assert_eq!(links.len(), 1, "{path}");
         assert_eq!(attr(&links[0], "aria-current").as_deref(), current);
+    }
+}
+
+/// The names of the order control of `dom`: its text and its accessible name.
+fn order_control(dom: &Dom) -> (String, Option<String>, Option<String>) {
+    let control = &with_any_attr(dom, "data-wi-order")[0];
+    (
+        text(control),
+        attr(control, "aria-label"),
+        attr(control, "href"),
+    )
+}
+
+/// FR-TAG-023: the selector of the tags, `Simple`, `Scoped`, `All`, and the order control, by
+/// name.
+#[test]
+fn fr_tag_023_the_selector_and_the_order_of_the_tags() {
+    let w = world(Variant::Typical);
+    let path = "/projects/demo/tags";
+    let list = TagListView {
+        tag_type: Some(TagType::Scoped),
+        search: Some("p::1".to_owned()),
+        simple: 5,
+        scoped: 2,
+        all: 7,
+        ..w.tags.clone()
+    };
+    let dom = tags_dom(w, &w.project, &list, at(&list.page, Some(ListOrder::Desc)));
+    let kept = "search=p::1&order=desc";
+    assert_eq!(
+        state_links(&dom),
+        [
+            ("Simple 5", "?type=simple&", false),
+            ("Scoped 2", "?type=scoped&", true),
+            ("All 7", "?", false),
+        ]
+        .map(|(text, query, current)| (
+            text.to_owned(),
+            format!("{path}{query}{kept}"),
+            current
+        ))
+    );
+    let selector = &with_any_attr(&dom, "data-wi-states")[0];
+    assert_eq!(attr(selector, "aria-label").as_deref(), Some("Type"));
+    assert_eq!(
+        order_control(&dom),
+        (
+            "Name Z to A".to_owned(),
+            Some("Order: name Z to A. Show name A to Z".to_owned()),
+            Some(format!("{path}?type=scoped&search=p::1&order=asc")),
+        )
+    );
+    assert_eq!(
+        pills(&dom)[0],
+        (
+            "Type".to_owned(),
+            "=".to_owned(),
+            "scoped".to_owned(),
+            "type".to_owned(),
+            "scoped".to_owned(),
+            format!("{path}?{kept}"),
+        )
+    );
+}
+
+/// FR-ACC-029: the selector of the members, `Owner`, `Member`, `Viewer`, `All`, and the order control,
+/// which names the order by name.
+#[test]
+fn fr_acc_029_the_selector_and_the_order_of_the_members() {
+    let w = world(Variant::Typical);
+    let path = "/projects/demo/members";
+    let list = MemberListView {
+        role: Some(Role::Viewer),
+        owner: 1,
+        member: 2,
+        viewer: 3,
+        all: 6,
+        ..w.members.clone()
+    };
+    for (order, shown, spoken, other, kept) in [
+        (
+            None,
+            "Name A to Z",
+            "Order: name A to Z. Show name Z to A",
+            "desc",
+            "",
+        ),
+        (
+            Some(ListOrder::Desc),
+            "Name Z to A",
+            "Order: name Z to A. Show name A to Z",
+            "asc",
+            "order=desc",
+        ),
+    ] {
+        let dom = members_dom(w, &w.project, &list, at(&list.page, order));
+        assert_eq!(
+            state_links(&dom),
+            [
+                ("Owner 1", "role=owner", false),
+                ("Member 2", "role=member", false),
+                ("Viewer 3", "role=viewer", true),
+                ("All 6", "", false),
+            ]
+            .map(|(text, query, current)| {
+                let parts: Vec<&str> = [query, kept]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect();
+                (
+                    text.to_owned(),
+                    with_suffix(path, &parts.join("&")),
+                    current,
+                )
+            })
+        );
+        assert_eq!(
+            order_control(&dom),
+            (
+                shown.to_owned(),
+                Some(spoken.to_owned()),
+                Some(format!("{path}?role=viewer&order={other}")),
+            )
+        );
+    }
+}
+
+/// FR-TAG-024, FR-TAG-025: a row shows the tag as on a card, which is no link, `#id`, the whole `desc`
+/// and the colour as a swatch with its value in text, each only when the tag has it; a viewer sees the
+/// same without an action.
+#[test]
+fn fr_tag_024_a_row_shows_the_tag() {
+    let w = world(Variant::Typical);
+    let long = "First line.\nSecond line, with more to say.\nThird line.";
+    let list = common::tag_list(common::whole(vec![
+        common::tag(
+            2,
+            "prioridade",
+            Some("1-critica"),
+            Some(0xFF_0000),
+            Some(long),
+        ),
+        common::tag(4, "prioridade", None, None, None),
+    ]));
+    for can_write in [true, false] {
+        let mut project = w.project.clone();
+        project.can_write = can_write;
+        let dom = tags_dom(w, &project, &list, at(&list.page, None));
+        let rows = plan_rows(&dom);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(plan_row_parts(&rows[1]), ["prioridade", "#4"]);
+        let whole = &all_in(&rows[0], |n| has_class(n, "plan-row-whole"))[0];
+        assert_eq!(text(whole), long);
+        let info = &all_in(&rows[0], |n| has_class(n, "wi-row-meta"))[0];
+        assert!(words(info).starts_with("#FF0000"), "{}", words(info));
+        let dots: Vec<usize> = rows
+            .iter()
+            .map(|row| all_in(row, |n| has_class(n, "badge-dot")).len())
+            .collect();
+        assert_eq!(dots, [1, 0]);
+        for (row, written) in rows.iter().zip(["prioridade::1-critica", "prioridade"]) {
+            let title = by_id(&dom, &attr(row, "aria-labelledby").expect("a label"));
+            assert_eq!(text(&title), written);
+            assert_eq!(attr(row, "tabindex").as_deref(), Some("0"));
+            assert!(all_in(row, |n| html::tag(n).as_deref() == Some("a")).is_empty());
+            let edit = all_in(row, |n| attr(n, "data-row-edit").is_some());
+            assert_eq!(edit.len(), usize::from(can_write), "what the row opens");
+        }
+    }
+}
+
+/// FR-ACC-030, FR-ACC-031: a row shows the photo, or an icon, both hidden from assistive technology,
+/// the name, which is no link, `#id`, the e-mail and the role; who may not manage the membership sees
+/// the same without an action.
+#[test]
+fn fr_acc_030_a_row_shows_the_member() {
+    let w = world(Variant::Typical);
+    for can_manage_settings in [true, false] {
+        let mut project = w.project.clone();
+        project.can_manage_settings = can_manage_settings;
+        let dom = members_dom(w, &project, &w.members, at(&w.members.page, None));
+        for (row, member) in plan_rows(&dom).iter().zip(&w.members.page.items) {
+            let title = by_id(&dom, &attr(row, "aria-labelledby").expect("a label"));
+            assert_eq!(Some(text(&title)), member.user.display);
+            assert!(all_in(row, |n| html::tag(n).as_deref() == Some("a")).is_empty());
+            let avatar = &all_in(row, |n| has_class(n, "avatar"))[0];
+            assert_eq!(attr(avatar, "style").is_some(), member.has_photo);
+            assert_eq!(text(avatar), "");
+            let icons = all_in(avatar, |n| {
+                attr(n, "aria-hidden").as_deref() == Some("true")
+            });
+            assert_eq!(icons.is_empty(), member.has_photo);
+            let edit = all_in(row, |n| attr(n, "data-row-edit").is_some());
+            assert_eq!(edit.len(), usize::from(can_manage_settings));
+        }
+    }
+}
+
+/// FR-TAG-023, FR-ACC-029: a project without tags says so and offers `New tag` to who can write; a
+/// filter that matches nothing offers to clear it; the members have no text for a list without a
+/// filter.
+#[test]
+fn fr_tag_023_fr_acc_029_an_empty_list_says_why() {
+    let w = world(Variant::Typical);
+    for on in [false, true] {
+        let mut project = w.project.clone();
+        project.can_write = on;
+        project.can_manage_settings = on;
+        for (why, tag, member) in [
+            (
+                EmptyPlanningList::Project,
+                if on {
+                    vec!["No tags yet", "New tag"]
+                } else {
+                    vec!["No tags yet"]
+                },
+                None,
+            ),
+            (
+                EmptyPlanningList::Filter,
+                vec!["No tags match this filter", "Clear filter"],
+                Some(vec!["No members match this filter", "Clear filter"]),
+            ),
+        ] {
+            let mut tags = common::tag_list(common::whole(Vec::new()));
+            tags.empty = Some(why);
+            let mut members = common::member_list(common::whole(Vec::new()));
+            members.empty = Some(why);
+            for (dom, want) in [
+                (
+                    tags_dom(w, &project, &tags, at(&tags.page, None)),
+                    Some(tag),
+                ),
+                (
+                    members_dom(w, &project, &members, at(&members.page, None)),
+                    member,
+                ),
+            ] {
+                let said: Option<Vec<String>> = with_any_attr(&dom, "data-wi-empty")
+                    .first()
+                    .map(|empty| element_children(empty).iter().map(words).collect());
+                let want: Option<Vec<String>> =
+                    want.map(|texts| texts.into_iter().map(str::to_owned).collect());
+                assert_eq!(said, want);
+            }
+        }
+    }
+}
+
+/// FR-TAG-026, FR-ACC-032, FR-ACC-033: the forms of the tags and of the members are dialogs, as those
+/// of the Sprints; the one that adds a member has the user search outside its form, and the one that
+/// edits a member names it.
+#[test]
+fn fr_tag_026_fr_acc_032_033_the_forms_are_dialogs() {
+    let w = world(Variant::Typical);
+    let tag = common::tag(7, "priority", Some("high"), None, None);
+    let tag_dialog = |tag| {
+        render(
+            "tag_dialog",
+            &TagDialog {
+                project: &w.project,
+                tag,
+                csrf_token: CSRF,
+            },
+        )
+    };
+    let add = render(
+        "member_add_dialog",
+        &MemberAddDialog {
+            project: &w.project,
+            csrf_token: CSRF,
+        },
+    );
+    for (dom, id, title, write) in [
+        (
+            tag_dialog(None),
+            "tag-dialog",
+            "New tag",
+            ("hx-post", "/projects/demo/tags"),
+        ),
+        (
+            tag_dialog(Some(&tag)),
+            "tag-dialog",
+            "Edit tag",
+            ("hx-patch", "/projects/demo/tags/7"),
+        ),
+        (
+            add,
+            "member-dialog",
+            "Add member",
+            ("hx-post", "/projects/demo/members"),
+        ),
+        (
+            member_dialog_dom(w),
+            "member-dialog",
+            "Edit member",
+            ("hx-patch", "/projects/demo/members/3"),
+        ),
+    ] {
+        let modal = by_id(&dom, id);
+        assert_eq!(attr(&modal, "data-bs-backdrop").as_deref(), Some("static"));
+        let name = by_id(&dom, &attr(&modal, "aria-labelledby").expect("a label"));
+        assert_eq!(text(&name), title);
+        let forms = elements(&dom, "form");
+        assert_eq!(forms.len(), 1, "{title}");
+        assert_eq!(attr(&forms[0], write.0).as_deref(), Some(write.1));
+        assert_eq!(attr(&forms[0], "hx-swap").as_deref(), Some("none"));
+        // A refusal is shown in the dialog that holds the form and the search.
+        let steps = with_any_attr(&dom, "data-dialog-step");
+        assert_eq!(steps.len(), 1, "{title}");
+        assert!(inside(&forms[0], &steps[0]), "{title}");
+        assert_eq!(with_attr_in(&steps[0], "data-error-box").len(), 1);
+        assert_eq!(with_any_attr(&dom, "data-no-answer").len(), 1, "{title}");
+        let save: Vec<Node> = form_elements(&dom, &forms[0])
+            .into_iter()
+            .filter(|n| attr(n, "type").as_deref() == Some("submit"))
+            .collect();
+        assert_eq!(save.len(), 1, "{title}");
+        assert_eq!(text(&save[0]), "Save", "{title}");
+        let cancel = cancels(&dom);
+        assert_eq!(cancel.len(), 1, "{title}");
+        assert_eq!(
+            attr(&cancel[0], "data-bs-dismiss").as_deref(),
+            Some("modal")
+        );
+        if title == "Add member" {
+            let search = by_id(&dom, "member-search");
+            assert!(inside(&search, &steps[0]));
+            assert!(form_owner(&dom, &search).is_none());
+        }
+        if title == "Edit member" {
+            assert_eq!(words(&with_class(&dom, "confirm-item")[0]), "Rui Costa #3");
+        }
+    }
+}
+
+/// FR-ACC-032, FR-ACC-033: the dialog that adds a member opens with `viewer` chosen, and the one that
+/// edits a member with the role last saved, whichever it is; the roles keep their order in both.
+#[test]
+fn fr_acc_032_033_the_role_chosen_when_a_dialog_opens() {
+    let w = world(Variant::Typical);
+    let roles = |dom: &Dom, id: &str| {
+        let options = all_in(&by_id(dom, id), |n| {
+            html::tag(n).as_deref() == Some("option")
+        });
+        let said = |list: Vec<&Node>| -> Vec<String> {
+            list.into_iter()
+                .map(|n| attr(n, "value").expect("a value"))
+                .collect()
+        };
+        assert_eq!(
+            said(options.iter().collect()),
+            ["owner", "member", "viewer"]
+        );
+        said(
+            options
+                .iter()
+                .filter(|n| attr(n, "selected").is_some())
+                .collect(),
+        )
+    };
+    let add = render(
+        "member_add_dialog",
+        &MemberAddDialog {
+            project: &w.project,
+            csrf_token: CSRF,
+        },
+    );
+    assert_eq!(roles(&add, "member-add-role"), ["viewer"]);
+    for role in Role::ALL {
+        let mut member = w.members.page.items[0].clone();
+        member.role = role;
+        let edit = render(
+            "member_dialog",
+            &MemberDialog {
+                project: &w.project,
+                member: &member,
+                csrf_token: CSRF,
+            },
+        );
+        assert_eq!(roles(&edit, "member-role"), [role.as_str()]);
+    }
+}
+
+/// FR-SPR-049, FR-TAG-026, FR-ACC-032, FR-ACC-033: a dialog of the lists opens with the focus on its
+/// first field; the forms of the item pages, which share the fields, do not ask for it.
+#[test]
+fn a_dialog_of_the_lists_opens_on_its_first_field() {
+    let w = world(Variant::Typical);
+    let tag = w.tags.page.items.first();
+    for (dom, field) in [
+        (sprint_dialog_dom(w, None), "sprint-name"),
+        (
+            sprint_dialog_dom(w, Some(&w.sprint_view.sprint)),
+            "sprint-name",
+        ),
+        (release_dialog_dom(w, None), "release-name"),
+        (
+            render(
+                "tag_dialog",
+                &TagDialog {
+                    project: &w.project,
+                    tag,
+                    csrf_token: CSRF,
+                },
+            ),
+            "tag-name",
+        ),
+        (
+            render(
+                "member_add_dialog",
+                &MemberAddDialog {
+                    project: &w.project,
+                    csrf_token: CSRF,
+                },
+            ),
+            "member-search",
+        ),
+        (member_dialog_dom(w), "member-role"),
+    ] {
+        let first = with_any_attr(&dom, "data-dialog-focus");
+        assert_eq!(first.len(), 1, "{field}");
+        assert_eq!(attr(&first[0], "id").as_deref(), Some(field));
+    }
+    let form = render(
+        "sprint_form",
+        &t::planning::SprintForm {
+            project: &w.project,
+            sprint: &w.sprint_view.sprint,
+            csrf_token: CSRF,
+        },
+    );
+    assert!(with_any_attr(&form, "data-dialog-focus").is_empty());
+}
+
+/// FR-PLT-018, FR-PLT-019: every confirm dialog of the lists names what it is about, by its name and
+/// `#id`, and each trigger has its dialog.
+#[test]
+fn a_confirm_dialog_of_the_lists_names_its_item() {
+    let w = world(Variant::Typical);
+    let mut project = w.project.clone();
+    project.can_manage_settings = true;
+    let mut sprints = w.sprints.clone();
+    for view in &mut sprints.page.items {
+        (view.can_activate, view.can_close, view.can_delete) = (true, true, true);
+    }
+    let mut releases = w.releases.clone();
+    for view in &mut releases.page.items {
+        (view.can_release, view.can_delete) = (true, true);
+    }
+    for (dom, actions) in [
+        (
+            sprints_dom(w, &w.project, &sprints, at(&sprints.page, None)),
+            3,
+        ),
+        (
+            releases_dom(w, &w.project, &releases, at(&releases.page, None)),
+            2,
+        ),
+        (tags_dom(w, &w.project, &w.tags, at(&w.tags.page, None)), 1),
+        (
+            members_dom(w, &project, &w.members, at(&w.members.page, None)),
+            1,
+        ),
+    ] {
+        for row in plan_rows(&dom) {
+            let title = by_id(&dom, &attr(&row, "aria-labelledby").expect("a label"));
+            let id = &plan_row_parts(&row)[1];
+            let triggers = all_in(&row, |n| attr(n, "data-bs-target").is_some());
+            assert_eq!(triggers.len(), actions);
+            for trigger in triggers {
+                let target = attr(&trigger, "data-bs-target").expect("a dialog");
+                let modal = by_id(&dom, target.trim_start_matches('#'));
+                let named = all_in(&modal, |n| has_class(n, "confirm-item"));
+                assert_eq!(named.len(), 1, "{target}");
+                assert_eq!(
+                    words(&named[0]),
+                    format!("{} {id}", words(&title)),
+                    "{target}"
+                );
+            }
+        }
     }
 }

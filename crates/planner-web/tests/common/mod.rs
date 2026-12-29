@@ -25,14 +25,14 @@ use planner_business_contracts::dto::{
     CardPlacesView, ColumnName, CommentListView, CommentView, ConsentView, CreationOptions,
     EmptyList, EmptyPlanningList, FilterField, FilterOp, FilterOptions, FilterSuggestions,
     FilterValue, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan,
-    GanttSprint, GanttView, KindCount, KindCounts, MyWork, OpenIssues, OverviewSprint, ParentTitle,
-    PhotoVersion, PlanningItem, PlanningItems, PlanningTarget, ProfileView, Progress,
-    ProjectContext, ProjectMember, ProjectOverview, ProjectSettingsView, ProjectSwitcher,
-    ReadableProject, ReleaseListView, ReleaseOption, ReleaseView, ResultPage, SpecialValue,
-    SprintListView, SprintOption, SprintTime, SprintView, TagOptions, TokenView, UserCard, UserRef,
-    UserSearchResult, Velocity, WorkItemActivityView, WorkItemCandidates, WorkItemDetail,
-    WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemTotals,
-    WorkItemView,
+    GanttSprint, GanttView, KindCount, KindCounts, MemberListView, MyWork, OpenIssues,
+    OverviewSprint, ParentTitle, PhotoVersion, PlanningItem, PlanningItems, PlanningTarget,
+    ProfileView, Progress, ProjectContext, ProjectMember, ProjectOverview, ProjectSettingsView,
+    ProjectSwitcher, ReadableProject, ReleaseListView, ReleaseOption, ReleaseView, ResultPage,
+    SpecialValue, SprintListView, SprintOption, SprintTime, SprintView, TagListView, TagOptions,
+    TokenView, UserCard, UserRef, UserSearchResult, Velocity, WorkItemActivityView,
+    WorkItemCandidates, WorkItemDetail, WorkItemPageView, WorkItemPanelView, WorkItemRowView,
+    WorkItemRowsView, WorkItemTotals, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_domain::entities::{
@@ -40,7 +40,7 @@ use planner_domain::entities::{
 };
 use planner_domain::enums::{
     AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity, Role,
-    SprintState, TokenKind, WorkItemKind,
+    SprintState, TagType, TokenKind, WorkItemKind,
 };
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, TokenId, UserId,
@@ -752,7 +752,7 @@ pub struct World {
     pub settings: ProjectSettingsView,
     pub projects: ResultPage<ReadableProject>,
     pub project_item: ReadableProject,
-    pub members: ResultPage<ProjectMember>,
+    pub members: MemberListView,
     pub member: ProjectMember,
     pub search: UserSearchResult,
     pub search_multiple: bool,
@@ -800,7 +800,7 @@ pub struct World {
     pub children: ResultPage<WorkItemRowView>,
     pub comments: ResultPage<CommentView>,
     pub comment_view: CommentView,
-    pub tags: ResultPage<Tag>,
+    pub tags: TagListView,
     pub tag_options: TagOptions,
     /// `tag_options` for the configuration of `board`, and for a new board, set by
     /// [`World::new`].
@@ -1745,6 +1745,41 @@ pub fn release_list(page: ResultPage<ReleaseView>) -> ReleaseListView {
     }
 }
 
+/// The tag list `page` without a filter. The tags of the other pages are simple. A total below the
+/// items given, of a test of the pagination block alone, counts no simple tag.
+#[must_use]
+pub fn tag_list(page: ResultPage<Tag>) -> TagListView {
+    let scoped = count(&page.items, |tag| tag.tag_type() == TagType::Scoped);
+    let all = page.total;
+    TagListView {
+        tag_type: None,
+        search: None,
+        simple: all.saturating_sub(scoped),
+        scoped,
+        all,
+        empty: (all == 0).then_some(EmptyPlanningList::Project),
+        page,
+    }
+}
+
+/// The member list `page` without a filter. The members of the other pages have the role `member`.
+#[must_use]
+pub fn member_list(page: ResultPage<ProjectMember>) -> MemberListView {
+    let of = |role| count(&page.items, |member| member.role == role);
+    let (owner, viewer) = (of(Role::Owner), of(Role::Viewer));
+    let all = page.total;
+    MemberListView {
+        role: None,
+        search: None,
+        owner,
+        member: all - owner - viewer,
+        viewer,
+        all,
+        empty: (all == 0).then_some(EmptyPlanningList::Project),
+        page,
+    }
+}
+
 /// The list of comments `page`, of the Work Item of its first comment.
 #[must_use]
 pub fn comment_list(page: ResultPage<CommentView>) -> CommentListView {
@@ -1839,11 +1874,12 @@ fn empty() -> World {
             name: project_name("demo"),
             role: None,
         },
-        members: whole(Vec::new()),
+        members: member_list(whole(Vec::new())),
         member: ProjectMember {
             user: user(2, None),
             email: None,
             role: Role::Viewer,
+            has_photo: false,
         },
         search: UserSearchResult {
             items: Vec::new(),
@@ -1898,7 +1934,7 @@ fn empty() -> World {
             can_edit: false,
             can_delete: false,
         },
-        tags: whole(Vec::new()),
+        tags: tag_list(whole(Vec::new())),
         tag_options: TagOptions { tags: Vec::new() },
         board_tags: BoardTagOptions::default(),
         new_board_tags: BoardTagOptions::default(),
@@ -2186,26 +2222,29 @@ fn typical() -> World {
             name: project_name("website"),
             role: Some(Role::Owner),
         },
-        members: paged(
+        members: member_list(paged(
             vec![
                 ProjectMember {
                     user: user(2, Some("Ana Silva")),
                     email: Some("ana.silva@example.com".to_owned()),
                     role: Role::Owner,
+                    has_photo: true,
                 },
                 ProjectMember {
                     user: user(3, Some("Rui Costa")),
                     email: None,
                     role: Role::Member,
+                    has_photo: false,
                 },
             ],
             120,
             1,
-        ),
+        )),
         member: ProjectMember {
             user: user(3, Some("Rui Costa")),
             email: None,
             role: Role::Member,
+            has_photo: false,
         },
         search: UserSearchResult {
             items: vec![user(3, Some("Rui Costa")), user(4, Some("Rita Lopes"))],
@@ -2353,7 +2392,7 @@ fn typical() -> World {
         board_tags: BoardTagOptions::default(),
         new_board_tags: BoardTagOptions::default(),
         places: no_places(),
-        tags: whole(tags),
+        tags: tag_list(whole(tags)),
         card: card_page.items[0].clone(),
         column_cards: card_page,
         planning_items: planning_items(Variant::Typical),
@@ -2756,26 +2795,29 @@ fn maximal() -> World {
             name: name.clone(),
             role: None,
         },
-        members: paged(
+        members: member_list(paged(
             vec![
                 ProjectMember {
                     user: user(1, Some(XSS)),
                     email: Some(format!("{XSS}@example.com")),
                     role: Role::Owner,
+                    has_photo: true,
                 },
                 ProjectMember {
                     user: user(9, None),
                     email: None,
                     role: Role::Viewer,
+                    has_photo: false,
                 },
             ],
             1_000,
             10,
-        ),
+        )),
         member: ProjectMember {
             user: user(9, None),
             email: Some("nameless@example.com".to_owned()),
             role: Role::Viewer,
+            has_photo: false,
         },
         search: UserSearchResult {
             items: (1..=20)
@@ -2964,7 +3006,7 @@ fn maximal() -> World {
         board_tags: BoardTagOptions::default(),
         new_board_tags: BoardTagOptions::default(),
         places: no_places(),
-        tags: paged(tags, 1_000, 10),
+        tags: tag_list(paged(tags, 1_000, 10)),
         planning_items: planning_items(Variant::Maximal),
         sprint_view: SprintView {
             sprint: sprints[1].clone(),

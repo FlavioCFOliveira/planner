@@ -2,8 +2,8 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AdminUserView, MemberPatch, NewMemberInput, PageInput, ProjectMember, ResultPage, UserInput,
-    UserSearchResult,
+    AdminUserView, MemberListView, MemberPatch, NewMemberInput, PlanningListInput, ProjectMember,
+    UserInput, UserSearchResult,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::access::IAccessService;
@@ -16,12 +16,17 @@ fake_service! {
         fn list_members(
             caller: &Caller => Caller,
             project: &str => String,
-            page: &PageInput => PageInput,
-        ) -> ResultPage<ProjectMember>;
+            input: &PlanningListInput => PlanningListInput,
+        ) -> MemberListView;
         fn add_member(
             caller: &Caller => Caller,
             project: &str => String,
             input: &NewMemberInput => NewMemberInput,
+        ) -> ProjectMember;
+        fn get_member(
+            caller: &Caller => Caller,
+            project: &str => String,
+            user: &UserInput => UserInput,
         ) -> ProjectMember;
         fn update_member(
             caller: &Caller => Caller,

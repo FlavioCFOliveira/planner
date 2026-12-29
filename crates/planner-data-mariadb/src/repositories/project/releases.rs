@@ -20,7 +20,7 @@ use super::mapping::{self, Tx};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::releases as base;
-use crate::repositories::base::total;
+use crate::repositories::base::{name_pattern, total};
 
 /// The MariaDB `IReleaseRepository` (LA2).
 #[derive(Debug, Clone)]
@@ -123,7 +123,7 @@ impl IReadRepository<MariaDb> for ReleaseRepository {
         filter: &ReleaseFilter,
         page: &PageRequest,
     ) -> Result<Page<Release>, DataError> {
-        let pattern = mapping::name_pattern(filter.search.as_ref());
+        let pattern = name_pattern(filter.search.as_ref());
         let rows = base::list(
             tx,
             &self.pool,
@@ -141,7 +141,7 @@ impl IReadRepository<MariaDb> for ReleaseRepository {
         scope: &ProjectName,
         filter: &ReleaseFilter,
     ) -> Result<Vec<Release>, DataError> {
-        let pattern = mapping::name_pattern(filter.search.as_ref());
+        let pattern = name_pattern(filter.search.as_ref());
         base::list_all(
             tx,
             &self.pool,
@@ -174,7 +174,7 @@ impl IReadRepository<MariaDb> for ReleaseRepository {
         filter: &ReleaseFilter,
         mode: LockMode,
     ) -> Result<Vec<Release>, DataError> {
-        let pattern = mapping::name_pattern(filter.search.as_ref());
+        let pattern = name_pattern(filter.search.as_ref());
         base::list_locked(tx, scope, &self::filter(filter, pattern.as_deref()), mode)
             .await?
             .iter()
@@ -226,7 +226,7 @@ impl IReleaseRepository<MariaDb> for ReleaseRepository {
         project: &ProjectName,
         filter: &ReleaseFilter,
     ) -> Result<ReleaseCounts, DataError> {
-        let pattern = mapping::name_pattern(filter.search.as_ref());
+        let pattern = name_pattern(filter.search.as_ref());
         let filter = self::filter(filter, pattern.as_deref());
         let mut counts = ReleaseCounts::default();
         for (has_releaseddt, count) in

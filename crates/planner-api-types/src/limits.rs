@@ -27,6 +27,9 @@ pub const SPRINT_STATES: [&str; 3] = ["planned", "active", "closed"];
 /// (BR-REL-003).
 pub const RELEASE_STATES: [&str; 2] = ["unreleased", "released"];
 
+/// The types of a tag, as the tag list filters by them: without and with a `value` (BR-TAG-004).
+pub const TAG_TYPES: [&str; 2] = ["simple", "scoped"];
+
 /// The types of a comment (FR-CMT-003).
 pub const COMMENT_KINDS: [&str; 15] = [
     "HYPOTHESIS",

@@ -8,14 +8,17 @@
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    ProjectContext, ProjectMember, ProjectOverview, ProjectSettingsView, ReadableProject,
-    ResultPage, UserSearchResult,
+    EmptyPlanningList, MemberListView, ProjectContext, ProjectMember, ProjectOverview,
+    ProjectSettingsView, ReadableProject, UserSearchResult,
 };
+use planner_domain::enums::Role;
 
+use super::filter_bar::{FieldBar, FieldListUrl, StateLink};
 use super::filters;
 use super::layout::PageCaller;
-use super::pagination::{ListAddress, ListAt, PageBlock};
-use super::urls::{ProjectUrl, project_url};
+use super::pagination::{ListAt, PageBlock};
+use super::urls::project_url;
+use crate::filter::{FieldQuery, ListField};
 
 /// `projects.html`: the project list page, for `/projects` and for `/` without a current
 /// project: the caller's project list with the caller's role, in name order, unpaged; "No
@@ -80,8 +83,34 @@ pub struct ProjectDescForm<'a> {
     pub csrf_token: &'a str,
 }
 
-/// `members.html`: the members of `/projects/{p}/members`; with `can_manage_settings`, the add
-/// form and the project user search (FR-ACC-001, FR-ACC-009, FR-ACC-019).
+/// The id of the form of the dialog that adds a member, which the users found by its search belong
+/// to.
+pub const MEMBER_ADD_FORM: &str = "member-add";
+
+/// The class of the badge of a member with the role `role`, which holds it in text too.
+#[must_use]
+pub const fn role_badge(role: &Role) -> &'static str {
+    match *role {
+        Role::Owner => "bg-purple-lt",
+        Role::Member => "bg-blue-lt",
+        Role::Viewer => "bg-secondary-lt",
+    }
+}
+
+/// The canonical query of the filter applied to the member list (FR-ACC-029).
+#[must_use]
+pub fn member_query(list: &MemberListView) -> FieldQuery<'_> {
+    FieldQuery {
+        field: ListField::Role,
+        value: list.role.map(Role::as_str),
+        search: list.search.as_deref(),
+    }
+}
+
+/// `members.html`: the member list of `/projects/{p}/members`, as the Sprint list
+/// ([`super::planning::SprintsPage`]); with `can_manage_settings`, "Add member", which loads the
+/// dialog of `…/members/new`, and the actions of the rows (FR-ACC-001, FR-ACC-009,
+/// FR-ACC-028…034; LA29).
 #[derive(Debug, Template)]
 #[template(path = "members.html")]
 pub struct Members<'a> {
@@ -89,34 +118,74 @@ pub struct Members<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The page shown of members.
-    pub page: &'a ResultPage<ProjectMember>,
+    /// The page of members, the filter as applied and the counts of the selector.
+    pub list: &'a MemberListView,
     /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
 impl Members<'_> {
-    /// The pagination block of the list (FR-PLT-027).
+    /// The filter bar, whose links keep the order and the page size (FR-ACC-029).
     #[must_use]
-    pub const fn block(&self) -> PageBlock<ListAddress<ProjectUrl<'_>, &'static str>> {
-        PageBlock::list(
+    pub fn bar(&self) -> FieldBar<'_> {
+        FieldBar::new(
             project_url(&self.project.name, "/members"),
-            "",
+            member_query(self.list),
+            Role::LITERALS,
             self.at,
-            self.page,
         )
+    }
+
+    /// The selector: `Owner`, `Member`, `Viewer` and `All` (FR-ACC-029).
+    #[must_use]
+    pub fn states(&self) -> [StateLink<FieldListUrl<'_>>; 4] {
+        let bar = self.bar();
+        [
+            bar.link(Some(Role::Owner.as_str()), self.list.owner),
+            bar.link(Some(Role::Member.as_str()), self.list.member),
+            bar.link(Some(Role::Viewer.as_str()), self.list.viewer),
+            bar.link(None, self.list.all),
+        ]
+    }
+
+    /// The list in the other order (FR-ACC-029).
+    #[must_use]
+    pub fn other_order(&self) -> FieldListUrl<'_> {
+        self.bar().other_order()
+    }
+
+    /// Why the page has no row, as the business layer says; `None` when it has rows (FR-ACC-029).
+    #[must_use]
+    pub const fn empty(&self) -> Option<EmptyPlanningList> {
+        self.list.empty
+    }
+
+    /// The pagination block of the list, whose links keep the filter and the order (FR-PLT-027).
+    #[must_use]
+    pub fn block(&self) -> PageBlock<FieldListUrl<'_>> {
+        self.bar().block(&self.list.page)
     }
 }
 
-/// `fragments/member_row.html`: one member, the response to `PATCH
-/// /projects/{p}/members/{user_id}`; the role select and the removal when
-/// `can_manage_settings` (FR-ACC-009, FR-ACC-014, FR-IDN-030).
+/// `fragments/member_add_dialog.html`: the dialog of `…/members/new`, with the project user search and
+/// the role (FR-ACC-018, FR-ACC-019, FR-ACC-032).
 #[derive(Debug, Template)]
-#[template(path = "fragments/member_row.html")]
-pub struct MemberRow<'a> {
+#[template(path = "fragments/member_add_dialog.html")]
+pub struct MemberAddDialog<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The member.
+    /// The session's synchronizer token.
+    pub csrf_token: &'a str,
+}
+
+/// `fragments/member_dialog.html`: the dialog of `…/members/{user_id}/edit`, which changes the role of a
+/// member (FR-ACC-009, FR-ACC-033).
+#[derive(Debug, Template)]
+#[template(path = "fragments/member_dialog.html")]
+pub struct MemberDialog<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The member, with the role last saved.
     pub member: &'a ProjectMember,
     /// The session's synchronizer token.
     pub csrf_token: &'a str,
@@ -135,7 +204,7 @@ pub struct UserSearch<'a> {
     pub result: &'a UserSearchResult,
     /// The name of the form field the picked user `id` fills (`user` for a member).
     pub field: &'a str,
-    /// The id of the form that field belongs to (`member-add` on the members page).
+    /// The id of the form that field belongs to ([`MEMBER_ADD_FORM`] on the members page).
     pub form: &'a str,
     /// Checkboxes, to pick several users; radio buttons otherwise.
     pub multiple: bool,
@@ -148,6 +217,7 @@ crate::render_size!(
     ProjectDesc<'_>,
     ProjectDescForm<'_>,
     Members<'_>,
-    MemberRow<'_>,
+    MemberAddDialog<'_>,
+    MemberDialog<'_>,
     UserSearch<'_>,
 );

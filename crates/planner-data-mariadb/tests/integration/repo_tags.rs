@@ -11,10 +11,12 @@ use planner_data::capabilities::{
     ICreateRepository, IDeleteRepository, IReadRepository, IUpdateRepository,
 };
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{ITagRepository, TagFilter};
+use planner_data::query::NameSearch;
+use planner_data::repositories::{ITagRepository, TagCounts, TagFilter};
 use planner_data_mariadb::repositories::project::TagRepository;
 use planner_data_mariadb::validation::RULE_LIMIT;
 use planner_domain::entities::{NewTag, Tag};
+use planner_domain::enums::TagType;
 use planner_domain::ids::TagId;
 use planner_domain::values::{Color, LongText, TagName, TagValue};
 use support_repo::{Env, assert_invalid, assert_other, assert_unique};
@@ -186,24 +188,24 @@ async fn read_create_update_delete_and_find() {
 
     // Pages.
     let first = repo
-        .list(None, &p, &TagFilter {}, &page(0, 3, Order::Asc))
+        .list(None, &p, &TagFilter::default(), &page(0, 3, Order::Asc))
         .await
         .expect("page");
     assert_eq!((ids(&first.items), first.total), (vec![bug, prio, wide], 4));
     let rest = repo
-        .list(None, &p, &TagFilter {}, &page(3, 3, Order::Asc))
+        .list(None, &p, &TagFilter::default(), &page(3, 3, Order::Asc))
         .await
         .expect("page");
     assert_eq!((ids(&rest.items), rest.total), (vec![bug_major], 4));
     let desc = repo
-        .list(None, &p, &TagFilter {}, &page(3, 3, Order::Desc))
+        .list(None, &p, &TagFilter::default(), &page(3, 3, Order::Desc))
         .await
         .expect("page");
     assert_eq!(ids(&desc.items), [bug]);
     let closed = TagRepository::new(env.closed_pool().await);
     for r in [&repo, &closed] {
         assert_invalid(
-            r.list(None, &p, &TagFilter {}, &page(0, 0, Order::Asc))
+            r.list(None, &p, &TagFilter::default(), &page(0, 0, Order::Asc))
                 .await,
             "tags",
             "limit",
@@ -222,7 +224,7 @@ async fn read_create_update_delete_and_find() {
     );
     assert_eq!(
         ids(&repo
-            .list_locked(&mut tx, &p, &TagFilter {}, LockMode::Shared)
+            .list_locked(&mut tx, &p, &TagFilter::default(), LockMode::Shared)
             .await
             .expect("list locked")),
         [bug, prio, wide, bug_major]
@@ -332,4 +334,177 @@ async fn lock_ids_of_name_reads_the_tags_of_a_name_and_keeps_others_out() {
     );
     env.rollback(reader).await;
     env.rollback(writer).await;
+}
+
+/// BR-TAG-004: the type and the free text over the written form, alone and together, on every read of
+/// the list; letter case is ignored, `%`, `_` and `!` are plain text, and the counts by type follow the
+/// same filter.
+#[tokio::test]
+async fn the_filter_selects_pages_and_counts() {
+    let (env, p) = Env::project().await;
+    let repo = TagRepository::new(env.pool.clone());
+    assert_eq!(
+        repo.count_by_type(None, &p, &TagFilter::default())
+            .await
+            .expect("empty"),
+        TagCounts::default()
+    );
+    let mut all = Vec::new();
+    for (text, scope) in [
+        ("frontend", None),
+        ("prioridade", Some("1-critica")),
+        ("prioridade", Some("2_alta")),
+        ("prioridade", None),
+    ] {
+        let new = NewTag::new(name(text), scope.map(value), None, None);
+        all.push(repo.create(None, &p, &new).await.expect("create"));
+    }
+    let [front, one, two, plain] = all[..] else {
+        panic!("four rows")
+    };
+    let of_type = |tag_type| TagFilter {
+        tag_type: Some(tag_type),
+        ..TagFilter::default()
+    };
+    let by = |search| TagFilter {
+        search: Some(search),
+        ..TagFilter::default()
+    };
+    let written = |text: &str| by(NameSearch::Name(text.to_owned()));
+    for (filter, expected, counts) in [
+        (TagFilter::default(), all.clone(), (2, 2)),
+        (of_type(TagType::Simple), vec![front, plain], (2, 0)),
+        (of_type(TagType::Scoped), vec![one, two], (0, 2)),
+        (written("PRIORIDADE"), vec![one, two, plain], (1, 2)),
+        (written("prioridade::1"), vec![one], (0, 1)),
+        (written("E::2_A"), vec![two], (0, 1)),
+        (written("::"), vec![one, two], (0, 2)),
+        (written("alta"), vec![two], (0, 1)),
+        (written("_"), vec![two], (0, 1)),
+        (written("%"), vec![], (0, 0)),
+        (written("!"), vec![], (0, 0)),
+        (written("crítica"), vec![], (0, 0)),
+        (by(NameSearch::Id(plain)), vec![plain], (1, 0)),
+        (by(NameSearch::Id(TagId::new(999))), vec![], (0, 0)),
+        (by(NameSearch::Nothing), vec![], (0, 0)),
+        (
+            TagFilter {
+                tag_type: Some(TagType::Simple),
+                ..written("prioridade")
+            },
+            vec![plain],
+            (1, 0),
+        ),
+    ] {
+        assert_eq!(
+            ids(&repo.list_all(None, &p, &filter).await.expect("all")),
+            expected,
+            "{filter:?}"
+        );
+        let total = u32::try_from(expected.len()).expect("small");
+        let first = repo
+            .list(None, &p, &filter, &page(0, 1, Order::Asc))
+            .await
+            .expect("first page");
+        assert_eq!(
+            (ids(&first.items), first.total),
+            (expected.iter().copied().take(1).collect(), total),
+            "{filter:?}"
+        );
+        let newest = repo
+            .list(None, &p, &filter, &page(0, 50, Order::Desc))
+            .await
+            .expect("newest first");
+        assert_eq!(
+            (ids(&newest.items), newest.total),
+            (expected.iter().copied().rev().collect(), total),
+            "{filter:?}"
+        );
+        let mut tx = env.begin().await;
+        assert_eq!(
+            ids(&repo
+                .list_locked(&mut tx, &p, &filter, LockMode::Shared)
+                .await
+                .expect("locked")),
+            expected,
+            "{filter:?}"
+        );
+        let (simple, scoped) = counts;
+        assert_eq!(
+            repo.count_by_type(Some(&mut tx), &p, &filter)
+                .await
+                .expect("counts"),
+            TagCounts { simple, scoped },
+            "{filter:?}"
+        );
+        env.rollback(tx).await;
+    }
+}
+
+/// FR-TAG-022: the pages of the tags by `name`, then by `value`, each by code point: hyphen, digits,
+/// underscore, letters, a text before those that it begins, a simple tag first; not by the written
+/// form. The pages of `desc` are the exact reverse.
+#[tokio::test]
+async fn the_tags_are_paged_by_name_and_value() {
+    let (env, p) = Env::project().await;
+    let repo = TagRepository::new(env.pool.clone());
+    let mut want = [
+        ("a", Some("z")),
+        ("ab", None),
+        ("prioridade", None),
+        ("prioridade", Some("1")),
+        ("prioridade", Some("2")),
+        ("qa", None),
+        ("qa", Some("-")),
+        ("qa", Some("0")),
+        ("qa", Some("_")),
+        ("qa", Some("b")),
+        ("qa-x", None),
+        ("qa1", None),
+        ("qa_", None),
+        ("qaa", None),
+    ];
+    // Created in another order than the ids would give.
+    for at in [9, 13, 1, 4, 11, 6, 2, 0, 12, 8, 3, 10, 7, 5] {
+        let (of, scope) = want[at];
+        let new = NewTag::new(name(of), scope.map(value), None, None);
+        repo.create(None, &p, &new).await.expect("create");
+    }
+    let all = TagFilter::default();
+    for order in [Order::Asc, Order::Desc] {
+        let mut seen = Vec::new();
+        for offset in [0, 4, 8, 12] {
+            let found = repo
+                .list_by_name(None, &p, &all, &page(offset, 4, order))
+                .await
+                .expect("a page");
+            assert_eq!(found.total, 14, "{order:?} {offset}");
+            seen.extend(found.items);
+        }
+        let written: Vec<_> = seen
+            .iter()
+            .map(|tag| (tag.name.as_str(), tag.value.as_ref().map(TagValue::as_str)))
+            .collect();
+        assert_eq!(written, want, "{order:?}");
+        want.reverse();
+    }
+    let scoped = TagFilter {
+        tag_type: Some(TagType::Scoped),
+        search: Some(NameSearch::Name("prioridade".to_owned())),
+    };
+    let mut tx = env.begin().await;
+    let found = repo
+        .list_by_name(Some(&mut tx), &p, &scoped, &page(1, 1, Order::Asc))
+        .await
+        .expect("filtered");
+    assert_eq!(found.total, 2);
+    assert_eq!(found.items[0].value, Some(value("2")));
+    env.rollback(tx).await;
+    assert_invalid(
+        repo.list_by_name(None, &p, &all, &page(0, 0, Order::Asc))
+            .await,
+        "tags",
+        "limit",
+        RULE_LIMIT,
+    );
 }

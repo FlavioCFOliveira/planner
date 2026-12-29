@@ -165,7 +165,8 @@ Second line of a long description.</span></div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-body text-center py-4">
-<h3 id="confirm-sprint-activate-3-title">Activate this Sprint?</h3><div class="text-secondary">The Sprint becomes active.</div><form novalidate id="confirm-sprint-activate-3-form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/3/activate" hx-swap="none">
+<h3 id="confirm-sprint-activate-3-title">Activate this Sprint?</h3><div class="text-secondary">The Sprint becomes active.</div><p class="confirm-item">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé <span class="text-secondary">#3</span></p>
+<form novalidate id="confirm-sprint-activate-3-form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/3/activate" hx-swap="none">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 </form></div>
 <div class="modal-footer">
@@ -183,7 +184,8 @@ Second line of a long description.</span></div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-body text-center py-4">
-<h3 id="confirm-sprint-delete-3-title">Delete this Sprint?</h3><div class="text-secondary">The Sprint is deleted.</div><form novalidate id="confirm-sprint-delete-3-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/3" hx-swap="none"></form></div>
+<h3 id="confirm-sprint-delete-3-title">Delete this Sprint?</h3><div class="text-secondary">The Sprint is deleted.</div><p class="confirm-item">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé <span class="text-secondary">#3</span></p>
+<form novalidate id="confirm-sprint-delete-3-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/3" hx-swap="none"></form></div>
 <div class="modal-footer">
 <div class="w-100">
 <div class="row">
@@ -199,7 +201,8 @@ Second line of a long description.</span></div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-body text-center py-4">
-<h3 id="confirm-sprint-close-2-title">Close this Sprint?</h3><div class="text-secondary">The Sprint is closed.</div><form novalidate id="confirm-sprint-close-2-form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/2/close" hx-swap="none">
+<h3 id="confirm-sprint-close-2-title">Close this Sprint?</h3><div class="text-secondary">The Sprint is closed.</div><p class="confirm-item">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé <span class="text-secondary">#2</span></p>
+<form novalidate id="confirm-sprint-close-2-form" hx-post="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/2/close" hx-swap="none">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 </form></div>
 <div class="modal-footer">
@@ -217,7 +220,8 @@ Second line of a long description.</span></div>
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-body text-center py-4">
-<h3 id="confirm-sprint-delete-2-title">Delete this Sprint?</h3><div class="text-secondary">The Sprint is deleted.</div><form novalidate id="confirm-sprint-delete-2-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/2" hx-swap="none"></form></div>
+<h3 id="confirm-sprint-delete-2-title">Delete this Sprint?</h3><div class="text-secondary">The Sprint is deleted.</div><p class="confirm-item">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé <span class="text-secondary">#2</span></p>
+<form novalidate id="confirm-sprint-delete-2-form" hx-delete="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z/sprints/2" hx-swap="none"></form></div>
 <div class="modal-footer">
 <div class="w-100">
 <div class="row">

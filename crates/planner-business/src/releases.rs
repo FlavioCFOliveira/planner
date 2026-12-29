@@ -188,10 +188,10 @@ where
     let grant =
         check_read_in::<B, R, C>(&mut *tx, central, clock, caller, name, Need::Read).await?;
     let can_write = grant.permission.allows(Need::Write);
-    let asked = PlanningFilter::<ReleaseState>::parse(input, "FR-REL-031")?;
+    let asked = PlanningFilter::<ReleaseState>::parse(input, "state", "FR-REL-031")?;
     let filter = ReleaseFilter {
-        state: asked.state,
-        search: asked.name_search(ReleaseId::new),
+        state: asked.value,
+        search: asked.name_search(|id| Some(ReleaseId::new(id))),
     };
     let page = releases::list::<B, P::Releases>(
         repositories.releases(),
@@ -216,7 +216,7 @@ where
     let empty = page.items.is_empty().then(|| asked.why_empty(all));
     Ok(ReleaseListView {
         page: result_page(page, request, |item| view(item, can_write)),
-        state: asked.state,
+        state: asked.value,
         search: asked.search,
         unreleased: counts.unreleased,
         released: counts.released,

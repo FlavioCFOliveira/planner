@@ -100,13 +100,18 @@ impl PageArgs {
     }
 }
 
-/// Adds the filter of `sprint list` and of `release list` to `request`, each value as given: `state`,
-/// then `search` (FR-CLI-027).
+/// Adds the filter of a list with one field and a free text to `request`, each value as given: the
+/// `values` of `field`, then those of `search` (FR-CLI-027, FR-CLI-028).
 #[must_use]
-pub fn planning_filter(request: ApiRequest, state: &[Choice], search: &[String]) -> ApiRequest {
-    let request = state
+pub fn list_filter(
+    request: ApiRequest,
+    field: &'static str,
+    values: &[Choice],
+    search: &[String],
+) -> ApiRequest {
+    let request = values
         .iter()
-        .fold(request, |request, state| request.query("state", &state.0));
+        .fold(request, |request, value| request.query(field, &value.0));
     search
         .iter()
         .fold(request, |request, text| request.query("search", text))

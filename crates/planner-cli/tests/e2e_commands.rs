@@ -185,6 +185,31 @@ mod e2e {
             2,
             "{members}"
         );
+        // FR-CLI-028, BR-ACC-004: the filter of the list; letter case and accents are ignored.
+        for (options, found) in [
+            (&["--role", "viewer"][..], &[bob][..]),
+            (&["--role", "owner"], &[owner]),
+            (&["--role", "member"], &[]),
+            (&["--search", " BÓB+cli "], &[bob]),
+            (&["--search", "bob+cli", "--role", "owner"], &[]),
+            (&["--search", &format!("#{bob}")], &[bob]),
+            (&["--search", "#4294967295"], &[]),
+            (&["--search", "", "--role", "viewer"], &[bob]),
+            // By name, not in the order in which they were added (FR-ACC-028).
+            (&[], &[bob, owner]),
+            (&["--order", "desc"], &[owner, bob]),
+        ] {
+            let page = agent.ok_p(&[&["member", "list"], options].concat());
+            let users: Vec<Value> = page["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|item| item["user"]["id"].clone())
+                .collect();
+            let found: Vec<Value> = found.iter().map(|id| json!(id)).collect();
+            assert_eq!(users, found, "{options:?}: {page}");
+            assert_eq!(page["total"], found.len(), "{options:?}: {page}");
+        }
         assert_eq!(
             agent.ok_p(&["member", "remove", "--user", "bob+cli@example.com"]),
             json!({})
@@ -233,6 +258,88 @@ mod e2e {
         ]);
         assert!(tag["color"].is_null());
         assert_eq!(tag["desc"], "Area 2");
+        // FR-TAG-022: the list is ordered by name and value, not by id.
+        let simple = id(&agent.ok_p(&["tag", "create", "--name", "area"]));
+        for (order, first) in [("asc", &simple), ("desc", &column_tag_id)] {
+            let ids = page_ids(&agent.ok_p(&["tag", "list", "--order", order]));
+            assert_eq!(ids[0].to_string(), *first, "{order}: {ids:?}");
+            assert_eq!(ids[1].to_string(), tag_id, "{order}: {ids:?}");
+        }
+        agent.ok_p(&["tag", "delete", &simple]);
+        // FR-CLI-028, BR-TAG-004: the filter of the list, over the written form.
+        for (options, found) in [
+            (&["--type", "scoped"][..], &[&tag_id][..]),
+            (&["--type", "simple"], &[&column_tag_id]),
+            (&["--search", " AREA::C "], &[&tag_id]),
+            // The description is not searched.
+            (&["--search", "area 2"], &[]),
+            (&["--type", "simple", "--search", "area"], &[]),
+            (
+                &["--search", &format!("#{column_tag_id}")],
+                &[&column_tag_id],
+            ),
+            // The same value given twice counts once.
+            (&["--type", "scoped", "--type", "scoped"], &[&tag_id]),
+            (&["--search", ""], &[&tag_id, &column_tag_id]),
+        ] {
+            let page = agent.ok_p(&[&["tag", "list"], options].concat());
+            let ids: Vec<String> = page_ids(&page).iter().map(u64::to_string).collect();
+            let found: Vec<&str> = found.iter().map(|id| id.as_str()).collect();
+            assert_eq!(ids, found, "{options:?}");
+            assert_eq!(page["total"], found.len(), "{options:?}: {page}");
+        }
+        // FR-TAG-022, FR-ACC-028: the server refuses, naming the field and the value given and
+        // stating the values accepted.
+        for (noun, option, value, accepted) in [
+            ("tag", "--type", "Scoped", "simple, scoped"),
+            ("tag", "--type", "", "simple, scoped"),
+            ("member", "--role", "Owner", "owner, member, viewer"),
+            ("member", "--role", "admin", "owner, member, viewer"),
+        ] {
+            let problem = sandbox
+                .run(&[noun, "list", "--project", PROJECT, option, value])
+                .api_refused(2, 400, "VALIDATION_FAILED");
+            let error = &problem["errors"][0];
+            assert_eq!(
+                (&error["field"], &error["value"], &error["code"]),
+                (
+                    &json!(option.trim_start_matches('-')),
+                    &json!(value),
+                    &json!("MALFORMED")
+                ),
+                "{noun}: {problem}"
+            );
+            let detail = problem["detail"].as_str().expect("a detail");
+            assert!(detail.contains(accepted), "{noun}: {problem}");
+        }
+        for (noun, option, values) in [
+            ("tag", "--type", ["simple", "scoped"]),
+            ("tag", "--search", ["area", "doing"]),
+            ("member", "--role", ["owner", "viewer"]),
+            ("member", "--search", ["ana", "bob"]),
+        ] {
+            let problem = sandbox
+                .run(&[
+                    noun,
+                    "list",
+                    "--project",
+                    PROJECT,
+                    option,
+                    values[0],
+                    option,
+                    values[1],
+                ])
+                .api_refused(2, 400, "VALIDATION_FAILED");
+            let error = &problem["errors"][0];
+            assert_eq!(
+                (&error["field"], &error["code"]),
+                (
+                    &json!(option.trim_start_matches('-')),
+                    &json!("SINGLE_VALUE")
+                ),
+                "{noun}: {problem}"
+            );
+        }
 
         // sprint
         let (today, in_two_weeks) = (date(0), date(14));

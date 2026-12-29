@@ -350,7 +350,7 @@ where
 
     /// Every tag of the project `name`, by a plain read after the read permission check.
     async fn all_tags(&self, name: &ProjectName) -> Result<Vec<Tag>, BusinessError> {
-        tags::list_all::<B, P::Tags>(self.deps.project.tags(), None, name, &TagFilter {})
+        tags::list_all::<B, P::Tags>(self.deps.project.tags(), None, name, &TagFilter::default())
             .await
             .map_err(from_op)
     }

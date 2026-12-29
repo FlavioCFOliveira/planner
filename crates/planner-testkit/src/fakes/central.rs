@@ -6,11 +6,13 @@ use planner_data::capabilities::{
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
 use planner_data::page::{Page, PageRequest};
+use planner_data::query::NameSearch;
 use planner_data::repositories::{
     AuthCodeFilter, CentralAuditLogFilter, IAuthCodeRepository, ICentralAuditLogRepository,
     IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository, ISessionRepository,
-    ITokenRepository, IUserRepository, ProjectFilter, ProjectRoleFilter, RefreshCredentialFilter,
-    SessionFilter, TokenFilter, UserFilter, UserFound, UserSearch,
+    ITokenRepository, IUserRepository, MemberCounts, MemberFilter, ProjectFilter,
+    ProjectRoleFilter, RefreshCredentialFilter, SessionFilter, TokenFilter, UserFilter, UserFound,
+    UserSearch,
 };
 use planner_domain::entities::{
     AuditEntry, AuthCode, NewAuditEntry, NewAuthCode, NewProject, NewProjectRole,
@@ -27,7 +29,7 @@ use planner_domain::values::{
 };
 
 use super::state::{State, require, small, unique};
-use super::view::{View, check_limit, impl_read};
+use super::view::{View, check_limit, impl_read, page_of};
 use super::{FakeBackend, FakeData, Faults, Tx, fake_common};
 
 // --- users -----------------------------------------------------------------------------------
@@ -527,6 +529,49 @@ impl IDeleteRepository<FakeBackend> for FakeProjectRoleRepository {
     }
 }
 
+/// `text` in lower case and without the accents of Portuguese, for the search and the order of the
+/// members (BR-ACC-004, FR-ACC-028).
+/// The MariaDB collation `utf8mb4_uca1400_ai_ci` ignores every other diacritic too; the fake covers
+/// the examples.
+fn folded(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' => 'a',
+            'é' | 'ê' => 'e',
+            'í' => 'i',
+            'ó' | 'ô' | 'õ' => 'o',
+            'ú' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect()
+}
+
+/// The roles of the members matching `filter`, in ascending id.
+fn members(state: &State, filter: &MemberFilter) -> Vec<ProjectRole> {
+    let finds = |user: UserId| match &filter.search {
+        None => true,
+        Some(NameSearch::Id(id)) => *id == user,
+        Some(NameSearch::Nothing) => false,
+        Some(NameSearch::Name(text)) => state.central.users.rows.get(&user).is_some_and(|user| {
+            let text = folded(text);
+            let display = user.displayname.as_ref().map(Name200::as_str);
+            [display.or(user.name()), user.email()]
+                .into_iter()
+                .flatten()
+                .any(|own| folded(own).contains(&text))
+        }),
+    };
+    let roles = state.central.project_roles.rows.values();
+    roles
+        .filter(|role| role.project() == filter.project)
+        .filter(|role| filter.role.is_none_or(|wanted| role.role == wanted))
+        .filter(|role| finds(role.user()))
+        .copied()
+        .collect()
+}
+
 impl IProjectRoleRepository<FakeBackend> for FakeProjectRoleRepository {
     async fn find_by_project_user(
         &self,
@@ -568,6 +613,56 @@ impl IProjectRoleRepository<FakeBackend> for FakeProjectRoleRepository {
                 .collect();
             owners.sort_unstable();
             Ok(owners)
+        })
+    }
+
+    async fn list_members(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        filter: &MemberFilter,
+        nameless_prefix: &str,
+        page: &PageRequest,
+    ) -> Result<Page<ProjectRole>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, page.limit)?;
+        self.data.read(tx, |state| {
+            let mut found: Vec<(String, ProjectRole)> = members(state, filter)
+                .into_iter()
+                .map(|role| {
+                    let user = state.central.users.rows.get(&role.user());
+                    let name = user.and_then(|user| {
+                        let display = user.displayname.as_ref().map(Name200::as_str);
+                        display.or(user.name())
+                    });
+                    let order = name.map_or_else(
+                        || folded(&format!("{nameless_prefix}{}", role.user().get())),
+                        folded,
+                    );
+                    (order, role)
+                })
+                .collect();
+            found.sort_by(|a, b| (&a.0, a.1.user()).cmp(&(&b.0, b.1.user())));
+            let roles = found.into_iter().map(|(_, role)| role).collect();
+            Ok(page_of(roles, page))
+        })
+    }
+
+    async fn count_members(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        filter: &MemberFilter,
+    ) -> Result<MemberCounts, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let mut counts = MemberCounts::default();
+            for role in members(state, filter) {
+                match role.role {
+                    Role::Owner => counts.owner += 1,
+                    Role::Member => counts.member += 1,
+                    Role::Viewer => counts.viewer += 1,
+                }
+            }
+            Ok(counts)
         })
     }
 

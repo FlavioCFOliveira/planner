@@ -1,11 +1,15 @@
 ---
 source: crates/planner-web/tests/templates.rs
-assertion_line: 59
 expression: "html::normalise(&out)"
 ---
-<tr>
-<td>t</td>
-<td class="text-secondary"></td>
-<td><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">t</span></td>
-<td class="text-secondary"></td>
-<td class="text-secondary"></td></tr>
+<li class="wi-row" data-plan-row tabindex="0" aria-labelledby="tag-row-1-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="tag-row-1-title" data-card-title><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">t</span></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#1</span></div>
+</div>
+<div class="wi-row-meta"><div class="btn-list plan-row-actions"></div>
+</div>
+</div>
+</li>

@@ -18,9 +18,16 @@ reported by `planner --version` and `planner-server --version`.
   FR-REL-031).
 - CLI: `planner sprint list` and `planner release list` take `--state` and `--search`, with the same
   meaning (FR-CLI-027).
+- WEB API: `GET /api/v1/projects/{project}/tags` takes the filter `type` (`simple` or `scoped`) and
+  `search`, and `GET /api/v1/projects/{project}/members` takes `role` (`owner`, `member` or `viewer`)
+  and `search`. The `total` counts what the filter selects. Without them the lists hold every
+  tag and every member (FR-TAG-022, FR-ACC-028).
+- CLI: `planner tag list` takes `--type` and `--search`, and `planner member list` takes `--role` and
+  `--search`, with the same meaning (FR-CLI-028).
 - WEBSITE: the lists of Sprints and Releases have a filter bar with search, a state selector with the
   number of Sprints or Releases in each state, and an order control. The filter, the order and the page
-  are in the address (FR-SPR-041 to FR-SPR-044, FR-REL-032).
+  are in the address (FR-SPR-041 to FR-SPR-044, FR-REL-032). The lists of tags and members have the
+  same, with a selector of the type and of the role (FR-TAG-023, FR-ACC-029).
 
 ### Changed
 
@@ -29,6 +36,20 @@ reported by `planner --version` and `planner-server --version`.
   opens them with the newest first. A Sprint or a Release is created and edited from the list in a
   dialog; after a change the list is shown again at the same address. The pages of a Sprint and of a
   Release still edit in place (FR-SPR-040 to FR-SPR-051, FR-REL-032 to FR-REL-035).
+- WEBSITE: the lists of tags and members have the same look. A tag is created and edited, and a member
+  added and their role changed, in a dialog; a click on a row opens the dialog that edits it, for who
+  may do it. The rows of the members show the photo (FR-TAG-023 to FR-TAG-026, FR-ACC-029 to
+  FR-ACC-034).
+- WEBSITE, WEB API and CLI: the list of the members of a project is ordered by name, without letter
+  case and accents, no longer by the order in which they were added; the list of tags is ordered by
+  name and then by value, a tag without a value first, no longer by id. `order=desc` reverses both.
+  A saved address of a page of these lists can show other items (FR-ACC-028, FR-TAG-022).
+- WEBSITE: in the lists of Sprints, Releases, tags and members, the place in the list and the row with
+  the focus are kept after a change and with Back and Forward; a dialog that asks for a confirmation
+  names the item; and a dialog that creates or edits opens on its first field. After a creation the
+  focus goes to the new row.
+- WEBSITE: the form that adds a member opens with the role `viewer` chosen, no longer `owner`. The
+  WEB API and the CLI still require the role (FR-ACC-032).
 - WEBSITE: the activity of the Work Item page shows the oldest first when no order is chosen; before,
   it showed the newest first. The order control still offers both, and the address carries
   `activity_order=desc` for the newest first. A saved address with a page of the activity and no order

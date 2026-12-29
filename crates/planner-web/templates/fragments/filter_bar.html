@@ -1,8 +1,8 @@
 {%- import "macros.html" as m -%}
 {#- The filter bar of the Work Item list and the boards (architecture.md, Board page, Filter bar;
     board-dom-contract.md §3), and of the Sprint and Release lists (FR-SPR-043, FR-REL-032): the
-    including page binds `bar` (`FilterBar`, or `StateBar`, which has no route of suggestions:
-    `fragments/state_values.html`). A GET form: one
+    including page binds `bar` (`FilterBar`, or `FieldBar`, which has no route of suggestions:
+    `fragments/field_values.html`). A GET form: one
     pill per applied value with its hidden input and a remove link to the canonical address
     without it, the free text as `search`, the order and the page size of the list when its
     address carries them, which every link keeps (FR-VIEW-054), Clear (the address without filter), Filter (submit,

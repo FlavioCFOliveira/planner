@@ -250,12 +250,16 @@ where
     // A tag column is named by its tag, so columns need the tags too.
     let mut by_id: BTreeMap<TagId, Tag> = BTreeMap::new();
     if !references.tags.is_empty() || !references.columns.is_empty() {
-        by_id =
-            tags::list_all::<B, P::Tags>(repositories.tags(), Some(&mut *tx), name, &TagFilter {})
-                .await?
-                .into_iter()
-                .map(|tag| (tag.id, tag))
-                .collect();
+        by_id = tags::list_all::<B, P::Tags>(
+            repositories.tags(),
+            Some(&mut *tx),
+            name,
+            &TagFilter::default(),
+        )
+        .await?
+        .into_iter()
+        .map(|tag| (tag.id, tag))
+        .collect();
     }
     if !references.boards.is_empty() {
         for board in boards::list_all::<B, P::Boards>(

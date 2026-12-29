@@ -19,8 +19,8 @@ use crate::{rules_support, support};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BoardReadInput, CardPageInput, FilterInput, MemberPatch, NewBoardInput, NewReleaseInput,
-    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, ReleaseInput, UserInput, UserRef,
-    WorkItemDetail, WorkItemListInput, WorkItemPatch,
+    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, PlanningListInput, ReleaseInput,
+    UserInput, UserRef, WorkItemDetail, WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension};
 use planner_business_contracts::services::access::IAccessService;
@@ -1578,9 +1578,10 @@ async fn fr_acc_027_the_member_list_carries_the_email_for_every_role() {
         let page = env
             .services()
             .access()
-            .list_members(caller, PROJECT, &PageInput::default())
+            .list_members(caller, PROJECT, &PlanningListInput::default())
             .await
-            .expect("list members");
+            .expect("list members")
+            .page;
         let mut got: Vec<_> = page
             .items
             .iter()

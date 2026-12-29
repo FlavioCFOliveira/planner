@@ -103,6 +103,13 @@ pub const RELEASE_STATE: Listed = listed(&limits::RELEASE_STATES, |state| match 
     _ => "",
 });
 
+/// The parser of a tag type.
+pub const TAG_TYPE: Listed = listed(&limits::TAG_TYPES, |tag_type| match tag_type {
+    "simple" => "Simple tags: value is null; the written form is `name`",
+    "scoped" => "Scoped tags: value is set; the written form is `name::value`",
+    _ => "",
+});
+
 /// The parser of a project role.
 pub const ROLE: Listed = listed(&limits::ROLES, |role| match role {
     "owner" => "Everything a member can, and also changes the project's settings (FR-ACC-003)",
@@ -283,6 +290,7 @@ mod tests {
             STATE,
             SPRINT_STATE,
             RELEASE_STATE,
+            TAG_TYPE,
             ROLE,
             ORDER,
             CARD_SIDE,

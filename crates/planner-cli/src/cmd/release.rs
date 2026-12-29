@@ -252,7 +252,7 @@ pub(super) fn request(command: ReleaseCommand) -> Result<ApiRequest, CliError> {
         ReleaseCommand::List(a) => {
             let list = ApiRequest::get(&["projects", &a.project.project, "releases"]);
             a.page
-                .apply(args::planning_filter(list, &a.state, &a.search))
+                .apply(args::list_filter(list, "state", &a.state, &a.search))
         }
         ReleaseCommand::Show(a) => ApiRequest::get(&release(&a.project, &a.id, None)),
         ReleaseCommand::Create(a) => {

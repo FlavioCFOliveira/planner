@@ -5,7 +5,7 @@
 {%- if let Some(field) = suggestions.field %}
 {%- if let Some(op) = suggestions.op %}
 {%- for value in suggestions.values %}
-{% call m::suggest_value(field, op, crate::templates::filter_bar::filter_value(value), suggestions.replaces(value)) %}
+{% call m::suggest_value(crate::templates::filter_bar::work_item_field(field), op, crate::templates::filter_bar::filter_value(value), suggestions.replaces(value)) %}
 {%- match value -%}
 {%- when planner_business_contracts::dto::FilterValue::User(u) -%}<span class="avatar avatar-xs me-2">{% call m::icon("user", "") %}{% endcall %}</span>{% call m::user(u) %}{% endcall %}
 {%- when planner_business_contracts::dto::FilterValue::Tag(t) -%}{% call m::tag(t) %}{% endcall %}
@@ -21,8 +21,8 @@
 <div class="dropdown-item-text text-secondary">Type to narrow the list</div>
 {%- endif %}
 {%- else %}
-{%- let label = crate::templates::filter_bar::field_label(field) %}
-<h6 class="dropdown-header">{{ label }}</h6>
+{%- let field = crate::templates::filter_bar::work_item_field(field) %}
+<h6 class="dropdown-header">{{ crate::templates::filter_bar::field_label(field) }}</h6>
 {%- for op in suggestions.ops %}
 {% call m::suggest_op(op) %}{% endcall %}
 {%- endfor %}
@@ -30,6 +30,6 @@
 {%- else %}
 <h6 class="dropdown-header">Filter by</h6>
 {%- for f in suggestions.fields %}
-{% call m::suggest_field(f) %}{% endcall %}
+{% call m::suggest_field(crate::templates::filter_bar::work_item_field(f)) %}{% endcall %}
 {%- endfor %}
 {%- endif %}

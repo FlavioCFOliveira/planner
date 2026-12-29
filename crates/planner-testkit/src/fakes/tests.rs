@@ -16,23 +16,24 @@ use planner_data::provisioner::IProjectProvisioner;
 use planner_data::query::{Condition, NameSearch, WorkItemQuery};
 use planner_data::repositories::{
     IAuthCodeRepository, IBlockingRepository, IBoardCardRepository, IProjectRoleRepository,
-    IRefreshCredentialRepository, IReleaseRepository, ISprintRepository, ITokenRepository,
-    IUserRepository, IWorkItemRepository, IWorkItemTagRepository, ProjectFilter, ReleaseCounts,
-    ReleaseFilter, SprintCounts, SprintFilter, UserFound, UserSearch,
+    IRefreshCredentialRepository, IReleaseRepository, ISprintRepository, ITagRepository,
+    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, MemberCounts,
+    MemberFilter, ProjectFilter, ReleaseCounts, ReleaseFilter, SprintCounts, SprintFilter,
+    TagCounts, TagFilter, UserFound, UserSearch,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     Blocking, NewAuthCode, NewBoard, NewComment, NewProject, NewProjectRole, NewRefreshCredential,
-    NewRelease, NewSprint, NewToken, NewUser, NewWorkItem, ParentRef, WorkItemTag,
+    NewRelease, NewSprint, NewTag, NewToken, NewUser, NewWorkItem, ParentRef, WorkItemTag,
 };
 use planner_domain::enums::{
-    CommentKind, ProjectState, ReleaseState, Role, SprintState, TokenKind, WorkItemKind,
+    CommentKind, ProjectState, ReleaseState, Role, SprintState, TagType, TokenKind, WorkItemKind,
 };
 use planner_domain::ids::{ProjectId, UserId, WorkItemId};
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
     CliDeviceId, CredentialHash, IdpSubject, LongText, Name200, PhotoKey, PkceChallenge,
-    ProjectName, RedirectTarget, TagName, Title,
+    ProjectName, RedirectTarget, TagName, TagValue, Title,
 };
 
 use super::*;
@@ -1067,4 +1068,95 @@ async fn instance_guard_acquires_releases_and_loses() {
     assert!(matches!(guard.lost(&mut lock).await, DataError::Retryable));
     drop(lock);
     assert!(guard.acquire().await.expect("acquire").is_some());
+}
+
+/// BR-TAG-004, BR-ACC-004: the fakes filter and count tags and members as the data layer does.
+#[tokio::test]
+async fn tags_and_members_are_filtered_and_counted() {
+    let data = FakeData::new();
+    let project = provisioned(&data).await;
+    let tags = FakeTagRepository::new(&data);
+    let tag = |name: &str, value: Option<&str>| {
+        NewTag::new(
+            TagName::new(name).expect("name"),
+            value.map(|value| TagValue::new(value).expect("value")),
+            None,
+            None,
+        )
+    };
+    let mut ids = Vec::new();
+    for new in [tag("a", Some("b")), tag("a", None)] {
+        ids.push(tags.create(None, &project, &new).await.expect("create"));
+    }
+    for (tag_type, search, simple, scoped) in [
+        (None, None, 1, 1),
+        (Some(TagType::Simple), None, 1, 0),
+        (Some(TagType::Scoped), None, 0, 1),
+        (None, Some(NameSearch::Name("A::B".into())), 0, 1),
+        (None, Some(NameSearch::Id(ids[1])), 1, 0),
+        (None, Some(NameSearch::Nothing), 0, 0),
+    ] {
+        let filter = TagFilter { tag_type, search };
+        let counts = tags
+            .count_by_type(None, &project, &filter)
+            .await
+            .expect("counts");
+        assert_eq!(counts, TagCounts { simple, scoped }, "{filter:?}");
+        let listed = tags
+            .list(None, &project, &filter, &page(0, 10, Order::Asc))
+            .await
+            .expect("list");
+        assert_eq!(listed.total, simple + scoped, "{filter:?}");
+    }
+
+    let users = FakeUserRepository::new(&data);
+    let roles = FakeProjectRoleRepository::new(&data);
+    let home = FakeProjectRepository::new(&data)
+        .create(None, &CentralScope, &NewProject::new(project))
+        .await
+        .expect("project");
+    let mut ids = Vec::new();
+    for (subject, name, email, role) in [
+        ("s1", Some("José"), None, Role::Owner),
+        ("s2", None, Some("x@example.com"), Role::Viewer),
+    ] {
+        let subject = IdpSubject::new(subject).expect("subject");
+        let new = NewUser::from_idp(subject, name, email, false);
+        let user = users
+            .create(None, &CentralScope, &new)
+            .await
+            .expect("create");
+        let new = NewProjectRole::new(home, user, role);
+        roles
+            .create(None, &CentralScope, &new)
+            .await
+            .expect("create");
+        ids.push(user);
+    }
+    for (role, search, owner, viewer) in [
+        (None, None, 1, 1),
+        (Some(Role::Viewer), None, 0, 1),
+        (None, Some(NameSearch::Name("JOSE".into())), 1, 0),
+        (None, Some(NameSearch::Name("Example".into())), 0, 1),
+        (None, Some(NameSearch::Id(ids[1])), 0, 1),
+        (None, Some(NameSearch::Nothing), 0, 0),
+    ] {
+        let filter = MemberFilter {
+            project: home,
+            role,
+            search,
+        };
+        let expected = MemberCounts {
+            owner,
+            member: 0,
+            viewer,
+        };
+        let counts = roles.count_members(None, &filter).await.expect("counts");
+        assert_eq!(counts, expected, "{filter:?}");
+        let listed = roles
+            .list_members(None, &filter, "User #", &page(0, 10, Order::Asc))
+            .await
+            .expect("list");
+        assert_eq!(listed.total, owner + viewer, "{filter:?}");
+    }
 }

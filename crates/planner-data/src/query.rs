@@ -110,12 +110,14 @@ pub enum Search {
     Id(WorkItemId),
 }
 
-/// The free text of a Sprint or Release list, `I` being the id of the table (BR-SPR-004,
-/// BR-REL-003): FR-VIEW-041 over `name`.
+/// The free text of a Sprint, Release, tag or member list, `I` being the id that `#<digits>` names:
+/// FR-VIEW-041 over the `name` (BR-SPR-004, BR-REL-003) or the written form of a tag (BR-TAG-004),
+/// or the search of BR-ACC-004 over the name to display and the `email` of a member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NameSearch<I> {
-    /// The name contains the text, ignoring letter case only: the text as the business layer
-    /// trimmed it; the data layer builds its escaped `LIKE` pattern.
+    /// The text searched contains this one, ignoring letter case only, but for a member, whose
+    /// accents are ignored too (BR-ACC-004): the text as the business layer trimmed it; the data
+    /// layer builds its escaped `LIKE` pattern.
     Name(String),
     /// `#<digits>`: only the row of this id.
     Id(I),

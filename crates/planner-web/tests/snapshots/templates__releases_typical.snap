@@ -134,7 +134,8 @@ expression: "html::normalise(&out)"
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-body text-center py-4">
-<h3 id="confirm-release-1-title">Release this Release?</h3><div class="text-secondary">Releasing sets its release date.</div><form novalidate class="release-action mt-3 text-start" id="confirm-release-1-form" hx-post="/projects/demo/releases/1/release" hx-swap="none">
+<h3 id="confirm-release-1-title">Release this Release?</h3><div class="text-secondary">Releasing sets its release date.</div><p class="confirm-item">1.0.0 <span class="text-secondary">#1</span></p>
+<form novalidate class="release-action mt-3 text-start" id="confirm-release-1-form" hx-post="/projects/demo/releases/1/release" hx-swap="none">
 <input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
 <label class="form-label" for="release-date-1">Release date</label>
 <input type="date" class="form-control" id="release-date-1" name="releaseddt" required>
@@ -154,7 +155,8 @@ expression: "html::normalise(&out)"
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-body text-center py-4">
-<h3 id="confirm-release-delete-1-title">Delete this Release?</h3><div class="text-secondary">The Release is deleted.</div><form novalidate id="confirm-release-delete-1-form" hx-delete="/projects/demo/releases/1" hx-swap="none"></form></div>
+<h3 id="confirm-release-delete-1-title">Delete this Release?</h3><div class="text-secondary">The Release is deleted.</div><p class="confirm-item">1.0.0 <span class="text-secondary">#1</span></p>
+<form novalidate id="confirm-release-delete-1-form" hx-delete="/projects/demo/releases/1" hx-swap="none"></form></div>
 <div class="modal-footer">
 <div class="w-100">
 <div class="row">

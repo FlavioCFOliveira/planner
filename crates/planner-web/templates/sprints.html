@@ -9,6 +9,8 @@
     item page of its Sprint. Every change made here reloads the list. -#}
 {%- let csrf_token = caller.csrf_token.as_str() %}
 <h1 class="visually-hidden">Sprints</h1>
+{%- let selector = "State" %}
+{%- let (ascending, descending) = ("oldest first", "newest first") +%}
 <div class="board-topbar wi-list-topbar">
 {%+ include "fragments/list_states.html" %}
 {%- let bar = self.bar() %}
@@ -20,7 +22,7 @@
 {%- endif %}
 </div>
 </div>
-{% include "fragments/state_values.html" %}
+{% include "fragments/field_values.html" %}
 {%- if project.can_write %}
 <div id="sprint-dialog-slot" data-dialog-slot></div>
 {%- endif %}
@@ -82,18 +84,22 @@
 {#- The confirm dialogs of the rows, outside the list, which is a container and would clip them. -#}
 {%- for view in list.page.items %}
 {%- let id = view.sprint.id.get() %}
+{%- let name = view.sprint.name().as_str() %}
 {%- if view.can_activate %}
-{% call m::dialog("sprint-activate", id, "Activate this Sprint?", "The Sprint becomes active.", "Activate", "btn-primary") %}<form novalidate id="confirm-sprint-activate-{{ id }}-form" hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ id }}/activate" hx-swap="none">
+{% call m::dialog("sprint-activate", id, "Activate this Sprint?", "The Sprint becomes active.", "Activate", "btn-primary") %}<p class="confirm-item">{{ name +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-sprint-activate-{{ id }}-form" hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ id }}/activate" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 </form>{% endcall %}
 {%- endif %}
 {%- if view.can_close %}
-{% call m::dialog("sprint-close", id, "Close this Sprint?", "The Sprint is closed.", "Close", "btn-success") %}<form novalidate id="confirm-sprint-close-{{ id }}-form" hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ id }}/close" hx-swap="none">
+{% call m::dialog("sprint-close", id, "Close this Sprint?", "The Sprint is closed.", "Close", "btn-success") %}<p class="confirm-item">{{ name +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-sprint-close-{{ id }}-form" hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ id }}/close" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 </form>{% endcall %}
 {%- endif %}
 {%- if view.can_delete %}
-{% call m::dialog("sprint-delete", id, "Delete this Sprint?", "The Sprint is deleted.", "Delete", "btn-danger") %}<form novalidate id="confirm-sprint-delete-{{ id }}-form" hx-delete="/projects/{{ project.name.as_str() }}/sprints/{{ id }}" hx-swap="none"></form>{% endcall %}
+{% call m::dialog("sprint-delete", id, "Delete this Sprint?", "The Sprint is deleted.", "Delete", "btn-danger") %}<p class="confirm-item">{{ name +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-sprint-delete-{{ id }}-form" hx-delete="/projects/{{ project.name.as_str() }}/sprints/{{ id }}" hx-swap="none"></form>{% endcall %}
 {%- endif %}
 {%- endfor %}
 {%- endblock %}

@@ -466,7 +466,7 @@ const FIELD_CODES: &[(&str, &str)] = &[
     ),
     (
         "SINGLE_VALUE",
-        "A filter option that takes one value was given several: --assignee, --sprint, --release, --parent, --state, --not-sprint, --not-release, --not-parent, --search (field: the filter key)",
+        "A filter option that takes one value was given several: --assignee, --sprint, --release, --parent, --state, --type, --role, --not-sprint, --not-release, --not-parent, --search (field: the filter key)",
     ),
     (
         "LIMIT_EXCEEDED",
@@ -1454,6 +1454,8 @@ const FILTER_OPTIONS: &[(&str, &str)] = &[
     ("parent", "PARENT"),
     ("not-parent", "PARENT"),
     ("state", "STATE"),
+    ("type", "TYPE"),
+    ("role", "ROLE"),
     ("search", "TEXT"),
 ];
 
@@ -1468,7 +1470,8 @@ fn special_values(long: &str) -> &'static [&'static str] {
 
 /// The schema type and special values of `arg` when it is a filter option: the options of
 /// [`FILTER_OPTIONS`] whose value is a filter value (repeatable), never the `--assignee` of
-/// `wi create`, the `--tag` of `wi tag` or `wi create`, or the `--sprint` of `gantt show`.
+/// `wi create`, the `--tag` of `wi tag` or `wi create`, the `--sprint` of `gantt show` or the
+/// `--role` of `member add`.
 fn filter_option(arg: &Arg) -> Option<(&'static str, &'static [&'static str])> {
     let long = arg.get_long()?;
     let id = arg.get_value_parser().type_id();
@@ -1478,7 +1481,10 @@ fn filter_option(arg: &Arg) -> Option<(&'static str, &'static [&'static str])> {
         || id == TypeId::of::<FilterRelease>()
         || id == TypeId::of::<FilterParent>();
     let repeatable_enum_or_text = matches!(arg.get_action(), ArgAction::Append)
-        && matches!(long, "kind" | "not-kind" | "or-kind" | "state" | "search");
+        && matches!(
+            long,
+            "kind" | "not-kind" | "or-kind" | "state" | "type" | "role" | "search"
+        );
     if !(filter_value || repeatable_enum_or_text) {
         return None;
     }
@@ -1720,7 +1726,7 @@ fn conventions() -> Value {
         "text_files": "--<field>-file <PATH> reads the text from a file; - reads stdin",
         "dates": "dates YYYY-MM-DD and date-times YYYY-MM-DDTHH:MM:SSZ, UTC; the Work Item starteddt and closeddt and the audit createddt are printed with milliseconds, YYYY-MM-DDTHH:MM:SS.sssZ (always 3 digits), and a DATETIME_MS argument takes 0 to 3 fractional digits (YYYY-MM-DDTHH:MM:SS[.sss]Z); its seconds and its Z may be left out; every date is from {date-first} to {date-last}, in UTC",
         "users": "users are designated by their numeric user id, in output and in every argument, except --user of member add, member set-role, member remove and wi assign, --assignee of wi create and wi bulk-edit, and the assignee filter options (--assignee, --not-assignee, --or-assignee) of wi list, board show and board cards, which take a user id (digits only) or the user's e-mail address, compared ignoring letter case among active users (the filter options also take None, Any and Me, exact): no match is NOT_FOUND (for a membership verb run planner member search to find the id; for an assignee run planner member list), several are ACC_USER_AMBIGUOUS with matching_users",
-        "filter": "wi list, board show and board cards take the filter options: --<field> is \"is\", --not-<field> \"is not one of\", --or-<field> \"is one of\", for the fields assignee, tag, sprint, release, kind, parent (and --state on wi list), plus --search, the free text matched in the title ignoring letter case (#<id> selects that Work Item); each option is repeatable and sends one value per occurrence; options of different keys and the free text combine with AND; a repeated --tag means every tag given; at most {filter-tokens-max} tokens (each --tag value one token) and {filter-values-max} values per option; special_values ({filter-special-values}) are exact, case included, and None and Any go only with the plain option and alone; a value that names nothing is NOT_FOUND with filter_value; the board filter applies to every column, open and closed included, and to each column's count; sprint list and release list take only --state and --search, one value each, combined with AND, --search being matched in the name by the same rules (#<id> selects that Sprint or Release)",
+        "filter": "wi list, board show and board cards take the filter options: --<field> is \"is\", --not-<field> \"is not one of\", --or-<field> \"is one of\", for the fields assignee, tag, sprint, release, kind, parent (and --state on wi list), plus --search, the free text matched in the title ignoring letter case (#<id> selects that Work Item); each option is repeatable and sends one value per occurrence; options of different keys and the free text combine with AND; a repeated --tag means every tag given; at most {filter-tokens-max} tokens (each --tag value one token) and {filter-values-max} values per option; special_values ({filter-special-values}) are exact, case included, and None and Any go only with the plain option and alone; a value that names nothing is NOT_FOUND with filter_value; the board filter applies to every column, open and closed included, and to each column's count; sprint list and release list take only --state and --search, one value each, combined with AND, --search being matched in the name by the same rules (#<id> selects that Sprint or Release); in the same way, tag list takes only --type and --search, the latter matched in the written form, name or name::value (#<id> selects that tag), and member list only --role and --search, the latter matched in the name to display and in the email, ignoring accents too (#<id> selects the member with that user id)",
         "tags": "a tag argument (type TAG) takes the tag id (digits only) or its written form, name for a simple tag or name::value for a scoped tag, matched exactly; it is sent as given and the server resolves it; one that names no tag is NOT_FOUND (exit 5) with missing_tags, the values given that name none, and its detail names planner tag list; in a filter option an id is replaced by its written form, which the CLI reads from the tag list, and an id of no tag is the local NOT_FOUND (exit 5)",
         "credentials": "log in once with planner auth login; the CLI refreshes its token by itself and never logs in on its own; PLANNER_TOKEN with PLANNER_DEVICE_ID supplies a setup token (planner auth setup-token), which takes precedence over the stored token; PLANNER_SERVER_URL overrides the configured server URL",
     })
@@ -3186,7 +3192,12 @@ mod tests {
         }
         let expected = [
             ("project list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
-            ("member list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
+            // FR-ACC-028: the filter.
+            (
+                "member list",
+                true,
+                json!(["MALFORMED", "OUT_OF_RANGE", "SINGLE_VALUE"]),
+            ),
             // rmp #223 (cli.md Command codes): the filter's field codes, no UNKNOWN_FIELD.
             (
                 "wi list",
@@ -3200,7 +3211,12 @@ mod tests {
                 ]),
             ),
             ("comment list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
-            ("tag list", true, json!(["MALFORMED", "OUT_OF_RANGE"])),
+            // FR-TAG-022: the filter.
+            (
+                "tag list",
+                true,
+                json!(["MALFORMED", "OUT_OF_RANGE", "SINGLE_VALUE"]),
+            ),
             // FR-SPR-039, FR-REL-031: the filter.
             (
                 "sprint list",
@@ -3714,6 +3730,58 @@ mod tests {
             let filter = part["conventions"]["filter"].as_str().expect("filter");
             assert!(filter.contains("sprint list and release list"), "{filter}");
         }
+
+        // FR-CLI-028: the filter of the lists of tags and members, with the values of each, what
+        // `--search` looks in and the order.
+        for (noun, output, option, kind, values, searched, order) in [
+            (
+                "tag",
+                "Page<Tag>",
+                "--type",
+                "TYPE",
+                json!(["simple", "scoped"]),
+                ["`name::value`", "ignoring letter case", "`#<id>`"],
+                "Order by name, then by value",
+            ),
+            (
+                "member",
+                "Page<Member>",
+                "--role",
+                "ROLE",
+                json!(["owner", "member", "viewer"]),
+                ["`email`", "letter case and accents", "`#<id>`"],
+                "Order by name to display",
+            ),
+        ] {
+            let list = command_doc(&doc, &[noun, "list"]);
+            assert_eq!(list["output"], output);
+            let field = argument_doc(list, option);
+            assert_eq!(field["allowed_values"], values, "{noun}");
+            assert_eq!(field["required"], false, "{noun}");
+            assert_eq!(field["type"], kind, "{noun}");
+            let search = argument_doc(list, "--search");
+            assert_eq!(search["type"], "TEXT", "{noun}");
+            assert_eq!(search["required"], false, "{noun}");
+            for text in searched {
+                // The lines of the description are joined, whatever separates them.
+                let help = search["description"].as_str().unwrap();
+                let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(words.contains(text), "{noun}: {text}: {help}");
+            }
+            let help = argument_doc(list, "--order")["description"]
+                .as_str()
+                .unwrap();
+            assert!(help.contains(order), "{noun}: {help}");
+            let part = select(Some(noun), Some("list")).expect("list");
+            let filter = part["conventions"]["filter"].as_str().expect("filter");
+            assert!(filter.contains(&format!("{noun} list")), "{filter}");
+        }
+        // `--role` is a filter option on the list only.
+        let role = argument_doc(command_doc(&doc, &["member", "add"]), "--role");
+        assert_eq!(
+            (&role["type"], &role["repeatable"]),
+            (&json!("enum"), &json!(false))
+        );
 
         for noun in ["sprint", "release"] {
             for verb in ["assign", "unassign"] {

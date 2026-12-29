@@ -91,6 +91,18 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
         true,
     ),
     (
+        "/projects/demo/members/new",
+        Shape::Fragment,
+        "id=\"member-search\"",
+        false,
+    ),
+    (
+        "/projects/demo/members/3/edit",
+        Shape::Fragment,
+        "id=\"member-role\"",
+        false,
+    ),
+    (
         "/projects/demo/user-search?q=ri",
         Shape::Fragment,
         "Rita Lopes",
@@ -172,7 +184,7 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     (
         "/projects/demo/tags/new",
         Shape::Fragment,
-        "id=\"tag-name\"",
+        "id=\"tag-dialog\"",
         false,
     ),
     ("/projects/demo/tags/2", Shape::Fragment, "priority", false),
@@ -601,10 +613,10 @@ fn list_of(app: &App, path: &str, total: u32, order: Option<ListOrder>) {
                 empty: None,
             },
         ),
-        "/projects/demo/tags" => answer!(s.tags().list_tags, w.tags),
+        "/projects/demo/tags" => answer!(s.tags().list_tags, list w.tags),
         "/projects/demo/sprints" => answer!(s.sprints().list_sprints, list w.sprints),
         "/projects/demo/releases" => answer!(s.releases().list_releases, list w.releases),
-        "/projects/demo/members" => answer!(s.access().list_members, w.members),
+        "/projects/demo/members" => answer!(s.access().list_members, list w.members),
         "/projects/demo/boards" => answer!(s.boards().list_boards, w.boards),
         "/projects/demo/audit" => answer!(s.audit().project_audit, w.project_audit),
         "/admin/audit" => answer!(s.audit().platform_audit, w.platform_audit),
@@ -620,10 +632,10 @@ fn list_input(app: &App, path: &str) -> PageInput {
     let s = &app.services;
     match path {
         "/projects/demo/workitems" => s.work_items().list_work_item_rows.calls()[0].2.page.clone(),
-        "/projects/demo/tags" => s.tags().list_tags.calls()[0].2.clone(),
+        "/projects/demo/tags" => s.tags().list_tags.calls()[0].2.page.clone(),
         "/projects/demo/sprints" => s.sprints().list_sprints.calls()[0].2.page.clone(),
         "/projects/demo/releases" => s.releases().list_releases.calls()[0].2.page.clone(),
-        "/projects/demo/members" => s.access().list_members.calls()[0].2.clone(),
+        "/projects/demo/members" => s.access().list_members.calls()[0].2.page.clone(),
         "/projects/demo/boards" => s.boards().list_boards.calls()[0].2.clone(),
         "/projects/demo/audit" => s.audit().project_audit.calls()[0].2.clone(),
         "/admin/audit" => s.audit().platform_audit.calls()[0].1.clone(),
@@ -1960,7 +1972,7 @@ fn write_routes() -> Vec<Write> {
             Method::PATCH,
             "/projects/demo/members/3",
             "role=owner",
-            Fragment("Rui Costa"),
+            Refresh,
             |s, e| {
                 s.access().update_member.push_err(e);
             },
@@ -2105,7 +2117,7 @@ fn write_routes() -> Vec<Write> {
             Method::PATCH,
             "/projects/demo/tags/2",
             "desc=",
-            Fragment("priority"),
+            Refresh,
             |s, e| {
                 s.tags().update_tag.push_err(e);
             },
@@ -4264,6 +4276,8 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/auth/login",
     "/auth/callback",
     "/projects/{p}/edit",
+    "/projects/{p}/members/new",
+    "/projects/{p}/members/{user_id}/edit",
     "/projects/{p}/user-search",
     "/projects/{p}/workitems/new",
     "/projects/{p}/workitems/bulk",
@@ -6421,7 +6435,7 @@ async fn a_card_moved_to_an_end_is_the_one_the_business_layer_names() {
 async fn the_links_of_a_list_carry_the_order_the_business_layer_read() {
     let w = common::World::new(common::Variant::Typical);
     let page = |order| {
-        let mut page = common::paged(w.tags.items.clone(), 120, 1);
+        let mut page = common::paged(w.projects.items.clone(), 120, 1);
         page.order = order;
         page
     };
@@ -6431,26 +6445,26 @@ async fn the_links_of_a_list_carry_the_order_the_business_layer_read() {
         ("", None, ""),
     ] {
         let app = App::scripted();
-        app.services.tags().list_tags.push_ok(page(order));
-        let uri = format!("/projects/demo/tags?{query}");
+        app.services.projects().list_projects.push_ok(page(order));
+        let uri = format!("/admin/projects?{query}");
         let response = app.send(Req::get(&uri).session()).await;
         assert_html(&response, StatusCode::OK, &uri);
         let separator = if carried.is_empty() { "" } else { "&amp;" };
-        let next = format!("/projects/demo/tags?{carried}{separator}page=2\"");
+        let next = format!("/admin/projects?{carried}{separator}page=2\"");
         assert!(
             response.text().replace("&#38;", "&amp;").contains(&next),
             "{uri}: no link {next}"
         );
 
         let app = App::scripted();
-        app.services.tags().list_tags.push_ok(page(order));
-        let beyond = format!("/projects/demo/tags?page=9&{query}");
+        app.services.projects().list_projects.push_ok(page(order));
+        let beyond = format!("/admin/projects?page=9&{query}");
         let response = app.send(Req::get(&beyond).session()).await;
         assert_eq!(response.status, StatusCode::SEE_OTHER, "{beyond}");
         let mark = if carried.is_empty() { "" } else { "&" };
         assert_eq!(
             response.header("location"),
-            Some(format!("/projects/demo/tags?{carried}{mark}page=3").as_str()),
+            Some(format!("/admin/projects?{carried}{mark}page=3").as_str()),
             "{beyond}"
         );
     }
@@ -6857,7 +6871,9 @@ async fn fr_kbn_043_a_card_sent_to_an_end_answers_its_place() {
 
 /// The routes whose query string is the filter: the business layer reads every name of it, and refuses
 /// one that it does not know. The switcher asks for it leniently (FR-KBN-063).
-const FILTERED: [&str; 6] = [
+const FILTERED: [&str; 8] = [
+    "/projects/{}/members",
+    "/projects/{}/tags",
     "/projects/{}/workitems",
     "/projects/{}/sprints",
     "/projects/{}/releases",
@@ -8682,9 +8698,54 @@ async fn fr_spr_044_the_planning_lists_have_one_canonical_address() {
     );
 }
 
-/// FR-SPR-038, FR-SPR-039, FR-REL-031 (LA10): every parameter that is no page parameter is passed
+/// FR-TAG-023, FR-ACC-029: so do the lists of tags and members, under `type` and `role`.
+#[tokio::test]
+async fn fr_tag_023_fr_acc_029_the_lists_have_one_canonical_address() {
+    use planner_domain::enums::{Role, TagType};
+    let w = common::World::new(common::Variant::Typical);
+    for (list, field) in [
+        ("/projects/demo/tags", "type=scoped"),
+        ("/projects/demo/members", "role=viewer"),
+    ] {
+        let written = format!("{field}&search=a%20b&order=desc&page=2");
+        for (query, moved) in [
+            (written.clone(), false),
+            (format!("page=2&order=desc&search=+a+b&{field}"), true),
+            (format!("{field}&search=a%20b&order=%20desc&page=2"), true),
+            (format!("{field}&search=a%20b&order=desc&page=02"), true),
+        ] {
+            let app = App::scripted();
+            let mut tags = w.tags.clone();
+            tags.tag_type = Some(TagType::Scoped);
+            tags.search = Some("a b".to_owned());
+            tags.page = common::paged(tags.page.items, 120, 2);
+            tags.page.order = Some(ListOrder::Desc);
+            let mut members = w.members.clone();
+            members.role = Some(Role::Viewer);
+            members.search = Some("a b".to_owned());
+            members.page = common::paged(members.page.items, 120, 2);
+            members.page.order = Some(ListOrder::Desc);
+            app.services.tags().list_tags.push_ok(tags);
+            app.services.access().list_members.push_ok(members);
+            let uri = format!("{list}?{query}");
+            let response = app.send(Req::get(&uri).session()).await;
+            if moved {
+                assert_eq!(response.status, StatusCode::SEE_OTHER, "{uri}");
+                assert_eq!(
+                    response.header("location"),
+                    Some(format!("{list}?{written}").as_str()),
+                    "{uri}"
+                );
+            } else {
+                assert_html(&response, StatusCode::OK, &uri);
+            }
+        }
+    }
+}
+
+/// FR-SPR-038, FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028 (LA10): every parameter that is no page parameter is passed
 /// on as given, an unknown one, an empty one and a repeated one included, and the business layer
-/// refuses it; the refusal of a `state` shows the values accepted.
+/// refuses it; the refusal of a `state`, a `type` or a `role` shows the values accepted.
 #[tokio::test]
 async fn fr_spr_039_the_filter_is_the_business_layers_to_refuse() {
     let given = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
@@ -8693,48 +8754,66 @@ async fn fr_spr_039_the_filter_is_the_business_layers_to_refuse() {
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
     };
-    for (path, requirement, message) in [
+    for (path, field, requirement, message) in [
         (
             "/projects/demo/sprints",
+            "state",
             "FR-SPR-039",
             "Use one of these values: planned, active, closed.",
         ),
         (
             "/projects/demo/releases",
+            "state",
             "FR-REL-031",
             "Use one of these values: unreleased, released.",
         ),
+        (
+            "/projects/demo/tags",
+            "type",
+            "FR-TAG-022",
+            "Use one of these values: simple, scoped.",
+        ),
+        (
+            "/projects/demo/members",
+            "role",
+            "FR-ACC-028",
+            "Use one of these values: owner, member, viewer.",
+        ),
     ] {
         for (query, pairs) in [
-            ("state=Active", given(&[("state", "Active")])),
-            ("state=", given(&[("state", "")])),
+            (format!("{field}=Active"), given(&[(field, "Active")])),
+            (format!("{field}="), given(&[(field, "")])),
             (
-                "state=a&state=b&order=desc",
-                given(&[("state", "a"), ("state", "b")]),
+                format!("{field}=a&{field}=b&order=desc"),
+                given(&[(field, "a"), (field, "b")]),
             ),
             (
-                "state%5B!%5D=a&search=%20x&bogus=1",
-                given(&[("state[!]", "a"), ("search", " x"), ("bogus", "1")]),
+                format!("{field}%5B!%5D=a&search=%20x&bogus=1"),
+                given(&[
+                    (format!("{field}[!]").as_str(), "a"),
+                    ("search", " x"),
+                    ("bogus", "1"),
+                ]),
             ),
         ] {
             let app = App::scripted();
             let refusal = || {
                 BusinessError::validation(
                     "The filter is invalid.",
-                    vec![
-                        FieldError::new("state", FieldCode::Malformed, requirement).with_value("x"),
-                    ],
+                    vec![FieldError::new(field, FieldCode::Malformed, requirement).with_value("x")],
                 )
             };
             app.services.sprints().list_sprints.push_err(refusal());
             app.services.releases().list_releases.push_err(refusal());
+            app.services.tags().list_tags.push_err(refusal());
+            app.services.access().list_members.push_err(refusal());
             let what = format!("{path}?{query}");
             let response = app.send(Req::get(&what).session()).await;
             assert_html(&response, StatusCode::BAD_REQUEST, &what);
             assert_eq!(
                 field_entries(response.text()),
                 [(
-                    "state".to_owned(),
+                    field.to_owned(),
                     "MALFORMED".to_owned(),
                     requirement.to_owned()
                 )],
@@ -8743,10 +8822,14 @@ async fn fr_spr_039_the_filter_is_the_business_layers_to_refuse() {
             assert!(response.text().contains(message), "{what}");
             let sprints = app.services.sprints().list_sprints.calls();
             let releases = app.services.releases().list_releases.calls();
+            let tags = app.services.tags().list_tags.calls();
+            let members = app.services.access().list_members.calls();
             let input = sprints
                 .first()
                 .map(|call| &call.2)
                 .or_else(|| releases.first().map(|call| &call.2))
+                .or_else(|| tags.first().map(|call| &call.2))
+                .or_else(|| members.first().map(|call| &call.2))
                 .expect("one read");
             assert_eq!(input.filter.pairs, pairs, "{what}");
         }
@@ -8851,4 +8934,75 @@ async fn a_refused_change_leaves_the_list_as_it_is() {
     assert_eq!(response.header("hx-refresh"), None);
     assert_eq!(response.header("hx-retarget"), Some("#errors"));
     assert!(response.text().contains("data-code=\"SPR_ALREADY_ACTIVE\""));
+}
+
+/// FR-TAG-023, FR-ACC-034: a change of a tag or of a member shows the list again, wherever the
+/// request comes from, since neither has another page; a refused one keeps the dialog and the list.
+#[tokio::test]
+async fn fr_acc_034_a_change_of_a_tag_or_of_a_member_shows_the_list_again() {
+    for (item, form) in [
+        ("/projects/demo/tags/2", "name=priority"),
+        ("/projects/demo/members/3", "role=viewer"),
+    ] {
+        let write = || {
+            Req::new(Method::PATCH, item)
+                .web_write()
+                .header("x-csrf-token", CSRF)
+                .form(form)
+        };
+        let app = App::scripted();
+        let response = app.send(write()).await;
+        assert_eq!(response.status, StatusCode::OK, "{item}");
+        assert_eq!(response.header("hx-refresh"), Some("true"), "{item}");
+        assert!(response.body.is_empty(), "{item}");
+
+        let app = App::scripted();
+        let refusal = |code| BusinessError::new(ErrorKind::Conflict, code, "Refused.");
+        app.services
+            .tags()
+            .update_tag
+            .push_err(refusal(Code::TagDuplicate));
+        app.services
+            .access()
+            .update_member
+            .push_err(refusal(Code::AccLastOwner));
+        let response = app.send(write()).await;
+        assert_html(&response, StatusCode::CONFLICT, item);
+        assert_eq!(response.header("hx-refresh"), None, "{item}");
+    }
+}
+
+/// FR-ACC-033, FR-ACC-009: the dialog of a member asks the business layer for the right to manage the
+/// membership and then for the member, named by the user id of the address; what it refuses is shown.
+#[tokio::test]
+async fn fr_acc_033_the_edit_dialog_reads_the_member() {
+    let path = "/projects/demo/members/3/edit";
+    let app = App::scripted();
+    let response = app.send(Req::get(path).session().htmx()).await;
+    assert_html(&response, StatusCode::OK, path);
+    assert_eq!(app.services.projects().settings_context.call_count(), 1);
+    let calls = app.services.access().get_member.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        (calls[0].1.as_str(), &calls[0].2),
+        ("demo", &UserInput::from(3))
+    );
+
+    let app = App::scripted();
+    app.services
+        .access()
+        .get_member
+        .push_err(BusinessError::new(
+            ErrorKind::NotFound,
+            Code::NotFound,
+            "The user is no member of the project.",
+        ));
+    let response = app.send(Req::get(path).session().htmx()).await;
+    assert_html(&response, StatusCode::NOT_FOUND, path);
+
+    let app = App::scripted();
+    let path = "/projects/demo/members/ana/edit";
+    let response = app.send(Req::get(path).session().htmx()).await;
+    assert_html(&response, StatusCode::BAD_REQUEST, path);
+    assert_eq!(app.services.access().get_member.call_count(), 0);
 }

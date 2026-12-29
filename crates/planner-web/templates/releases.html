@@ -8,6 +8,8 @@
     Release lists). -#}
 {%- let csrf_token = caller.csrf_token.as_str() %}
 <h1 class="visually-hidden">Releases</h1>
+{%- let selector = "State" %}
+{%- let (ascending, descending) = ("oldest first", "newest first") +%}
 <div class="board-topbar wi-list-topbar">
 {%+ include "fragments/list_states.html" %}
 {%- let bar = self.bar() %}
@@ -19,7 +21,7 @@
 {%- endif %}
 </div>
 </div>
-{% include "fragments/state_values.html" %}
+{% include "fragments/field_values.html" %}
 {%- if project.can_write %}
 <div id="release-dialog-slot" data-dialog-slot></div>
 {%- endif %}
@@ -83,15 +85,18 @@
 {#- The confirm dialogs of the rows, outside the list, which is a container and would clip them. -#}
 {%- for view in list.page.items %}
 {%- let id = view.release.id.get() %}
+{%- let name = view.release.name().as_str() %}
 {%- if view.can_release %}
-{% call m::dialog("release", id, "Release this Release?", "Releasing sets its release date.", "Release", "btn-primary") %}<form novalidate class="release-action mt-3 text-start" id="confirm-release-{{ id }}-form" hx-post="/projects/{{ project.name.as_str() }}/releases/{{ id }}/release" hx-swap="none">
+{% call m::dialog("release", id, "Release this Release?", "Releasing sets its release date.", "Release", "btn-primary") %}<p class="confirm-item">{{ name +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate class="release-action mt-3 text-start" id="confirm-release-{{ id }}-form" hx-post="/projects/{{ project.name.as_str() }}/releases/{{ id }}/release" hx-swap="none">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <label class="form-label" for="release-date-{{ id }}">Release date</label>
 <input type="date" class="form-control" id="release-date-{{ id }}" name="releaseddt" required>
 </form>{% endcall %}
 {%- endif %}
 {%- if view.can_delete %}
-{% call m::dialog("release-delete", id, "Delete this Release?", "The Release is deleted.", "Delete", "btn-danger") %}<form novalidate id="confirm-release-delete-{{ id }}-form" hx-delete="/projects/{{ project.name.as_str() }}/releases/{{ id }}" hx-swap="none"></form>{% endcall %}
+{% call m::dialog("release-delete", id, "Delete this Release?", "The Release is deleted.", "Delete", "btn-danger") %}<p class="confirm-item">{{ name +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-release-delete-{{ id }}-form" hx-delete="/projects/{{ project.name.as_str() }}/releases/{{ id }}" hx-swap="none"></form>{% endcall %}
 {%- endif %}
 {%- endfor %}
 {%- endblock %}

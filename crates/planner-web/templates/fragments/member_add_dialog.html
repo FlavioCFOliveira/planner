@@ -1,0 +1,37 @@
+{%- import "macros.html" as m -%}
+{#- The form that adds a member, a dialog of the member list, loaded into its `[data-dialog-slot]` and
+    shown by `planner.js`, as `sprint_dialog.html` (FR-ACC-032). The search is outside the form, which
+    would send its text; the users found are radio buttons of the form, by its id
+    (`user_search.html`). The business layer says which role is chosen at first. -#}
+<div class="modal modal-blur fade" id="member-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="member-dialog-title" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+<div class="modal-content" data-dialog-step="form" data-error-scope>
+<div class="modal-header">
+<h2 class="modal-title" id="member-dialog-title" data-dialog-title>Add member</h2>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+</div>
+<div class="modal-body">
+<div data-error-box tabindex="-1"></div>
+<div class="mb-3">
+<label class="form-label" for="member-search">Find a user</label>
+<input type="search" class="form-control" id="member-search" name="q" data-dialog-focus data-error-for="user" autocomplete="off" hx-get="/projects/{{ project.name.as_str() }}/user-search" hx-trigger="input delay:300ms" hx-target="#member-search-results">
+</div>
+<div id="member-search-results" class="mb-3"></div>
+<form novalidate id="{{ crate::templates::projects::MEMBER_ADD_FORM }}" hx-post="/projects/{{ project.name.as_str() }}/members" hx-swap="none">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<label class="form-label" for="member-add-role">Role</label>
+<select class="form-select" id="member-add-role" name="role">
+{%- for role in planner_domain::enums::Role::ALL %}
+<option value="{{ role.as_str() }}"{% if role == planner_business_contracts::dto::NEW_MEMBER_FORM_ROLE +%} selected{% endif %}>{{ role.as_str() }}</option>
+{%- endfor %}
+</select>
+</form>
+</div>
+<div class="modal-footer">
+<button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
+<button type="submit" form="{{ crate::templates::projects::MEMBER_ADD_FORM }}" class="btn btn-primary">Save</button>
+</div>
+</div>
+</div>
+{% call m::no_answer("") %}{% endcall %}
+</div>

@@ -66,6 +66,7 @@ Each variant maps one-to-one to the ENUM literal in the schema. `as_str` gives t
 | `CommentKind` | `Hypothesis`, `Test`, `Finding`, `Decision`, `Progress`, `Update`, `Note`, `Question`, `FollowUp` (`FOLLOW-UP`), `Blocker`, `Handoff`, `Assumption`, `Risk`, `Review`, `Debt`. The literal is the upper-case name. | BR-CMT-001 |
 | `SprintState` | `Planned`, `Active`, `Closed` | FR-SPR-005 |
 | `ReleaseState` | `Unreleased`, `Released`. Not stored: `Release::state` derives it from `releaseddt`, and `has_releaseddt` tells the storage which rows are in it. | FR-REL-004, BR-REL-003 |
+| `TagType` | `Simple`, `Scoped`. Not stored: `Tag::tag_type` derives it from `value`, and `has_value` tells the storage which rows are of it. | BR-TAG-004 |
 | `Role` | `Owner`, `Member`, `Viewer` | FR-ACC-002, BR-ACC-001 |
 | `TokenKind` | `Login` `login`, `SetupToken` `setup-token` | FR-AUTH-062 |
 | `AuditAction` | `Create`, `Modify`, `Delete` | audit-log.md Inputs / Outputs |
@@ -220,6 +221,7 @@ pub struct Tag {
 | Operation | Effect; **T** refusal | Source |
 |-----------|-----------------------|--------|
 | `NewTag::new(name, value, color, desc)` | No rule beyond the value types. | FR-TAG-002, FR-TAG-012…015 |
+| `Tag::tag_type()` | `TagType`: `Scoped` with a `value`, `Simple` without one. | BR-TAG-004 |
 | `Tag::written()`, `written_form()`, `cmp_written(other)` | The written form, `name` or `name::value`, as text and as a value to display; and its order, by bytes. No other code writes or orders it. | BR-TAG-002 |
 
 Every field is editable (FR-TAG-009) and its rules are those of its type, so the fields stay public.
