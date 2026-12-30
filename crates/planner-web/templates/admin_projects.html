@@ -13,7 +13,7 @@
 {% include "fragments/filter_bar.html" %}
 <div class="btn-list">
 {%- include "fragments/list_order.html" %}
-<button type="button" class="btn btn-primary" hx-get="/admin/projects/new" hx-target="#project-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New project</button>
+<button type="button" class="btn btn-primary" hx-get="/admin/new-project" hx-target="#project-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New project</button>
 </div>
 </div>
 <div id="project-dialog-slot" data-dialog-slot></div>
@@ -24,7 +24,7 @@
 <li class="wi-row" data-plan-row tabindex="0" aria-labelledby="admin-project-row-{{ id }}-title">
 <div class="wi-row-body plan-row-body">
 <div class="wi-row-main">
-<h2 class="wi-row-title" id="admin-project-row-{{ id }}-title" data-card-title>{% call m::icon("folders", "") %}{% endcall %}<a href="/projects/{{ project.name.as_str() }}">{{ project.name.as_str() }}</a></h2>
+<h2 class="wi-row-title" id="admin-project-row-{{ id }}-title" data-card-title>{% call m::icon("folders", "") %}{% endcall %}<a href="/admin/projects/{{ project.name.as_str() }}">{{ project.name.as_str() }}</a></h2>
 <div class="wi-row-info">
 <span class="wi-row-item">#{{ id }}</span>
 <span class="wi-row-item">{% call m::icon("users", "") %}{% endcall %}{{ project.members +}} {%+ if project.members == 1 %}member{% else %}members{% endif %}</span>
@@ -48,7 +48,7 @@
 {%- match why %}
 {%- when planner_business_contracts::dto::EmptyPlanningList::Project %}
 <p class="empty-title">No projects yet</p>
-<div class="empty-action"><button type="button" class="btn btn-primary" hx-get="/admin/projects/new" hx-target="#project-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New project</button></div>
+<div class="empty-action"><button type="button" class="btn btn-primary" hx-get="/admin/new-project" hx-target="#project-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New project</button></div>
 {%- when planner_business_contracts::dto::EmptyPlanningList::Filter %}
 <p class="empty-title">No projects match this filter</p>
 <div class="empty-action"><a class="btn" href="{{ bar.clear() }}">Clear filter</a></div>
@@ -61,8 +61,8 @@
 {#- The confirm dialogs of the rows, outside the list, which is a container and would clip them. -#}
 {%- for project in list.page.items %}
 {%- let id = project.id.get() %}
-{% call m::dialog("project-delete", id, "Delete this project?", "Its Work Items, boards, comments and audit log are deleted, and its members lose their roles in it. This cannot be undone.", "Delete", "btn-danger") %}<p class="confirm-item">{{ project.name.as_str() +}} <span class="text-secondary">#{{ id }}</span></p>
-<form novalidate id="confirm-project-delete-{{ id }}-form" hx-delete="/admin/projects/{{ project.name.as_str() }}" hx-swap="none"></form>{% endcall %}
+{%- let name = project.name.as_str() %}
+{% include "fragments/project_delete.html" %}
 {%- endfor %}
 {%- endblock %}
 {#- No drawer of a Work Item on this page. -#}

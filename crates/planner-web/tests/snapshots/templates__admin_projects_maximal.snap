@@ -82,7 +82,7 @@ expression: "html::normalise(&out)"
 <a class="btn btn-icon" href="/admin/projects?order=desc" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
 <button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
 <button type="reset" class="btn">Cancel</button>
-</form><div class="btn-list"><a class="btn" data-wi-order="desc" href="/admin/projects?order=asc" aria-label="Order: name Z to A. Show name A to Z"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Name Z to A</a><button type="button" class="btn btn-primary" hx-get="/admin/projects/new" hx-target="#project-dialog-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New project</button>
+</form><div class="btn-list"><a class="btn" data-wi-order="desc" href="/admin/projects?order=asc" aria-label="Order: name Z to A. Show name A to Z"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Name Z to A</a><button type="button" class="btn btn-primary" hx-get="/admin/new-project" hx-target="#project-dialog-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New project</button>
 </div>
 </div>
 <div id="project-dialog-slot" data-dialog-slot></div>
@@ -90,7 +90,7 @@ expression: "html::normalise(&out)"
 <ul class="wi-rows" id="admin-project-rows"><li class="wi-row" data-plan-row tabindex="0" aria-labelledby="admin-project-row-1-title">
 <div class="wi-row-body plan-row-body">
 <div class="wi-row-main">
-<h2 class="wi-row-title" id="admin-project-row-1-title" data-card-title><span class="icon ti ti-folders" aria-hidden="true"></span><a href="/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a></h2>
+<h2 class="wi-row-title" id="admin-project-row-1-title" data-card-title><span class="icon ti ti-folders" aria-hidden="true"></span><a href="/admin/projects/px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z">px_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9x_9z</a></h2>
 <div class="wi-row-info">
 <span class="wi-row-item">#1</span>
 <span class="wi-row-item"><span class="icon ti ti-users" aria-hidden="true"></span>1 member</span>
@@ -105,7 +105,7 @@ expression: "html::normalise(&out)"
 </li><li class="wi-row" data-plan-row tabindex="0" aria-labelledby="admin-project-row-2-title">
 <div class="wi-row-body plan-row-body">
 <div class="wi-row-main">
-<h2 class="wi-row-title" id="admin-project-row-2-title" data-card-title><span class="icon ti ti-folders" aria-hidden="true"></span><a href="/projects/demo">demo</a></h2>
+<h2 class="wi-row-title" id="admin-project-row-2-title" data-card-title><span class="icon ti ti-folders" aria-hidden="true"></span><a href="/admin/projects/demo">demo</a></h2>
 <div class="wi-row-info">
 <span class="wi-row-item">#2</span>
 <span class="wi-row-item"><span class="icon ti ti-users" aria-hidden="true"></span>2 members</span>

@@ -7,7 +7,7 @@
 //! | `/` | GET | 303 to `/projects/{q}`, `q` the current project (FR-PRJ-016, FR-PRJ-017); with no current project, 200 with the page of `/projects`, whose links go to `/projects` |
 //! | `/projects` | GET (the filter, `order`, `limit`, `page`) | page: list and filter bar (paged), 303 to the canonical address (FR-PRJ-011, FR-PRJ-012) |
 //! | `/projects/{p}` | GET, PATCH (`desc`) | page: the Overview, project with `desc` and `ProjectOverview` / fragment: `desc` |
-//! | `/projects/{p}/edit` | GET | fragment: `desc` form |
+//! | `/projects/{p}/edit` | GET | fragment: `desc` form, or its dialog for the administration page of the project (FR-PRJ-038) |
 //! | `/projects/{p}/members` | GET (the filter, `order`, `limit`, `page`), POST (`user`, `role`) | page: list and filter bar (paged), 303 to the canonical address / `HX-Refresh` |
 //! | `/projects/{p}/members/new` | GET | fragment: add dialog |
 //! | `/projects/{p}/members/{user_id}` | PATCH (`role`), DELETE | `HX-Refresh` |
@@ -28,13 +28,16 @@ use planner_business_contracts::services::views::IViewService;
 
 use super::extract::{
     Act, ListRequest, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
+    is_from_list,
 };
 use super::planning::planning_request;
 use super::render::{fragment, page, refresh, see_other};
 use crate::templates::projects::{
-    MEMBER_ADD_FORM, MemberAddDialog, MemberDialog, Members, PROJECTS_PATH, ProjectDesc,
-    ProjectDescForm, ProjectPage, Projects, UserSearch, member_query, project_query,
+    DescPlace, MEMBER_ADD_FORM, MemberAddDialog, MemberDialog, Members, PROJECTS_PATH, ProjectDesc,
+    ProjectDescDialog, ProjectDescForm, ProjectPage, Projects, UserSearch, member_query,
+    project_query,
 };
+use crate::templates::urls::admin_project_url;
 
 /// The routes of this module.
 pub fn routes<S: IServices>() -> Router<WebState<S>> {
@@ -134,9 +137,24 @@ async fn project<S: IServices>(mut web: Web<S>, WebPath(p): WebPath<String>) -> 
     ))
 }
 
-/// `PATCH /projects/{p}` (`desc`): the description fragment.
+/// Whether the request comes from the administration page of `p`, which shows the same description and
+/// the same members (FR-PRJ-036): it chooses only what is shown.
+fn of_administration<S: IServices>(
+    web: &Web<S>,
+    state: &WebState<S>,
+    headers: &HeaderMap,
+    p: &str,
+) -> Result<bool, WebError> {
+    let page = admin_project_url(&web.project_name(p)?).to_string();
+    Ok(is_from_list(&state.site.public_origin, headers, &page))
+}
+
+/// `PATCH /projects/{p}` (`desc`): the description fragment, as the page that sent it shows it
+/// (FR-PRJ-010, FR-PRJ-038).
 async fn update_settings<S: IServices>(
     WebPath(p): WebPath<String>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
     Write { web, form }: Write<S>,
 ) -> WebResult {
     web.accept(&form, &["desc"], &[])?;
@@ -156,18 +174,39 @@ async fn update_settings<S: IServices>(
         &ProjectDesc {
             project: &project,
             settings: &settings,
+            place: if of_administration(&web, &state, &headers, &p)? {
+                DescPlace::Administration
+            } else {
+                DescPlace::Overview
+            },
         },
     ))
 }
 
-/// `GET /projects/{p}/edit`: the description form, with the level and role of the `PATCH`.
-async fn edit_settings<S: IServices>(web: Web<S>, WebPath(p): WebPath<String>) -> WebResult {
+/// `GET /projects/{p}/edit`: the description form, with the level and role of the `PATCH`; a dialog for
+/// the administration page (FR-PRJ-038).
+async fn edit_settings<S: IServices>(
+    web: Web<S>,
+    WebPath(p): WebPath<String>,
+    State(state): State<WebState<S>>,
+    headers: HeaderMap,
+) -> WebResult {
     let project = web
         .run(web.services.projects().settings_context(&web.caller, &p))
         .await?;
     let settings = web
         .run(web.services.projects().get_settings(&web.caller, &p))
         .await?;
+    if of_administration(&web, &state, &headers, &p)? {
+        return Ok(fragment(
+            StatusCode::OK,
+            &ProjectDescDialog {
+                project: &project,
+                settings: &settings,
+                csrf_token: web.csrf(),
+            },
+        ));
+    }
     Ok(fragment(
         StatusCode::OK,
         &ProjectDescForm {
@@ -290,7 +329,8 @@ async fn update_member<S: IServices>(
     Ok(refresh())
 }
 
-/// `DELETE /projects/{p}/members/{user_id}`: `HX-Refresh`.
+/// `DELETE /projects/{p}/members/{user_id}`: `HX-Refresh`, on the two pages that show the member list
+/// (FR-ACC-034, FR-PRJ-039).
 async fn remove_member<S: IServices>(
     WebPath((p, user)): WebPath<(String, String)>,
     State(state): State<WebState<S>>,
@@ -300,6 +340,9 @@ async fn remove_member<S: IServices>(
     let user = member(&web, &user)?;
     web.run(web.services.access().remove_member(&web.caller, &p, &user))
         .await?;
+    if of_administration(&web, &state, &headers, &p)? {
+        return Ok(refresh());
+    }
     Ok(deleted_from(
         &state.site.public_origin,
         &headers,

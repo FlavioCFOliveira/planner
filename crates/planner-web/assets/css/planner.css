@@ -1230,6 +1230,22 @@ body.is-drag-cancelled .sortable-fallback {
   margin-bottom: 0.5rem;
 }
 
+/* The administration page of a project (FR-PRJ-037): the name, and at its right the actions, which go
+   below it in a narrow window. */
+.admin-project-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.admin-project-header > :first-child {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Without actions the badge stays beside the other items. */
 .plan-row-actions:empty {
   display: none;
@@ -1260,6 +1276,11 @@ body.is-drag-cancelled .sortable-fallback {
 @media screen and (min-width: 768px) and (min-height: 500px) {
   .wi-list {
     height: max(9rem, calc(100vh - var(--board-top, 14rem) - 1.5rem));
+  }
+
+  /* FR-PRJ-039: below the header and the description, the rows keep enough height to be read. */
+  .admin-project .wi-list {
+    height: max(20rem, calc(100vh - var(--board-top, 14rem) - 1.5rem));
   }
 
   .wi-rows {

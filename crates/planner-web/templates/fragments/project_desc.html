@@ -1,17 +1,19 @@
 {%- import "macros.html" as m -%}
-{#- The description block of the Overview page. Block `focus` is for `project_desc_saved.html`. -#}
+{#- The description block of the Overview page and of the administration page of a project
+    (FR-VIEW-115, FR-PRJ-038). The including page binds `place` (`DescPlace`) and `focus`, true for
+    `project_desc_saved.html`. -#}
 <div class="card project-desc">
 <div class="card-header">
 <h2 class="card-title">Description</h2>
 {%- if project.can_manage_settings %}
 <div class="card-actions">
-<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/edit" hx-target="closest .project-desc" hx-swap="outerHTML"{% block focus %}{% endblock %}>Edit description</button>
+<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/edit"{% if place.in_dialog() +%} hx-target="#project-dialog-slot" hx-swap="innerHTML"{% else +%} hx-target="closest .project-desc" hx-swap="outerHTML"{% endif %}{% if focus +%} autofocus{% endif %}>Edit description</button>
 </div>
 {%- endif %}
 </div>
 <div class="card-body">
 {%- if let Some(desc) = settings.desc %}
-{% call m::long_text(desc.as_str(), "description", 6) %}{% endcall %}
+{% call m::long_text(desc.as_str(), "description", place.lines()) %}{% endcall %}
 {%- else %}
 <p class="text-secondary mb-0">No description.</p>
 {%- endif %}

@@ -45,6 +45,11 @@ reported by `planner --version` and `planner-server --version`.
   (FR-PRJ-026, FR-PRJ-033, FR-KBN-086, FR-IDN-036, FR-AUD-025, FR-AUD-030, FR-AUD-031).
 - WEBSITE: the administration list of projects shows the number of members and the owners of each
   project (FR-PRJ-028).
+- WEBSITE: each project has an administration page, at `/admin/projects/{project}`, for platform
+  administrators only, whatever their role in the project. It shows the name, the id, the description and
+  the members; the description and the members are edited there, and the project is deleted there or in
+  the list. A row of the administration list of projects opens it, no longer the Overview page, which
+  `Open project` opens (FR-PRJ-036 to FR-PRJ-041).
 
 ### Changed
 
@@ -67,6 +72,8 @@ reported by `planner --version` and `planner-server --version`.
   oldest first. The WEB API and the CLI still give the oldest first. A saved address with a page and no
   order now counts that page from the newest (FR-AUD-023).
 - WEBSITE: the CLI tokens are listed with the newest first (FR-AUTH-072).
+- WEBSITE: the page on which an administrator edits the profile of a user shows the navigation of the
+  administration, with `Users` as the current entry (FR-PLT-041, FR-IDN-038).
 - WEBSITE: only a platform administrator can open the administration list of projects; any other user is
   refused, as in the other pages of the administration (FR-PRJ-024).
 - WEBSITE, WEB API and CLI: the list of the members of a project is ordered by name, without letter
@@ -92,6 +99,8 @@ reported by `planner --version` and `planner-server --version`.
 - WEBSITE: on the Work Item page, with the oldest first, the pagination block of the activity stood
   after the form that adds a comment. It now stands at the end of the list, before the form
   (FR-PLT-027, FR-VIEW-084).
+- WEBSITE: a project named `new` could not be deleted, because its address was that of the form that
+  creates a project. That form has now an address of its own (FR-PRJ-036).
 
 ## [0.2.1] - 2026-12-29
 

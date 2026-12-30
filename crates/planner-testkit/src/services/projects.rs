@@ -2,8 +2,9 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AdministeredProjectListView, NewProjectInput, PlanningListInput, ProjectContext,
-    ProjectListView, ProjectSettingsPatch, ProjectSettingsView, ProjectSwitcher, ReadableProject,
+    AdministeredProjectListView, NewProjectInput, PlanningListInput, ProjectAdministration,
+    ProjectContext, ProjectListView, ProjectSettingsPatch, ProjectSettingsView, ProjectSwitcher,
+    ReadableProject,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::projects::IProjectService;
@@ -22,6 +23,10 @@ fake_service! {
             caller: &Caller => Caller,
             input: &PlanningListInput => PlanningListInput,
         ) -> AdministeredProjectListView;
+        fn administered_project(
+            caller: &Caller => Caller,
+            project: &str => String,
+        ) -> ProjectAdministration;
         fn project_switcher(
             caller: &Caller => Caller,
             remembered: Option<&str> => Option<String>,

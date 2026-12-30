@@ -198,6 +198,15 @@ pub struct AdministeredProject {
     pub owners: Vec<UserRef>,
 }
 
+/// One active project as its administration page shows it (FR-PRJ-036…038).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectAdministration {
+    /// The project `id` (FR-PRJ-037).
+    pub id: ProjectId,
+    /// Its name and its description.
+    pub settings: ProjectSettingsView,
+}
+
 /// The administration list of projects (FR-PRJ-024, BR-PRJ-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdministeredProjectListView {

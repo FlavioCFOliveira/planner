@@ -17,7 +17,7 @@ use super::filter_bar::{BarField, FieldBar, FieldListUrl, StateLink};
 use super::filters;
 use super::layout::PageCaller;
 use super::pagination::{ListAt, PageBlock};
-use super::urls::project_url;
+use super::urls::{ProjectUrl, project_url};
 use crate::filter::{ListField, ListQuery};
 
 /// The path of the list of projects, also on the home page.
@@ -91,6 +91,32 @@ pub struct ProjectPage<'a> {
     pub overview: &'a ProjectOverview,
 }
 
+/// The page that shows the description block (`fragments/project_desc.html`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescPlace {
+    /// The Overview page: its form takes the place of the block (FR-VIEW-115).
+    Overview,
+    /// The administration page: its form is a dialog (FR-PRJ-038).
+    Administration,
+}
+
+impl DescPlace {
+    /// True where the form is a dialog.
+    #[must_use]
+    pub const fn in_dialog(&self) -> bool {
+        matches!(self, Self::Administration)
+    }
+
+    /// The lines of the text shown before "Full description" (FR-VIEW-115, FR-PRJ-038).
+    #[must_use]
+    pub const fn lines(&self) -> u8 {
+        match self {
+            Self::Overview => 6,
+            Self::Administration => 3,
+        }
+    }
+}
+
 /// `fragments/project_desc_saved.html`: the description block (`fragments/project_desc.html`) as the
 /// response to `PATCH /projects/{p}`; "Edit description", which takes the focus, when
 /// `can_manage_settings` (FR-PRJ-010, FR-ACC-008).
@@ -101,6 +127,22 @@ pub struct ProjectDesc<'a> {
     pub project: &'a ProjectContext,
     /// The project settings: `desc`.
     pub settings: &'a ProjectSettingsView,
+    /// The page that shows it.
+    pub place: DescPlace,
+}
+
+/// `fragments/project_desc_dialog.html`: the dialog of `/projects/{p}/edit` for the administration page
+/// of the project, submitted with `hx-patch` to `/projects/{p}`, whose answer takes the place of the
+/// description block alone (FR-PRJ-038).
+#[derive(Debug, Template)]
+#[template(path = "fragments/project_desc_dialog.html")]
+pub struct ProjectDescDialog<'a> {
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The project settings: `desc`.
+    pub settings: &'a ProjectSettingsView,
+    /// The session's synchronizer token.
+    pub csrf_token: &'a str,
 }
 
 /// `fragments/project_desc_form.html`: the `desc` form of `/projects/{p}/edit`, submitted with
@@ -157,46 +199,61 @@ pub struct Members<'a> {
     pub at: ListAt,
 }
 
-impl Members<'_> {
+impl MemberListPage for Members<'_> {
+    fn path(&self) -> ProjectUrl<'_> {
+        project_url(&self.project.name, "/members")
+    }
+
+    fn members(&self) -> (&MemberListView, ListAt) {
+        (self.list, self.at)
+    }
+}
+
+/// A page that shows the member list, `fragments/member_list.html`: the member list page
+/// ([`Members`]) and the administration page of a project ([`super::admin::AdminProjectPage`];
+/// FR-PRJ-039), whose links differ by their path alone.
+pub trait MemberListPage {
+    /// The path of the page.
+    fn path(&self) -> ProjectUrl<'_>;
+
+    /// The page of members and the filter as applied; the page shown, its order and its size.
+    fn members(&self) -> (&MemberListView, ListAt);
+
     /// The filter bar, whose links keep the order and the page size (FR-ACC-029).
-    #[must_use]
-    pub fn bar(&self) -> FieldBar<'_> {
+    fn bar(&self) -> FieldBar<'_> {
+        let (list, at) = self.members();
         FieldBar::new(
-            project_url(&self.project.name, "/members"),
+            self.path(),
             const { &[BarField::literals(ListField::Role, Role::LITERALS)] },
-            member_query(self.list),
-            self.at,
+            member_query(list),
+            at,
         )
     }
 
     /// The selector: `Owner`, `Member`, `Viewer` and `All` (FR-ACC-029).
-    #[must_use]
-    pub fn states(&self) -> [StateLink<FieldListUrl<'_>>; 4] {
-        let bar = self.bar();
+    fn states(&self) -> [StateLink<FieldListUrl<'_>>; 4] {
+        let (bar, (list, _)) = (self.bar(), self.members());
         [
-            bar.link(Some(Role::Owner.as_str()), self.list.owner),
-            bar.link(Some(Role::Member.as_str()), self.list.member),
-            bar.link(Some(Role::Viewer.as_str()), self.list.viewer),
-            bar.link(None, self.list.all),
+            bar.link(Some(Role::Owner.as_str()), list.owner),
+            bar.link(Some(Role::Member.as_str()), list.member),
+            bar.link(Some(Role::Viewer.as_str()), list.viewer),
+            bar.link(None, list.all),
         ]
     }
 
     /// The list in the other order (FR-ACC-029).
-    #[must_use]
-    pub fn other_order(&self) -> FieldListUrl<'_> {
+    fn other_order(&self) -> FieldListUrl<'_> {
         self.bar().other_order()
     }
 
     /// Why the page has no row, as the business layer says; `None` when it has rows (FR-ACC-029).
-    #[must_use]
-    pub const fn empty(&self) -> Option<EmptyPlanningList> {
-        self.list.empty
+    fn empty(&self) -> Option<EmptyPlanningList> {
+        self.members().0.empty
     }
 
     /// The pagination block of the list, whose links keep the filter and the order (FR-PLT-027).
-    #[must_use]
-    pub fn block(&self) -> PageBlock<FieldListUrl<'_>> {
-        self.bar().block(&self.list.page)
+    fn block(&self) -> PageBlock<FieldListUrl<'_>> {
+        self.bar().block(&self.members().0.page)
     }
 }
 
@@ -248,6 +305,7 @@ crate::render_size!(
     ProjectPage<'_>,
     ProjectDesc<'_>,
     ProjectDescForm<'_>,
+    ProjectDescDialog<'_>,
     Members<'_>,
     MemberAddDialog<'_>,
     MemberDialog<'_>,

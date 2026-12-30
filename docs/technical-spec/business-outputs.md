@@ -660,6 +660,7 @@ pub struct AdministeredProject { pub id: ProjectId, pub name: ProjectName, pub r
                                  pub members: u32, pub owners: Vec<UserRef> }
 pub struct AdministeredProjectListView { pub page: ResultPage<AdministeredProject>, pub search: Option<String>,
                                          pub empty: Option<EmptyPlanningList> }
+pub struct ProjectAdministration { pub id: ProjectId, pub settings: ProjectSettingsView }
 ```
 
 Both lists are for an administrator session only: any other caller is refused with 403 `FORBIDDEN` (FR-ACC-007, FR-AUTH-047). They take `PlanningListInput` and follow the table of [Sprints and Releases](#sprints-and-releases), read by the same code, with these differences:
@@ -672,6 +673,8 @@ Both lists are for an administrator session only: any other caller is refused wi
 | Counts | `active`, `deactivated`, under the filter without its `state` | None but the total | FR-IDN-035 |
 | Statements | The page and one count | The page, the caller's roles, one count of members, one read of owners and one of their users, whatever the page | R1 |
 | Refusals cite | FR-IDN-035 | FR-PRJ-025 | |
+
+`ProjectAdministration` is the output of `IProjectService::administered_project(caller, project)`, the page on which one `active` project is administered: its `id`, its name and its `desc` (FR-PRJ-036…038). The session of an administrator is checked before the project is looked up, so that any other caller gets 403 `FORBIDDEN` whether or not it exists; to an administrator, one that does not exist is `NOT_FOUND`. The edits made there are the operations of the project's own pages, with their own rules (FR-PRJ-041).
 
 The initial `owner` of a new project is picked from a `UserSearchResult` (FR-ACC-015, FR-ACC-021). A profile, the caller's own or another user's, is a `ProfileView` ([below](#users-and-profiles)).
 

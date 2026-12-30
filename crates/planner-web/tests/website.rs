@@ -330,7 +330,20 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
         true,
     ),
     (
+        "/admin/projects/demo",
+        Shape::Page,
+        "id=\"member-rows\"",
+        true,
+    ),
+    // A project may have the name `new` (FR-PRJ-036).
+    (
         "/admin/projects/new",
+        Shape::Page,
+        "id=\"member-rows\"",
+        true,
+    ),
+    (
+        "/admin/new-project",
         Shape::Fragment,
         "id=\"project-add-name\"",
         false,
@@ -562,7 +575,7 @@ async fn a_flag_set_false_hides_its_control() {
 // ---------------------------------------------------------------------------------------------
 
 /// The list pages with a `page` parameter: path, the parameters every page link carries.
-const LIST_PAGES: [(&str, &str); 12] = [
+const LIST_PAGES: [(&str, &str); 13] = [
     ("/projects", ""),
     ("/projects/demo/workitems", ""),
     ("/projects/demo/tags", ""),
@@ -575,6 +588,7 @@ const LIST_PAGES: [(&str, &str); 12] = [
     ("/tokens", ""),
     ("/admin/users", ""),
     ("/admin/projects", ""),
+    ("/admin/projects/demo", ""),
 ];
 
 /// The order `desc`, as the business layer gives it back with a page asked for in it.
@@ -617,7 +631,9 @@ fn list_of(app: &App, path: &str, total: u32, order: Option<ListOrder>) {
         "/projects/demo/tags" => answer!(s.tags().list_tags, list w.tags),
         "/projects/demo/sprints" => answer!(s.sprints().list_sprints, list w.sprints),
         "/projects/demo/releases" => answer!(s.releases().list_releases, list w.releases),
-        "/projects/demo/members" => answer!(s.access().list_members, list w.members),
+        "/projects/demo/members" | "/admin/projects/demo" => {
+            answer!(s.access().list_members, list w.members);
+        }
         "/projects/demo/boards" => answer!(s.boards().list_boards, list w.boards),
         "/projects/demo/audit" => answer!(s.audit().project_audit, list w.project_audit),
         "/admin/audit" => answer!(s.audit().platform_audit, list w.platform_audit),
@@ -639,7 +655,9 @@ fn list_input(app: &App, path: &str) -> PageInput {
         "/projects/demo/tags" => s.tags().list_tags.calls()[0].2.page.clone(),
         "/projects/demo/sprints" => s.sprints().list_sprints.calls()[0].2.page.clone(),
         "/projects/demo/releases" => s.releases().list_releases.calls()[0].2.page.clone(),
-        "/projects/demo/members" => s.access().list_members.calls()[0].2.page.clone(),
+        "/projects/demo/members" | "/admin/projects/demo" => {
+            s.access().list_members.calls()[0].2.page.clone()
+        }
         "/projects/demo/boards" => s.boards().list_boards.calls()[0].2.page.clone(),
         "/projects/demo/audit" => s.audit().project_audit.calls()[0].2.page.clone(),
         "/admin/audit" => s.audit().platform_audit.calls()[0].1.page.clone(),
@@ -1442,7 +1460,6 @@ async fn a_write_in_a_list_reloads_the_page_shown() {
         ("/projects/demo/sprints/3", "/projects/demo/sprints"),
         ("/projects/demo/releases/1", "/projects/demo/releases"),
         ("/projects/demo/members/3", "/projects/demo/members"),
-        ("/admin/projects/demo", "/admin/projects"),
     ] {
         for (current, refreshed) in [
             (format!("{ORIGIN}{list}?order=desc&page=2"), Some("true")),
@@ -4308,7 +4325,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/profile/edit",
     "/oauth/authorize",
     "/oauth/result",
-    "/admin/projects/new",
+    "/admin/new-project",
     "/admin/user-search",
     "/admin/users/{id}/edit",
 ];
@@ -4467,6 +4484,7 @@ async fn uc_prj_001_each_entry_targets_its_page_in_the_chosen_project() {
         ("/profile", "/projects/{q}", false),
         ("/tokens", "/projects/{q}", false),
         ("/admin/projects", "/projects/{q}", false),
+        ("/admin/projects/demo", "/projects/{q}", false),
         ("/admin/users", "/projects/{q}", false),
         ("/admin/users/3", "/projects/{q}", false),
         ("/admin/audit", "/projects/{q}", false),
@@ -4533,6 +4551,7 @@ async fn the_remembered_project_cookie_is_read_on_outside_pages_only() {
     for (path, expected) in [
         ("/", "ops"),
         ("/profile", "ops"),
+        ("/admin/projects/demo", "ops"),
         ("/projects/demo/tags", "demo"),
     ] {
         let app = App::scripted();
@@ -6926,8 +6945,9 @@ async fn fr_kbn_043_a_card_sent_to_an_end_answers_its_place() {
 
 /// The routes whose query string is the filter: the business layer reads every name of it, and refuses
 /// one that it does not know. The switcher asks for it leniently (FR-KBN-063).
-const FILTERED: [&str; 14] = [
+const FILTERED: [&str; 15] = [
     "/admin/projects",
+    "/admin/projects/{}",
     "/admin/users",
     "/admin/audit",
     "/projects",
@@ -8764,6 +8784,7 @@ async fn fr_tag_023_fr_acc_029_the_lists_have_one_canonical_address() {
     for (list, field) in [
         ("/projects/demo/tags", "type=scoped"),
         ("/projects/demo/members", "role=viewer"),
+        ("/admin/projects/demo", "role=viewer"),
     ] {
         let written = format!("{field}&search=a%20b&order=desc&page=2");
         for (query, moved) in [
@@ -8835,6 +8856,12 @@ async fn fr_spr_039_the_filter_is_the_business_layers_to_refuse() {
         ),
         (
             "/projects/demo/members",
+            "role",
+            "FR-ACC-028",
+            "Use one of these values: owner, member, viewer.",
+        ),
+        (
+            "/admin/projects/demo",
             "role",
             "FR-ACC-028",
             "Use one of these values: owner, member, viewer.",
@@ -9277,5 +9304,190 @@ async fn the_administration_lists_are_refused_to_others() {
         assert!(response.is_page(), "{path}");
         assert!(!response.text().contains("data-plan-list"), "{path}");
         assert_eq!(app.services.projects().list_projects.call_count(), 0);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Administration page of a project (FR-PRJ-036…041; architecture.md)
+// ---------------------------------------------------------------------------------------------
+
+/// FR-PRJ-036: the business layer says who opens the page, before anything of the project is read and
+/// whatever else the address has; its refusal is shown, and no list.
+#[tokio::test]
+async fn fr_prj_036_the_page_asks_first_who_may_open_it() {
+    for (kind, code, status) in [
+        (ErrorKind::Forbidden, Code::Forbidden, StatusCode::FORBIDDEN),
+        (ErrorKind::NotFound, Code::NotFound, StatusCode::NOT_FOUND),
+    ] {
+        for uri in [
+            "/admin/projects/demo",
+            "/admin/projects/demo?role=Owner&bogus=1",
+            "/admin/projects/demo?limit=0&page=2",
+            "/admin/projects/Bad%20Name",
+        ] {
+            let app = App::scripted();
+            app.services
+                .projects()
+                .administered_project
+                .push_err(error(kind, code));
+            let response = app.send(Req::get(uri).session()).await;
+            assert_html(&response, status, uri);
+            assert!(response.is_page(), "{uri}");
+            assert!(!response.text().contains("data-plan-list"), "{uri}");
+            assert_eq!(app.services.access().list_members.call_count(), 0, "{uri}");
+            assert_eq!(app.services.projects().get_settings.call_count(), 0);
+        }
+    }
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/admin/projects/new?role=viewer&search=x").session())
+        .await;
+    assert_eq!(response.status, StatusCode::SEE_OTHER, "as applied: none");
+    let calls = app.services.projects().administered_project.calls();
+    assert_eq!(calls[0].1, "new");
+    let calls = app.services.access().list_members.calls();
+    assert_eq!(calls[0].1, "new");
+    assert_eq!(
+        calls[0].2.filter.pairs,
+        [("role", "viewer"), ("search", "x")]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    );
+}
+
+/// FR-PRJ-038, FR-PRJ-039, FR-VIEW-115: the description and the members are those of the project's own
+/// pages, by the same operations. The page that sends the request chooses only what is shown: the
+/// administration page gets a dialog, the block of three lines and itself again.
+#[tokio::test]
+async fn fr_prj_038_039_the_answers_follow_the_page_that_asks() {
+    for (current, administration) in [
+        (Some("/admin/projects/demo"), true),
+        (Some("/admin/projects/demo?role=owner&page=2"), true),
+        (Some("/admin/projects/other"), false),
+        (Some("/admin/projects"), false),
+        (Some("/projects/demo"), false),
+        (None, false),
+    ] {
+        let from = |request: Req| match current {
+            Some(path) => request.header("hx-current-url", &format!("{ORIGIN}{path}")),
+            None => request,
+        };
+        let app = App::scripted();
+        let response = app
+            .send(from(Req::get("/projects/demo/edit").session().htmx()))
+            .await;
+        assert_html(&response, StatusCode::OK, "the form");
+        let shown = response.text();
+        assert_eq!(
+            shown.contains("id=\"project-desc-dialog\""),
+            administration,
+            "{current:?}"
+        );
+        assert_eq!(app.services.projects().settings_context.call_count(), 1);
+
+        let app = App::scripted();
+        let mut project = common::World::new(common::Variant::Typical).project;
+        project.can_manage_settings = true;
+        app.services.projects().project_context.push_ok(project);
+        let save = Req::new(Method::PATCH, "/projects/demo")
+            .web_write()
+            .form("desc=D");
+        let response = app.send(from(save)).await;
+        assert_html(&response, StatusCode::OK, "the block");
+        let shown = response.text();
+        assert_eq!(
+            (
+                shown.contains("planner-long-3"),
+                shown.contains("planner-long-6"),
+                shown.contains("hx-target=\"#project-dialog-slot\""),
+            ),
+            (administration, !administration, administration),
+            "{current:?}"
+        );
+        assert!(shown.contains(" autofocus>Edit description"), "{current:?}");
+        let calls = app.services.projects().update_settings.calls();
+        assert_eq!((calls.len(), calls[0].1.as_str()), (1, "demo"));
+        assert_eq!(calls[0].2.desc, Some(Some("D".to_owned())));
+
+        let app = App::scripted();
+        let remove = Req::new(Method::DELETE, "/projects/demo/members/3")
+            .web_write()
+            .header("x-csrf-token", CSRF);
+        let response = app.send(from(remove)).await;
+        assert_eq!(response.status, StatusCode::OK, "{current:?}");
+        assert_eq!(
+            response.header("hx-refresh"),
+            (administration || current.is_none()).then_some("true"),
+            "{current:?}"
+        );
+    }
+}
+
+/// FR-PRJ-039, FR-ACC-014: the refusal of the last owner is shown and the page stays.
+#[tokio::test]
+async fn fr_prj_039_the_last_owner_is_refused_on_the_page() {
+    let current = format!("{ORIGIN}/admin/projects/demo");
+    for (method, form) in [(Method::PATCH, "role=viewer"), (Method::DELETE, "")] {
+        let app = App::scripted();
+        let refusal = || error(ErrorKind::Conflict, Code::AccLastOwner);
+        app.services.access().update_member.push_err(refusal());
+        app.services.access().remove_member.push_err(refusal());
+        let mut request = Req::new(method.clone(), "/projects/demo/members/3")
+            .web_write()
+            .header("x-csrf-token", CSRF)
+            .header("hx-current-url", &current);
+        if method == Method::PATCH {
+            request = request.form(form);
+        }
+        let response = app.send(request).await;
+        assert_html(&response, StatusCode::CONFLICT, method.as_str());
+        assert_eq!(response.header("hx-refresh"), None, "{method}");
+        assert!(
+            response.text().contains(
+                "A project must keep at least one owner. Make another member an owner first."
+            ),
+            "{method}: {}",
+            response.text()
+        );
+    }
+}
+
+/// FR-PRJ-031, FR-PRJ-040: a project deleted in the list shows the list again; one deleted on its own
+/// administration page, which is gone, opens the list without a filter; a refusal does neither.
+#[tokio::test]
+async fn fr_prj_040_a_project_deleted_on_its_page_opens_the_list() {
+    for project in ["demo", "new"] {
+        for (current, refresh, redirect) in [
+            ("/admin/projects?search=d&page=2", Some("true"), None),
+            (
+                "/admin/projects/demo?role=owner",
+                None,
+                Some("/admin/projects"),
+            ),
+        ] {
+            let request = || {
+                Req::new(Method::DELETE, &format!("/admin/projects/{project}"))
+                    .web_write()
+                    .header("x-csrf-token", CSRF)
+                    .header("hx-current-url", &format!("{ORIGIN}{current}"))
+            };
+            let app = App::scripted();
+            let response = app.send(request()).await;
+            assert_eq!(response.status, StatusCode::OK, "{project} {current}");
+            assert_eq!(response.header("hx-refresh"), refresh, "{current}");
+            assert_eq!(response.header("hx-redirect"), redirect, "{current}");
+            assert!(response.body.is_empty(), "{current}");
+            let calls = app.services.projects().delete_project.calls();
+            assert_eq!(calls[0].1, project);
+
+            let app = App::scripted();
+            app.services
+                .projects()
+                .delete_project
+                .push_err(error(ErrorKind::NotFound, Code::NotFound));
+            let response = app.send(request()).await;
+            assert_html(&response, StatusCode::NOT_FOUND, current);
+            assert_eq!(response.header("hx-refresh"), None, "{current}");
+            assert_eq!(response.header("hx-redirect"), None, "{current}");
+        }
     }
 }

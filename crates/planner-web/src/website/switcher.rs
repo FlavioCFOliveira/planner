@@ -20,7 +20,7 @@
 //! | `/projects/{p}/boards/{id}` | item page | `/projects/{q}/boards` |
 //! | `/projects/{p}/gantt` | project page | `/projects/{q}/gantt` |
 //! | `/projects/{p}/audit` | project page | `/projects/{q}/audit` |
-//! | `/`, `/projects`, `/profile`, `/tokens`, `/admin/projects`, `/admin/users`, `/admin/users/{id}`, `/admin/audit` | outside any project | `/projects/{q}` |
+//! | `/`, `/projects`, `/profile`, `/tokens`, `/admin/projects`, `/admin/projects/{p}`, `/admin/users`, `/admin/users/{id}`, `/admin/audit` | outside any project | `/projects/{q}` |
 //!
 //! A request is a full-page request when it is a `GET` of a row's route: the handlers always
 //! answer it with the page (web-api.md WEBSITE routes, Pages). For a full-page
@@ -71,7 +71,7 @@ const fn outside(route: &'static str) -> PageRoute {
 }
 
 /// Every route that answers with a full page (web-api.md Project switcher targets).
-pub const PAGE_ROUTES: [PageRoute; 21] = [
+pub const PAGE_ROUTES: [PageRoute; 22] = [
     project("/projects/{p}", ""),
     project("/projects/{p}/members", "/members"),
     project("/projects/{p}/workitems", "/workitems"),
@@ -90,6 +90,8 @@ pub const PAGE_ROUTES: [PageRoute; 21] = [
     outside("/profile"),
     outside("/tokens"),
     outside("/admin/projects"),
+    // An administration page, though of one project (FR-PRJ-013, FR-PRJ-036).
+    outside("/admin/projects/{p}"),
     outside("/admin/users"),
     outside("/admin/users/{id}"),
     outside("/admin/audit"),
@@ -191,6 +193,7 @@ mod tests {
             ("/profile", "/projects/beta"),
             ("/tokens", "/projects/beta"),
             ("/admin/projects", "/projects/beta"),
+            ("/admin/projects/{p}", "/projects/beta"),
             ("/admin/users", "/projects/beta"),
             ("/admin/users/{id}", "/projects/beta"),
             ("/admin/audit", "/projects/beta"),
@@ -220,6 +223,7 @@ mod tests {
         assert_eq!(page_project(&uri("/projects")), None);
         assert_eq!(page_project(&uri("/projects/")), None);
         assert_eq!(page_project(&uri("/profile")), None);
+        assert_eq!(page_project(&uri("/admin/projects/alpha")), None);
     }
 
     #[test]

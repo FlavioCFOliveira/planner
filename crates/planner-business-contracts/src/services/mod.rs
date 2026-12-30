@@ -183,7 +183,8 @@
 //! | `/tokens/{id}/revoke` | POST | [`authentication::IAuthenticationService::revoke_token`] | |
 //! | `/admin/projects` | GET | [`projects::IProjectService::administered_projects`] (by name) | |
 //! | `/admin/projects` | POST | [`projects::IProjectService::create_project`] | |
-//! | `/admin/projects/new` | GET | [`projects::IProjectService::new_project_form`] | |
+//! | `/admin/new-project` | GET | [`projects::IProjectService::new_project_form`] | |
+//! | `/admin/projects/{p}` | GET | [`projects::IProjectService::administered_project`] | `list_members`, `project_context` |
 //! | `/admin/projects/{p}` | DELETE | [`projects::IProjectService::delete_project`] | |
 //! | `/admin/user-search` | GET | [`access::IAccessService::search_users`] | |
 //! | `/admin/users` | GET | [`identity::IIdentityService::list_users`] | |

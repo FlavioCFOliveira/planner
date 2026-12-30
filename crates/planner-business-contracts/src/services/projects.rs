@@ -7,8 +7,9 @@ use planner_domain::values::ProjectName;
 
 use crate::caller::Caller;
 use crate::dto::{
-    AdministeredProjectListView, NewProjectInput, PlanningListInput, ProjectContext,
-    ProjectListView, ProjectSettingsPatch, ProjectSettingsView, ProjectSwitcher, ReadableProject,
+    AdministeredProjectListView, NewProjectInput, PlanningListInput, ProjectAdministration,
+    ProjectContext, ProjectListView, ProjectSettingsPatch, ProjectSettingsView, ProjectSwitcher,
+    ReadableProject,
 };
 use crate::error::BusinessError;
 
@@ -39,6 +40,18 @@ pub trait IProjectService: Send + Sync {
         caller: &Caller,
         input: &PlanningListInput,
     ) -> impl Future<Output = Result<AdministeredProjectListView, BusinessError>> + Send;
+
+    /// The active project that `project` names, with its id, its name and its description, for the page
+    /// on which it is administered; administrator session only, whatever the caller's role in the
+    /// project. Any other caller is refused with `FORBIDDEN` before the project is looked up, so
+    /// that the refusal does not say whether it exists; to an administrator, a project that does not
+    /// exist is `NOT_FOUND` (FR-PRJ-036, FR-PRJ-037, FR-PRJ-038, FR-PRJ-041).
+    /// `GET /admin/projects/{p}`.
+    fn administered_project(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> impl Future<Output = Result<ProjectAdministration, BusinessError>> + Send;
 
     /// The WEBSITE project switcher: the caller's project list, unpaged, in the order of
     /// [`IProjectService::list_projects`], and the current project: `remembered` when it parses
@@ -104,7 +117,7 @@ pub trait IProjectService: Send + Sync {
     ) -> impl Future<Output = Result<ProjectSettingsView, BusinessError>> + Send;
 
     /// Refused unless the caller is an administrator with a session (FR-PRJ-008, FR-ACC-010,
-    /// FR-AUTH-047). Serves the project create form, `GET /admin/projects/new`.
+    /// FR-AUTH-047). Serves the project create form, `GET /admin/new-project`.
     fn new_project_form(
         &self,
         caller: &Caller,

@@ -34,7 +34,9 @@ use planner_domain::enums::{
 use planner_domain::values::DeviceId;
 use planner_web::templates as t;
 use planner_web::templates::activity::{Activity, ActivityAt, ActivitySection};
-use planner_web::templates::admin::{AdminProjectsPage, AdminUsersPage, ProjectDialog};
+use planner_web::templates::admin::{
+    AdminProjectPage, AdminProjectsPage, AdminUsersPage, ProjectDialog,
+};
 use planner_web::templates::audit::{PlatformAuditPage, ProjectAuditPage};
 use planner_web::templates::boards::{BoardConfig, BoardNew, BoardPage, BoardsPage, ColumnTag};
 use planner_web::templates::comments::{CommentFragment, Comments, CommentsAt};
@@ -50,8 +52,8 @@ use planner_web::templates::planning::{
     ReleaseFragment, ReleasePage, ReleasesPage, SprintFragment, SprintPage, SprintsPage,
 };
 use planner_web::templates::projects::{
-    MEMBER_ADD_FORM, MemberAddDialog, MemberDialog, Members, ProjectDesc, ProjectPage, Projects,
-    UserSearch,
+    DescPlace, MEMBER_ADD_FORM, MemberAddDialog, MemberDialog, Members, ProjectDesc,
+    ProjectDescDialog, ProjectPage, Projects, UserSearch,
 };
 use planner_web::templates::tags::{TagDialog, TagsPage};
 use planner_web::templates::tokens::TokensPage;
@@ -656,6 +658,7 @@ fn can_manage_settings_drives_the_settings_controls() {
             &ProjectDesc {
                 project: &with(on),
                 settings: &w.settings,
+                place: DescPlace::Overview,
             },
         ))
     });
@@ -2069,6 +2072,7 @@ fn fr_plt_027_every_paged_list_has_one_block() {
         "platform_audit",
         "tags",
         "admin_projects",
+        "admin_project",
         "admin_users",
         "tokens",
     ]
@@ -3892,7 +3896,25 @@ fn admin_projects_and_project_description_resolve_their_fields() {
             &[("desc", Some("#project-desc"))],
             &[],
         );
+        family(
+            "project_desc_dialog",
+            &project_desc_dialog_dom(w),
+            ("hx-patch", "/projects/"),
+            &[("desc", Some("#project-desc"))],
+            &[],
+        );
     }
+}
+
+fn project_desc_dialog_dom(w: &World) -> Dom {
+    render(
+        "project_desc_dialog",
+        &ProjectDescDialog {
+            project: &w.project,
+            settings: &w.settings,
+            csrf_token: CSRF,
+        },
+    )
 }
 
 #[test]
@@ -4788,6 +4810,14 @@ fn fr_plt_015_every_form_slot_is_marked() {
         (
             "member-dialog-slot",
             members_dom(w, &project, &w.members, at(&w.members.page, None)),
+        ),
+        (
+            "member-dialog-slot",
+            admin_project_dom(w, &project, &w.members),
+        ),
+        (
+            "project-dialog-slot",
+            admin_project_dom(w, &project, &w.members),
         ),
         (
             "board-dialog-slot",
@@ -10176,6 +10206,21 @@ fn admin_projects_dom(
     )
 }
 
+/// The administration page of `project`, whose id is 5.
+fn admin_project_dom(w: &World, project: &ProjectContext, list: &MemberListView) -> Dom {
+    render(
+        "admin_project",
+        &AdminProjectPage {
+            caller: &w.caller,
+            project,
+            id: planner_domain::ids::ProjectId::new(5),
+            settings: &w.settings,
+            list,
+            at: at(&list.page, None),
+        },
+    )
+}
+
 fn users_dom(w: &World, list: &UserListView) -> Dom {
     render(
         "admin_users",
@@ -10629,7 +10674,8 @@ fn fr_auth_074_a_revocation_says_what_stops() {
 }
 
 /// FR-PLT-044: the administration pages and those of the own profile have their navigation, whose entry
-/// of the page is current; the profile of another user, which an administrator opens, has none.
+/// of the page is current; the administration page of a project and the profile of a user that an
+/// administrator opens have that of the administration (FR-PLT-041, FR-IDN-038).
 #[test]
 fn fr_plt_044_the_pages_have_their_navigation() {
     let w = world(Variant::Typical);
@@ -10660,13 +10706,24 @@ fn fr_plt_044_the_pages_have_their_navigation() {
         (projects_dom(w, &w.projects), "/projects"),
         (tokens_dom(w, &w.tokens), "/tokens"),
         (profile(ProfilePath::Own), "/profile"),
+        (
+            admin_project_dom(w, &w.project, &w.members),
+            "/admin/projects",
+        ),
+        // The own profile too, when it is opened as an administrator.
+        (
+            profile(ProfilePath::Admin(w.profile.user.id)),
+            "/admin/users",
+        ),
     ] {
         assert_eq!(current(&dom), [Some(path.to_owned())]);
+        let own = with_attr(&dom, "href", "/tokens")
+            .iter()
+            .filter(|a| has_class(a, "nav-link"))
+            .count();
+        let of_the_user = ["/profile", "/tokens"].contains(&path);
+        assert_eq!(own, usize::from(of_the_user), "{path}");
     }
-    let other = profile(ProfilePath::Admin(
-        planner_domain::ids::UserId::new(3).expect("user id"),
-    ));
-    assert_eq!(current(&other).len(), 0);
 }
 
 /// FR-PRJ-029: the dialog of a new project keeps the search of the owners out of the form, and the places
@@ -10694,4 +10751,198 @@ fn fr_prj_029_the_dialog_of_a_new_project() {
     let found = cancels(&dom);
     assert_eq!(found.len(), 1);
     assert_eq!(attr(&found[0], "data-bs-dismiss").as_deref(), Some("modal"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Administration page of a project (FR-PRJ-036…041; architecture.md)
+// ---------------------------------------------------------------------------------------------
+
+/// FR-PRJ-036, FR-PRJ-037, FR-PRJ-040: the header, the description and the members, in this order; the
+/// name and the id are text; the ways to the Overview page and to the deletion.
+#[test]
+fn fr_prj_036_037_the_administration_page_of_a_project() {
+    for variant in Variant::ALL {
+        let w = world(variant);
+        let mut project = w.project.clone();
+        project.role = None;
+        project.can_manage_settings = true;
+        let name = project.name.as_str();
+        let dom = admin_project_dom(w, &project, &w.members);
+        let main = by_id(&dom, "content");
+        let headings: Vec<String> = all_in(&main, |n| {
+            ["h1", "h2"]
+                .iter()
+                .any(|tag| html::tag(n).as_deref() == Some(*tag))
+                && !with_any_attr(&dom, "data-plan-row")
+                    .iter()
+                    .any(|row| inside(n, row))
+        })
+        .iter()
+        .map(words)
+        .collect();
+        assert_eq!(headings, [name, "Description", "Members"]);
+        let header = &with_class(&dom, "admin-project-header")[0];
+        let said = words(header);
+        assert!(
+            said.contains("#5 · The name and the id of a project cannot be changed."),
+            "{said}"
+        );
+        assert!(all_in(header, |n| html::tag(n).as_deref() == Some("input")).is_empty());
+        let open: Vec<_> = all_in(header, |n| html::tag(n).as_deref() == Some("a"))
+            .iter()
+            .map(|a| (words(a), attr(a, "href")))
+            .collect();
+        assert_eq!(
+            open,
+            [("Open project".to_owned(), Some(format!("/projects/{name}")))]
+        );
+        let delete = &all_in(header, |n| html::tag(n).as_deref() == Some("button"))[0];
+        assert_eq!(words(delete), "Delete");
+        assert_eq!(
+            attr(delete, "data-bs-target").as_deref(),
+            Some("#confirm-project-delete-5")
+        );
+        let modal = words(&by_id(&dom, "confirm-project-delete-5"));
+        for part in ["Delete this project?", name, "#5", "This cannot be undone."] {
+            assert!(modal.contains(part), "{part}: {modal}");
+        }
+        assert_eq!(
+            attr(&by_id(&dom, "confirm-project-delete-5-form"), "hx-delete"),
+            Some(format!("/admin/projects/{name}"))
+        );
+        // The writes are those of the project's own pages.
+        let found = controls(&dom);
+        for control in [
+            format!("hx-get /projects/{name}/edit"),
+            format!("hx-get /projects/{name}/members/new"),
+        ] {
+            assert!(found.contains(&control), "{control}: {found:?}");
+        }
+        for modal in with_class(&dom, "modal") {
+            let list = &with_any_attr(&dom, "data-plan-list")[0];
+            assert!(!inside(&modal, list), "the list is a container: it clips");
+        }
+    }
+}
+
+/// FR-PRJ-039: the member list of the page is that of the project, but for the path of its links.
+#[test]
+fn fr_prj_039_the_two_pages_have_one_member_list() {
+    let w = world(Variant::Typical);
+    let mut project = w.project.clone();
+    project.can_manage_settings = true;
+    let mut list = w.members.clone();
+    list.role = Some(Role::Owner);
+    list.search = Some("a b".to_owned());
+    list.page.total = 120;
+    let parts = |dom: &Dom, path: &str| -> Vec<String> {
+        let parts = [
+            with_class(dom, "wi-list-topbar")[0].clone(),
+            with_any_attr(dom, "data-plan-list")[0].clone(),
+        ];
+        let mut found = Vec::new();
+        for part in &parts {
+            html::walk(part, &mut |n| {
+                for name in ["href", "action", "hx-get", "data-bs-target", "aria-label"] {
+                    if let Some(value) = attr(n, name) {
+                        found.push(format!("{name} {}", value.replace(path, "<page>")));
+                    }
+                }
+            });
+            found.push(words(part));
+        }
+        found
+    };
+    let own = parts(
+        &members_dom(w, &project, &list, at(&list.page, None)),
+        "/projects/demo/members?",
+    );
+    let administered = parts(
+        &admin_project_dom(w, &project, &list),
+        "/admin/projects/demo?",
+    );
+    let bare = |found: Vec<String>, path: &str| -> Vec<String> {
+        found
+            .into_iter()
+            .map(|part| {
+                if part == format!("action {path}") || part == format!("href {path}") {
+                    part.replace(path, "<page>")
+                } else {
+                    part
+                }
+            })
+            .collect()
+    };
+    let own = bare(own, "/projects/demo/members");
+    assert!(own.iter().any(|part| part.starts_with("href <page>")));
+    assert_eq!(own, bare(administered, "/admin/projects/demo"));
+}
+
+/// FR-PRJ-038, FR-VIEW-115: three lines and a dialog on the administration page, six lines and a form
+/// in the place of the block on the Overview page; the dialog names the project, holds the text and has
+/// a Cancel.
+#[test]
+fn fr_prj_038_the_description_is_edited_in_a_dialog() {
+    let w = world(Variant::Typical);
+    for (place, lines, target) in [
+        (
+            DescPlace::Overview,
+            "planner-long-6",
+            "closest .project-desc",
+        ),
+        (
+            DescPlace::Administration,
+            "planner-long-3",
+            "#project-dialog-slot",
+        ),
+    ] {
+        let mut project = w.project.clone();
+        project.can_manage_settings = true;
+        let dom = render(
+            "project_desc",
+            &ProjectDesc {
+                project: &project,
+                settings: &w.settings,
+                place,
+            },
+        );
+        assert_eq!(with_class(&dom, lines).len(), 1, "{place:?}");
+        let edit = &elements(&dom, "button")[0];
+        assert_eq!(attr(edit, "hx-target").as_deref(), Some(target));
+        assert!(attr(edit, "autofocus").is_some(), "{place:?}");
+    }
+    let dom = project_desc_dialog_dom(w);
+    let form = &elements(&dom, "form")[0];
+    assert_eq!(attr(form, "hx-target").as_deref(), Some(".project-desc"));
+    assert_eq!(attr(form, "hx-swap").as_deref(), Some("outerHTML"));
+    assert_eq!(words(&with_class(&dom, "confirm-item")[0]), "demo");
+    let field = by_id(&dom, "project-desc");
+    assert!(attr(&field, "data-dialog-focus").is_some());
+    let stored = w.settings.desc.as_ref().expect("a description");
+    assert_eq!(text(&field).trim(), stored.as_str().trim());
+    let found = cancels(&dom);
+    assert_eq!(found.len(), 1);
+    assert_eq!(attr(&found[0], "data-bs-dismiss").as_deref(), Some("modal"));
+}
+
+/// FR-PRJ-027, FR-PRJ-028: a row of the administration list opens the administration page of its
+/// project, `new` included, and "New project" the dialog, which is at an address of its own.
+#[test]
+fn fr_prj_028_a_row_opens_the_administration_page() {
+    let w = world(Variant::Typical);
+    let mut list = w.administered.clone();
+    list.page.items[0].name =
+        planner_domain::values::ProjectName::new("new").expect("a project name");
+    let dom = admin_projects_dom(w, &list, at(&list.page, None));
+    for (row, project) in plan_rows(&dom).iter().zip(&list.page.items) {
+        let links = all_in(row, |n| html::tag(n).as_deref() == Some("a"));
+        assert_eq!(links.len(), 1);
+        assert_eq!(
+            attr(&links[0], "href"),
+            Some(format!("/admin/projects/{}", project.name.as_str()))
+        );
+    }
+    let found = controls(&dom);
+    assert!(found.contains("hx-delete /admin/projects/new"), "{found:?}");
+    assert!(found.contains("hx-get /admin/new-project"), "{found:?}");
 }

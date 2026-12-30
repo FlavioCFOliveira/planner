@@ -1,14 +1,14 @@
 {%- extends "layout.html" -%}
 {%- import "macros.html" as m -%}
 {%- block title %}{% call m::user_name(profile.user) %}{% endcall +%} - planner{% endblock -%}
-{%- block nav %}{% if base.is_own() %}{% let section = "profile" %}{% include "nav_account.html" %}{% endif %}{% endblock -%}
+{%- block nav %}{% if base.is_own() %}{% let section = "profile" %}{% include "nav_account.html" %}{% else %}{% let section = "users" %}{% include "nav_admin.html" %}{% endif %}{% endblock -%}
 {%- block header %}
 <div class="page-header d-print-none">
 <div class="container-xl">
 <div class="row g-2 align-items-center">
 <div class="col">
 <div class="page-pretitle">Profile</div>
-<h1 class="page-title">{% call m::user_name(profile.user) %}{% endcall %}</h1>
+<h1 class="page-title text-break">{% call m::user_name(profile.user) %}{% endcall %}</h1>
 </div>
 </div>
 </div>

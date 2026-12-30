@@ -39,7 +39,9 @@ macro_rules! every_template {
             user_card, false => |w| t::identity::UserCardFragment { card: &w.user_card };
             projects, true => |w| t::projects::Projects { caller: &w.caller, list: &w.projects, at: $crate::common::at(&w.projects.page, w.order) };
             project_page, true => |w| t::projects::ProjectPage { caller: &w.caller, project: &w.project, settings: &w.settings, overview: &w.overview };
-            project_desc, true => |w| t::projects::ProjectDesc { project: &w.project, settings: &w.settings };
+            project_desc, true => |w| t::projects::ProjectDesc { project: &w.project, settings: &w.settings, place: t::projects::DescPlace::Overview };
+            project_desc_admin, true => |w| t::projects::ProjectDesc { project: &w.project, settings: &w.settings, place: t::projects::DescPlace::Administration };
+            project_desc_dialog, true => |w| t::projects::ProjectDescDialog { project: &w.project, settings: &w.settings, csrf_token: $crate::common::CSRF };
             project_desc_form, true => |w| t::projects::ProjectDescForm { project: &w.project, settings: &w.settings, csrf_token: $crate::common::CSRF };
             members, true => |w| t::projects::Members { caller: &w.caller, project: &w.project, list: &w.members, at: $crate::common::at(&w.members.page, w.order) };
             member_add_dialog, false => |w| t::projects::MemberAddDialog { project: &w.project, csrf_token: $crate::common::CSRF };
@@ -216,6 +218,14 @@ macro_rules! every_template {
             tag_matches, false => |w| t::tags::TagMatches { tags: &w.tag_options.tags };
             tag_dialog, true => |w| t::tags::TagDialog { project: &w.project, tag: w.edited_tag.as_ref(), csrf_token: $crate::common::CSRF };
             admin_projects, true => |w| t::admin::AdminProjectsPage { caller: &w.caller, list: &w.administered, at: $crate::common::at(&w.administered.page, w.order) };
+            admin_project, true => |w| t::admin::AdminProjectPage {
+                caller: &w.caller,
+                project: &w.project,
+                id: planner_domain::ids::ProjectId::new(5),
+                settings: &w.settings,
+                list: &w.members,
+                at: $crate::common::at(&w.members.page, w.order),
+            };
             admin_users, true => |w| t::admin::AdminUsersPage { caller: &w.caller, list: &w.admin_users, at: $crate::common::at(&w.admin_users.page, w.order) };
             tokens, true => |w| t::tokens::TokensPage { caller: &w.caller, page: &w.tokens, at: $crate::common::at(&w.tokens, w.order) };
             oauth_consent, true => |w| t::oauth::ConsentPage { view: &w.consent, csrf_token: $crate::common::CSRF };

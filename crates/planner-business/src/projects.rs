@@ -9,8 +9,8 @@ use std::sync::Arc;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AdministeredProject, AdministeredProjectListView, NewProjectInput, PlanningListInput,
-    ProjectContext, ProjectListView, ProjectSettingsPatch, ProjectSettingsView, ProjectSwitcher,
-    ReadableProject, UserRef,
+    ProjectAdministration, ProjectContext, ProjectListView, ProjectSettingsPatch,
+    ProjectSettingsView, ProjectSwitcher, ReadableProject, UserRef,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::projects::IProjectService;
@@ -139,6 +139,16 @@ where
             .check_read::<B>(caller, &name, need)
             .await
             .map_err(from_check)
+    }
+
+    /// The name and the settings of `project`, which the caller may read (FR-PRJ-010).
+    async fn settings_of(&self, project: &Project) -> Result<ProjectSettingsView, BusinessError> {
+        let name = project.name();
+        let settings = project_settings::get::<B, S>(&*self.settings, None, name, &())
+            .await
+            .map_err(from_op)?
+            .ok_or_else(|| internal("an active project has no project_settings row"))?;
+        Ok(settings_view(name, settings))
     }
 
     /// The [`ProjectContext`] of `project`, refused unless the caller's permission satisfies
@@ -638,6 +648,20 @@ where
         })
     }
 
+    async fn administered_project(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> Result<ProjectAdministration, BusinessError> {
+        // First: the refusal of any other caller does not depend on the project (FR-PRJ-036).
+        actor::admin_session::<B, R::Users>(self.central.users(), caller).await?;
+        let grant = self.check_read(caller, project, Need::Read).await?;
+        Ok(ProjectAdministration {
+            id: grant.project.id,
+            settings: self.settings_of(&grant.project).await?,
+        })
+    }
+
     async fn project_switcher(
         &self,
         caller: &Caller,
@@ -683,12 +707,7 @@ where
         project: &str,
     ) -> Result<ProjectSettingsView, BusinessError> {
         let grant = self.check_read(caller, project, Need::Read).await?;
-        let name = grant.project.name();
-        let settings = project_settings::get::<B, S>(&*self.settings, None, name, &())
-            .await
-            .map_err(from_op)?
-            .ok_or_else(|| internal("an active project has no project_settings row"))?;
-        Ok(settings_view(name, settings))
+        self.settings_of(&grant.project).await
     }
 
     async fn update_settings(

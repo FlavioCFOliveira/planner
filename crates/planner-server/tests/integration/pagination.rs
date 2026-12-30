@@ -547,6 +547,7 @@ struct Answer {
     location: Option<String>,
     refresh: Option<String>,
     replace_url: Option<String>,
+    redirect: Option<String>,
     body: String,
 }
 
@@ -563,6 +564,7 @@ impl Answer {
             location: header("location"),
             refresh: header("hx-refresh"),
             replace_url: header("hx-replace-url"),
+            redirect: header("hx-redirect"),
             body: response.text().await.expect("a body"),
         }
     }
@@ -1428,6 +1430,167 @@ async fn the_lists_of_the_administration_are_filtered_on_the_database() {
             assert_eq!(owner.get(&path).await.status, 403, "{path}");
         }
     }
+    env.stop().await;
+}
+
+/// FR-PRJ-036 to FR-PRJ-041, FR-PRJ-027, FR-PRJ-013: an administrator with no role in a project opens its
+/// administration page from the list, edits its description and its members there, with the refusals of
+/// the project's own pages, and deletes it; a project named `new` included. No other user opens it.
+#[tokio::test(flavor = "multi_thread")]
+async fn fr_prj_036_the_administration_page_of_a_project() {
+    let env = Env::start().await;
+    let admin = Site::new(&env, &env.admin.session);
+    let owner = Site::new(&env, &env.owner.session);
+    env.server
+        .create_project(&env.admin.session, "new", &[env.owner.id])
+        .await;
+    for (name, held) in [(PROJECT, 3), ("new", 1)] {
+        let page = format!("/admin/projects/{name}");
+        let own = format!("/projects/{name}/members");
+        let list = admin.ok("/admin/projects").await;
+        assert!(list.contains(&attribute("href", &page)), "{list}");
+        let html = admin.ok(&page).await;
+        assert!(html.contains("No description."), "{html}");
+        assert!(html.contains(&attribute("href", &format!("/projects/{name}"))));
+        assert_eq!(rows(&html), held, "{name}");
+        assert_eq!(planning_ids(&html), planning_ids(&admin.ok(&own).await));
+
+        // The description, in its dialog, on both pages after the save.
+        let edit = format!("/projects/{name}/edit");
+        let dialog = admin.write(Method::GET, &edit, &page, &[]).await;
+        assert_eq!(dialog.status, 200, "{}", dialog.body);
+        assert!(dialog.body.contains("id=\"project-desc-dialog\""));
+        let text = [("desc", "Administered.")];
+        let project = format!("/projects/{name}");
+        let saved = admin.write(Method::PATCH, &project, &page, &text).await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        for shown in [saved.body, admin.ok(&page).await, admin.ok(&project).await] {
+            assert!(shown.contains("Administered."), "{shown}");
+        }
+
+        // The members: the administrator, who holds no role, adds one, refused as on the own page.
+        let id = env.admin.id.to_string();
+        let member = [("user", id.as_str()), ("role", "owner")];
+        for current in [&page, &own] {
+            let wrong = [("user", id.as_str()), ("role", "Owner")];
+            let refused = admin.write(Method::POST, &own, current, &wrong).await;
+            assert_eq!(refused.status, 400, "{current}: {}", refused.body);
+            assert_eq!(refused.refresh, None);
+        }
+        let added = admin.write(Method::POST, &own, &page, &member).await;
+        assert_eq!(added.status, 200, "{}", added.body);
+        assert_eq!(added.refresh.as_deref(), Some("true"));
+        let html = admin.ok(&format!("{page}?role=owner")).await;
+        assert_eq!(rows(&html), 2, "{html}");
+
+        // Out of the project again: the page and its actions stay.
+        let itself = format!("{own}/{id}");
+        let removed = admin.write(Method::DELETE, &itself, &page, &[]).await;
+        assert_eq!(removed.status, 200, "{}", removed.body);
+        assert_eq!(removed.refresh.as_deref(), Some("true"));
+        let html = admin.ok(&page).await;
+        assert_eq!(rows(&html), held, "{name}");
+        assert!(html.contains("Add member</button>"), "{html}");
+
+        // The last owner.
+        let only_owner = format!("{own}/{}", env.owner.id);
+        for (method, fields) in [
+            (Method::PATCH, &[("role", "viewer")][..]),
+            (Method::DELETE, &[][..]),
+        ] {
+            let refused = admin.write(method, &only_owner, &page, fields).await;
+            assert_eq!(refused.status, 409, "{}", refused.body);
+            assert_eq!(refused.refresh, None);
+            assert!(
+                refused
+                    .body
+                    .contains("A project must keep at least one owner."),
+                "{}",
+                refused.body
+            );
+        }
+        assert_eq!(rows(&admin.ok(&page).await), held, "{name}");
+    }
+
+    // The filter, the order, the page and the refusals of the member list, at the address of the page.
+    let page = format!("/admin/projects/{PROJECT}");
+    let own = format!("/projects/{PROJECT}/members");
+    for query in [
+        "?order=desc",
+        "?role=viewer",
+        "?search=er&order=desc",
+        "?limit=50",
+    ] {
+        let html = admin.ok(&format!("{page}{query}")).await;
+        let same = admin.ok(&format!("{own}{query}")).await;
+        assert_eq!(planning_ids(&html), planning_ids(&same), "{query}");
+        assert_eq!(selector(&html), selector(&same), "{query}");
+        assert!(
+            !html.contains(&format!("\"{own}?")),
+            "{query}: a link leaves"
+        );
+    }
+    let written = format!("{page}?role=viewer&search=vera");
+    admin
+        .redirects(&format!("{page}?search=+vera&role=viewer"), &written)
+        .await;
+    admin
+        .redirects(&format!("{written}&page=9"), &written)
+        .await;
+    let refused = admin.get(&format!("{page}?role=Owner")).await;
+    let same = admin.get(&format!("{own}?role=Owner")).await;
+    assert_eq!((refused.status, same.status), (400, 400));
+    for part in [
+        "FR-ACC-028",
+        "Use one of these values: owner, member, viewer.",
+    ] {
+        assert!(refused.body.contains(part) && same.body.contains(part));
+    }
+
+    // Who opens the page: an owner gets the same refusal for every project.
+    for path in [
+        page.as_str(),
+        "/admin/projects/nope",
+        "/admin/projects/Bad%20Name",
+    ] {
+        assert_eq!(owner.get(path).await.status, 403, "{path}");
+    }
+    for path in ["/admin/projects/nope", "/admin/projects/Bad%20Name"] {
+        assert_eq!(admin.get(path).await.status, 404, "{path}");
+    }
+    let refused = owner.write(Method::DELETE, &page, &page, &[]).await;
+    assert_eq!((refused.status, refused.redirect), (403, None));
+
+    // Deleted on its page, then in the list.
+    let deleted = admin
+        .write(
+            Method::DELETE,
+            "/admin/projects/new",
+            "/admin/projects/new",
+            &[],
+        )
+        .await;
+    assert_eq!(deleted.status, 200, "{}", deleted.body);
+    assert_eq!(deleted.redirect.as_deref(), Some("/admin/projects"));
+    assert_eq!(deleted.refresh, None);
+    assert_eq!(admin.get("/admin/projects/new").await.status, 404);
+    env.server
+        .create_project(&env.admin.session, "new", &[env.owner.id])
+        .await;
+    let deleted = admin
+        .write(
+            Method::DELETE,
+            "/admin/projects/new",
+            "/admin/projects",
+            &[],
+        )
+        .await;
+    assert_eq!(deleted.status, 200, "{}", deleted.body);
+    assert_eq!(
+        (deleted.refresh.as_deref(), deleted.redirect),
+        (Some("true"), None)
+    );
+    assert_eq!(rows(&admin.ok("/admin/projects").await), 1);
     env.stop().await;
 }
 

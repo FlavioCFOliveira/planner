@@ -445,6 +445,16 @@ pub const TEMPLATES: &[Reviewed] = &[
         ],
     },
     Reviewed {
+        why: "How the button that edits the description opens its form, a dialog on the administration page and \
+     the place of the block on the Overview page, and whether it takes the focus after a save: both are \
+     given by the page or the answer that shows the block (FR-PRJ-038, FR-VIEW-115). The right to the \
+     button is `can_manage_settings` of the business layer.",
+        places: &[
+            "fragments/project_desc.html: focus INSIDE project.can_manage_settings",
+            "fragments/project_desc.html: place.in_dialog() INSIDE project.can_manage_settings",
+        ],
+    },
+    Reviewed {
         why: "A part of the page that has a content or a button of its own: it is there when one of them is, and \
      each one inside it follows its own flag of the business layer.",
         places: &[

@@ -973,6 +973,76 @@ async fn fr_prj_024_only_an_administrator_reads_the_administered_projects() {
     );
 }
 
+/// FR-PRJ-036, FR-PRJ-037, FR-PRJ-038: the project as an administrator without a role in it gets it; one
+/// that is not active does not exist, and a text that is no name is no project.
+#[tokio::test]
+async fn fr_prj_036_the_administered_project() {
+    let p = Proj::new().await;
+    let id = p.w.project("new").await;
+    let unit = p.w.projects_unit();
+    let admin = p.admin_c();
+    let found = unit
+        .administered_project(&admin, "new")
+        .await
+        .expect("a project named new");
+    assert_eq!((found.id, found.settings.name.as_str()), (id, "new"));
+    assert_eq!(found.settings.desc, None);
+    let patch = ProjectSettingsPatch {
+        desc: Some(Some("A description".into())),
+    };
+    let saved = unit
+        .update_settings(&admin, "new", &patch)
+        .await
+        .expect("an administrator without a role");
+    let found = unit.administered_project(&admin, "new").await;
+    assert_eq!(found.expect("the project").settings, saved);
+
+    let mut project = p.w.get_project(id).await;
+    project.start_deletion().expect("start the deletion");
+    p.w.projects
+        .update(None, &CentralScope, &project)
+        .await
+        .expect("update the project");
+    for name in ["new", "nope", "Bad Name", ""] {
+        assert_code(
+            unit.administered_project(&admin, name).await,
+            Code::NotFound,
+        );
+    }
+}
+
+/// FR-PRJ-036, FR-PRJ-041, FR-AUTH-047: any caller but the session of an administrator gets one and the
+/// same refusal, whether or not the project exists; an owner keeps the operations of the project.
+#[tokio::test]
+async fn fr_prj_036_only_an_administrator_opens_the_administration_page() {
+    let p = Proj::new().await;
+    let unit = p.w.projects_unit();
+    for caller in [
+        p.owner_c(),
+        p.member_c(),
+        p.viewer_c(),
+        p.outsider_c(),
+        p.token_c(p.admin).await,
+    ] {
+        let refused = async |name: &str| {
+            let refusal = unit.administered_project(&caller, name).await;
+            let refusal = refusal.expect_err("refused");
+            assert_eq!(refusal.code(), Code::Forbidden, "{name}");
+            format!("{refusal:?}")
+        };
+        let existing = refused(p.name).await;
+        for name in ["nope", "Bad Name", ""] {
+            assert_eq!(refused(name).await, existing, "{name}");
+        }
+    }
+    let patch = ProjectSettingsPatch {
+        desc: Some(Some("x".into())),
+    };
+    unit.update_settings(&p.owner_c(), p.name, &patch)
+        .await
+        .expect("an owner still edits the description");
+}
+
 // =============================================================================================
 // Access (actors-and-roles.md; FR-ACC-002, 009, 013, 014, 016, 018…022)
 // =============================================================================================

@@ -1,6 +1,6 @@
 //! The administrator pages: the project list of `/admin/projects` with the dialog that creates a
-//! project, and the user list of `/admin/users` with deactivation and administrator status
-//! (FR-ACC-007, FR-ACC-013, FR-ACC-015, FR-ACC-021, FR-PRJ-008, FR-PRJ-009, FR-PRJ-024…031,
+//! project, the administration page of a project, and the user list of `/admin/users` with deactivation and administrator status
+//! (FR-ACC-007, FR-ACC-013, FR-ACC-015, FR-ACC-021, FR-PRJ-008, FR-PRJ-009, FR-PRJ-024…031, FR-PRJ-036…041,
 //! FR-IDN-010, FR-IDN-015, FR-IDN-035…040; web-api.md W7).
 //!
 //! Both lists are as the Sprint list ([`super::planning::SprintsPage`]) and share its fragments, its
@@ -11,13 +11,17 @@
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    AdministeredProjectListView, EmptyPlanningList, UserListView,
+    AdministeredProjectListView, EmptyPlanningList, MemberListView, ProjectContext,
+    ProjectSettingsView, UserListView,
 };
 use planner_domain::enums::UserState;
+use planner_domain::ids::ProjectId;
 
 use super::filter_bar::{BarField, FieldBar, FieldListUrl, StateLink};
 use super::layout::PageCaller;
 use super::pagination::{ListAt, PageBlock};
+use super::projects::MemberListPage;
+use super::urls::{ProjectUrl, admin_project_url};
 use crate::filter::{ListField, ListQuery};
 
 /// The id of the project create form: the `form` the `/admin/user-search` fragment binds its
@@ -52,7 +56,7 @@ pub fn user_query(list: &UserListView) -> ListQuery<'_> {
 }
 
 /// `admin_projects.html`: every project, for `/admin/projects`, with its members, its owners, the role
-/// of the caller and its deletion; "New project" loads the dialog of `/admin/projects/new`
+/// of the caller and its deletion; "New project" loads the dialog of `/admin/new-project`
 /// (FR-ACC-007, FR-PRJ-024…031).
 #[derive(Debug, Template)]
 #[template(path = "admin_projects.html")]
@@ -96,7 +100,37 @@ impl AdminProjectsPage<'_> {
     }
 }
 
-/// `fragments/project_dialog.html`: the dialog of `/admin/projects/new`: the name, the owners chosen
+/// `admin_project.html`: the administration page of a project, for `/admin/projects/{p}`: its name and
+/// its id, its description, whose form is a dialog, and its member list
+/// ([`super::projects::Members`]) at the address of this page (FR-PRJ-036…041).
+#[derive(Debug, Template)]
+#[template(path = "admin_project.html")]
+pub struct AdminProjectPage<'a> {
+    /// The session caller (layout).
+    pub caller: &'a PageCaller,
+    /// The project and the caller's rights on it.
+    pub project: &'a ProjectContext,
+    /// The project `id` (FR-PRJ-037).
+    pub id: ProjectId,
+    /// The project settings: `desc`.
+    pub settings: &'a ProjectSettingsView,
+    /// The page of members, the filter as applied and the counts of the selector.
+    pub list: &'a MemberListView,
+    /// The page shown, its order and its size.
+    pub at: ListAt,
+}
+
+impl MemberListPage for AdminProjectPage<'_> {
+    fn path(&self) -> ProjectUrl<'_> {
+        admin_project_url(&self.project.name)
+    }
+
+    fn members(&self) -> (&MemberListView, ListAt) {
+        (self.list, self.at)
+    }
+}
+
+/// `fragments/project_dialog.html`: the dialog of `/admin/new-project`: the name, the owners chosen
 /// and the user search, which requests `/admin/user-search?q=` and receives the user search
 /// fragment with checkboxes named [`OWNER_FIELD`] bound to the form ([`PROJECT_ADD_FORM`]); posted to
 /// `/admin/projects` as `name` and the repeated `owner` (FR-ACC-015, FR-ACC-021, FR-PRJ-008,
@@ -166,4 +200,9 @@ impl AdminUsersPage<'_> {
     }
 }
 
-crate::render_size!(AdminProjectsPage<'_>, ProjectDialog<'_>, AdminUsersPage<'_>,);
+crate::render_size!(
+    AdminProjectsPage<'_>,
+    AdminProjectPage<'_>,
+    ProjectDialog<'_>,
+    AdminUsersPage<'_>,
+);

@@ -403,10 +403,11 @@ Requirements: FR-TAG-022…027, FR-ACC-028…035. Data: `TagListView` and `Membe
 | Selector and field | Tags: `Simple`, `Scoped`, `All`, the field `type`. Members: `Owner`, `Member`, `Viewer`, `All`, the field `role`. The values of the suggestions are `TagType::LITERALS` and `Role::LITERALS`. |
 | Order | `Name A to Z` (`asc`) and `Name Z to A` (`desc`) on both (FR-TAG-023, FR-ACC-029). The navigation opens both without a filter and without an order. |
 | Row of a tag | `fragments/tag_row.html`: the pill, not a link; `#id` and the whole `desc`, line breaks kept; the colour as a swatch and as `#RRGGBB`; `Edit` and `Delete` with `can_write`. |
+| Pages of the member list | `fragments/member_list.html` is the whole list: bar, dialog slot, rows, pagination and confirm dialogs. `members.html` includes it, and so does the [administration page of a project](#administration-page-of-a-project). Both page structs implement `MemberListPage`, which has the bar, the selector and the block; they give it their path alone, which every link of the list keeps (FR-PRJ-039). |
 | Row of a member | The photo (`ProjectMember::has_photo`) or the `user` icon, hidden from assistive technology, and the name, not a link; `#id` and the `email`; the badge of `role_badge`; `Edit` and `Remove` with `can_manage_settings`. |
 | Choosing a row | There is no item page, so no title link: a click on the row, or Enter, presses `[data-row-edit]`, its `Edit` button. A row without that button opens nothing, and with a modifier key or the middle button no row does. |
 | Dialogs | `tag_dialog.html` in `#tag-dialog-slot`; `member_add_dialog.html` and `member_dialog.html` in `#member-dialog-slot`. In the dialog that adds a member the user search is outside the form, which its `Save` button names by `form`; the `.modal-content` is the `[data-dialog-step]` and the `[data-error-scope]`, so a refusal of `user` marks the search. It opens with the role `NEW_MEMBER_FORM_ROLE` of `planner-business-contracts`, `viewer`, chosen (FR-ACC-032). An answer into a part of the dialog, as that of the user search, leaves it open. The dialog that edits a member names the member and has the one field `role`. |
-| After a change | Always `HX-Refresh`: neither has another page that shows it. |
+| After a change | Always `HX-Refresh`, on whichever page shows the list. |
 
 ### Administration lists
 
@@ -415,13 +416,27 @@ Requirements: FR-PRJ-024…031, FR-IDN-035…040, FR-AUD-023…031, FR-PLT-041�
 | Aspect | Rule |
 |--------|------|
 | Navigation | `nav_admin.html`, in the layout menu: `Projects`, `Users`, `Audit log`, the page shown with `active` and `aria-current="page"`. Each opens its list without a filter and without an order. The log of a project keeps `nav_project.html`. `nav_account.html` does the same for `Profile` and `CLI tokens`. |
-| Projects | No selector and no menu: the bar has the free text alone, so it is a text input that needs no script, without `data-filter-bar`. A row: the name, the link to the project; `#id`, the number of members and the names of its owners; the role of the administrator, where there is one; `Delete`. |
+| Projects | No selector and no menu: the bar has the free text alone, so it is a text input that needs no script, without `data-filter-bar`. A row: the name, the link to the [administration page of the project](#administration-page-of-a-project); `#id`, the number of members and the names of its owners; the role of the administrator, where there is one; `Delete`. |
 | Creation of a project | `project_dialog.html` in `#project-dialog-slot`, as the dialog that adds a member: the user search is outside the form. The users found are checkboxes of the form, by its `id`. `planner.js` moves the one checked to `[data-owners-chosen]`, removes from the results those already there, and says it in a status; unchecking takes the user out. The form sends those checked; the business layer judges them. |
-| Users | The selector `Active`, `Deactivated`, `All`, the field `state`. A row: the photo or the `user` icon, the name, the link to the user's page; `#id`, the `email`; the badges `administrator` and `active` or `deactivated`; the actions that the flags of `AdminUserView` give, each with a confirm dialog that states its effect. |
+| Users | The selector `Active`, `Deactivated`, `All`, the field `state`. A row: the photo or the `user` icon, the name, the link to the user's page, which has `nav_admin.html` with `Users` as current; `#id`, the `email`; the badges `administrator` and `active` or `deactivated`; the actions that the flags of `AdminUserView` give, each with a confirm dialog that states its effect. |
 | Audit log | The selector `Created`, `Modified`, `Deleted`, `All`, the field `action`. The rows are entries: they have no page, no link and no action, and a click opens nothing. A row: the icon of the action, hidden from assistive technology, and the description, which has it in words; the date-time in UTC, the user, the device; then the changes, one per line, cut at six lines with `Full changes`, as a long text. |
 | Order of an audit log | `Newest first` and `Oldest first`. The page passes on an absent `order`, and shows the one that the business layer applied, `AuditListView::order`; its other links write an `order` only when the address has one. |
 | Days | `From` and `To` have no list of values: their value step is `template[data-filter-day]`, which holds the token to complete. `planner.js` shows `[data-filter-date]` in the token in progress, an `<input type="date">` labelled "day in UTC", with `Add`. Enter or `Add` completes the token, Escape drops it; for an empty or incomplete day the browser says why. A day given and not added yet counts when the form is sent. The input has no `min` and no `max`: the dates accepted are a rule of the business layer (LA29). |
 | Refusal | `form[data-filter-ask]`: `planner.js` asks for the address before the page is left ([web-api.md](web-api.md#list-pages), Refusal of a filter). A refusal takes the focus, in `#errors`, and the list and the bar stay as they were. When no answer comes, the browser sends the form itself. |
+
+### Administration page of a project
+
+Requirements: FR-PRJ-036…041, FR-PLT-041. Data: `ProjectAdministration` ([business-outputs.md](business-outputs.md#administration)), `ProjectContext`, `MemberListView`; addresses: [web-api.md](web-api.md#website-routes). `admin_project.html`, for `/admin/projects/{p}`. (A page to update the project: U, 2026-12-30, OQ-310; the rest: coordinator defaults, OQ-311)
+
+| Aspect | Rule |
+|--------|------|
+| Layout | `container-fluid`, one column at every width: the header, the description, the members. `nav_admin.html` with `Projects` as current. The blocks `header` and `drawer` are empty. |
+| Header | `.admin-project-header`: the name, the `h1`; `#id` and the sentence that both are fixed, as text; `Open project`, the link to the Overview; `Delete`, whose confirm dialog is `fragments/project_delete.html`, the same as in the list. In a narrow window the two actions go below the name. |
+| Description | `fragments/project_desc.html`, shared with the Overview page. `DescPlace` gives the two differences: here 3 lines before `Full description`, and `Edit description` loads `project_desc_dialog.html` into `#project-dialog-slot`. A dialog, because a change of a member, and every link of the list, load the page again: a form in the page would lose its text. The save replaces `.project-desc` alone, so the list keeps its filter, page and scroll; the focus goes to `Edit description`. |
+| Members | `fragments/member_list.html` ([Tag and member lists](#tag-and-member-lists)), below a visible `h2`. Its writes and dialogs are those of `/projects/{p}/members`. |
+| Height | As every list, it takes what is left of the window; `.admin-project .wi-list` keeps at least `20rem`, in the place of `9rem`, and then the page scrolls too. |
+| Who sends a request | The routes shared with the project's own pages do the same operation for both. `HX-Current-URL` chooses only the answer: `of_administration` for the dialog, the block and the removal of a member, `deleted_with_page` for the deletion of the project. |
+| Rights | `administered_project` refuses any caller but an administrator's session; the page tests no right of its own. The controls follow `can_manage_settings`, as on the own pages. |
 
 ### Lists of projects, boards and tokens
 
@@ -521,7 +536,7 @@ More than one candidate in step 2 (repeated fields), or none, leaves the entry i
 | Form family | Templates | Placed by name | Anchors (`data-error-for`) | Stays in the alert |
 |-------------|-----------|----------------|-----------------------------|--------------------|
 | Admin projects | `fragments/project_dialog.html` | `name` | `owners` on the owner search input; the `.modal-content` of the dialog carries `data-error-scope`, because that input sits outside the form | — |
-| Project description | `fragments/project_desc_form.html` | `desc` | — | — |
+| Project description | `fragments/project_desc_form.html`, `fragments/project_desc_dialog.html` | `desc` | — | — |
 | Members | `fragments/member_add_dialog.html`, `fragments/member_dialog.html` | `role` | `user` on the member search input; the `.modal-content` of the dialog that adds carries `data-error-scope`, because that input sits outside the form | — |
 | User searches | `fragments/member_add_dialog.html`, `fragments/project_dialog.html` (no form) | `q` (step 3) | — | — |
 | Work Items | `fragments/wi_form.html` | `kind`, `title`, `desc`, `parent`, `sprint`, `release`, `planstart`, `planend`, `starteddt`, `assignee` | — | — |

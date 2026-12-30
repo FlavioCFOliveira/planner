@@ -677,6 +677,7 @@ pub const QUERY_ROUTES: &[(&str, &str)] = &[
     ("GET", "/users/{id}/photo"),
     ("GET", "/tokens"),
     ("GET", "/admin/projects"),
+    ("GET", "/admin/projects/{p}"),
     ("GET", "/admin/user-search"),
     ("GET", "/admin/users"),
     ("GET", "/admin/audit"),
@@ -824,6 +825,22 @@ pub fn is_from_list(public: &PublicOrigin, headers: &HeaderMap, list: &str) -> b
 pub fn deleted_from(public: &PublicOrigin, headers: &HeaderMap, list: &str) -> Response {
     if sent_from(public, headers, list) == Some(false) {
         render::empty()
+    } else {
+        render::refresh()
+    }
+}
+
+/// The answer to a deletion offered by the list at the path `list` and by the page of what was
+/// deleted: `HX-Refresh` for the list, as [`deleted_from`]; for that page, which is gone, `HX-Redirect`
+/// to the list without a filter (FR-PRJ-031, FR-PRJ-040).
+#[must_use]
+pub fn deleted_with_page(
+    public: &PublicOrigin,
+    headers: &HeaderMap,
+    list: &'static str,
+) -> Response {
+    if sent_from(public, headers, list) == Some(false) {
+        render::redirect(HeaderValue::from_static(list))
     } else {
         render::refresh()
     }

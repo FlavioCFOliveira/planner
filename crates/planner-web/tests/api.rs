@@ -1207,6 +1207,8 @@ async fn website_only_operations_are_not_api_resources() {
         ("POST", "/projects"),
         ("DELETE", "/projects/demo"),
         ("GET", "/admin/projects"),
+        ("GET", "/admin/projects/demo"),
+        ("GET", "/admin/new-project"),
         ("POST", "/admin/projects"),
         ("GET", "/admin/users"),
         ("PATCH", "/admin/users/3"),

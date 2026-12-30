@@ -63,7 +63,7 @@ expression: "html::normalise(&out)"
 <div class="row g-2 align-items-center">
 <div class="col">
 <div class="page-pretitle">Profile</div>
-<h1 class="page-title">User #1</h1>
+<h1 class="page-title text-break">User #1</h1>
 </div>
 </div>
 </div>

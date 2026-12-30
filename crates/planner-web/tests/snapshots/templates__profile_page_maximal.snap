@@ -45,7 +45,15 @@ expression: "html::normalise(&out)"
 <div class="row flex-column flex-md-row flex-fill align-items-center">
 <div class="col">
 <nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
-<ul class="navbar-nav"></ul>
+<ul class="navbar-nav"><li class="nav-item">
+<a class="nav-link" href="/admin/projects"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">Projects</span></a>
+</li>
+<li class="nav-item active">
+<a class="nav-link" href="/admin/users" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-users" aria-hidden="true"></span></span><span class="nav-link-title">Users</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/admin/audit"><span class="nav-link-icon"><span class="icon ti ti-history" aria-hidden="true"></span></span><span class="nav-link-title">Audit log</span></a>
+</li></ul>
 </nav>
 </div><div class="col col-md-auto">
 <div class="navbar-side">
@@ -71,7 +79,7 @@ expression: "html::normalise(&out)"
 <div class="row g-2 align-items-center">
 <div class="col">
 <div class="page-pretitle">Profile</div>
-<h1 class="page-title">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1>
+<h1 class="page-title text-break">&#34;&#39;&#62;&#60;script&#62;alert(1)&#60;/script&#62;éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé</h1>
 </div>
 </div>
 </div>
