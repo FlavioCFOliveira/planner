@@ -19,7 +19,7 @@ On the item page of a Work Item, the list that holds its comments and the histor
 
 ### Administration pages
 
-The WEBSITE pages on which platform administrators manage the platform and that belong to no project, among them the administration list of projects, the administration list of users and the central audit log. See [overview.md](overview.md#administration-pages-and-audit-logs).
+The WEBSITE pages on which platform administrators manage the platform and that belong to no project, among them the administration list of projects, the administration page of each project, the administration list of users and the central audit log. See [overview.md](overview.md#administration-pages-and-audit-logs).
 
 ### AI agent
 
