@@ -1,8 +1,8 @@
 ---
 title: Multiple projects
 status: draft
-last-reviewed: 2026-12-29
-related: [overview.md, actors-and-roles.md, users-and-identity.md, audit-log.md, project-views.md, cli.md, kanban-boards.md]
+last-reviewed: 2026-12-30
+related: [overview.md, actors-and-roles.md, users-and-identity.md, audit-log.md, project-views.md, cli.md, kanban-boards.md, sprints.md]
 ---
 
 # Multiple projects
@@ -12,6 +12,8 @@ related: [overview.md, actors-and-roles.md, users-and-identity.md, audit-log.md,
 The platform supports multiple projects. Each project is isolated in its own database; a central database orchestrates the platform.
 
 On the WEBSITE, each user works in one project at a time, their current project. A project switcher, present on every page, moves the user between the projects they can access, and the WEBSITE home opens the Overview page of the current project ([Project list, current project and switcher](#project-list-current-project-and-switcher)). The requirements of that section were decided by the user on 2026-12-03, including the order of the project list and the confirmation of the choices first adopted as recommendations (former OQ-094 and OQ-095); the error page as the only page without the project switcher was decided the same day.
+
+Platform administrators manage the projects on a page of their own, the [administration list of projects](#administration-list-of-projects).
 
 ## Functional Requirements
 
@@ -40,14 +42,43 @@ On the WEBSITE, each user works in one project at a time, their current project.
   1. on a project page that is not an item page, the target page SHALL be the same page of the chosen project;
   2. on an item page, the target page SHALL be the list page of the item page's section in the chosen project (FR-PRJ-013); the identifier of the entity SHALL NOT be carried to the chosen project;
   3. on a page outside any project, the target page SHALL be the Overview page of the chosen project.
-- FR-PRJ-020: The target page of FR-PRJ-019 SHALL be shown in its initial state: the filter of the Work Item list and of Kanban boards (FR-VIEW-035), the filters of the Sprint list, of the Release list, of the tag list and of the member list (BR-SPR-004, BR-REL-003, BR-TAG-004, BR-ACC-004), the Sprint and Release filters of the Gantt chart (FR-VIEW-006), paging and other choices made on the page the user leaves SHALL NOT be carried to the chosen project, because they may designate entities of the project the user leaves. WHERE the target page is the board list page, FR-KBN-061 SHALL apply in the chosen project: the WEBSITE shows the board remembered for the chosen project, with the filter remembered for it, which designates entities of the chosen project only. Amended on 2026-12-10 under the user's directive of that date (OQ-122).
+- FR-PRJ-020: The target page of FR-PRJ-019 SHALL be shown in its initial state: the filter of the Work Item list and of Kanban boards (FR-VIEW-035), the filters of the Sprint list, of the Release list, of the tag list, of the member list and of the audit log of the project (BR-SPR-004, BR-REL-003, BR-TAG-004, BR-ACC-004, BR-AUD-003), the Sprint and Release filters of the Gantt chart (FR-VIEW-006), paging and other choices made on the page the user leaves SHALL NOT be carried to the chosen project, because they may designate entities of the project the user leaves. WHERE the target page is the board list page, FR-KBN-061 SHALL apply in the chosen project: the WEBSITE shows the board remembered for the chosen project, with the filter remembered for it, which designates entities of the chosen project only. Amended on 2026-12-10 under the user's directive of that date (OQ-122).
 - FR-PRJ-021: IF the user may not open the target page of FR-PRJ-019 in the chosen project, because their role in that project does not allow it or the page does not exist there, THEN the WEBSITE SHALL show the Overview page of the chosen project instead, which every user who can consult the project may open (FR-VIEW-020).
 - FR-PRJ-022: WHEN the user chooses, in the project switcher, the project of the page they are on, the WEBSITE SHALL leave the user on that page.
 - FR-PRJ-023: The remembered project, the current project, the project switcher and the WEBSITE home (FR-PRJ-014 to FR-PRJ-022) SHALL be offered by the WEBSITE only: the CLI SHALL NOT offer them (FR-CLI-006). The project list itself (FR-PRJ-011) is not WEBSITE-only.
 
+### Administration list of projects
+
+Directed by the user on 2026-12-30 with the lists of users and of the audit log (OQ-293). Every point of this subsection and of BR-PRJ-002 beyond that directive is a coordinator default, for the user to confirm (OQ-294 to OQ-299, OQ-302). The rules on creating and deleting a project do not change: FR-PRJ-005 to FR-PRJ-009, FR-ACC-015, FR-ACC-018, FR-ACC-021 and FR-ACC-022 apply as before.
+
+- FR-PRJ-024: The WEBSITE SHALL offer platform administrators the administration list of projects, which holds every project of the platform, filterable by the filter of BR-PRJ-002. Only platform administrators SHALL be able to read it; IF any other user requests it, whatever their project roles, THEN the system SHALL refuse the request. For each project, the list SHALL hold its `id`, by which the central audit log designates it (FR-AUD-008), its `name`, the role that the administrator holds in it, WHERE they hold one, the number of its members, and its owners, each by the name to display (FR-IDN-021, FR-IDN-030). It SHALL be a paged list (FR-PLT-023) in the order of FR-PRJ-011, by project name: ascending (`asc`), which is the order WHERE none is given, or descending (`desc`), the exact reverse. Its total SHALL count the projects that satisfy the filter (FR-PLT-025). It SHALL be offered by the WEBSITE only, being a platform-level operation (FR-AUTH-047, FR-CLI-006). It is another operation than the project list of FR-PRJ-011, which SHALL NOT change on any interface, nor SHALL the project list page (FR-PRJ-012) and the project switcher (FR-PRJ-018).
+- FR-PRJ-025: The address of the page SHALL carry the free text in the parameter `search`, in the [address form](project-views.md#address-form) of the Work Item list. IF a request gives the list more than one free text or any field, THEN the system SHALL refuse it, as FR-SPR-039 states, and the refusal SHALL name the free text or the field concerned (FR-PLT-010).
+- FR-PRJ-026: FR-SPR-040, FR-SPR-041, FR-SPR-043, FR-SPR-044 and FR-SPR-048 SHALL apply to the page of the administration list of projects, with the project in the place of the Sprint and FR-PRJ-008 in the place of FR-SPR-013, and with these differences:
+  - the heading is `Projects` and the control that creates is `New project`;
+  - the page has no selector, because a project has no state or type that divides the list, and the filter bar offers no field: it holds the free text, the control that clears the filter, the confirm action `Filter` and the Cancel action, and suggests nothing;
+  - the order control shows `Name A to Z` (`order=asc`) or `Name Z to A` (`order=desc`), the order of FR-PRJ-024;
+  - the list opens at an address that carries no filter and no order (FR-PLT-041), that is, with every project, from A to Z;
+  - the messages of an empty list are `No projects yet`, with the control `New project`, and `No projects match this filter`, with the control `Clear filter`.
+- FR-PRJ-027: Each row SHALL show its project on two lines:
+  - on the first line, the icon of the projects, hidden from assistive technology, and the `name`, as a link to the project's Overview page (FR-VIEW-019);
+  - on the second line, the `id`, written `#<id>`; the number of members, written `<n> members`, or `1 member`; and `Owners:` followed by the names to display of the owners, in the order of FR-ACC-020, cut to one line, all of them being on the project's member list;
+  - on the right, WHERE the administrator holds a role in the project, `Your role` with that role in text, so that colour is never the only information, and the action `Delete`.
+- FR-PRJ-028: FR-SPR-047 SHALL apply to the rows, with the project's Overview page in the place of the item page of the Sprint: choosing a row, or pressing the Enter key WHILE it has the focus, opens that page, and choosing it with the Ctrl, Cmd or Shift key held, or with the middle button of the pointer, opens it in a new browser tab.
+- FR-PRJ-029: WHEN the administrator chooses `New project`, the WEBSITE SHALL open in a modal dialog over the page the form that creates a project. The page SHALL NOT show this form outside the dialog. The form SHALL offer the `name`, stating the rule of FR-PRJ-005 and that the name cannot be changed later (FR-PRJ-007); the owners chosen; the administrator user search (FR-ACC-021); and the actions `Create` and Cancel. It SHALL follow these rules:
+  - no owner is chosen WHEN the dialog opens; WHILE none is, the form states `No owner chosen yet.`;
+  - the administrator can choose several users, each from the result of the search. The users chosen SHALL be shown apart from the result, by the name to display, and SHALL stay chosen WHEN the administrator searches again, whatever the new result holds;
+  - a user already chosen SHALL NOT be offered in the result; the administrator SHALL be able to remove each user chosen, who can then be found and chosen again;
+  - WHEN a user is added to or removed from the owners, the WEBSITE SHALL announce it to assistive technology, with the user's name to display. After an addition, the focus SHALL return to the search field; after a removal, it SHALL go to the next owner chosen or, WHERE there is none, to the search field;
+  - `Create` SHALL create the project with every user chosen as `owner`, and with no other. A request with no owner SHALL still be refused (FR-ACC-015).
+
+  FR-KBN-067 SHALL apply to the dialog, reading "list" for "board": in particular, IF the request is refused, for example under FR-PRJ-005, FR-PRJ-006, FR-ACC-015 or FR-ACC-022, THEN the dialog SHALL stay open, SHALL show the refusal and SHALL keep the `name` and the owners chosen. A search refused under FR-ACC-020 SHALL show its refusal in the dialog and SHALL keep them too.
+- FR-PRJ-030: `Delete` SHALL keep its confirmation dialog (FR-PLT-019), which SHALL name the project, with its `id`, and SHALL state that its Work Items, boards, comments and audit log are deleted, that its members lose their roles in it, and that this cannot be undone (FR-PRJ-009).
+- FR-PRJ-031: FR-SPR-050 SHALL apply to the list after a creation or a deletion, and to a refused deletion, with the project in the place of the Sprint.
+
 ## Business Rules
 
 - BR-PRJ-001: Tags, comments, boards, Sprints, Releases and Work Item identifiers are per project ([tags.md](tags.md), [comments.md](comments.md), [kanban-boards.md](kanban-boards.md), [sprints.md](sprints.md), [releases.md](releases.md), [work-items.md](work-items.md)).
+- BR-PRJ-002: The administration list of projects has one filter with one optional criterion, the free text `search`, which selects the projects whose `name` contains it, under the rules of FR-VIEW-041 with `name` in the place of `title`. Thus the text is trimmed, an empty text is treated as absent, letter case is ignored, and `#` followed only by digits selects instead only the project with that `id`. The owners are not searched. WHERE no free text is given, the list holds every project. Coordinator default (OQ-295).
 
 ## Use Cases
 
@@ -103,6 +134,20 @@ Acceptance criteria:
 - Given a user with the `member` role, when they edit the project `desc`, then the request is refused; when an `owner` edits it, then the change is accepted.
 - Given a project with members who hold active tokens, when an administrator deletes it, then its database is dropped, its roles are removed, the deletion is recorded in the central audit log, and the members' tokens remain active for their other projects.
 
+Administration list of projects:
+
+- Given projects #1 `web`, #2 `api` and #3 `web_app`, when a platform administrator opens the administration list of projects from the administration navigation, then the address carries neither a filter nor an order, `api`, `web` and `web_app` are shown in this order, the order control reads `Name A to Z`, and the page shows no selector; when they choose the order control, then `web_app`, `web` and `api` are shown and the address carries `order=desc` (FR-PRJ-024, FR-PRJ-026).
+- Given the same projects, when the administrator filters the list with ` WEB `, then `web` and `web_app` are shown and the pagination block states 2 records; with `#2`, then `api` only; with `#99` or `xyz`, then the list shows `No projects match this filter` and `Clear filter`, and nothing is refused (BR-PRJ-002, FR-PRJ-026).
+- Given an address of the list that carries two free texts, or the field `state`, when the administrator opens it, then the request is refused, and the refusal names what it refuses (FR-PRJ-025).
+- Given a user who holds the `owner` role in every project and is not a platform administrator, when they request the administration list of projects, then the request is refused; when they open the project list page, then it shows their projects as before (FR-PRJ-024).
+- Given project #1 `web` with 12 members, of whom `Rui Costa` and `Ana Silva` are owners, when an administrator who holds the `viewer` role in it opens the list, then its row shows `web`, `#1`, `12 members`, `Owners: Ana Silva, Rui Costa`, `Your role` with `viewer`, and `Delete`; an administrator who holds no role in it sees no `Your role`; the row of a project with one member shows `1 member` (FR-PRJ-027).
+- Given the list, when the administrator chooses the row of `web` outside its links and controls, or presses Enter while it has the focus, then the Overview page of `web` opens; with Ctrl held, then it opens in a new browser tab (FR-PRJ-028).
+- Given the dialog that creates a project, when the administrator searches `ana` and chooses `Ana Silva`, then searches `rui` and chooses `Rui Costa`, then both are shown as owners; when the administrator searches `ana` again, then `Ana Silva` is not in the result; when they enter the `name` `docs` and choose `Create`, then the project `docs` exists with both as `owner`, the dialog closes, and the list is shown again at the same address with `docs` in its place, WHERE the filter and the page hold it (FR-PRJ-029, FR-PRJ-031).
+- Given the same dialog with `Ana Silva` and `Rui Costa` chosen, when the administrator removes `Rui Costa` and searches `rui`, then `Rui Costa` is in the result again (FR-PRJ-029).
+- Given the same dialog with two owners chosen, when the administrator chooses `Create` with the `name` of another project, or `2web`, then the dialog stays open, shows the refusal and keeps the `name` and both owners; with no owner chosen, then the request is refused under FR-ACC-015; when the administrator chooses Cancel, then no project is created and the list is unchanged (FR-PRJ-029).
+- Given the list, when the administrator chooses `Delete` on the row of `web`, then a dialog names `web` and `#1` and states what is deleted; when they choose Cancel, then nothing changes; when they confirm, then `web` leaves the list and the number of records falls by 1 (FR-PRJ-030, FR-PRJ-031).
+- Given a platform with no project, when the administrator opens the list, then it shows `No projects yet` and `New project`, and the pagination block states 0 records and 0 pages (FR-PRJ-026).
+
 ## Glossary References
 
-[Project](glossary.md#project), [Project database](glossary.md#project-database), [Central database](glossary.md#central-database), [Project list](glossary.md#project-list), [Project page](glossary.md#project-page), [Item page](glossary.md#item-page), [Remembered project](glossary.md#remembered-project), [Current project](glossary.md#current-project), [Project switcher](glossary.md#project-switcher), [Error page](glossary.md#error-page), [WEBSITE home](glossary.md#website-home), [Overview page](glossary.md#overview-page).
+[Project](glossary.md#project), [Project database](glossary.md#project-database), [Central database](glossary.md#central-database), [Project list](glossary.md#project-list), [Administration pages](glossary.md#administration-pages), [Project page](glossary.md#project-page), [Item page](glossary.md#item-page), [Remembered project](glossary.md#remembered-project), [Current project](glossary.md#current-project), [Project switcher](glossary.md#project-switcher), [Error page](glossary.md#error-page), [WEBSITE home](glossary.md#website-home), [Overview page](glossary.md#overview-page).

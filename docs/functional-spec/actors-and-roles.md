@@ -1,7 +1,7 @@
 ---
 title: Actors and roles
 status: draft
-last-reviewed: 2026-12-29
+last-reviewed: 2026-12-30
 related: [users-and-identity.md, cli-authentication.md, multi-project.md, comments.md, audit-log.md, overview.md, cli.md, work-items.md, sprints.md, tags.md, kanban-boards.md]
 ---
 
@@ -68,9 +68,9 @@ Directed by the user on 2026-12-29 together with the [list of tags](tags.md#tag-
 ### Platform administrator
 
 - FR-ACC-006: The platform administrator SHALL have full privileges on the platform, including in every project.
-- FR-ACC-007: The platform administrator SHALL be able to create and delete projects, manage users, assign roles in any project and access every project. Managing users consists of deactivating and reactivating users ([users-and-identity.md](users-and-identity.md#deactivation)) and granting and removing platform administrator status.
+- FR-ACC-007: The platform administrator SHALL be able to create and delete projects, manage users, assign roles in any project and access every project. Managing users consists of deactivating and reactivating users ([users-and-identity.md](users-and-identity.md#deactivation)) and granting and removing platform administrator status. The WEBSITE offers these operations on the [administration list of projects](multi-project.md#administration-list-of-projects) and on the [administration list of users](users-and-identity.md#administration-list-of-users), which only platform administrators can read (FR-PRJ-024, FR-IDN-035).
 - FR-ACC-010: Only platform administrators SHALL be able to create projects.
-- FR-ACC-015: WHEN a platform administrator creates a project, the system SHALL require the administrator to name at least one user as `owner` of that project. The administrator SHALL pick the initial `owner` through the administrator user search of FR-ACC-021.
+- FR-ACC-015: WHEN a platform administrator creates a project, the system SHALL require the administrator to name at least one user as `owner` of that project. The administrator SHALL pick the initial `owner` through the administrator user search of FR-ACC-021. The form is that of FR-PRJ-029, in which several users can be chosen.
 - FR-ACC-021: A platform administrator SHALL be able to search the active (not deactivated) users outside any project, so that they can pick the initial `owner` of a project under FR-ACC-015. This search SHALL follow the rules of the project user search for the result and for deactivated users (FR-ACC-019) and for matching, trimming, minimum term length, ordering and the 20-user limit (FR-ACC-020). Only platform administrators SHALL be able to use it; users who are not platform administrators SHALL NOT be able to use it, whatever their project roles. It SHALL be offered on the WEBSITE, where projects are created; it is a platform-level operation, so a token SHALL NOT give access to it (FR-AUTH-047) and the CLI SHALL NOT offer it (FR-CLI-006).
 - FR-ACC-011: The system SHALL allow several users to be platform administrators at the same time.
 - FR-ACC-012: The first platform administrator SHALL be designated by a server configuration value that holds that user's IdP user id.
@@ -100,6 +100,7 @@ Directed by the user on 2026-12-29 together with the [list of tags](tags.md#tag-
 | Log in from the CLI; create setup tokens; list and revoke one's own tokens ([cli-authentication.md](cli-authentication.md)) | Yes | Yes | Yes | Yes |
 | Edit another user's profile (WEBSITE only) | No | No | No | Yes |
 | Create and delete projects | No | No | No | Yes |
+| Read the administration lists of projects and of users (FR-PRJ-024, FR-IDN-035; WEBSITE only) | No | No | No | Yes |
 | Manage users and administrator status; read the central audit log | No | No | No | Yes |
 
 The role columns apply alike on the WEBSITE and through a token (FR-AUTH-008). The Administrator column applies on the WEBSITE only: through a token, a platform administrator holds in each project only the permissions of the role they hold there, and none in a project where they hold no role (FR-AUTH-046).

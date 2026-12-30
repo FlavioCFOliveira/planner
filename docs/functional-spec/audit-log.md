@@ -1,8 +1,8 @@
 ---
 title: Audit log
 status: draft
-last-reviewed: 2026-12-27
-related: [cli-authentication.md, multi-project.md, actors-and-roles.md, work-items.md, sprints.md, releases.md, kanban-boards.md, overview.md, project-views.md, tags.md]
+last-reviewed: 2026-12-30
+related: [cli-authentication.md, multi-project.md, actors-and-roles.md, work-items.md, sprints.md, releases.md, kanban-boards.md, overview.md, project-views.md, tags.md, users-and-identity.md, cli.md]
 ---
 
 # Audit log
@@ -23,8 +23,8 @@ The audit log records which state changes users make, through the WEBSITE or the
 - FR-AUD-009: The creation, modification and deletion of Sprints and Releases SHALL be recorded, with `entity` `sprint` and `release` respectively.
 - FR-AUD-010: A project's audit log SHALL be readable by every user who holds a role in that project (`owner`, `member` or `viewer`) and by platform administrators.
 - FR-AUD-011: The central audit log SHALL be readable only by platform administrators.
-- FR-AUD-012: A project's audit log SHALL be readable through the WEBSITE and through the CLI. The central audit log SHALL be readable only through the WEBSITE, because platform operations are excluded from the CLI (FR-CLI-006).
-- FR-AUD-022: On the WEBSITE, the item page of a Work Item SHALL show the entries of the project's audit log with `entity` `workitem` whose `entityid` is that Work Item, as the history of its changes ([project-views.md](project-views.md#activity), FR-VIEW-079 to FR-VIEW-088). They SHALL be readable there by the users who may read the project's audit log (FR-AUD-010), and by no other. Reading them SHALL NOT be recorded (FR-AUD-003). The words of the history are those of FR-VIEW-085 and FR-VIEW-086; the descriptions of FR-AUD-008 and the project audit log page SHALL NOT change. This requirement SHALL apply to the WEBSITE only and SHALL change neither the WEB API nor the CLI. That the page includes the history was decided by the user on 2026-12-27 (OQ-203); the rest is a coordinator default (OQ-211, OQ-214).
+- FR-AUD-012: A project's audit log SHALL be readable through the WEBSITE and through the CLI. The central audit log SHALL be readable only through the WEBSITE, because platform operations are excluded from the CLI (FR-CLI-006). The list that each interface gives, with its filter, is specified in [Audit log list](#audit-log-list).
+- FR-AUD-022: On the WEBSITE, the item page of a Work Item SHALL show the entries of the project's audit log with `entity` `workitem` whose `entityid` is that Work Item, as the history of its changes ([project-views.md](project-views.md#activity), FR-VIEW-079 to FR-VIEW-088). They SHALL be readable there by the users who may read the project's audit log (FR-AUD-010), and by no other. Reading them SHALL NOT be recorded (FR-AUD-003). The words of the history are those of FR-VIEW-085 and FR-VIEW-086; the history SHALL change neither the descriptions of FR-AUD-008 nor the page of the project audit log, which is specified in [Audit log list](#audit-log-list). This requirement SHALL apply to the WEBSITE only and SHALL change neither the WEB API nor the CLI. That the page includes the history was decided by the user on 2026-12-27 (OQ-203); the rest is a coordinator default (OQ-211, OQ-214).
 - FR-AUD-014: The system SHALL record one entry for each object that an operation creates, modifies or deletes, including objects affected as a consequence of another object's change. This rule SHALL apply to project audit logs and to the central audit log alike. In particular:
   - deleting a Work Item records a `delete` entry for the Work Item, a `delete` entry for each of its comments, and a `modify` entry for each child whose `parent` is cleared and for each Work Item at the other end of a removed blocking link;
   - deleting a tag records a `delete` entry for the tag, a `modify` entry with `entity` `workitem` for each Work Item it is removed from, and a `modify` entry with `entity` `board` for each board that loses a column;
@@ -45,6 +45,28 @@ Decided by the user on 2026-12-07, from friction F7 of the AI-agent runs recorde
 - FR-AUD-020: The system SHALL record and return the `createddt` of every entry, in every project audit log and in the central audit log, with millisecond precision (FR-PLT-009).
 - FR-AUD-021: WHEN a card is moved on a Kanban board (FR-KBN-007), the `modify` entry with `entity` `workitem` of the move SHALL list, in addition to the fields of the Work Item that the move changed (its tags and, on a close or reopen, its `closeddt`), the board column of the card, with the board, the source column as previous value and the target column as new value. Decided by the user on 2026-12-07 (OQ-114): recording only the changed tags and `closeddt`, the column being derivable from the tags, was considered and rejected.
 
+### Audit log list
+
+Directed by the user on 2026-12-30 with the lists of projects and of users (OQ-293). Every point of this subsection and of BR-AUD-003 beyond that directive is a coordinator default, for the user to confirm (OQ-294 to OQ-296, OQ-300, OQ-302). Who can read each audit log does not change (FR-AUD-010 to FR-AUD-012), nor does what an entry records.
+
+- FR-AUD-023: The list of the entries of an audit log SHALL be filterable by the filter of BR-AUD-003: that of a project's audit log on the WEBSITE, in the WEB API and in the CLI, and that of the central audit log on the WEBSITE only (FR-AUD-012). It SHALL be a paged list (FR-PLT-023) ordered by the `id` of the entries, ascending (`asc`), which is the order WHERE none is given, on every interface, or descending (`desc`). Its total SHALL count the entries that satisfy the filter (FR-PLT-025). In the WEB API and in the address of the WEBSITE, the filter SHALL be carried by the parameters `action` and `search`, in the [address form](project-views.md#address-form) of the Work Item list.
+- FR-AUD-024: FR-SPR-039 SHALL apply to the refusals of the list, with the field `action` in the place of `state`: they name the value refused and state the values `create`, `modify` and `delete`. For a project's audit log, the refusal SHALL be the same on the WEBSITE, in the WEB API and in the CLI (FR-PLT-034).
+- FR-AUD-025: On the WEBSITE, FR-SPR-040 to FR-SPR-044 and FR-SPR-048 SHALL apply to the page of a project's audit log and to that of the central audit log, with the entry in the place of the Sprint and the `action` in the place of the `state`, and with these differences:
+  - the heading is `Audit log` for a project and `Central audit log` for the central one, and the page has no control that creates;
+  - the selector offers `Created`, `Modified`, `Deleted` and `All`, in this order, for the `action` `create`, `modify` and `delete` and for no `action`; the number of `All` is the sum of the other three; and the filter bar offers `action` as its only field, with the values `create`, `modify` and `delete`;
+  - the order control shows `Newest first` (`order=desc`) or `Oldest first` (`order=asc`), by the `id` of the entries;
+  - the entry `Audit log` of the project's navigation, that of the administration navigation and that of the administration menu in the header (FR-PLT-041) SHALL each open the log at an address that carries `order=desc` and no filter, that is, with every entry, the newest first. An address that carries no order still shows the oldest first (FR-AUD-023);
+  - the messages of an empty list are `No entries yet` and `No entries match this filter`, the second with the control `Clear filter`.
+- FR-AUD-026: Each row SHALL show its entry as follows:
+  - on the first line, an icon that differs for each `action`, hidden from assistive technology, and the description of FR-AUD-008, unchanged, whose first word, `created`, `modified` or `deleted`, tells the `action` in text, so that neither the colour nor the icon is the only information;
+  - on the second line, the `createddt` in the format of FR-PLT-008; the name to display of the user who performed the operation (FR-IDN-021, FR-IDN-030), whole, never cut; and `Device` followed by the `deviceid`, whole;
+  - below them, WHERE the entry has `changes`, one line for each field changed, in the order in which the entry holds them (FR-AUD-017 to FR-AUD-019, FR-AUD-021): the name of the field with its previous and its new value, an absent value reading `none`; or, for a long-text field, its name followed by `changed`. Assistive technology SHALL be told which value is the previous one and which the new one. A colour SHALL be shown as a swatch with its value `#RRGGBB` in text. For the card order of a column, the line names the column.
+
+  WHERE the changes of an entry take more than six lines, the row SHALL show the first six and a control `Full changes`, which shows them all and whose accessible name states the object of the entry.
+- FR-AUD-027: The rows SHALL offer no action and no link: the objects that they name may no longer exist, and entries cannot be changed (FR-AUD-006). Choosing a row, with any button or key held, and pressing the Enter key WHILE it has the focus SHALL do nothing, for every user. The other rules of FR-SPR-047 SHALL apply to the rows: selecting text, reaching each row with the keyboard, the arrow keys, and the Enter key on a control of a row, such as `Full changes`.
+- FR-AUD-028: WHEN the user comes back to the page with the Back or the Forward control of the browser, the rows and the numbers SHALL show the current data, as FR-SPR-050 states. Every user who may read the log (FR-AUD-010, FR-AUD-011) SHALL see the same rows, numbers, filter and order. Reading, filtering and paging the list SHALL NOT be recorded (FR-AUD-003).
+- FR-AUD-029: FR-AUD-025 to FR-AUD-028 SHALL apply to the WEBSITE only; the list of a project's audit log, its filter and its order (FR-AUD-023, FR-AUD-024, BR-AUD-003) SHALL be the same through the WEB API and the CLI ([cli.md](cli.md), FR-CLI-029).
+
 ### Deprecated requirements
 
 - FR-AUD-004 (DEPRECATED 2026-12-07): Superseded by FR-AUD-017, FR-AUD-018 and FR-AUD-019. It required that the audit log store no changed data, no before or after values, and record only which change was made.
@@ -53,6 +75,11 @@ Decided by the user on 2026-12-07, from friction F7 of the AI-agent runs recorde
 
 - BR-AUD-001: The audit log is append-only. The sole exception is the deletion of a project, which removes that project's audit log with its database (FR-AUD-013).
 - BR-AUD-002: The audit log is the only place where the `DEVICE-ID` is stored. See [cli-authentication.md](cli-authentication.md#device-id).
+- BR-AUD-003: The list of the entries of an audit log has one filter, with the same meaning for a project's audit log and for the central one and, for the former, on the WEBSITE, in the WEB API and in the CLI. It has two criteria, both optional: `action`, which is `create`, `modify` or `delete`, in exactly this letter case; and one free text, `search`, trimmed (FR-PLT-006) and treated as absent when empty, with no minimum length:
+  - `#` followed only by the digits `0` to `9` selects the entries whose `entityid` is that number, whatever their `entity`: `#44` selects those of Work Item #44, of comment #44 and of Sprint #44 alike;
+  - any other text selects the entries of the users whose present name to display (FR-IDN-021) contains it, ignoring differences of letter case and of accents or other diacritics, as FR-ACC-020 does. These are the users who performed the operations, those deactivated or without a role in the project included. A text that matches no user gives no entry and is not refused.
+
+  The `email` of a user is not searched, because the list does not show it and a reader of a project's audit log could otherwise test the `email` of a person who is not a member of the project. A user with neither a `displayname` nor a `name` has no name to display to search (FR-IDN-031), so the free text cannot select their entries. The descriptions, the values in `changes`, the `deviceid` and the date-times are not searched. WHERE both criteria are given, an entry is in the list only when it satisfies both. WHERE none is given, the list holds every entry. Coordinator default (OQ-295).
 
 ## Inputs / Outputs
 
@@ -91,6 +118,19 @@ Decided by the user on 2026-12-07, from friction F7 of the AI-agent runs recorde
 - Given a Work Item #44 with a `create` entry and two `modify` entries, and a comment on it with a `create` entry, when a `viewer` opens the item page of #44, then its history shows the three entries of #44 and not that of the comment, and no audit entry is written (FR-AUD-022, FR-AUD-003).
 - Given a user who is not an administrator, when they try to read the central audit log, then the request is refused.
 
+Audit log list:
+
+- Given a project audit log with entry 1, `create` of Work Item #44 by `ana`; entry 2, `modify` of Work Item #44 by `José Ribeiro`; entry 3, `create` of Sprint #44 by `ana`; and entry 4, `delete` of comment #5 by `José Ribeiro`, when a user lists it with the `action` `modify` through the WEBSITE, the WEB API or the CLI, then each gives entry 2 only and the total 1; with the free text `#44`, entries 1, 2 and 3; with `JOSE`, entries 2 and 4; with ` ana ` and the `action` `create`, entries 1 and 3; with `#99`, `xyz`, `title` or an `email`, no entry and the total 0, and no refusal; with no filter and no order, the four, the lowest `id` first (BR-AUD-003, FR-AUD-023).
+- Given an entry by a user who has since been deactivated, or who no longer holds a role in the project, when a `viewer` searches the log for that user's name to display, then the list holds the entry (BR-AUD-003).
+- Given a project, when a user lists its audit log with the `action` `Create`, `created` or an empty one, through the WEBSITE, the WEB API or the CLI, then each request is refused, and the refusal names `action` and the value given and states `create`, `modify` and `delete`; when the request gives two free texts or the field `entity`, then it is refused in the same way on the three (FR-AUD-024).
+- Given a user who holds no role in a project, when they list its audit log with an `action` that is not valid, then the request is refused for lack of permission, as it is with no filter (FR-AUD-010, FR-PLT-034).
+- Given the same four entries, when a user chooses `Audit log` in the project's navigation, then the address carries `order=desc` and no filter, entries 4, 3, 2 and 1 are shown in this order, the order control reads `Newest first`, and the selector shows `Created` 2, `Modified` 1, `Deleted` 1 and `All` 4, marked as current; when the user then applies the free text `#44`, then it shows `Created` 2, `Modified` 1, `Deleted` 0 and `All` 3 (FR-AUD-025).
+- Given a central audit log with the `create` entry of project #5, when an administrator opens it from the administration navigation, then the newest entries come first, and the free text `#5` shows the row `created project #5` with the other entries whose `entityid` is 5 (FR-AUD-025, FR-AUD-026).
+- Given an entry of 30 December 2026 at 14:05:10.123 UTC by `ana` through the WEBSITE, which changed the `title` of Work Item #44 from `Login page` to `Sign-in page`, its `desc`, and its `sprint` from none to #2, when a user opens the log, then its row shows `modified work item #44`; `2026-12-30 14:05:10 UTC`, `ana` and `Device GUI`; and three lines, with `title`, `Login page` and `Sign-in page`, with `desc changed`, and with `sprint`, `none` and `#2`; the row of a `create` entry has no such line (FR-AUD-026).
+- Given a `modify` entry whose changes take nine lines, when a user opens the log, then its row shows six of them and `Full changes`; when the user chooses that control, then the nine are shown; the row of an entry whose changes take six lines has no such control (FR-AUD-026).
+- Given the page, when a user chooses a row, with or without Ctrl held, or presses Enter while it has the focus, then nothing opens; when the user presses Down, then the next row has the focus (FR-AUD-027).
+- Given a project audit log with no entry, when a user opens it, then it shows `No entries yet`; given one with entries of which none is a deletion, when the user chooses `Deleted`, then it shows `No entries match this filter` and `Clear filter` (FR-AUD-025).
+
 ## Glossary References
 
-[Audit log](glossary.md#audit-log), [`DEVICE-ID`](glossary.md#device-id), [Central database](glossary.md#central-database), [Activity](glossary.md#activity).
+[Audit log](glossary.md#audit-log), [`DEVICE-ID`](glossary.md#device-id), [Central database](glossary.md#central-database), [Activity](glossary.md#activity), [Administration pages](glossary.md#administration-pages).
