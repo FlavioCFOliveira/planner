@@ -52,8 +52,8 @@ fn a_render_allocates_at_most_once() {
     crate::every_template!(typical);
     count!("login", &t::layout::Login::default());
     count!(
-        "admin_project_form",
-        &t::admin::AdminProjectForm { csrf_token: CSRF }
+        "project_dialog",
+        &t::admin::ProjectDialog { csrf_token: CSRF }
     );
     count!("oauth_refused", &t::oauth::RefusedPage);
     // The benchmarked pages, at their volumes.

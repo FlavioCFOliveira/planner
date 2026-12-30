@@ -15,8 +15,9 @@ use crate::{rules_support, support};
 
 use planner_business_contracts::dto::{
     BoardReadInput, ColumnOrderInput, NewBoardInput, NewCommentInput, NewReleaseInput,
-    NewSprintInput, NewTagInput, ReleaseInput,
+    NewSprintInput, NewTagInput, PlanningListInput, ReleaseInput,
 };
+use planner_business_contracts::services::audit::IAuditService as _;
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::comments::ICommentService;
 use planner_business_contracts::services::registry::IServices;
@@ -339,6 +340,9 @@ async fn fr_plt_023_025_026_every_list_by_offset_over_http() {
                 Some("releases") => Some("FR-REL-031"),
                 Some("tags") => Some("FR-TAG-022"),
                 Some("members") => Some("FR-ACC-028"),
+                Some("audit") => Some("FR-AUD-024"),
+                Some("boards") => Some("FR-KBN-085"),
+                Some("projects") => Some("FR-PRJ-032"),
                 _ => None,
             };
             let (status, body) = api(&env, &owner, &format!("{path}?after=1")).await;
@@ -657,16 +661,13 @@ fn between<'h>(html: &'h str, start: &str, end: &str) -> &'h str {
         .0
 }
 
-/// The rows of the list of `html`: those of a list of Sprints, Releases, tags or members (FR-SPR-045,
-/// FR-TAG-024, FR-ACC-030), else those of the first table.
+/// The rows of the list of `html`, which every list but that of Work Items has (FR-SPR-045,
+/// FR-PLT-041).
 #[track_caller]
 fn rows(html: &str) -> usize {
-    if html.contains(" data-plan-list ") {
-        return between(html, " data-plan-list ", "</section>")
-            .matches("<li class=\"wi-row\" data-plan-row ")
-            .count();
-    }
-    between(html, "<tbody", "</tbody>").matches("<tr>").count()
+    between(html, " data-plan-list ", "</section>")
+        .matches("<li class=\"wi-row\" data-plan-row ")
+        .count()
 }
 
 /// The Work Item ids of the rows of the Work Item list page `html` (FR-VIEW-049).
@@ -927,6 +928,153 @@ async fn fr_plt_027_032_every_list_page_and_its_writes() {
     env.stop().await;
 }
 
+/// BR-AUD-003, BR-KBN-008, BR-PRJ-003 (FR-AUD-023, FR-KBN-085, FR-PRJ-032): on MariaDB, `/api/v1`
+/// applies the filter and the order of the lists of audit entries, boards and projects as the WEBSITE's
+/// caller gets them from the business layer; only the order of the audit log, when none is given,
+/// differs; and both get the same refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lists_of_entries_boards_and_projects_are_filtered_on_the_database() {
+    let env = Env::start().await;
+    boards(&env, 3).await;
+    tags(&env, 2).await;
+    env.server
+        .create_project(&env.admin.session, "other", &[env.member.id])
+        .await;
+    let token = env.token(env.member.id).await;
+    let services = env.services();
+    let session = &env.member.caller;
+    let p = format!("/projects/{PROJECT}");
+    let ids = |items: &[Value]| -> Vec<u64> {
+        let ids = items.iter().map(|item| item["id"].as_u64());
+        ids.map(|id| id.expect("an id")).collect()
+    };
+    let input = |query: &str| {
+        let mut input = PlanningListInput::default();
+        for (key, value) in query.split('&').filter_map(|pair| pair.split_once('=')) {
+            let value = value.replace("%23", "#").replace('+', " ");
+            match key {
+                "order" => input.page.order = Some(value),
+                "limit" => input.page.limit = Some(value),
+                _ => input.filter.pairs.push((key.to_owned(), value)),
+            }
+        }
+        input
+    };
+
+    let today = env.audit().await.len() as u64;
+    for (query, some) in [
+        ("order=asc", true),
+        ("order=desc&limit=2", true),
+        ("order=asc&action=create", true),
+        ("order=asc&action=delete", false),
+        ("order=asc&search=%231", true),
+        ("order=asc&search=OLGA", true),
+        ("order=desc&search=mario", true),
+        ("order=asc&search=nobody", false),
+        ("order=asc&from=1000-01-01&to=9999-12-31", true),
+        ("order=asc&to=2000-01-01", false),
+        ("order=asc&from=2000-01-01&action=create&search=olga", true),
+    ] {
+        let (items, total, ..) = api_page(&env, &token, &format!("{p}/audit?{query}")).await;
+        let view = services
+            .audit()
+            .project_audit(session, PROJECT, &input(query))
+            .await
+            .expect("audit");
+        let same: Vec<u64> = view
+            .page
+            .items
+            .iter()
+            .map(|view| view.entry.id.get().into())
+            .collect();
+        assert_eq!(ids(&items), same, "{query}");
+        assert_eq!(total, u64::from(view.page.total), "{query}");
+        assert_eq!(!items.is_empty(), some, "{query}");
+    }
+    // Without an order: the oldest first here, the newest first there (FR-PLT-035).
+    let (items, total, ..) = api_page(&env, &token, &format!("{p}/audit")).await;
+    assert_eq!(total, today);
+    let mut newest = ids(&items);
+    assert!(newest.is_sorted(), "{newest:?}");
+    newest.reverse();
+    let view = services
+        .audit()
+        .project_audit(session, PROJECT, &input(""))
+        .await
+        .expect("audit");
+    let shown: Vec<u64> = view
+        .page
+        .items
+        .iter()
+        .map(|view| view.entry.id.get().into())
+        .collect();
+    assert_eq!(shown, newest);
+
+    let names = |items: &[Value]| -> Vec<String> {
+        let names = items.iter().map(|item| item["name"].as_str());
+        names.map(|name| name.expect("a name").to_owned()).collect()
+    };
+    for (path, query, found) in [
+        (
+            format!("{p}/boards"),
+            "",
+            vec!["board-001", "board-002", "board-003"],
+        ),
+        (
+            format!("{p}/boards"),
+            "search=BOARD&order=desc&limit=1",
+            vec!["board-003"],
+        ),
+        (format!("{p}/boards"), "search=2", vec!["board-002"]),
+        (format!("{p}/boards"), "search=x", vec![]),
+        ("/projects".to_owned(), "order=desc", vec!["other", PROJECT]),
+        ("/projects".to_owned(), "search=+OTH+", vec!["other"]),
+        ("/projects".to_owned(), "search=%231", vec![]),
+    ] {
+        let (items, ..) = api_page(&env, &token, &format!("{path}?{query}")).await;
+        let mut found: Vec<String> = found.into_iter().map(str::to_owned).collect();
+        if path == "/projects" && query == "order=desc" {
+            found.sort_by(|a, b| b.cmp(a));
+        }
+        assert_eq!(names(&items), found, "{path}?{query}");
+    }
+
+    // The refusals name the field, the requirement and, where there is one, the value.
+    for (path, errors) in [
+        (
+            format!("{p}/audit?action=Create"),
+            json!([{"field": "action", "code": "MALFORMED", "requirement": "FR-AUD-024",
+                    "value": "Create"}]),
+        ),
+        (
+            format!("{p}/audit?from="),
+            json!([{"field": "from", "code": "MALFORMED", "requirement": "FR-AUD-024",
+                    "value": ""}]),
+        ),
+        (
+            format!("{p}/audit?from=2026-12-30&to=2026-12-29"),
+            json!([{"field": "from", "code": "END_BEFORE_START", "requirement": "FR-AUD-024",
+                    "value": "2026-12-30"},
+                   {"field": "to", "code": "END_BEFORE_START", "requirement": "FR-AUD-024",
+                    "value": "2026-12-29"}]),
+        ),
+        (
+            format!("{p}/boards?search=a&search=b"),
+            json!([{"field": "search", "code": "SINGLE_VALUE", "requirement": "FR-KBN-085"}]),
+        ),
+        (
+            "/projects?search=a&search=b".to_owned(),
+            json!([{"field": "search", "code": "SINGLE_VALUE", "requirement": "FR-PRJ-032"}]),
+        ),
+    ] {
+        let (status, body) = api(&env, &token, &path).await;
+        assert_eq!(status, 400, "{path}: {body}");
+        assert_eq!(body["code"], "VALIDATION_FAILED", "{path}");
+        assert_eq!(body["errors"], errors, "{path}");
+    }
+    env.stop().await;
+}
+
 /// The ids of the rows of `html`, the page of a list of Sprints, Releases, tags or members, in order.
 fn planning_ids(html: &str) -> Vec<u64> {
     html.split("<li class=\"wi-row\" data-plan-row ")
@@ -1171,6 +1319,118 @@ async fn a_filter_of_the_website_selects_the_rows_of_the_database() {
     env.stop().await;
 }
 
+/// The titles of the rows of `html`, in order.
+fn titles(html: &str) -> Vec<&str> {
+    html.split("data-card-title>")
+        .skip(1)
+        .map(|row| row.split_once("</h2>").expect("the end of the title").0)
+        .collect()
+}
+
+/// FR-PRJ-024, FR-PRJ-025, FR-IDN-035, FR-AUD-023, FR-AUD-024 (BR-PRJ-002, BR-IDN-002, BR-AUD-003):
+/// the three lists that the WEBSITE alone offers, to administrators alone, are filtered and ordered
+/// in MariaDB by what their address has.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lists_of_the_administration_are_filtered_on_the_database() {
+    let env = Env::start().await;
+    let admin = Site::new(&env, &env.admin.session);
+    let jose = env
+        .server
+        .insert_user(&named("ribeiro-1", "José Ribeiro"))
+        .await;
+    let gone = env.server.insert_user(&named("gone-1", "Zoe")).await;
+    let answer = admin
+        .write(
+            Method::POST,
+            &format!("/admin/users/{gone}/deactivate"),
+            "/admin/users",
+            &[],
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.refresh.as_deref(), Some("true"));
+
+    let (jose, gone) = (u64::from(jose), u64::from(gone));
+    let named_er = [env.viewer.id, env.owner.id, env.member.id];
+    // Active, Deactivated, All.
+    for (query, want, numbers) in [
+        ("search=JOSE".to_owned(), vec![jose], vec![1, 0, 1]),
+        (
+            "state=deactivated&search=JOSE".to_owned(),
+            vec![],
+            vec![1, 0, 1],
+        ),
+        ("state=deactivated".to_owned(), vec![gone], vec![5, 1, 6]),
+        (format!("search=%23{gone}"), vec![gone], vec![0, 1, 1]),
+        // The e-mail addresses, from Z to A by name: Vera, Olga, Mario.
+        (
+            "search=er-1&order=desc".to_owned(),
+            named_er.map(u64::from).to_vec(),
+            vec![3, 0, 3],
+        ),
+    ] {
+        let html = admin.ok(&format!("/admin/users?{query}")).await;
+        assert_eq!(planning_ids(&html), want, "{query}");
+        assert_eq!(selector(&html), numbers, "{query}");
+    }
+
+    env.server
+        .create_project(&env.admin.session, "other", &[env.member.id])
+        .await;
+    let html = admin.ok("/admin/projects?search=OTH").await;
+    let other = planning_ids(&html);
+    assert_eq!(other.len(), 1, "{html}");
+    assert!(html.contains("Mario Member"), "its owner: {html}");
+    let by_id = format!("/admin/projects?search=%23{}", other[0]);
+    assert_eq!(planning_ids(&admin.ok(&by_id).await), other);
+    let mut all = planning_ids(&admin.ok("/admin/projects").await);
+    assert!(all.len() == 2 && all.contains(&other[0]), "{all:?}");
+    all.reverse();
+    let html = admin.ok("/admin/projects?order=desc").await;
+    assert_eq!(planning_ids(&html), all);
+
+    let newest = admin.ok("/admin/audit").await;
+    assert_eq!(
+        titles(&newest),
+        titles(&admin.ok("/admin/audit?order=desc").await)
+    );
+    let oldest = admin.ok("/admin/audit?order=asc").await;
+    let mut reversed = titles(&oldest);
+    reversed.reverse();
+    assert_eq!(titles(&newest), reversed);
+    // Created, Modified, Deleted, All.
+    let numbers = selector(&newest);
+    assert_eq!(numbers[..3].iter().sum::<u64>(), numbers[3]);
+    let html = admin.ok("/admin/audit?action=create").await;
+    assert_eq!(rows(&html) as u64, numbers[0]);
+    assert_eq!(selector(&html), numbers);
+    assert_eq!(rows(&admin.ok("/admin/audit?to=2000-01-01").await), 0);
+
+    for (path, parts) in [
+        ("/admin/users?state=Active", ["state", "Active"]),
+        ("/admin/projects?state=active", ["state", "FR-PRJ-025"]),
+        (
+            "/admin/audit?from=2026-12-30&to=2026-12-29",
+            ["2026-12-30", "2026-12-29"],
+        ),
+    ] {
+        let refused = admin.get(path).await;
+        assert_eq!(refused.status, 400, "{path}: {}", refused.body);
+        for part in parts {
+            assert!(refused.body.contains(part), "{path}: {part}");
+        }
+    }
+    // An administrator of the platform only, whatever the filter is.
+    let owner = Site::new(&env, &env.owner.session);
+    for list in ["projects", "users", "audit"] {
+        for query in ["", "?colour=red"] {
+            let path = format!("/admin/{list}{query}");
+            assert_eq!(owner.get(&path).await.status, 403, "{path}");
+        }
+    }
+    env.stop().await;
+}
+
 /// The comment ids of `html`, in order.
 fn comment_ids(html: &str) -> Vec<u32> {
     html.split("id=\"comment-")
@@ -1366,8 +1626,8 @@ async fn fr_plt_030_032_the_item_page_and_its_activity() {
 }
 
 /// FR-KBN-061, FR-PLT-030 (web-api.md List pages): with a remembered board the board list opens
-/// with `?page=2`, `?limit=50` and `?all=1`, and its page 1 link is `?all=1`, not the address that opens the
-/// remembered board.
+/// with any query, whose canonical address has `all=1`, and its page 1 link has it too: an address
+/// without a query opens the remembered board.
 #[tokio::test(flavor = "multi_thread")]
 async fn fr_kbn_061_fr_plt_030_the_board_list_beside_the_remembered_board() {
     let env = Env::start().await;
@@ -1405,18 +1665,28 @@ async fn fr_kbn_061_fr_plt_030_the_board_list_beside_the_remembered_board() {
     let board = format!("{list}/{}", ids[0]);
     assert_eq!(answer.location.as_deref(), Some(board.as_str()));
 
-    let shown = |html: &str| {
-        between(html, "id=\"board-list\"", "</ul>")
-            .matches("<li")
-            .count()
-    };
     let (first, second) = (
         format!("{list}?all=1&limit=50"),
         format!("{list}?all=1&limit=50&page=2"),
     );
-    let answer = get(&format!("{list}?limit=50&page=2")).await;
+    for (given, canonical) in [
+        ("limit=50", &first),
+        ("limit=50&page=1", &first),
+        ("limit=50&page=2", &second),
+        ("limit=50&page=3", &second),
+        ("all=1&limit=50&page=3", &second),
+    ] {
+        let answer = get(&format!("{list}?{given}")).await;
+        assert_eq!(answer.status, 303, "{given}: {}", answer.body);
+        assert_eq!(
+            answer.location.as_deref(),
+            Some(canonical.as_str()),
+            "{given}"
+        );
+    }
+    let answer = get(&second).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
-    assert_eq!(shown(&answer.body), 1);
+    assert_eq!(rows(&answer.body), 1);
     assert!(answer.body.contains("board-051"));
     assert_summary(&answer.body, "51 records, 2 pages");
     assert_link(&answer.body, "Page 1", Some(&first));
@@ -1427,17 +1697,12 @@ async fn fr_kbn_061_fr_plt_030_the_board_list_beside_the_remembered_board() {
     assert_eq!(answer.status, 303);
     let all = format!("{list}?all=1");
     assert_eq!(answer.location.as_deref(), Some(all.as_str()));
-    let answer = get(&format!("{list}?limit=50")).await;
-    assert_eq!((answer.status, shown(&answer.body)), (200, 50));
+    let answer = get(&all).await;
+    assert_eq!((answer.status, rows(&answer.body)), (200, 51));
     let answer = get(&first).await;
     assert_eq!(answer.status, 200, "{}", answer.body);
-    assert_eq!(shown(&answer.body), 50);
+    assert_eq!(rows(&answer.body), 50);
     assert_link(&answer.body, "Next page", Some(&second));
     assert_link(&answer.body, "Previous page", None);
-    let answer = get(&second).await;
-    assert_eq!((answer.status, shown(&answer.body)), (200, 1));
-    let answer = get(&format!("{list}?limit=50&page=3")).await;
-    assert_eq!(answer.status, 303);
-    assert_eq!(answer.location.as_deref(), Some(second.as_str()));
     env.stop().await;
 }

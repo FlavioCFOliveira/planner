@@ -1,16 +1,24 @@
 {%- import "macros.html" as m -%}
-{#- The suggestions of the filter bar of the lists of Sprints, Releases, tags and members (FR-SPR-043,
-    FR-REL-032, FR-TAG-023, FR-ACC-029), in the page: `bar.field` is the one field, `=` its one
-    operator, and its values are the literals of the domain (`FieldBar::literals`), all of them at any
-    time. `planner.js` puts in the menu the content of the step that the user is at, as it does with
-    the answer of the suggestions route. -#}
-{%- let field = bar.field %}
+{#- The suggestions of the filter bar of a list other than that of the Work Items (FR-SPR-043,
+    FR-REL-032, FR-TAG-023, FR-ACC-029, FR-IDN-036, FR-AUD-025), in the page: `bar.fields` are the
+    fields, `=` their one operator, and the values of a field are the literals of the domain, all of them
+    at any time, or a day, for which the step holds the token that `planner.js` completes
+    (FR-AUD-030). `planner.js` puts in the menu the content of the step that the user is at, as it does
+    with the answer of the suggestions route; `data-filter-for` is the field of a step. -#}
 {%- let op = planner_business_contracts::dto::FilterOp::Is %}
-<template data-filter-step="field"><h6 class="dropdown-header">Filter by</h6>{% call m::suggest_field(field) %}{% endcall %}</template>
-<template data-filter-step="op"><h6 class="dropdown-header">{{ crate::templates::filter_bar::field_label(field) }}</h6>{% call m::suggest_op(op) %}{% endcall %}</template>
-<template data-filter-step="value">
-{%- for literal in bar.literals %}
+<template data-filter-step="field"><h6 class="dropdown-header">Filter by</h6>
+{%- for suggested in bar.fields %}{% call m::suggest_field(suggested.field) %}{% endcall %}{% endfor %}</template>
+{%- for suggested in bar.fields %}
+{%- let field = suggested.field %}
+<template data-filter-step="op" data-filter-for="{{ field.as_str() }}"><h6 class="dropdown-header">{{ crate::templates::filter_bar::field_label(field) }}</h6>{% call m::suggest_op(op) %}{% endcall %}</template>
+{%- if let Some(literals) = suggested.literals %}
+<template data-filter-step="value" data-filter-for="{{ field.as_str() }}">
+{%- for literal in literals %}
 {%- let value = crate::templates::filter_bar::literal_value(literal) %}
 {% call m::suggest_value(field, op, value, true) %}{{ literal }}{% endcall %}
 {%- endfor %}
 </template>
+{%- else %}
+<template data-filter-step="value" data-filter-for="{{ field.as_str() }}" data-filter-day>{% call m::day_token(field, op) %}{% endcall %}</template>
+{%- endif %}
+{%- endfor %}

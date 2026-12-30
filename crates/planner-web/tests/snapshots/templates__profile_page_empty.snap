@@ -45,7 +45,12 @@ expression: "html::normalise(&out)"
 <div class="row flex-column flex-md-row flex-fill align-items-center">
 <div class="col">
 <nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
-<ul class="navbar-nav"></ul>
+<ul class="navbar-nav"><li class="nav-item active">
+<a class="nav-link" href="/profile" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-user" aria-hidden="true"></span></span><span class="nav-link-title">Profile</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/tokens"><span class="nav-link-icon"><span class="icon ti ti-key" aria-hidden="true"></span></span><span class="nav-link-title">CLI tokens</span></a>
+</li></ul>
 </nav>
 </div></div>
 </div>

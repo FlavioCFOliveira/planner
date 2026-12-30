@@ -1,8 +1,8 @@
-//! The filter bar of the Work Item list and the Kanban boards, that of the lists of Sprints, Releases,
-//! tags and members, and the suggestions fragment of `GET /projects/{p}/filter-values`
-//! (FR-VIEW-035…048, FR-KBN-034, FR-SPR-041…044, FR-REL-032, FR-TAG-023, FR-ACC-029;
-//! architecture.md, Board page, Filter bar; web-api.md Work Item filter, Sprint and Release filter,
-//! Tag and member filter, WEBSITE routes).
+//! The filter bar of the Work Item list and the Kanban boards, that of every other list, and the
+//! suggestions fragment of `GET /projects/{p}/filter-values` (FR-VIEW-035…048, FR-KBN-034,
+//! FR-SPR-041…044, FR-REL-032, FR-TAG-023, FR-ACC-029, FR-PRJ-026, FR-IDN-036, FR-AUD-024…027,
+//! FR-PRJ-033, FR-KBN-086; architecture.md, Board page, Filter bar, and Administration lists;
+//! web-api.md, the filter of each list, WEBSITE routes).
 //!
 //! The bar is a GET form whose tokens are the applied filter (`AppliedFilter`, in canonical
 //! order): one pill per value, holding its hidden input and a remove link to the canonical
@@ -12,22 +12,24 @@
 //! canonical serialiser of [`crate::filter`].
 //!
 //! `fragments/filter_bar.html` draws a [`FilterBar`] or a [`FieldBar`], which have the same methods.
-//! The menu of a [`FieldBar`] is in the page (`fragments/field_values.html`): its one field takes
-//! the literals of an enum of the domain, so there is nothing to ask for.
+//! The menu of a [`FieldBar`] is in the page (`fragments/field_values.html`): its fields take the
+//! literals of an enum of the domain or a day, so there is nothing to ask for. A list filtered by a
+//! free text alone has no field, so no menu.
 
 use askama::Template;
 use planner_business_contracts::dto::{
     AppliedFilter, FilterField, FilterOp, FilterSuggestions, FilterValue, FilterView, ResultPage,
 };
+use planner_domain::time::UtcDate;
 use planner_domain::values::ProjectName;
 
 use std::fmt;
 
 use super::boards::{Capitalised, capitalised};
-use super::filters::user_name;
+use super::filters::{DateText, user_name};
 use super::pagination::{ListAddress, ListAt, ListOrder, PageBlock};
 use super::urls::ProjectUrl;
-use crate::filter::{self, Canonical, FieldQuery, ListField, ValueText};
+use crate::filter::{self, Canonical, ListField, ListQuery, ValueText};
 
 /// The label of a field in the bar and its suggestions.
 #[must_use]
@@ -44,6 +46,9 @@ pub const fn field_label(field: &ListField) -> &'static str {
         },
         ListField::Type => "Type",
         ListField::Role => "Role",
+        ListField::Action => "Action",
+        ListField::From => "From",
+        ListField::To => "To",
     }
 }
 
@@ -62,6 +67,8 @@ pub const fn field_icon(field: &ListField) -> &'static str {
         },
         ListField::Type => "tags",
         ListField::Role => "users",
+        ListField::Action => "history",
+        ListField::From | ListField::To => "calendar",
     }
 }
 
@@ -114,8 +121,10 @@ impl fmt::Display for Plain<'_> {
 pub enum PillValue<'a> {
     /// A value of the Work Item filter.
     Filter(&'a FilterValue),
-    /// A literal of the domain: a state, the type of a tag or a role.
+    /// A literal of the domain: a state, the type of a tag, a role or an action.
     Literal(&'static str),
+    /// A day in UTC.
+    Day(UtcDate),
 }
 
 impl<'a> PillValue<'a> {
@@ -153,6 +162,7 @@ impl fmt::Display for PillText<'_> {
         match self.0 {
             PillValue::Filter(value) => ValueText(value).fmt(f),
             PillValue::Literal(literal) => f.write_str(literal),
+            PillValue::Day(day) => DateText::of(day).fmt(f),
         }
     }
 }
@@ -165,7 +175,7 @@ impl fmt::Display for PillPlain<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             PillValue::Filter(value) => Plain(value).fmt(f),
-            PillValue::Literal(literal) => f.write_str(literal),
+            PillValue::Literal(_) | PillValue::Day(_) => self.0.text().fmt(f),
         }
     }
 }
@@ -183,11 +193,11 @@ pub struct Pill<'a, A> {
     pub remove: A,
 }
 
-/// One link of the selector of a list, of the state, the type or the role (FR-VIEW-052, FR-SPR-042,
-/// FR-REL-032, FR-TAG-023, FR-ACC-029).
+/// One link of the selector of a list, of the state, the type, the role or the action (FR-VIEW-052,
+/// FR-SPR-042, FR-REL-032, FR-TAG-023, FR-ACC-029, FR-IDN-036, FR-AUD-024).
 #[derive(Debug, Clone, Copy)]
 pub struct StateLink<A> {
-    /// The value of the field, or `All`.
+    /// The value of the field, or what the list calls it, or `All`.
     pub label: Capitalised<'static>,
     /// What it shows under the rest of the filter, as the business layer counts it.
     pub count: u64,
@@ -196,6 +206,9 @@ pub struct StateLink<A> {
     /// The list with the value replaced, at its first page.
     pub href: A,
 }
+
+/// The label of a bar whose menu suggests fields.
+const SEARCH_OR_FILTER: &str = "Search or filter results";
 
 /// The address of a filter bar's page without filter, as a [`fmt::Display`]:
 /// `/projects/{p}/boards/{id}` for a board, `/projects/{p}/workitems` for the list.
@@ -290,6 +303,36 @@ impl<'a> FilterBar<'a> {
         }
     }
 
+    /// The name and the hint of the text input.
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        SEARCH_OR_FILTER
+    }
+
+    /// The bar suggests fields and values.
+    #[must_use]
+    pub const fn has_menu(&self) -> bool {
+        true
+    }
+
+    /// The bar takes a day: none does here.
+    #[must_use]
+    pub const fn has_day(&self) -> bool {
+        false
+    }
+
+    /// False: the form is sent as any other (see [`FieldBar::asking`]).
+    #[must_use]
+    pub const fn asks(&self) -> bool {
+        false
+    }
+
+    /// The pair that every address of the page carries: none.
+    #[must_use]
+    pub const fn always(&self) -> Option<(&'static str, &'static str)> {
+        None
+    }
+
     /// The suggestions route (`data-filter-values-url`).
     #[must_use]
     pub const fn values_url(&self) -> Option<ValuesUrl<'a>> {
@@ -343,52 +386,134 @@ impl<'a> FilterBar<'a> {
     }
 }
 
-/// The address of a list filtered by one field and a free text.
-pub type FieldListUrl<'a> = ListAddress<ProjectUrl<'a>, FieldQuery<'a>>;
+/// The address of a list other than that of the Work Items, at `P`.
+pub type FieldListUrl<'a, P = ProjectUrl<'a>> = ListAddress<P, ListQuery<'a>>;
 
-/// The filter bar of a list whose filter is one field and a free text, and the other links of its page
-/// that keep that filter: the Sprints, the Releases, the tags and the members (FR-SPR-041…044,
-/// FR-REL-032, FR-TAG-023, FR-ACC-029).
+/// One field that the bar of a list suggests.
 #[derive(Debug, Clone, Copy)]
-pub struct FieldBar<'a> {
-    path: ProjectUrl<'a>,
-    filter: FieldQuery<'a>,
-    at: ListAt,
-    /// The one field of the filter.
+pub struct BarField {
+    /// The field, whose one operator is `=`.
     pub field: ListField,
-    /// The literals that the field takes, for its suggestions.
-    pub literals: &'static [&'static str],
+    /// The values that it takes; `None` for a day.
+    pub literals: Option<&'static [&'static str]>,
+}
+
+impl BarField {
+    /// The field `field`, which takes one of `literals`.
+    #[must_use]
+    pub const fn literals(field: ListField, literals: &'static [&'static str]) -> Self {
+        Self {
+            field,
+            literals: Some(literals),
+        }
+    }
+
+    /// The field `field`, which takes a day.
+    #[must_use]
+    pub const fn day(field: ListField) -> Self {
+        Self {
+            field,
+            literals: None,
+        }
+    }
+}
+
+/// The filter bar of a list whose filter is a free text and up to three fields, and the other links of
+/// its page that keep that filter: every list but that of the Work Items (FR-SPR-041…044, FR-REL-032,
+/// FR-TAG-023, FR-ACC-029, FR-PRJ-026, FR-IDN-036, FR-AUD-024…027, FR-PRJ-033, FR-KBN-086).
+#[derive(Debug, Clone, Copy)]
+pub struct FieldBar<'a, P = ProjectUrl<'a>> {
+    path: P,
+    filter: ListQuery<'a>,
+    at: ListAt,
+    label: &'static str,
+    asks: bool,
+    /// The fields that the menu suggests; the first is that of the selector. Empty without a menu.
+    pub fields: &'static [BarField],
     /// The order the address carries, as [`FilterBar::order`].
     pub order: Option<ListOrder>,
     /// The page size the address carries, as [`FilterBar::limit`].
     pub limit: Option<u16>,
 }
 
-impl<'a> FieldBar<'a> {
-    /// The bar of the list at `path` under `filter`, as applied, whose field takes
-    /// `literals` and whose address states `at`.
+impl<'a, P: fmt::Display + Copy> FieldBar<'a, P> {
+    /// The bar of the list at `path` under `filter`, as applied, whose menu suggests `fields`, and whose
+    /// address states `at`.
     #[must_use]
     pub const fn new(
-        path: ProjectUrl<'a>,
-        filter: FieldQuery<'a>,
-        literals: &'static [&'static str],
+        path: P,
+        fields: &'static [BarField],
+        filter: ListQuery<'a>,
         at: ListAt,
     ) -> Self {
         Self {
             path,
             filter,
             at,
-            field: filter.field,
-            literals,
+            label: SEARCH_OR_FILTER,
+            asks: false,
+            fields,
             order: at.order,
             limit: at.limit,
         }
     }
 
+    /// The bar of a list filtered by a free text alone, whose input is named `label`, as
+    /// [`FieldBar::new`].
+    #[must_use]
+    pub const fn search_only(
+        path: P,
+        label: &'static str,
+        filter: ListQuery<'a>,
+        at: ListAt,
+    ) -> Self {
+        Self {
+            label,
+            ..Self::new(path, &[], filter, at)
+        }
+    }
+
+    /// The bar whose filter the business layer can refuse for what the user wrote in it: the script
+    /// asks before it leaves the page, so that the refusal is shown there (FR-AUD-031).
+    #[must_use]
+    pub const fn asking(self) -> Self {
+        Self { asks: true, ..self }
+    }
+
     /// The address of the page alone: the form's `action`.
     #[must_use]
-    pub const fn path(&self) -> ProjectUrl<'a> {
+    pub const fn path(&self) -> P {
         self.path
+    }
+
+    /// The name and the hint of the text input.
+    #[must_use]
+    pub const fn label(&self) -> &'static str {
+        self.label
+    }
+
+    /// The bar suggests fields and values.
+    #[must_use]
+    pub const fn has_menu(&self) -> bool {
+        !self.fields.is_empty()
+    }
+
+    /// One of the fields takes a day.
+    #[must_use]
+    pub fn has_day(&self) -> bool {
+        self.fields.iter().any(|field| field.literals.is_none())
+    }
+
+    /// See [`FieldBar::asking`].
+    #[must_use]
+    pub const fn asks(&self) -> bool {
+        self.asks
+    }
+
+    /// The pair that every address of the list carries, which the form sends too.
+    #[must_use]
+    pub const fn always(&self) -> Option<(&'static str, &'static str)> {
+        self.filter.always
     }
 
     /// None: the suggestions are in the page.
@@ -398,7 +523,7 @@ impl<'a> FieldBar<'a> {
     }
 
     /// The first page of the list under `query` in the order `order`, its page size kept.
-    const fn url(&self, query: FieldQuery<'a>, order: Option<ListOrder>) -> FieldListUrl<'a> {
+    const fn url(&self, query: ListQuery<'a>, order: Option<ListOrder>) -> FieldListUrl<'a, P> {
         ListAddress {
             path: self.path,
             query,
@@ -407,38 +532,46 @@ impl<'a> FieldBar<'a> {
         }
     }
 
-    /// The list with the value `value` in the place of any other, or without one for `None`; the free
-    /// text, the order and the page size kept.
-    const fn with_value(&self, value: Option<&'static str>) -> FieldListUrl<'a> {
-        self.url(
-            FieldQuery {
-                value,
-                ..self.filter
-            },
-            self.order,
-        )
-    }
-
-    /// The pill of the value applied, if any.
-    pub fn pills(&self) -> impl Iterator<Item = Pill<'static, FieldListUrl<'a>>> {
-        let (field, remove) = (self.field, self.with_value(None));
-        self.filter.value.into_iter().map(move |value| Pill {
+    /// The pills: the value applied, then the days, those that there are.
+    pub fn pills(&self) -> impl Iterator<Item = Pill<'static, FieldListUrl<'a, P>>> {
+        let bar = *self;
+        let ListQuery {
+            value, from, to, ..
+        } = bar.filter;
+        let pill = move |field, value, rest| Pill {
             field,
             op: FilterOp::Is,
-            value: PillValue::Literal(value),
-            remove,
-        })
+            value,
+            remove: bar.url(rest, bar.order),
+        };
+        let value = value.map(|(field, value)| {
+            let rest = ListQuery {
+                value: None,
+                ..bar.filter
+            };
+            pill(field, PillValue::Literal(value), rest)
+        });
+        let from = from.map(|day| {
+            let rest = ListQuery {
+                from: None,
+                ..bar.filter
+            };
+            pill(ListField::From, PillValue::Day(day), rest)
+        });
+        let to = to.map(|day| {
+            let rest = ListQuery {
+                to: None,
+                ..bar.filter
+            };
+            pill(ListField::To, PillValue::Day(day), rest)
+        });
+        [value, from, to].into_iter().flatten()
     }
 
     /// The address of the page without filter, its order and its page size kept: the Clear link.
     #[must_use]
-    pub const fn clear(&self) -> FieldListUrl<'a> {
-        let none = FieldQuery {
-            field: self.field,
-            value: None,
-            search: None,
-        };
-        self.url(none, self.order)
+    pub const fn clear(&self) -> FieldListUrl<'a, P> {
+        self.url(self.filter.cleared(), self.order)
     }
 
     /// The free text, empty when absent.
@@ -448,26 +581,53 @@ impl<'a> FieldBar<'a> {
     }
 
     /// The link of the selector to the value `value`, or to `All` for `None`, which shows `count`
-    /// entries (FR-SPR-042).
+    /// entries, the rest of the filter kept (FR-SPR-042).
     #[must_use]
-    pub fn link(&self, value: Option<&'static str>, count: u32) -> StateLink<FieldListUrl<'a>> {
+    pub fn link(&self, value: Option<&'static str>, count: u32) -> StateLink<FieldListUrl<'a, P>> {
+        self.link_as(value.unwrap_or("All"), value, count)
+    }
+
+    /// The link of [`FieldBar::link`] with the text `label`.
+    #[must_use]
+    pub fn link_as(
+        &self,
+        label: &'static str,
+        value: Option<&'static str>,
+        count: u32,
+    ) -> StateLink<FieldListUrl<'a, P>> {
+        let value = self
+            .fields
+            .first()
+            .and_then(|first| Some((first.field, value?)));
         StateLink {
-            label: capitalised(value.unwrap_or("All")),
+            label: capitalised(label),
             count: u64::from(count),
             current: self.filter.value == value,
-            href: self.with_value(value),
+            href: self.url(
+                ListQuery {
+                    value,
+                    ..self.filter
+                },
+                self.order,
+            ),
         }
     }
 
     /// The first page of the list in the other order, under the same filter (FR-VIEW-053).
     #[must_use]
-    pub const fn other_order(&self) -> FieldListUrl<'a> {
-        self.url(self.filter, Some(self.at.other_order()))
+    pub const fn other_order(&self) -> FieldListUrl<'a, P> {
+        self.in_order(self.at.other_order())
+    }
+
+    /// The first page of the list in the order `order`, under the same filter.
+    #[must_use]
+    pub const fn in_order(&self, order: ListOrder) -> FieldListUrl<'a, P> {
+        self.url(self.filter, Some(order))
     }
 
     /// The pagination block of the list of which `shown` is a page (FR-PLT-027).
     #[must_use]
-    pub const fn block<T>(&self, shown: &ResultPage<T>) -> PageBlock<FieldListUrl<'a>> {
+    pub const fn block<T>(&self, shown: &ResultPage<T>) -> PageBlock<FieldListUrl<'a, P>> {
         PageBlock::list(self.path, self.filter, self.at, shown)
     }
 }

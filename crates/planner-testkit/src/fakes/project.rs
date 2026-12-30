@@ -10,16 +10,16 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, Page, PageRequest};
-use planner_data::query::{Condition, NameSearch, Search, WorkItemQuery};
+use planner_data::query::{AuditQuery, Condition, NameSearch, Search, WorkItemQuery};
 use planner_data::repositories::{
-    ActivityFilter, ActivityKey, ActivityPage, AssignedTo, AssignedWorkItem, AuditPage,
-    BlockingFilter, BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress, CommentFilter,
-    DatedWorkItem, IBlockingRepository, IBoardCardRepository, IBoardColumnRepository,
-    IBoardRepository, ICommentRepository, IProjectAuditLogRepository, IProjectSettingsRepository,
-    IReleaseRepository, ISprintRepository, ITagRepository, IWorkItemRepository,
-    IWorkItemTagRepository, OpenWorkItem, ProjectAuditLogFilter, ProjectSettingsFilter,
-    ReleaseCounts, ReleaseFilter, SprintCounts, SprintFilter, TagCounts, TagFilter, WorkItemCount,
-    WorkItemEnds, WorkItemFilter, WorkItemTagFilter,
+    ActionCounts, ActivityFilter, ActivityKey, ActivityPage, AssignedTo, AssignedWorkItem,
+    AuditPage, BlockingFilter, BoardCardFilter, BoardColumnFilter, BoardFilter, ChildProgress,
+    CommentFilter, DatedWorkItem, IBlockingRepository, IBoardCardRepository,
+    IBoardColumnRepository, IBoardRepository, ICommentRepository, IProjectAuditLogRepository,
+    IProjectSettingsRepository, IReleaseRepository, ISprintRepository, ITagRepository,
+    IWorkItemRepository, IWorkItemTagRepository, OpenWorkItem, ProjectAuditLogFilter,
+    ProjectSettingsFilter, ReleaseCounts, ReleaseFilter, SprintCounts, SprintFilter, TagCounts,
+    TagFilter, WorkItemCount, WorkItemEnds, WorkItemFilter, WorkItemTagFilter,
 };
 use planner_domain::entities::{
     AuditEntry, Blocking, BlockingKey, Board, BoardCard, BoardCardKey, BoardColumn, Comment,
@@ -34,7 +34,7 @@ use planner_domain::ids::{
 };
 use planner_domain::values::{ProjectName, TagName, TagValue};
 
-use super::central::{clone_rows, insert_audit};
+use super::central::{audit_page, clone_rows, insert_audit};
 use super::state::{
     BoardRow, ProjectDb, State, check_work_item_references, delete_board, delete_board_column,
     delete_tag, delete_work_item, is_issue, require, restrict, same_name, small, unique,
@@ -474,7 +474,7 @@ fn work_item_matches(item: &WorkItem, filter: &WorkItemFilter) -> bool {
 }
 
 /// Whether `search` finds the Sprint, the Release or the tag `id` named or written `name`; every one without a search.
-fn finds<I: PartialEq>(search: Option<&NameSearch<I>>, id: &I, name: &str) -> bool {
+pub(crate) fn finds<I: PartialEq>(search: Option<&NameSearch<I>>, id: &I, name: &str) -> bool {
     search.is_none_or(|search| match search {
         NameSearch::Name(text) => text_contains(name, text),
         NameSearch::Id(wanted) => id == wanted,
@@ -2391,15 +2391,25 @@ impl IProjectAuditLogRepository<FakeBackend> for FakeProjectAuditLogRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
+        query: &AuditQuery,
         page: &PageRequest,
-    ) -> Result<AuditPage, DataError> {
-        let page = self
-            .list(tx, project, &ProjectAuditLogFilter {}, page)
-            .await?;
-        // The fake stores no count, so the total counts every entry.
-        Ok(AuditPage {
-            counted: page.total,
-            page,
+    ) -> Result<AuditPage<ProjectAuditEntity>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, page.limit)?;
+        self.data.read(tx, |state| {
+            let found = audit_page(&state.project(project)?.audit_log.rows, query, page);
+            let ActionCounts {
+                create,
+                modify,
+                delete,
+            } = found.counts;
+            // The fake stores no count, so the counts of the whole log read every entry.
+            let counted = if query.search.is_none() && query.from.is_none() && query.to.is_none() {
+                create + modify + delete
+            } else {
+                0
+            };
+            Ok(AuditPage { counted, ..found })
         })
     }
 

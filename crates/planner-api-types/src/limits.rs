@@ -30,6 +30,9 @@ pub const RELEASE_STATES: [&str; 2] = ["unreleased", "released"];
 /// The types of a tag, as the tag list filters by them: without and with a `value` (BR-TAG-004).
 pub const TAG_TYPES: [&str; 2] = ["simple", "scoped"];
 
+/// The actions of an audit entry, as the audit list filters by them (BR-AUD-003).
+pub const AUDIT_ACTIONS: [&str; 3] = ["create", "modify", "delete"];
+
 /// The types of a comment (FR-CMT-003).
 pub const COMMENT_KINDS: [&str; 15] = [
     "HYPOTHESIS",

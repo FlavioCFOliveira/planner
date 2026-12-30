@@ -229,7 +229,8 @@ pub fn operations() -> Vec<Operation> {
             &[],
             "projects.list_projects",
         )
-        .website_asks("projects.project_switcher"),
+        .input(Input::FilteredPages)
+        .extra(search_filters()),
         operation(
             "Read a project",
             ("GET", "/projects/{p}"),
@@ -596,7 +597,8 @@ pub fn operations() -> Vec<Operation> {
             &[],
             "boards.list_boards",
         )
-        .input(Input::Pages),
+        .input(Input::FilteredPages)
+        .extra(search_filters()),
         operation(
             "Create a board",
             ("POST", "/projects/{p}/boards"),
@@ -711,7 +713,8 @@ pub fn operations() -> Vec<Operation> {
             &[],
             "audit.project_audit",
         )
-        .input(Input::Pages),
+        .input(Input::FilteredPages)
+        .extra(audit_filters()),
     ]
 }
 
@@ -816,6 +819,60 @@ fn tag_filters() -> Vec<Extra> {
         ),
         Extra::query("name", UNKNOWN, "name=prio"),
         Extra::query("role", UNKNOWN, "role=owner"),
+    ]
+}
+
+/// The filter of the lists of projects and of boards, beside what [`Input::FilteredPages`] tries: a free
+/// text alone, so any other name is refused (FR-PRJ-032, FR-KBN-085).
+fn search_filters() -> Vec<Extra> {
+    vec![
+        Extra::query("search", "accents", "search=%C3%89QUIPE"),
+        Extra::query("search", "an id and spaces", "search=%20%232%20"),
+        Extra::query("search", "with an operator", "or%5Bsearch%5D=a"),
+        Extra::query(
+            "search",
+            "with an order and a limit",
+            "search=pay&limit=10&order=desc",
+        ),
+        Extra::query("name", UNKNOWN, "name=pay"),
+        Extra::query("state", UNKNOWN, "state=active"),
+    ]
+}
+
+/// The filter of an audit log, beside what [`Input::FilteredPages`] tries: each action, the two days, and
+/// what FR-AUD-024 refuses.
+fn audit_filters() -> Vec<Extra> {
+    vec![
+        Extra::query("action", "create", "action=create"),
+        Extra::query("action", "modify", "action=modify"),
+        Extra::query("action", "delete", "action=delete"),
+        Extra::query("action", "in capitals", "action=CREATE"),
+        Extra::query("action", "nothing", "action="),
+        Extra::query("action", "with a space after it", "action=create%20"),
+        Extra::query("action", "twice", "action=create&action=delete"),
+        Extra::query("action", "with another operator", "not%5Baction%5D=create"),
+        Extra::query("from", "a day", "from=2026-12-01"),
+        Extra::query("from", "nothing", "from="),
+        Extra::query("from", "no day of the calendar", "from=2026-02-30"),
+        Extra::query("from", "a date-time", "from=2026-12-01T00:00:00Z"),
+        Extra::query("from", "out of the range of dates", "from=0999-12-31"),
+        Extra::query("from", "twice", "from=2026-12-01&from=2026-12-02"),
+        Extra::query("to", "a day", "to=2026-12-07"),
+        Extra::query("to", "another format", "to=07%2F12%2F2026"),
+        Extra::query("to", "one of", "or%5Bto%5D=2026-12-07"),
+        Extra::query("from and to", "one day", "from=2026-12-01&to=2026-12-01"),
+        Extra::query(
+            "from and to",
+            "the last before the first",
+            "from=2026-12-07&to=2026-12-01",
+        ),
+        Extra::query("search", "an entry", "search=%2310"),
+        Extra::query(
+            "every field",
+            "with an order and a limit",
+            "action=modify&from=2026-12-01&to=2026-12-07&search=ana&limit=10&order=asc",
+        ),
+        Extra::query("user", UNKNOWN, "user=2"),
     ]
 }
 

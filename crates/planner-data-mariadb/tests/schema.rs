@@ -91,6 +91,7 @@ const TESTED: &[&str] = &[
     // project
     "ck_audit_checkpoint_single",
     "ck_audit_checkpoint_entries",
+    "ck_audit_checkpoint_actions",
     "ck_project_settings_single",
     "ck_project_settings_description",
     "uq_sprints_name",
@@ -1536,8 +1537,20 @@ async fn ck_audit_checkpoint_entries() {
     let mut conn = project("ck_checkpoint_entries").await;
     check(
         &mut conn,
-        "UPDATE audit_checkpoint SET upto_id = 4, entries = 5 WHERE id = 1",
+        "UPDATE audit_checkpoint SET upto_id = 4, entries = 5, create_entries = 5 WHERE id = 1",
         "ck_audit_checkpoint_entries",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn ck_audit_checkpoint_actions() {
+    let mut conn = project("ck_checkpoint_actions").await;
+    check(
+        &mut conn,
+        "UPDATE audit_checkpoint SET upto_id = 4, entries = 4, create_entries = 2, \
+         modify_entries = 1 WHERE id = 1",
+        "ck_audit_checkpoint_actions",
     )
     .await;
 }

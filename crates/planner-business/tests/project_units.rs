@@ -15,12 +15,12 @@ use std::time::Duration;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    ActivityInput, ActivityItem, ActivityShow, BoardBase, BoardPatch, BoardReadInput,
-    BulkEditFields, BulkEditInput, BulkEditParents, CardColumnView, CardMoveInput, CardPageInput,
-    CardPlace, CardPlacesView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CommentPatch,
-    CreationOptions, EmptyPlanningList, FilterField, FilterInput, FilterOp, GanttFilterInput,
-    KindCounts, LinkRole, ListOrder, MemberListView, MemberPatch, NewBoardInput, NewColumnInput,
-    NewCommentInput, NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput,
+    ActivityInput, ActivityItem, ActivityShow, AuditListView, BoardBase, BoardListView, BoardPatch,
+    BoardReadInput, BulkEditFields, BulkEditInput, BulkEditParents, CardColumnView, CardMoveInput,
+    CardPageInput, CardPlace, CardPlacesView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput,
+    CommentPatch, CreationOptions, EmptyPlanningList, FilterField, FilterInput, FilterOp,
+    GanttFilterInput, KindCounts, LinkRole, ListOrder, MemberListView, MemberPatch, NewBoardInput,
+    NewColumnInput, NewCommentInput, NewMemberInput, NewReleaseInput, NewSprintInput, NewTagInput,
     NewWorkItemInput, OpenIssues, OverviewSprint, PageInput, PlanningItem, PlanningItems,
     PlanningListInput, PlanningTarget, Progress, ProjectOverview, ReleaseInput, ReleaseListView,
     ReleasePatch, SprintListView, SprintPatch, SprintTime, TagListView, TagPatch, UnassignedWork,
@@ -48,13 +48,14 @@ use planner_data::migrator::{
 use planner_data::page::{Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore as _, PhotoFileName};
 use planner_data::repositories::BoardCardFilter;
-use planner_domain::entities::{NewProject, NewUser, Session, Tag};
+use planner_domain::entities::{AuditChange, NewAuditEntry, NewProject, NewUser, Session, Tag};
 use planner_domain::enums::{
-    AuditAction, BoardColumnKind, ProjectAuditEntity, ProjectState, ReleaseState, Role,
-    SprintState, TagType, WorkItemKind,
+    AuditAction, BoardColumnKind, PlatformAuditEntity, ProjectAuditEntity, ProjectState,
+    ReleaseState, Role, SprintState, TagType, WorkItemKind,
 };
 use planner_domain::ids::{BoardColumnId, ReleaseId, SprintId, UserId};
-use planner_domain::values::{IdpSubject, Name200, PhotoKey, ProjectName, SessionIdHash};
+use planner_domain::time::UtcDateTimeMs;
+use planner_domain::values::{DeviceId, IdpSubject, Name200, PhotoKey, ProjectName, SessionIdHash};
 use support::*;
 
 // =============================================================================================
@@ -3557,10 +3558,10 @@ async fn fr_kbn_083_a_change_states_the_configuration_it_started_from() {
         .expect("board read");
     assert_eq!(view.base(), board.base());
     let list = unit
-        .list_boards(&p.member_c(), p.name, &PageInput::default())
+        .list_boards(&p.member_c(), p.name, &PlanningListInput::default())
         .await
         .expect("board list");
-    assert_eq!(list.items[0].base(), board.base());
+    assert_eq!(list.page.items[0].base(), board.base());
     let saved = unit
         .update_board(&p.owner_c(), p.name, id, &without(Some(Some(board.base()))))
         .await
@@ -5748,6 +5749,19 @@ async fn fr_spr_036_fr_rel_029_planning_items_empty_unknown_and_access() {
 // Audit (audit.md; FR-AUD-010…012)
 // =============================================================================================
 
+/// The request of an audit log without a filter.
+fn audit_input(
+    order: Option<&str>,
+    limit: Option<&str>,
+    offset: Option<&str>,
+) -> PlanningListInput {
+    let mut input = PlanningListInput::default();
+    input.page.order = order.map(str::to_owned);
+    input.page.limit = limit.map(str::to_owned);
+    input.page.offset = offset.map(str::to_owned);
+    input
+}
+
 #[tokio::test]
 async fn fr_aud_010_project_log_both_orders_with_actor() {
     let p = Proj::new().await;
@@ -5755,9 +5769,10 @@ async fn fr_aud_010_project_log_both_orders_with_actor() {
     let b = p.wi("task", "B").await;
     let unit = p.w.audit();
     let asc = unit
-        .project_audit(&p.viewer_c(), p.name, &PageInput::default())
+        .project_audit(&p.viewer_c(), p.name, &audit_input(Some("asc"), None, None))
         .await
-        .expect("asc");
+        .expect("asc")
+        .page;
     let ids: Vec<_> = asc.items.iter().map(|v| v.entry.entityid()).collect();
     assert_eq!(ids, vec![a, b]);
     assert_eq!(asc.items[0].user.id, p.member);
@@ -5766,13 +5781,11 @@ async fn fr_aud_010_project_log_both_orders_with_actor() {
         .project_audit(
             &p.viewer_c(),
             p.name,
-            &PageInput {
-                order: Some("desc".into()),
-                ..Default::default()
-            },
+            &audit_input(Some("desc"), None, None),
         )
         .await
-        .expect("desc");
+        .expect("desc")
+        .page;
     let ids: Vec<_> = desc.items.iter().map(|v| v.entry.entityid()).collect();
     assert_eq!(ids, vec![b, a]);
     // Paging: the total whatever the interval.
@@ -5780,36 +5793,31 @@ async fn fr_aud_010_project_log_both_orders_with_actor() {
         .project_audit(
             &p.viewer_c(),
             p.name,
-            &PageInput {
-                limit: Some("1".to_owned()),
-                ..Default::default()
-            },
+            &audit_input(Some("asc"), Some("1"), None),
         )
         .await
-        .expect("page 1");
+        .expect("page 1")
+        .page;
     assert_eq!(first.items.len(), 1);
     assert_eq!((first.total, first.limit, first.offset), (2, 1, 0));
     let second = unit
         .project_audit(
             &p.viewer_c(),
             p.name,
-            &PageInput {
-                offset: Some("1".to_owned()),
-                limit: Some("1".to_owned()),
-                ..Default::default()
-            },
+            &audit_input(Some("asc"), Some("1"), Some("1")),
         )
         .await
-        .expect("page 2");
+        .expect("page 2")
+        .page;
     assert_eq!(second.items[0].entry.entityid(), b);
     assert_eq!((second.total, second.offset), (2, 1));
     // A read token reads the project log (FR-AUD-012).
     let token = p.token_c(p.viewer).await;
-    unit.project_audit(&token, p.name, &PageInput::default())
+    unit.project_audit(&token, p.name, &PlanningListInput::default())
         .await
         .expect("token reads");
     assert_role_refusal(
-        unit.project_audit(&p.outsider_c(), p.name, &PageInput::default())
+        unit.project_audit(&p.outsider_c(), p.name, &PlanningListInput::default())
             .await,
         None,
         Role::Viewer,
@@ -5825,32 +5833,29 @@ async fn fr_aud_011_012_central_log_admin_session_only() {
         .expect("grant");
     let unit = p.w.audit();
     let page = unit
-        .platform_audit(&p.admin_c(), &PageInput::default())
+        .platform_audit(&p.admin_c(), &PlanningListInput::default())
         .await
-        .expect("admin");
+        .expect("admin")
+        .page;
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].user.id, p.admin);
     assert_code(
-        unit.platform_audit(&p.owner_c(), &PageInput::default())
+        unit.platform_audit(&p.owner_c(), &PlanningListInput::default())
             .await,
         Code::Forbidden,
     );
     let token = p.token_c(p.admin).await;
     assert_code(
-        unit.platform_audit(&token, &PageInput::default()).await,
+        unit.platform_audit(&token, &PlanningListInput::default())
+            .await,
         Code::Forbidden,
     );
     // An offset beyond the end is an empty page with the true total (FR-PLT-025).
     let beyond = unit
-        .platform_audit(
-            &p.admin_c(),
-            &PageInput {
-                offset: Some("16777216".to_owned()),
-                ..Default::default()
-            },
-        )
+        .platform_audit(&p.admin_c(), &audit_input(None, None, Some("16777216")))
         .await
-        .expect("beyond the end");
+        .expect("beyond the end")
+        .page;
     assert_eq!((beyond.items.len(), beyond.total), (0, 1));
 }
 
@@ -8334,4 +8339,557 @@ async fn fr_acc_033_one_member_is_read_with_the_refusals_of_its_change() {
         assert_code(read, code);
     }
     assert_eq!(p.w.central_log().await.len(), entries, "nothing is written");
+}
+
+// =============================================================================================
+// The lists of boards and of audit entries (BR-KBN-008, BR-AUD-003)
+// =============================================================================================
+
+/// The board list, read by the viewer.
+async fn board_list(p: &Proj, input: &PlanningListInput) -> BoardListView {
+    p.w.boards_unit()
+        .list_boards(&p.viewer_c(), p.name, input)
+        .await
+        .expect("boards")
+}
+
+/// The ids of the page and its total.
+fn board_figures(view: &BoardListView) -> (Vec<u16>, u32) {
+    (
+        view.page.items.iter().map(|b| b.id.get()).collect(),
+        view.page.total,
+    )
+}
+
+/// BR-KBN-008, FR-KBN-085: by name ignoring letter case, both ways, filtered by the text in the
+/// name or by `#<id>`, in pages; each board with its columns and their tags.
+#[tokio::test]
+async fn br_kbn_008_the_board_list_is_filtered_and_ordered_by_name() {
+    use EmptyPlanningList::{Filter, Project};
+    let p = Proj::new().await;
+    let none = board_list(&p, &planning_input(&[])).await;
+    assert_eq!(
+        (board_figures(&none), none.empty),
+        ((vec![], 0), Some(Project))
+    );
+    let none = board_list(&p, &planning_input(&[("search", "x")])).await;
+    assert_eq!(none.empty, Some(Filter));
+
+    let (doing, review) = (p.tag("doing", None).await, p.tag("review", None).await);
+    let team = p.board("team 50%", vec![review, doing]).await;
+    let ops = p.board("Ops", vec![]).await;
+    let delivery = p.board("delivery", vec![doing]).await;
+    let second = p.board("Équipa 2", vec![]).await;
+    let [team_id, ops_id, delivery_id, second_id] =
+        [&team, &ops, &delivery, &second].map(|board| board.id.get());
+    let by_id = format!("#{ops_id}");
+    // Lower case by code point: `é` follows every ASCII letter.
+    let every = vec![delivery_id, ops_id, team_id, second_id];
+    for (search, found) in [
+        ("", every.clone()),
+        (" ", every.clone()),
+        (" OPS ", vec![ops_id]),
+        ("E", vec![delivery_id, team_id]),
+        ("équipa", vec![second_id]),
+        // As the board switcher: the accents count.
+        ("equipa", vec![]),
+        ("%", vec![team_id]),
+        ("_", vec![]),
+        (by_id.as_str(), vec![ops_id]),
+        ("#0", vec![]),
+        ("#99999999999999999999", vec![]),
+        // The tags of the columns are not searched.
+        ("doing", vec![]),
+    ] {
+        let view = board_list(&p, &planning_input(&[("search", search)])).await;
+        let total = u32::try_from(found.len()).expect("small");
+        assert_eq!(board_figures(&view), (found, total), "{search:?}");
+        assert_eq!(view.empty, (total == 0).then_some(Filter), "{search:?}");
+        let applied = Some(search.trim()).filter(|text| !text.is_empty());
+        assert_eq!(view.search.as_deref(), applied);
+    }
+
+    for (order, offset, found) in [
+        (None, "0", &every[..3]),
+        (Some("asc"), "3", &every[3..]),
+        (Some("desc"), "0", &[second_id, team_id, ops_id]),
+        (Some("desc"), "3", &[delivery_id]),
+        (Some("asc"), "4", &[]),
+    ] {
+        let mut input = planning_input(&[]);
+        input.page.limit = Some("3".to_owned());
+        input.page.offset = Some(offset.to_owned());
+        input.page.order = order.map(str::to_owned);
+        let view = board_list(&p, &input).await;
+        assert_eq!(board_figures(&view), (found.to_vec(), 4), "{order:?}");
+        assert_eq!(view.page.order.map(ListOrder::as_param), order);
+        assert_eq!(view.empty, found.is_empty().then_some(Filter));
+    }
+    // The boards are given whole, each tag column with its tag, as when they were created.
+    let view = board_list(&p, &planning_input(&[])).await;
+    assert_eq!(view.page.items, [delivery, ops, team, second]);
+}
+
+/// FR-KBN-085: the refusals of the filter of the boards, the permission before them.
+#[tokio::test]
+async fn fr_kbn_085_the_refusals_of_the_board_list() {
+    let p = Proj::new().await;
+    let unit = p.w.boards_unit();
+    for (filter, entries) in [
+        (
+            &[("search", "a"), ("search", "b")][..],
+            vec![("search", FieldCode::SingleValue)],
+        ),
+        (
+            &[("tag", "bug"), ("not[search]", "x")],
+            vec![
+                ("tag", FieldCode::UnknownField),
+                ("not[search]", FieldCode::UnknownField),
+            ],
+        ),
+    ] {
+        let input = planning_input(filter);
+        let error = unit
+            .list_boards(&p.viewer_c(), p.name, &input)
+            .await
+            .expect_err("refused");
+        assert_eq!(error.code(), Code::ValidationFailed);
+        let got: Vec<_> = error
+            .errors()
+            .iter()
+            .map(|e| {
+                assert_eq!(e.requirement, "FR-KBN-085");
+                (&*e.field, e.code)
+            })
+            .collect();
+        assert_eq!(got, entries);
+        assert_role_refusal(
+            unit.list_boards(&p.outsider_c(), p.name, &input).await,
+            None,
+            Role::Viewer,
+        );
+    }
+}
+
+/// An entry of a log: its author, its action, its object and its instant.
+fn entry_of<E: Copy>(
+    user: UserId,
+    action: AuditAction,
+    entity: E,
+    entityid: u32,
+    createddt: &str,
+) -> NewAuditEntry<E> {
+    let changes = (action == AuditAction::Modify).then(|| vec![AuditChange::name_only("title")]);
+    let device = DeviceId::new("GUI").expect("device");
+    NewAuditEntry::new(
+        UtcDateTimeMs::parse(&format!("{createddt}Z")).expect("an instant"),
+        user,
+        device,
+        action,
+        entity,
+        entityid,
+        changes,
+    )
+    .expect("entry")
+}
+
+/// The example of audit-log.md: `ana` creates Work Item #44, `José Ribeiro` modifies it, `ana`
+/// creates Sprint #44 and `José Ribeiro` deletes comment #5, each on its own day around two midnights.
+/// `José Ribeiro` is then deactivated, and holds no role in the project.
+async fn four_entries(p: &Proj) {
+    let ana = person(p, "ana", Some("ana"), None, Some("title@example.com")).await;
+    let jose = person(p, "jose", None, Some("José Ribeiro"), None).await;
+    let [ana, jose] = [ana, jose].map(|id| UserId::new(id).expect("id"));
+    let name = ProjectName::new(p.name).expect("name");
+    for (user, action, entity, id, createddt) in [
+        (
+            ana,
+            AuditAction::Create,
+            ProjectAuditEntity::WorkItem,
+            44,
+            "2026-12-28T23:59:59.999",
+        ),
+        (
+            jose,
+            AuditAction::Modify,
+            ProjectAuditEntity::WorkItem,
+            44,
+            "2026-12-29T00:00:00.000",
+        ),
+        (
+            ana,
+            AuditAction::Create,
+            ProjectAuditEntity::Sprint,
+            44,
+            "2026-12-30T23:59:59.999",
+        ),
+        (
+            jose,
+            AuditAction::Delete,
+            ProjectAuditEntity::Comment,
+            5,
+            "2026-12-31T00:00:00.000",
+        ),
+    ] {
+        let new = entry_of(user, action, entity, id, createddt);
+        p.w.project_audit
+            .create(None, &name, &new)
+            .await
+            .expect("entry");
+    }
+    p.w.deactivate(jose).await;
+}
+
+/// The ids of the page and the counts `create`, `modify`, `delete` and `all`.
+fn audit_figures<E>(view: &AuditListView<E>) -> (Vec<u32>, [u32; 4])
+where
+    E: Copy,
+{
+    (
+        view.page.items.iter().map(|v| v.entry.id.get()).collect(),
+        [view.create, view.modify, view.delete, view.all],
+    )
+}
+
+/// BR-AUD-003, FR-AUD-023: the action, the dates and the free text, alone and together, with the
+/// counts under the dates and the text and without the action.
+#[tokio::test]
+async fn br_aud_003_the_project_audit_log_is_filtered_and_counted() {
+    let p = Proj::new().await;
+    four_entries(&p).await;
+    let unit = p.w.audit();
+    // The oldest first for a token.
+    let caller = p.token_c(p.viewer).await;
+    for (filter, ids, counts) in [
+        (&[][..], vec![1, 2, 3, 4], [2, 1, 1, 4]),
+        (&[("action", "modify")], vec![2], [2, 1, 1, 4]),
+        (&[("search", "#44")], vec![1, 2, 3], [2, 1, 0, 3]),
+        // A deactivated user without a role, letter case and accents ignored.
+        (&[("search", "JOSE")], vec![2, 4], [0, 1, 1, 2]),
+        (
+            &[("search", " ana "), ("action", "create")],
+            vec![1, 3],
+            [2, 0, 0, 2],
+        ),
+        (
+            &[("search", "ana"), ("action", "delete")],
+            vec![],
+            [2, 0, 0, 2],
+        ),
+        (&[("search", "#99")], vec![], [0, 0, 0, 0]),
+        (&[("search", "#99999999999999999999")], vec![], [0, 0, 0, 0]),
+        (&[("search", "xyz")], vec![], [0, 0, 0, 0]),
+        // A changed field and an email are not searched.
+        (&[("search", "title")], vec![], [0, 0, 0, 0]),
+        (&[("search", " ")], vec![1, 2, 3, 4], [2, 1, 1, 4]),
+        // Both days included in full.
+        (
+            &[("from", "2026-12-29"), ("to", "2026-12-30")],
+            vec![2, 3],
+            [1, 1, 0, 2],
+        ),
+        (&[("from", "2026-12-29")], vec![2, 3, 4], [1, 1, 1, 3]),
+        (&[("to", "2026-12-28")], vec![1], [1, 0, 0, 1]),
+        (
+            &[("from", "2026-12-30"), ("to", "2026-12-30")],
+            vec![3],
+            [1, 0, 0, 1],
+        ),
+        (
+            &[
+                ("from", "2026-12-29"),
+                ("to", "2026-12-31"),
+                ("action", "delete"),
+                ("search", "jos"),
+            ],
+            vec![4],
+            [0, 1, 1, 2],
+        ),
+        (
+            &[("from", "1000-01-01"), ("to", "9999-12-31")],
+            vec![1, 2, 3, 4],
+            [2, 1, 1, 4],
+        ),
+        (&[("from", "9999-12-31")], vec![], [0, 0, 0, 0]),
+    ] {
+        let view = unit
+            .project_audit(&caller, p.name, &planning_input(filter))
+            .await
+            .expect("audit");
+        let total = u32::try_from(ids.len()).expect("small");
+        assert_eq!(audit_figures(&view), (ids, counts), "{filter:?}");
+        assert_eq!(view.page.total, total, "{filter:?}");
+        assert_eq!(
+            view.empty,
+            (total == 0).then_some(EmptyPlanningList::Filter),
+            "{filter:?}"
+        );
+    }
+    let applied = unit
+        .project_audit(
+            &caller,
+            p.name,
+            &planning_input(&[
+                ("to", "2026-12-31"),
+                ("search", " ana "),
+                ("from", "2026-12-01"),
+                ("action", "create"),
+            ]),
+        )
+        .await
+        .expect("audit");
+    assert_eq!(applied.action, Some(AuditAction::Create));
+    assert_eq!(applied.search.as_deref(), Some("ana"));
+    let dates =
+        [applied.from, applied.to].map(|date| date.map(planner_domain::time::UtcDate::format));
+    assert_eq!(
+        dates,
+        [Some("2026-12-01".to_owned()), Some("2026-12-31".to_owned())]
+    );
+}
+
+/// FR-AUD-023, FR-PLT-035: without an order, the newest first for a session, the WEBSITE, and the
+/// oldest first for a token, the WEB API and the CLI, filtered or not and in pages; an order given is
+/// kept for both. The view tells the order applied and the one given.
+#[tokio::test]
+async fn fr_aud_023_the_default_order_follows_the_interface() {
+    let p = Proj::new().await;
+    four_entries(&p).await;
+    let unit = p.w.audit();
+    let (session, token) = (p.viewer_c(), p.token_c(p.viewer).await);
+    for (caller, given, applied, ids, filtered) in [
+        (&session, None, ListOrder::Desc, [4, 3], [3, 2]),
+        (&session, Some("asc"), ListOrder::Asc, [1, 2], [1, 2]),
+        (&session, Some("desc"), ListOrder::Desc, [4, 3], [3, 2]),
+        (&token, None, ListOrder::Asc, [1, 2], [1, 2]),
+        (&token, Some("asc"), ListOrder::Asc, [1, 2], [1, 2]),
+        (&token, Some("desc"), ListOrder::Desc, [4, 3], [3, 2]),
+    ] {
+        for (filter, ids) in [(&[][..], ids), (&[("search", "#44")], filtered)] {
+            let mut input = planning_input(filter);
+            input.page.limit = Some("2".to_owned());
+            input.page.order = given.map(str::to_owned);
+            let view = unit
+                .project_audit(caller, p.name, &input)
+                .await
+                .expect("audit");
+            assert_eq!(audit_figures(&view).0, ids, "{given:?}");
+            assert_eq!(view.order, applied, "{given:?}");
+            assert_eq!(view.page.order.map(ListOrder::as_param), given);
+        }
+    }
+    p.w.access()
+        .grant_admin(&p.admin_c(), p.member.get())
+        .await
+        .expect("grant");
+    p.w.access()
+        .grant_admin(&p.admin_c(), p.viewer.get())
+        .await
+        .expect("grant");
+    let central = unit
+        .platform_audit(&p.admin_c(), &PlanningListInput::default())
+        .await
+        .expect("central");
+    assert_eq!(central.order, ListOrder::Desc);
+    let ids = audit_figures(&central).0;
+    assert!(ids[0] > ids[1], "{ids:?}");
+}
+
+/// BR-AUD-003: the central log under the same filter as that of a project, for an administrator.
+#[tokio::test]
+async fn br_aud_003_the_central_audit_log_is_filtered_and_counted() {
+    let p = Proj::new().await;
+    for (user, action, entity, id, createddt) in [
+        (
+            p.admin,
+            AuditAction::Create,
+            PlatformAuditEntity::Project,
+            5,
+            "2026-12-28T23:59:59.999",
+        ),
+        (
+            p.owner,
+            AuditAction::Create,
+            PlatformAuditEntity::Token,
+            5,
+            "2026-12-29T00:00:00.000",
+        ),
+        (
+            p.admin,
+            AuditAction::Delete,
+            PlatformAuditEntity::Role,
+            7,
+            "2026-12-30T10:00:00.000",
+        ),
+    ] {
+        let new = entry_of(user, action, entity, id, createddt);
+        p.w.central_audit
+            .create(None, &CentralScope, &new)
+            .await
+            .expect("entry");
+    }
+    let unit = p.w.audit();
+    for (filter, ids, counts) in [
+        (&[][..], vec![3, 2, 1], [2, 0, 1, 3]),
+        (&[("search", "#5")], vec![2, 1], [2, 0, 0, 2]),
+        (&[("search", "Admin")], vec![3, 1], [1, 0, 1, 2]),
+        (
+            &[("search", "admin"), ("action", "delete")],
+            vec![3],
+            [1, 0, 1, 2],
+        ),
+        (&[("from", "2026-12-29")], vec![3, 2], [1, 0, 1, 2]),
+        (
+            &[("to", "2026-12-28"), ("action", "delete")],
+            vec![],
+            [1, 0, 0, 1],
+        ),
+    ] {
+        let view = unit
+            .platform_audit(&p.admin_c(), &planning_input(filter))
+            .await
+            .expect("audit");
+        assert_eq!(audit_figures(&view), (ids, counts), "{filter:?}");
+    }
+    let wrong = planning_input(&[("action", "Create")]);
+    for caller in [p.owner_c(), p.token_c(p.admin).await] {
+        assert_code(unit.platform_audit(&caller, &wrong).await, Code::Forbidden);
+    }
+    assert_field(
+        unit.platform_audit(&p.admin_c(), &wrong).await,
+        "action",
+        FieldCode::Malformed,
+    );
+}
+
+/// FR-AUD-024, FR-PLT-037: each refusal of the filter names the field and the value, and states what
+/// is accepted; the same for a session and for a token; the permission comes first.
+#[tokio::test]
+async fn fr_aud_024_the_refusals_of_the_audit_filter() {
+    let p = Proj::new().await;
+    let unit = p.w.audit();
+    let callers = [p.viewer_c(), p.token_c(p.viewer).await];
+    let malformed = |field, value| (field, FieldCode::Malformed, "FR-AUD-024", Some(value));
+    let plain = |field, code| (field, code, "FR-AUD-024", None);
+    for (filter, entries, stated) in [
+        (
+            &[("action", "Create")][..],
+            vec![malformed("action", "Create")],
+            "action is one of create, modify, delete",
+        ),
+        (
+            &[("action", "")],
+            vec![malformed("action", "")],
+            "create, modify, delete",
+        ),
+        (
+            &[("from", "2026-02-30")],
+            vec![malformed("from", "2026-02-30")],
+            "from is a date YYYY-MM-DD",
+        ),
+        (
+            &[("to", "30/12/2026"), ("from", "")],
+            vec![malformed("from", ""), malformed("to", "30/12/2026")],
+            "to is a date YYYY-MM-DD",
+        ),
+        (
+            &[("from", "0999-12-31")],
+            vec![(
+                "from",
+                FieldCode::OutOfRange,
+                "FR-PLT-037",
+                Some("0999-12-31"),
+            )],
+            "from is a date",
+        ),
+        (
+            &[("from", "2026-12-30"), ("to", "2026-12-29")],
+            vec![
+                (
+                    "from",
+                    FieldCode::EndBeforeStart,
+                    "FR-AUD-024",
+                    Some("2026-12-30"),
+                ),
+                (
+                    "to",
+                    FieldCode::EndBeforeStart,
+                    "FR-AUD-024",
+                    Some("2026-12-29"),
+                ),
+            ],
+            "from is not later than to",
+        ),
+        (
+            &[("from", "2026-12-29"), ("from", "2026-12-30")],
+            vec![plain("from", FieldCode::SingleValue)],
+            "",
+        ),
+        (
+            &[("search", "a"), ("search", "b")],
+            vec![plain("search", FieldCode::SingleValue)],
+            "",
+        ),
+        (
+            &[("not[from]", "2026-12-29")],
+            vec![plain("not[from]", FieldCode::OperatorNotAllowed)],
+            "",
+        ),
+        (
+            &[("entity", "workitem")],
+            vec![plain("entity", FieldCode::UnknownField)],
+            "",
+        ),
+    ] {
+        let input = planning_input(filter);
+        for caller in &callers {
+            let error = unit
+                .project_audit(caller, p.name, &input)
+                .await
+                .expect_err("refused");
+            assert_eq!(error.code(), Code::ValidationFailed, "{filter:?}");
+            let got: Vec<_> = error
+                .errors()
+                .iter()
+                .map(|e| (&*e.field, e.code, e.requirement, e.value.as_deref()))
+                .collect();
+            assert_eq!(got, entries, "{filter:?}");
+            assert!(error.detail().contains(stated), "{}", error.detail());
+        }
+        assert_role_refusal(
+            unit.project_audit(&p.outsider_c(), p.name, &input).await,
+            None,
+            Role::Viewer,
+        );
+    }
+}
+
+/// FR-AUD-025: why an audit log shows no entry: it has none, or none under the filter, the dates
+/// alone included.
+#[tokio::test]
+async fn fr_aud_025_why_an_audit_log_is_empty() {
+    use EmptyPlanningList::{Filter, Project};
+    let p = Proj::new().await;
+    let unit = p.w.audit();
+    for (filter, empty) in [
+        (&[][..], Project),
+        (&[("action", "create")], Filter),
+        (&[("from", "2026-01-01")], Filter),
+        (&[("to", "2026-01-01")], Filter),
+        (&[("search", "x")], Filter),
+    ] {
+        let view = unit
+            .project_audit(&p.viewer_c(), p.name, &planning_input(filter))
+            .await
+            .expect("audit");
+        assert_eq!(view.empty, Some(empty), "{filter:?}");
+    }
+    p.wi("task", "A").await;
+    let mut beyond = planning_input(&[]);
+    beyond.page.offset = Some("5".to_owned());
+    let view = unit
+        .project_audit(&p.viewer_c(), p.name, &beyond)
+        .await
+        .expect("audit");
+    assert_eq!((view.page.total, view.empty), (1, Some(Filter)));
 }

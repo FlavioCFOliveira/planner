@@ -11,7 +11,8 @@ use planner_data::capabilities::{
     CentralScope, ICreateRepository, IDeleteRepository, IReadRepository, IUpdateRepository,
 };
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{IProjectRepository, ProjectFilter};
+use planner_data::query::NameSearch;
+use planner_data::repositories::{IProjectRepository, ProjectFilter, ProjectListFilter};
 use planner_data_mariadb::repositories::central::ProjectRepository;
 use planner_data_mariadb::validation::RULE_LIMIT;
 use planner_domain::entities::{NewProject, Project};
@@ -237,4 +238,60 @@ async fn transactions_and_locking_reads() {
         .expect("create in tx");
     env.commit(tx).await;
     assert!(repo.exists(None, &S, &b).await.expect("b committed"));
+}
+
+/// BR-PRJ-002, FR-PRJ-024: the projects in code point order of the name, which `_` tells from that of
+/// the collation, both ways and in pages, filtered by state, by text in the name and by id.
+#[tokio::test]
+async fn br_prj_002_projects_are_listed_by_name() {
+    let env = Env::central().await;
+    let repo = ProjectRepository::new(env.pool.clone());
+    let mut all = Vec::new();
+    for text in ["web_app", "web2", "webs", "api", "web"] {
+        let id = repo
+            .create(None, &S, &NewProject::new(name(text)))
+            .await
+            .expect("create");
+        if text != "web" {
+            let mut row = repo.get(None, &S, &id).await.expect("get").expect("exists");
+            row.activate().expect("activate");
+            assert!(repo.update(None, &S, &row).await.expect("update"));
+        }
+        all.push(id);
+    }
+    let text = |text: &str| Some(NameSearch::Name(text.to_owned()));
+    let active = Some(ProjectState::Active);
+    for (state, search, found) in [
+        (None, None, &[3, 4, 1, 0, 2][..]),
+        (active, None, &[3, 1, 0, 2]),
+        (active, text("WEB"), &[1, 0, 2]),
+        (None, text("_"), &[0]),
+        (None, text("%"), &[]),
+        (None, Some(NameSearch::Id(all[4])), &[4]),
+        (active, Some(NameSearch::Id(all[4])), &[]),
+        (None, Some(NameSearch::Nothing), &[]),
+    ] {
+        let filter = ProjectListFilter { state, search };
+        let mut expected: Vec<ProjectId> = found.iter().map(|at| all[*at]).collect();
+        for order in [Order::Asc, Order::Desc] {
+            let mut seen = Vec::new();
+            for offset in [0, 2, 4, 6] {
+                let part = repo
+                    .list_by_name(None, &filter, &page(offset, 2, order))
+                    .await
+                    .expect("page");
+                assert_eq!(part.total as usize, expected.len(), "{filter:?}");
+                seen.extend(ids(&part.items));
+            }
+            assert_eq!(seen, expected, "{filter:?} {order:?}");
+            expected.reverse();
+        }
+    }
+    assert_invalid(
+        repo.list_by_name(None, &ProjectListFilter::default(), &page(0, 0, Order::Asc))
+            .await,
+        "projects",
+        "limit",
+        RULE_LIMIT,
+    );
 }

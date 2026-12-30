@@ -15,9 +15,10 @@ use serde_json::Value;
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, CardIntervalArgs, PageArgs, ProjectArg, WorkItemFilterArgs};
+use crate::cmd::args::{self, CardIntervalArgs, IntervalArgs, ProjectArg, WorkItemFilterArgs};
 use crate::cmd::designators::{Id16, Id32, TagArg, WipLimit};
 use crate::exit::Exit;
+use crate::limits::ORDER;
 use crate::limits::{CARD_SIDE, COLUMN_END, COLUMN_SIDE, Choice};
 use crate::output::{CliError, DetailRewrite, DetailText};
 use crate::schema::{Meta, Sends};
@@ -25,7 +26,12 @@ use crate::schema::{Meta, Sends};
 /// `planner board <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum BoardCommand {
-    /// List the project's Kanban boards (a page), each with its columns.
+    /// List the project's Kanban boards by name (a page), each with its columns, optionally filtered.
+    ///
+    /// --search filters the list; without it every board is listed. The page's total counts the boards
+    /// that pass the filter.
+    ///
+    /// Example: `planner board list --project alpha --search team`.
     ///
     /// Each board carries its columns in board order: {id, kind, tag, `wip_limit`, `wip_exceeded`},
     /// kind open, tag or closed, tag the column's whole Tag (id, name, value, color, desc) for a
@@ -150,8 +156,18 @@ pub enum BoardCommand {
 pub struct ListArgs {
     #[command(flatten)]
     project: ProjectArg,
+    /// Only boards whose name contains this text, ignoring letter case; `#<id>` selects only the
+    /// board with that id (quote it in a shell: '#3'). The server trims the text, which has no
+    /// minimum length, and an empty one applies no filter; two different texts are refused
+    /// (`SINGLE_VALUE`, FR-KBN-085).
+    #[arg(long, value_name = "TEXT")]
+    search: Vec<String>,
     #[command(flatten)]
-    page: PageArgs,
+    interval: IntervalArgs,
+    /// Order by name, ignoring letter case, then by id: asc, from A to Z, or desc, the exact reverse
+    /// (default asc).
+    #[arg(long, value_name = "ORDER", value_parser = ORDER)]
+    order: Option<Choice>,
 }
 
 /// A command on one board.
@@ -378,8 +394,9 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<Board>",
         sends: Sends::Get,
-        codes: &[],
-        field_codes: &[],
+        // Two different texts of --search (FR-KBN-085, FR-CLI-030).
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["SINGLE_VALUE"],
     },
     Meta {
         verb: "show",
@@ -550,8 +567,10 @@ pub(super) fn request(
 ) -> Result<ApiRequest, CliError> {
     Ok(match command {
         BoardCommand::List(a) => {
-            a.page
-                .apply(ApiRequest::get(&["projects", &a.project.project, "boards"]))
+            let list = ApiRequest::get(&["projects", &a.project.project, "boards"]);
+            a.interval
+                .apply(args::list_filter(list, "", &[], &a.search))
+                .query_opt("order", a.order.as_ref().map(|order| &order.0))
         }
         BoardCommand::Show(a) => {
             let request = a

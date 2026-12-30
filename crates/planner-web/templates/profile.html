@@ -1,6 +1,7 @@
 {%- extends "layout.html" -%}
 {%- import "macros.html" as m -%}
 {%- block title %}{% call m::user_name(profile.user) %}{% endcall +%} - planner{% endblock -%}
+{%- block nav %}{% if base.is_own() %}{% let section = "profile" %}{% include "nav_account.html" %}{% endif %}{% endblock -%}
 {%- block header %}
 <div class="page-header d-print-none">
 <div class="container-xl">

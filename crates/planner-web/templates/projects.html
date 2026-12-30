@@ -1,31 +1,56 @@
 {%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
 {%- block title %}Projects - planner{% endblock -%}
-{%- block header %}
-<div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<h1 class="page-title">Projects</h1>
-</div>
-</div>
-</div>
-</div>
+{%- block nav %}
+<li class="nav-item active">
+<a class="nav-link" href="/projects" aria-current="page"><span class="nav-link-icon">{% call m::icon("folders", "") %}{% endcall %}</span><span class="nav-link-title">Projects</span></a>
+</li>
 {%- endblock -%}
+{%- block container %}container-fluid{% endblock -%}
 {%- block content %}
-<div class="card">
-{%- if projects.is_empty() %}
-<div class="card-body">
-<p class="text-secondary mb-0">No projects</p>
+{#- The project list, as the Sprint list, also on the home page of a user without a project (FR-PRJ-033,
+    FR-PRJ-034; architecture.md, Lists of projects, boards and tokens). A project of this list has no
+    `id` in the output: its `name`, which is unique, identifies its row. -#}
+<h1 class="visually-hidden">Projects</h1>
+{%- let (ascending, descending) = ("name A to Z", "name Z to A") +%}
+<div class="board-topbar wi-list-topbar">
+{%- let bar = self.bar() %}
+{% include "fragments/filter_bar.html" %}
+<div class="btn-list">
+{%- include "fragments/list_order.html" %}
 </div>
-{%- else %}
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Project</th><th>Role</th></tr></thead>
-<tbody>
-{% include "fragments/project_rows.html" %}
-</tbody>
-</table>
+</div>
+<section class="card wi-list" data-plan-list aria-label="Projects">
+<ul class="wi-rows" id="project-rows">
+{%- for project in list.page.items %}
+<li class="wi-row" data-plan-row tabindex="0" aria-labelledby="project-row-{{ project.name.as_str() }}-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="project-row-{{ project.name.as_str() }}-title" data-card-title>{% call m::icon("folders", "") %}{% endcall %}<a href="/projects/{{ project.name.as_str() }}">{{ project.name.as_str() }}</a></h2>
+</div>
+{%- if let Some(role) = project.role %}
+<div class="wi-row-meta">
+<span class="wi-row-item">Your role <span class="badge {{+ crate::templates::projects::role_badge(role) }}">{{ role.as_str() }}</span></span>
 </div>
 {%- endif %}
 </div>
+</li>
+{%- endfor %}
+</ul>
+{%- if let Some(why) = self.empty() %}
+<div class="empty" data-wi-empty>
+{%- match why %}
+{%- when planner_business_contracts::dto::EmptyPlanningList::Project %}
+<p class="empty-title">No projects</p>
+{%- when planner_business_contracts::dto::EmptyPlanningList::Filter %}
+<p class="empty-title">No projects match this filter</p>
+<div class="empty-action"><a class="btn" href="{{ bar.clear() }}">Clear filter</a></div>
+{%- endmatch %}
+</div>
+{%- endif %}
+{%- let block = self.block() %}
+{% call m::pagination(block) %}{% endcall %}
+</section>
 {%- endblock %}
+{#- No drawer of a Work Item on this page. -#}
+{%- block drawer %}{% endblock %}

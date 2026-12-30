@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`id` AS `id: u32` FROM `planner`.`users` AS t WHERE COALESCE(t.`displayname`, t.`name`) COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' ORDER BY t.`id` ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.users",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8dac0e256a3b4915a46a2c4aa60fae2180c5aedf7ff96447c5bebd5e73179b56"
+}

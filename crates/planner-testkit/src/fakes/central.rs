@@ -6,20 +6,23 @@ use planner_data::capabilities::{
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
 use planner_data::page::{Page, PageRequest};
-use planner_data::query::NameSearch;
+use planner_data::query::{AuditQuery, AuditSearch, NameSearch};
 use planner_data::repositories::{
-    AuthCodeFilter, CentralAuditLogFilter, IAuthCodeRepository, ICentralAuditLogRepository,
-    IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository, ISessionRepository,
-    ITokenRepository, IUserRepository, MemberCounts, MemberFilter, ProjectFilter,
-    ProjectRoleFilter, RefreshCredentialFilter, SessionFilter, TokenFilter, UserFilter, UserFound,
-    UserSearch,
+    ActionCounts, AuditPage, AuthCodeFilter, CentralAuditLogFilter, IAuthCodeRepository,
+    ICentralAuditLogRepository, IProjectRepository, IProjectRoleRepository,
+    IRefreshCredentialRepository, ISessionRepository, ITokenRepository, IUserRepository,
+    MemberCounts, MemberFilter, ProjectFilter, ProjectListFilter, ProjectRoleFilter,
+    RefreshCredentialFilter, SessionFilter, TokenFilter, UserCounts, UserFilter, UserFound,
+    UserListFilter, UserSearch,
 };
 use planner_domain::entities::{
     AuditEntry, AuthCode, NewAuditEntry, NewAuthCode, NewProject, NewProjectRole,
     NewRefreshCredential, NewToken, NewUser, Project, ProjectRole, RefreshCredential, Session,
     Token, User,
 };
-use planner_domain::enums::{PlatformAuditEntity, ProjectState, Role, TokenKind};
+use planner_domain::enums::{
+    AuditAction, PlatformAuditEntity, ProjectState, Role, TokenKind, UserState,
+};
 use planner_domain::ids::{
     AuditEntryId, ProjectId, ProjectRoleId, RefreshCredentialId, TokenId, UserId,
 };
@@ -28,6 +31,7 @@ use planner_domain::values::{
     CliDeviceId, CredentialHash, IdpSubject, Name200, PhotoKey, ProjectName, SessionIdHash,
 };
 
+use super::project::finds;
 use super::state::{State, require, small, unique};
 use super::view::{View, check_limit, impl_read, page_of};
 use super::{FakeBackend, FakeData, Faults, Tx, fake_common};
@@ -211,6 +215,59 @@ impl IUserRepository<FakeBackend> for FakeUserRepository {
         })
     }
 
+    async fn list_by_display_name(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        filter: &UserListFilter,
+        nameless_prefix: &str,
+        page: &PageRequest,
+    ) -> Result<Page<User>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, page.limit)?;
+        self.data.read(tx, |state| {
+            let mut found: Vec<User> = listed_users(state, filter).cloned().collect();
+            found.sort_by_cached_key(|user| (display_order(user, nameless_prefix), user.id));
+            Ok(page_of(found, page))
+        })
+    }
+
+    async fn count_by_state(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        filter: &UserListFilter,
+    ) -> Result<UserCounts, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let mut counts = UserCounts::default();
+            for user in listed_users(state, filter) {
+                match user.state() {
+                    UserState::Active => counts.active += 1,
+                    UserState::Deactivated => counts.deactivated += 1,
+                }
+            }
+            Ok(counts)
+        })
+    }
+
+    async fn ids_by_display_name(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        text: &str,
+    ) -> Result<Vec<UserId>, DataError> {
+        self.faults.check()?;
+        let text = folded(text);
+        self.data.read(tx, |state| {
+            Ok(state
+                .central
+                .users
+                .rows
+                .values()
+                .filter(|user| display(user).is_some_and(|name| folded(name).contains(&text)))
+                .map(|user| user.id)
+                .collect())
+        })
+    }
+
     async fn list_active_emails(
         &self,
         tx: Option<&mut Tx<'_>>,
@@ -387,6 +444,29 @@ impl IProjectRepository<FakeBackend> for FakeProjectRepository {
         })
     }
 
+    async fn list_by_name(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        filter: &ProjectListFilter,
+        page: &PageRequest,
+    ) -> Result<Page<Project>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, page.limit)?;
+        self.data.read(tx, |state| {
+            let mut found: Vec<Project> = state
+                .central
+                .projects
+                .rows
+                .values()
+                .filter(|p| filter.state.is_none_or(|wanted| p.state() == wanted))
+                .filter(|p| finds(filter.search.as_ref(), &p.id, p.name().as_str()))
+                .cloned()
+                .collect();
+            found.sort_by(|a, b| a.name().as_str().cmp(b.name().as_str()));
+            Ok(page_of(found, page))
+        })
+    }
+
     async fn list_by_state(
         &self,
         tx: Option<&mut Tx<'_>>,
@@ -548,20 +628,57 @@ fn folded(text: &str) -> String {
         .collect()
 }
 
-/// The roles of the members matching `filter`, in ascending id.
-fn members(state: &State, filter: &MemberFilter) -> Vec<ProjectRole> {
-    let finds = |user: UserId| match &filter.search {
+/// The name to display of `user`, `None` without one.
+fn display(user: &User) -> Option<&str> {
+    let displayname = user.displayname.as_ref().map(Name200::as_str);
+    displayname.or(user.name())
+}
+
+/// The text that orders `user` in a list by name to display: `nameless_prefix` and the id without a
+/// name, folded.
+fn display_order(user: &User, nameless_prefix: &str) -> String {
+    display(user).map_or_else(
+        || folded(&format!("{nameless_prefix}{}", user.id.get())),
+        folded,
+    )
+}
+
+/// Whether `search` finds `user`: by id, by name to display or by email (BR-ACC-004).
+fn finds_user(search: Option<&NameSearch<UserId>>, user: &User) -> bool {
+    match search {
         None => true,
-        Some(NameSearch::Id(id)) => *id == user,
+        Some(NameSearch::Id(id)) => *id == user.id,
         Some(NameSearch::Nothing) => false,
-        Some(NameSearch::Name(text)) => state.central.users.rows.get(&user).is_some_and(|user| {
+        Some(NameSearch::Name(text)) => {
             let text = folded(text);
-            let display = user.displayname.as_ref().map(Name200::as_str);
-            [display.or(user.name()), user.email()]
+            [display(user), user.email()]
                 .into_iter()
                 .flatten()
                 .any(|own| folded(own).contains(&text))
-        }),
+        }
+    }
+}
+
+/// The users matching `filter`, in ascending id.
+fn listed_users<'a>(
+    state: &'a State,
+    filter: &'a UserListFilter,
+) -> impl Iterator<Item = &'a User> {
+    state
+        .central
+        .users
+        .rows
+        .values()
+        .filter(|user| filter.state.is_none_or(|wanted| user.state() == wanted))
+        .filter(|user| finds_user(filter.search.as_ref(), user))
+}
+
+/// The roles of the members matching `filter`, in ascending id.
+fn members(state: &State, filter: &MemberFilter) -> Vec<ProjectRole> {
+    let users = &state.central.users.rows;
+    let finds = |user: UserId| match users.get(&user) {
+        Some(user) => finds_user(filter.search.as_ref(), user),
+        None => filter.search.is_none(),
     };
     let roles = state.central.project_roles.rows.values();
     roles
@@ -630,13 +747,9 @@ impl IProjectRoleRepository<FakeBackend> for FakeProjectRoleRepository {
                 .into_iter()
                 .map(|role| {
                     let user = state.central.users.rows.get(&role.user());
-                    let name = user.and_then(|user| {
-                        let display = user.displayname.as_ref().map(Name200::as_str);
-                        display.or(user.name())
-                    });
-                    let order = name.map_or_else(
+                    let order = user.map_or_else(
                         || folded(&format!("{nameless_prefix}{}", role.user().get())),
-                        folded,
+                        |user| display_order(user, nameless_prefix),
                     );
                     (order, role)
                 })
@@ -663,6 +776,43 @@ impl IProjectRoleRepository<FakeBackend> for FakeProjectRoleRepository {
                 }
             }
             Ok(counts)
+        })
+    }
+
+    async fn count_members_of(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        projects: &[ProjectId],
+    ) -> Result<Vec<(ProjectId, u32)>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let mut counts = std::collections::BTreeMap::new();
+            for role in state.central.project_roles.rows.values() {
+                if projects.contains(&role.project()) {
+                    *counts.entry(role.project()).or_insert(0) += 1;
+                }
+            }
+            Ok(counts.into_iter().collect())
+        })
+    }
+
+    async fn list_owners_of(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        projects: &[ProjectId],
+    ) -> Result<Vec<(ProjectId, UserId)>, DataError> {
+        self.faults.check()?;
+        self.data.read(tx, |state| {
+            let mut owners: Vec<(ProjectId, UserId)> = state
+                .central
+                .project_roles
+                .rows
+                .values()
+                .filter(|r| r.role == Role::Owner && projects.contains(&r.project()))
+                .map(|r| (r.project(), r.user()))
+                .collect();
+            owners.sort_unstable();
+            Ok(owners)
         })
     }
 
@@ -1463,6 +1613,44 @@ impl View for FakeCentralAuditLogRepository {
 
 impl_read!(FakeCentralAuditLogRepository);
 
+/// The page of the entries `rows` that `query` wants, with the counts by action, as a log without
+/// stored counts reads it.
+pub(crate) fn audit_page<E: Copy>(
+    rows: &std::collections::BTreeMap<AuditEntryId, AuditEntry<E>>,
+    query: &AuditQuery,
+    page: &PageRequest,
+) -> AuditPage<E> {
+    let mut counts = ActionCounts::default();
+    let mut wanted = Vec::new();
+    for entry in rows.values() {
+        let found = match &query.search {
+            None => true,
+            Some(AuditSearch::Object(id)) => entry.entityid() == *id,
+            Some(AuditSearch::Users(users)) => users.contains(&entry.user()),
+            Some(AuditSearch::Nothing) => false,
+        };
+        let day = entry.createddt().date();
+        let dated =
+            query.from.is_none_or(|from| from <= day) && query.to.is_none_or(|to| day <= to);
+        if !found || !dated {
+            continue;
+        }
+        match entry.action() {
+            AuditAction::Create => counts.create += 1,
+            AuditAction::Modify => counts.modify += 1,
+            AuditAction::Delete => counts.delete += 1,
+        }
+        if query.action.is_none_or(|action| action == entry.action()) {
+            wanted.push(entry.clone());
+        }
+    }
+    AuditPage {
+        page: page_of(wanted, page),
+        counts,
+        counted: 0,
+    }
+}
+
 /// Inserts `new` into `table` and returns its id.
 pub(crate) fn insert_audit<E: Copy>(
     table: &mut super::state::Table<AuditEntryId, AuditEntry<E>>,
@@ -1512,6 +1700,19 @@ impl ICentralAuditLogRepository<FakeBackend> for FakeCentralAuditLogRepository {
                 insert_audit(&mut state.central.audit_log, new)?;
             }
             Ok(())
+        })
+    }
+
+    async fn page(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        query: &AuditQuery,
+        page: &PageRequest,
+    ) -> Result<AuditPage<PlatformAuditEntity>, DataError> {
+        self.faults.check()?;
+        check_limit(Self::TABLE, page.limit)?;
+        self.data.read(tx, |state| {
+            Ok(audit_page(&state.central.audit_log.rows, query, page))
         })
     }
 }

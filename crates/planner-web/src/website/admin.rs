@@ -1,48 +1,49 @@
 //! WEBSITE administrator pages (FR-PRJ-008, FR-PRJ-009, FR-ACC-007, FR-ACC-010…016,
-//! FR-ACC-021, FR-IDN-006, FR-IDN-007, FR-IDN-010…020, FR-AUD-011, FR-AUD-012; web-api.md
-//! WEBSITE routes).
+//! FR-ACC-021, FR-IDN-006, FR-IDN-007, FR-IDN-010…020, FR-AUD-011, FR-AUD-012, FR-PRJ-024…031,
+//! FR-IDN-035…040, FR-AUD-023…031; web-api.md WEBSITE routes).
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/admin/projects` | GET (`page`, `limit`, `order`), POST (`name`, repeated `owner`) | page: projects (paged) / `HX-Refresh` |
-//! | `/admin/projects/new` | GET | fragment: create form with the owner search |
+//! | `/admin/projects` | GET (the filter, `order`, `limit`, `page`), POST (`name`, repeated `owner`) | page: list and filter bar (paged), 303 to the canonical address / `HX-Refresh` |
+//! | `/admin/projects/new` | GET | fragment: create dialog with the owner search |
 //! | `/admin/projects/{p}` | DELETE | `HX-Refresh` |
 //! | `/admin/user-search` | GET (`q`) | fragment: `UserSearchResult` |
-//! | `/admin/users` | GET (`page`, `limit`, `order`) | page: users (paged) |
+//! | `/admin/users` | GET (the filter, `order`, `limit`, `page`) | page: list and filter bar (paged), 303 to the canonical address |
 //! | `/admin/users/{id}` | GET, PATCH (`name`, `email`, `displayname`) | page: the user's `ProfileView` / fragment |
 //! | `/admin/users/{id}/edit` | GET | fragment: profile form |
 //! | `/admin/users/{id}/photo` | PUT (`multipart/form-data`, field `photo`; body limit 2,162,688 bytes, P5), DELETE | fragment: photo, and the avatar of the header out of band for the caller's own |
-//! | `/admin/users/{id}/deactivate` | POST | fragment: user row |
-//! | `/admin/users/{id}/reactivate` | POST | fragment: user row |
-//! | `/admin/users/{id}/admin` | PUT, DELETE | fragment: user row |
-//! | `/admin/audit` | GET (`page`, `limit`, `order`) | page: central audit log (paged) |
+//! | `/admin/users/{id}/deactivate` | POST | `HX-Refresh` |
+//! | `/admin/users/{id}/reactivate` | POST | `HX-Refresh` |
+//! | `/admin/users/{id}/admin` | PUT, DELETE | `HX-Refresh` |
+//! | `/admin/audit` | GET (the filter, `order`, `limit`, `page`) | page: list and filter bar (paged), 303 to the canonical address; to an htmx request, 200 with `HX-Redirect` to it |
 //!
 //! Administrator status is checked by each operation; a non-administrator receives the unit's
 //! `FORBIDDEN`, rendered as any refusal (LA1).
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::routing::{get, post, put};
-use planner_business_contracts::dto::{AdminUserView, NewProjectInput, ProfileView};
+use planner_business_contracts::dto::{NewProjectInput, ProfileView};
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::identity::IIdentityService;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
+use super::boards::redirect_to;
 use super::extract::{
     Act, PhotoWrite, Web, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
 };
 use super::identity::{photo_changed, profile_patch};
+use super::planning::planning_request;
 use super::render::{fragment, page, refresh};
 use crate::http::p5_body_limit::PHOTO_BODY_LIMIT;
 use crate::templates::admin::{
-    AdminProjectForm, AdminProjectsPage, AdminUserRow, AdminUsersPage, OWNER_FIELD,
-    PROJECT_ADD_FORM,
+    AdminProjectsPage, AdminUsersPage, OWNER_FIELD, PROJECT_ADD_FORM, PROJECTS_PATH, ProjectDialog,
+    USERS_PATH, admin_project_query, user_query,
 };
-use crate::templates::audit::PlatformAuditPage;
+use crate::templates::audit::{PlatformAuditPage, audit_query};
 use crate::templates::identity::{ProfileForm, ProfileFragment, ProfilePage, ProfilePath};
 use crate::templates::projects::UserSearch;
 
@@ -77,27 +78,28 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
         .route("/admin/audit", get(audit::<S>))
 }
 
-/// `GET /admin/projects`: the projects page (`page`, `limit`, `order`), by name (web-api.md Project
-/// listing, List pages).
-async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
-    let request = web.list(&query)?;
+/// `GET /admin/projects`: every project under the filter of the address (FR-PRJ-024…031; web-api.md
+/// List pages). An address that is not in canonical form is answered with 303 to the canonical one.
+async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery, uri: Uri) -> WebResult {
+    let (request, input) = planning_request(&web, query)?;
     let list = web
         .run(
             web.services
                 .projects()
-                .list_projects(&web.caller, &request.input),
+                .administered_projects(&web.caller, &input),
         )
         .await?;
-    if let Some(last) = request.beyond("/admin/projects", "", &list) {
-        return Ok(last);
+    let filter = admin_project_query(&list);
+    if let Some(canonical) = request.canonical(&uri, PROJECTS_PATH, filter, &list.page) {
+        return Ok(canonical);
     }
     web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &AdminProjectsPage {
             caller: &web.ctx,
-            page: &list,
-            at: request.at(&list),
+            list: &list,
+            at: request.at(&list.page),
         },
     ))
 }
@@ -114,13 +116,13 @@ async fn create_project<S: IServices>(Write { web, form }: Write<S>) -> WebResul
     Ok(refresh())
 }
 
-/// `GET /admin/projects/new`: the create form, for administrators only.
+/// `GET /admin/projects/new`: the create dialog, for administrators only.
 async fn new_project<S: IServices>(web: Web<S>) -> WebResult {
     web.run(web.services.projects().new_project_form(&web.caller))
         .await?;
     Ok(fragment(
         StatusCode::OK,
-        &AdminProjectForm {
+        &ProjectDialog {
             csrf_token: web.csrf(),
         },
     ))
@@ -138,11 +140,11 @@ async fn delete_project<S: IServices>(
     Ok(deleted_from(
         &state.site.public_origin,
         &headers,
-        "/admin/projects",
+        PROJECTS_PATH,
     ))
 }
 
-/// `GET /admin/user-search` (`q`): the results, as checkboxes of the project create form.
+/// `GET /admin/user-search` (`q`): the results, as checkboxes of the project create dialog.
 async fn user_search<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
     web.accept(&query, &["q"], &[])?;
     let result = web
@@ -163,26 +165,23 @@ async fn user_search<S: IServices>(web: Web<S>, WebQuery(query): WebQuery) -> We
     ))
 }
 
-/// `GET /admin/users`: the users page (`page`, `limit`, `order`; web-api.md List pages).
-async fn users<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
-    let request = web.list(&query)?;
+/// `GET /admin/users`: every user under the filter of the address (FR-IDN-035…040; web-api.md List
+/// pages), as [`projects`].
+async fn users<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery, uri: Uri) -> WebResult {
+    let (request, input) = planning_request(&web, query)?;
     let list = web
-        .run(
-            web.services
-                .identity()
-                .list_users(&web.caller, &request.input),
-        )
+        .run(web.services.identity().list_users(&web.caller, &input))
         .await?;
-    if let Some(last) = request.beyond("/admin/users", "", &list) {
-        return Ok(last);
+    if let Some(canonical) = request.canonical(&uri, USERS_PATH, user_query(&list), &list.page) {
+        return Ok(canonical);
     }
     web.load_switcher().await?;
     Ok(page(
         StatusCode::OK,
         &AdminUsersPage {
             caller: &web.ctx,
-            page: &list,
-            at: request.at(&list),
+            list: &list,
+            at: request.at(&list.page),
         },
     ))
 }
@@ -268,61 +267,49 @@ async fn remove_photo<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>)
     Ok(photo_changed(&web, &profile, admin_path(&profile)))
 }
 
-/// The row of `view`.
-fn user_row<S: IServices>(web: &Web<S>, view: &AdminUserView) -> Response {
-    fragment(
-        StatusCode::OK,
-        &AdminUserRow {
-            view,
-            csrf_token: web.csrf(),
-        },
-    )
-}
-
-/// `POST /admin/users/{id}/deactivate`: the user row.
+/// `POST /admin/users/{id}/deactivate`: `HX-Refresh` (FR-IDN-039).
 async fn deactivate<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
-    let view = web
-        .run(web.services.identity().deactivate_user(&web.caller, id))
+    web.run(web.services.identity().deactivate_user(&web.caller, id))
         .await?;
-    Ok(user_row(&web, &view))
+    Ok(refresh())
 }
 
-/// `POST /admin/users/{id}/reactivate`: the user row.
+/// `POST /admin/users/{id}/reactivate`: `HX-Refresh` (FR-IDN-039).
 async fn reactivate<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
-    let view = web
-        .run(web.services.identity().reactivate_user(&web.caller, id))
+    web.run(web.services.identity().reactivate_user(&web.caller, id))
         .await?;
-    Ok(user_row(&web, &view))
+    Ok(refresh())
 }
 
-/// `PUT /admin/users/{id}/admin`: the user row.
+/// `PUT /admin/users/{id}/admin`: `HX-Refresh` (FR-IDN-039).
 async fn grant_admin<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
-    let view = web
-        .run(web.services.access().grant_admin(&web.caller, id))
+    web.run(web.services.access().grant_admin(&web.caller, id))
         .await?;
-    Ok(user_row(&web, &view))
+    Ok(refresh())
 }
 
-/// `DELETE /admin/users/{id}/admin`: the user row.
+/// `DELETE /admin/users/{id}/admin`: `HX-Refresh` (FR-IDN-039).
 async fn remove_admin<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
-    let view = web
-        .run(web.services.access().remove_admin(&web.caller, id))
+    web.run(web.services.access().remove_admin(&web.caller, id))
         .await?;
-    Ok(user_row(&web, &view))
+    Ok(refresh())
 }
 
-/// `GET /admin/audit` (`page`, `limit`, `order`): a page of the central audit log.
-async fn audit<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
-    let request = web.list(&query)?;
-    let entries = web
-        .run(
-            web.services
-                .audit()
-                .platform_audit(&web.caller, &request.input),
-        )
+/// `GET /admin/audit`: the central audit log under the filter of the address, as [`projects`]. An htmx
+/// request comes from the filter bar, which asks before it leaves the page: an accepted filter is
+/// answered with 200 and `HX-Redirect` to the canonical address, a refused one as any refusal
+/// (FR-AUD-023…031).
+async fn audit<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery, uri: Uri) -> WebResult {
+    let (request, input) = planning_request(&web, query)?;
+    let list = web
+        .run(web.services.audit().platform_audit(&web.caller, &input))
         .await?;
-    if let Some(last) = request.beyond("/admin/audit", "", &entries) {
-        return Ok(last);
+    let (path, filter) = ("/admin/audit", audit_query(&list));
+    if web.htmx {
+        return Ok(redirect_to(&request.address(path, filter, &list.page)));
+    }
+    if let Some(canonical) = request.canonical(&uri, path, filter, &list.page) {
+        return Ok(canonical);
     }
     web.load_switcher().await?;
     Ok(page(
@@ -330,8 +317,8 @@ async fn audit<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebR
         &PlatformAuditPage {
             caller: &web.ctx,
             project: None,
-            page: &entries,
-            at: request.at(&entries),
+            list: &list,
+            at: request.at(&list.page),
         },
     ))
 }

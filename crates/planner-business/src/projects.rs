@@ -8,16 +8,17 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSettingsView,
-    ProjectSwitcher, ReadableProject, ResultPage,
+    AdministeredProject, AdministeredProjectListView, NewProjectInput, PlanningListInput,
+    ProjectContext, ProjectListView, ProjectSettingsPatch, ProjectSettingsView, ProjectSwitcher,
+    ReadableProject, UserRef,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::projects::IProjectService;
 use planner_data::backend::IDataBackend;
-use planner_data::page::{LockMode, Order, Page};
+use planner_data::page::{LockMode, Page};
 use planner_data::provisioner::IProjectProvisioner;
 use planner_data::repositories::{
-    IProjectAuditLogRepository, IProjectSettingsRepository, ProjectRoleFilter,
+    IProjectAuditLogRepository, IProjectSettingsRepository, ProjectListFilter, ProjectRoleFilter,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{NewProject, NewProjectRole, Project, ProjectSettings, User};
@@ -28,11 +29,14 @@ use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::values::{LongText, ProjectName, optional_text};
 
 use crate::internal::actor;
+use crate::internal::assignee::sort_by_display;
 use crate::internal::audit_writer::AuditWriter;
 use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
+use crate::internal::filter::{LabelSearch, PlanningFilter};
 use crate::internal::input::{Fields, PageAsked, page_request, project_path};
+use crate::internal::outputs::user_ref;
 use crate::internal::permission::{
     CallerKind, LockModes, Need, PermissionGrant, effective_permission,
 };
@@ -42,8 +46,8 @@ use crate::internal::refusal::{
     conflict, from_check, from_op, internal, project_not_found, require_session, user_deactivated,
 };
 use crate::internal::repositories::ICentralRepositories;
-use crate::internal::tx_runner::{TxRunner, map_data_error};
-use crate::internal::unit::result_page;
+use crate::internal::tx_runner::{OpError, TxRunner, map_data_error};
+use crate::internal::unit::{listing_page, result_page};
 
 /// The output of `settings`, those of the project `name` (FR-PRJ-010).
 fn settings_view(name: &ProjectName, settings: ProjectSettings) -> ProjectSettingsView {
@@ -417,32 +421,76 @@ where
         .collect())
 }
 
+/// The transaction of the administration list of projects, with plain reads: the page, the roles of
+/// `caller`, the members and the owners of its projects, and the profiles of the owners see one
+/// snapshot, in a number of statements that does not depend on the page (FR-PRJ-024).
+async fn administered_in_tx<B, R>(
+    tx: &mut B::Tx<'_>,
+    central: &R,
+    caller: &Caller,
+    filter: &ProjectListFilter,
+    request: &PageAsked,
+) -> Result<Page<AdministeredProject>, OpError>
+where
+    B: IDataBackend,
+    R: ICentralRepositories<B>,
+{
+    let roles = central.project_roles();
+    let page =
+        calls::projects_by_name::<B, R::Projects>(central.projects(), &mut *tx, filter, request)
+            .await?;
+    let ids: Vec<ProjectId> = page.items.iter().map(|project| project.id).collect();
+    let own: BTreeMap<ProjectId, Role> = project_roles::list_all::<B, R::ProjectRoles>(
+        roles,
+        Some(&mut *tx),
+        &ProjectRoleFilter {
+            project: None,
+            user: Some(caller.user()),
+        },
+    )
+    .await?
+    .iter()
+    .map(|held| (held.project(), held.role))
+    .collect();
+    let members = calls::member_counts::<B, R::ProjectRoles>(roles, &mut *tx, &ids).await?;
+    let owners = calls::owners_of::<B, R::ProjectRoles>(roles, &mut *tx, &ids).await?;
+    let named: BTreeSet<UserId> = owners.iter().map(|(_, user)| *user).collect();
+    let named: Vec<UserId> = named.into_iter().collect();
+    let users = calls::users_by_ids::<B, R::Users>(central.users(), Some(&mut *tx), &named).await?;
+    let mut by_project: BTreeMap<ProjectId, Vec<UserRef>> = BTreeMap::new();
+    for (project, owner) in owners {
+        let owner = users
+            .get(&owner)
+            .map(user_ref)
+            .ok_or_else(|| internal("a project role names a user without a users row"))?;
+        by_project.entry(project).or_default().push(owner);
+    }
+    let items = page
+        .items
+        .into_iter()
+        .map(|project| {
+            let mut owners = by_project.remove(&project.id).unwrap_or_default();
+            sort_by_display(&mut owners);
+            AdministeredProject {
+                id: project.id,
+                name: project.name().clone(),
+                role: own.get(&project.id).copied(),
+                members: members.get(&project.id).copied().unwrap_or_default(),
+                owners,
+            }
+        })
+        .collect();
+    Ok(Page {
+        items,
+        total: page.total,
+    })
+}
+
 /// Sorts `projects` by project name, ascending, by code point: `str` orders by byte values,
 /// which for the ASCII names of FR-PRJ-005 is code point order; names are unique (FR-PRJ-006),
 /// so there is no tie (FR-PRJ-011; business-outputs.md, Caller and projects).
 pub(crate) fn sort_by_name(projects: &mut [ReadableProject]) {
     projects.sort_unstable_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
-}
-
-/// The page `request` of `projects`, which are sorted by name: the interval
-/// `[offset, offset + limit)` of the list, reversed with `desc`, and its total (web-api.md
-/// Project listing).
-pub(crate) fn listing_page(
-    mut projects: Vec<ReadableProject>,
-    request: &PageAsked,
-) -> ResultPage<ReadableProject> {
-    if request.order == Order::Desc {
-        projects.reverse();
-    }
-    let page = Page {
-        total: u32::try_from(projects.len()).unwrap_or(u32::MAX),
-        items: projects
-            .into_iter()
-            .skip(usize::try_from(request.offset).unwrap_or(usize::MAX))
-            .take(usize::from(request.limit))
-            .collect(),
-    };
-    result_page(page, request, |project| project)
 }
 
 /// The current project of FR-PRJ-016: `remembered` when it parses as a project name and names
@@ -541,11 +589,53 @@ where
     async fn list_projects(
         &self,
         caller: &Caller,
-        page: &PageInput,
-    ) -> Result<ResultPage<ReadableProject>, BusinessError> {
-        let request = page_request(page)?;
-        let readable = self.readable_by_name(caller).await?;
-        Ok(listing_page(readable, &request))
+        input: &PlanningListInput,
+    ) -> Result<ProjectListView, BusinessError> {
+        let request = page_request(&input.page)?;
+        let mut readable = self.readable_by_name(caller).await?;
+        let asked = PlanningFilter::parse_search(&input.filter, "FR-PRJ-032")?;
+        let search = LabelSearch::new(asked.search.as_deref());
+        readable.retain(|project| search.finds(project.name.as_str()));
+        let page = listing_page(readable, &request);
+        // The filter has no field, so the total is that of the free text.
+        let empty = page.items.is_empty().then(|| asked.why_empty(page.total));
+        Ok(ProjectListView {
+            page,
+            search: asked.search,
+            empty,
+        })
+    }
+
+    async fn administered_projects(
+        &self,
+        caller: &Caller,
+        input: &PlanningListInput,
+    ) -> Result<AdministeredProjectListView, BusinessError> {
+        let central = &*self.central;
+        actor::admin_session::<B, R::Users>(central.users(), caller).await?;
+        let request = page_request(&input.page)?;
+        let asked = PlanningFilter::parse_search(&input.filter, "FR-PRJ-025")?;
+        // Only active projects exist for the users: the other states are steps of a creation or of
+        // a deletion (data-integrity-and-concurrency.md, Project provisioning and deletion).
+        let filter = ProjectListFilter {
+            state: Some(ProjectState::Active),
+            search: asked.name_search(|id| Some(ProjectId::new(id))),
+        };
+        let (filter, asked_page) = (&filter, &request);
+        let page = TxRunner::<B, D>::new(&*self.source)
+            .run(|mut tx| async move {
+                let result =
+                    administered_in_tx::<B, R>(&mut tx, central, caller, filter, asked_page).await;
+                (tx, result)
+            })
+            .await?;
+        // The filter has no field, so the total is that of the free text.
+        let empty = page.items.is_empty().then(|| asked.why_empty(page.total));
+        Ok(AdministeredProjectListView {
+            page: result_page(page, &request, |project| project),
+            search: asked.search,
+            empty,
+        })
     }
 
     async fn project_switcher(

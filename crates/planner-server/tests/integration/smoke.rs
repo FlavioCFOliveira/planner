@@ -9,7 +9,7 @@
 
 use crate::support;
 
-use planner_business_contracts::dto::PageInput;
+use planner_business_contracts::dto::PlanningListInput;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 use planner_web::http::p8_cookies::SESSION_COOKIE;
@@ -47,13 +47,13 @@ async fn harness_boots_and_serves_one_token_request() {
 
     // The same list in process, through the built services.
     let caller = server.token_caller(&token).await;
-    let page = server
+    let list = server
         .services()
         .projects()
-        .list_projects(&caller, &PageInput::default())
+        .list_projects(&caller, &PlanningListInput::default())
         .await
         .expect("list_projects");
-    let names: Vec<&str> = page.items.iter().map(|p| p.name.as_str()).collect();
+    let names: Vec<&str> = list.page.items.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["smoke"]);
 
     // Without the device header the token is refused (the client adds it by default).

@@ -6,8 +6,8 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    AdminUserView, LoginCallbackInput, LoginRedirect, LoginSession, PageInput, PhotoInput,
-    ProfilePatch, ProfileView, ResultPage, UserCard,
+    AdminUserView, LoginCallbackInput, LoginRedirect, LoginSession, PhotoInput, PlanningListInput,
+    ProfilePatch, ProfileView, UserCard, UserListView,
 };
 use crate::error::BusinessError;
 
@@ -85,13 +85,14 @@ pub trait IIdentityService: Send + Sync {
         caller: &Caller,
     ) -> impl Future<Output = Result<ProfileView, BusinessError>> + Send;
 
-    /// The users with their administrator and deactivation state; administrator session only
-    /// (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015). `GET /admin/users`.
+    /// The users with their administrator and deactivation state, by name to display, under the
+    /// filter `state` and `search` of `input`; administrator session only (FR-ACC-007, FR-ACC-013,
+    /// FR-IDN-010, FR-IDN-015, FR-IDN-035, BR-IDN-002). `GET /admin/users`.
     fn list_users(
         &self,
         caller: &Caller,
-        page: &PageInput,
-    ) -> impl Future<Output = Result<ResultPage<AdminUserView>, BusinessError>> + Send;
+        input: &PlanningListInput,
+    ) -> impl Future<Output = Result<UserListView, BusinessError>> + Send;
 
     /// Another user's profile; administrator session only (FR-IDN-007).
     /// `GET /admin/users/{id}`, `GET /admin/users/{id}/edit`.

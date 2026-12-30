@@ -218,9 +218,10 @@
  // section[data-wi-list][data-project], are cards here, in the one group that the list is; "board"
  // and "card" below stand for the list and its rows too, unless a comment says otherwise. host():
  // the board or the list of the page; groupOf(): the column of a card, or the list.
- // The lists of Sprints, Releases, tags and members (FR-SPR-047, FR-REL-032, FR-TAG-025, FR-ACC-031),
- // section[data-plan-list], have the same rows without a drawer: PLAN, li[data-plan-row], each opening
- // its item page, or what its button [data-row-edit] opens when it has no page. LISTS: all the lists
+ // Every other list (FR-SPR-047, FR-REL-032, FR-TAG-025, FR-ACC-031, FR-PRJ-028, FR-PRJ-034, FR-IDN-038,
+ // FR-AUD-027, FR-KBN-088, FR-AUTH-073), section[data-plan-list], has the same rows without a drawer:
+ // PLAN, li[data-plan-row], each opening its item page, or what its button [data-row-edit] opens when it
+ // has no page, or nothing without either. LISTS: all the lists
  var PLAN = "[data-plan-list] > .wi-rows > [data-plan-row]", LISTS = "[data-wi-list], [data-plan-list]";
  var CARD = ":is(.board-cards, .wi-rows) > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
   mem = {}, act = null, closing = false;
@@ -2083,8 +2084,11 @@
  // token its suggestion carries in template[data-filter-token], rendered by the server. Text
  // typed while the fields are listed is the free text: it is put aside while a token is built
  // and comes back once the token is chosen or abandoned.
- // The bar of the lists of Sprints, Releases, tags and members has no address of suggestions: its three steps are in the
- // page, template[data-filter-step] (FR-SPR-043)
+ // The bar of the other lists has no address of suggestions: its three steps are in the page,
+ // template[data-filter-step], the last two of the field data-filter-for (FR-SPR-043). A step with
+ // data-filter-day has no value to choose: [data-filter-date], in the token in progress, takes the
+ // day, and the step holds the token to complete with it (FR-AUD-030). A form with data-filter-ask is
+ // asked for before the page is left, so that its refusal is shown there (FR-AUD-031)
  var fst = new WeakMap();
  function fel(f, a) { return f.querySelector("[data-filter-" + a + "]"); }
  function fs(f) {
@@ -2140,8 +2144,9 @@
  function fload(f) {
   var s = fs(f), i = fel(f, "input"), a = f.dataset.filterValuesUrl, n = ++s.n, u;
   if (!a) {
-   u = d.querySelector('template[data-filter-step="' + (s.op ? "value" : s.field ? "op" : "field") + '"]');
-   if (u) fput(f, u.innerHTML);
+   u = fstep(s);
+   if (u && u.hasAttribute("data-filter-day")) fday(f, true);
+   else if (u) fput(f, u.innerHTML);
    return;
   }
   u = new URL(a, location.href);
@@ -2152,6 +2157,41 @@
   }).then(function (h) {
    if (n === s.n && h !== null) fput(f, h);
   }, function () { /* no suggestions */ });
+ }
+ function fstep(s) {
+  return d.querySelector('template[data-filter-step="' + (s.op ? "value" : s.field ? "op" : "field") + '"]' + (s.field ? '[data-filter-for="' + s.field + '"]' : ""));
+ }
+ // The input of a day takes the place of the text input, or gives it back
+ function fday(f, on) {
+  var p = fel(f, "date"), i = fel(f, "input"), b;
+  if (!p || p.hidden !== on) return;
+  p.hidden = !on; i.hidden = on;
+  b = p.querySelector("input");
+  b.value = "";
+  if (!on) return;
+  b.setAttribute("aria-label", fs(f).fieldLabel + ", day in UTC");
+  fput(f, "");
+  b.focus();
+ }
+ // The day given completes its token; for an empty or incomplete one the browser says why
+ function fdayadd(f) {
+  var s = fs(f), b = fel(f, "date").querySelector("input"), t, x;
+  if (!b.reportValidity()) return false;
+  t = fstep(s).content.firstElementChild.cloneNode(true);
+  t.querySelector("input").value = t.querySelector(".filter-token-value").textContent = b.value;
+  x = t.querySelector("[data-filter-remove]");
+  x.setAttribute("aria-label", x.getAttribute("aria-label") + " " + b.value);
+  fonly(f, s.field);
+  fel(f, "tokens").appendChild(t);
+  fdone(f);
+  fel(f, "input").focus();
+  return true;
+ }
+ // No token of the key k is left: the one that follows takes its place
+ function fonly(f, k) {
+  [].forEach.call(fel(f, "tokens").querySelectorAll("input"), function (n) {
+   if (n.name === k) n.closest("[data-filter-token]").remove();
+  });
  }
  function fpend(f) {
   var s = fs(f), p = fel(f, "pending"), a, b;
@@ -2168,11 +2208,12 @@
   s.field = s.op = null;
   i.value = s.saved || "";
   s.saved = null;
+  fday(f, false);
   fpend(f);
  }
  function fpick(f, o) {
   var s = fs(f), i = fel(f, "input"), t = o.querySelector("template[data-filter-token]"), l = fel(f, "tokens"),
-   k = o.dataset.filterKey, v = o.dataset.filterValue, same;
+   k = o.dataset.filterKey, v = o.dataset.filterValue;
   if (o.hasAttribute("data-filter-field")) {
    s.saved = i.value; i.value = "";
    s.field = o.dataset.filterField; s.fieldLabel = o.dataset.filterLabel || o.textContent.trim(); s.op = null;
@@ -2181,11 +2222,8 @@
    s.op = o.dataset.filterOp; s.opLabel = o.dataset.filterLabel || o.textContent.trim(); i.value = "";
   } else {
    if (!t || !k) return;
-   same = function (n) { return n.type === "hidden" && n.name === k; };
-   [].forEach.call(l.querySelectorAll("input"), function (n) {
-    if (same(n) && o.hasAttribute("data-filter-single")) n.closest("[data-filter-token]").remove();
-   });
-   if (![].some.call(l.querySelectorAll("input"), function (n) { return same(n) && n.value === v; }))
+   if (o.hasAttribute("data-filter-single")) fonly(f, k);
+   if (![].some.call(l.querySelectorAll("input"), function (n) { return n.name === k && n.value === v; }))
     l.appendChild(t.content.firstElementChild.cloneNode(true));
    fdone(f);
   }
@@ -2231,6 +2269,12 @@
    else { t = f.querySelectorAll("[data-filter-tokens] [data-filter-token]"); if (t.length) t[t.length - 1].remove(); }
   }
  });
+ d.addEventListener("keydown", function (e) {
+  var f = fbar(e.target);
+  if (!f || !e.target.closest("[data-filter-date]")) return;
+  if (e.key === "Escape") { e.preventDefault(); fdone(f); fel(f, "input").focus(); }
+  else if (e.key === "Enter" && e.target.matches("input")) { e.preventDefault(); fdayadd(f); }
+ });
  d.addEventListener("mousedown", function (e) {
   if (fbar(e.target) && e.target.closest("[data-filter-menu]")) e.preventDefault();
  });
@@ -2239,6 +2283,7 @@
   if (!f) return;
   o = e.target.closest("[data-filter-field], [data-filter-op], [data-filter-value]");
   if (o && o.closest("[data-filter-menu]")) { fpick(f, o); return; }
+  if (e.target.closest("[data-filter-add]")) { fdayadd(f); return; }
   o = e.target.closest("[data-filter-remove]");
   if (o) {
    // an applied token (rendered by the server) is removed and the filter applied again, as its
@@ -2257,24 +2302,46 @@
   if (e.target.closest(".filter-bar-box") && !e.target.closest("a, button, input")) fel(f, "input").focus();
  });
  // Submission is a full-page GET (the server answers 303 to the canonical address); a token in
- // progress is dropped and the free text typed before it comes back
+ // progress is dropped and the free text typed before it comes back, but a day given and not added
+ // yet counts, and with an incomplete one nothing is sent (FR-AUD-030)
  d.addEventListener("submit", function (e) {
-  var f = e.target;
+  var f = e.target, b;
   if (!f.matches || !f.matches("[data-filter-bar]")) return;
+  b = fel(f, "date");
+  b = b && !b.hidden && b.querySelector("input");
+  if (b && (b.value || b.validity.badInput) && !fdayadd(f)) { e.preventDefault(); return; }
   fdone(f);
   fopen(f, false);
+  if (!f.hasAttribute("data-filter-ask")) return;
+  e.preventDefault();
+  fask(f);
  });
+ // The server answers with the address of the list to open, or with a refusal, which takes the focus.
+ // Without an answer the browser sends the form, and says why it cannot. A field named "action" hides
+ // the property of the form
+ function fask(f) {
+  var s = fs(f);
+  if (s.asked) return;
+  s.asked = true;
+  clear(null);
+  get(f.getAttribute("action") + "?" + new URLSearchParams(new FormData(f))).then(function (r) {
+   return refused(r, fel(f, "input"));
+  }, function () { f.submit(); }).finally(function () { s.asked = false; });
+ }
  // FR-PLT-017: Cancel (type reset) restores the pills and hidden inputs the page was rendered with
  d.addEventListener("reset", function (e) {
   var f = e.target, s, t;
   if (!f.matches || !f.matches("[data-filter-bar]")) return;
   s = fs(f);
   s.field = s.op = s.saved = null;
+  fday(f, false);
   fpend(f);
   fopen(f, false);
   t = d.createElement("template");
   t.innerHTML = s.snap;
   fel(f, "tokens").replaceChildren(t.content);
+  // The values refused are gone, and their refusal with them (FR-AUD-031)
+  if (f.hasAttribute("data-filter-ask")) clear(null);
  });
  d.addEventListener("DOMContentLoaded", function () { bind(d); faceKeep(); boardInit(); placeBack(); itemInit(); bulkInit(); });
  d.addEventListener("htmx:after:process", function (e) { bind(e.target); });
@@ -2522,6 +2589,35 @@
   s.replaceChildren();
   by = null;
   if (b && b.isConnected) b.focus({ preventScroll: true });
+ });
+ // The owners of a new project (FR-PRJ-029), [data-owners]: a user checked in the result of the search,
+ // [data-owners-found], moves to [data-owners-chosen], and one unchecked there leaves it. Each is a
+ // checkbox of the form, so the form sends those chosen and no other
+ function owners(b) {
+  var c = b.querySelector("[data-owners-chosen]"), r = b.querySelector("[data-owners-found]"), l;
+  c.hidden = !c.children.length;
+  b.querySelector("[data-owners-none]").hidden = !c.hidden;
+  l = [].map.call(c.querySelectorAll("input"), function (i) { return i.value; });
+  r.querySelectorAll("input").forEach(function (i) { if (l.indexOf(i.value) >= 0) i.closest("label").remove(); });
+  l = r.querySelector(".user-search-results");
+  b.querySelector("[data-owners-all]").hidden = !l || !!l.children.length;
+ }
+ d.addEventListener("change", function (e) {
+  var i = e.target, b = i.closest && i.type === "checkbox" && i.closest("[data-owners]"), r, n, q, s;
+  if (!b) return;
+  r = i.closest("label"); n = r.nextElementSibling;
+  q = b.querySelector("[data-owners-search]"); s = b.querySelector("[data-owners-status]");
+  if (i.checked) b.querySelector("[data-owners-chosen]").appendChild(r); else r.remove();
+  owners(b);
+  s.textContent = r.textContent.trim() + " " + (i.checked ? s.dataset.added : s.dataset.removed);
+  if (i.checked) { q.focus(); return; }
+  (n ? n.querySelector("input") : q).focus();
+  // The user removed is again among those that the search finds
+  if (q.value.trim()) q.dispatchEvent(new Event("input", { bubbles: true }));
+ });
+ d.addEventListener("htmx:after:swap", function (e) {
+  var c = e.detail && e.detail.ctx, b = c && c.sourceElement && c.sourceElement.closest && c.sourceElement.closest("[data-owners]");
+  if (b) owners(b);
  });
  // The steps of a form dialog, one shown at a time (FR-KBN-069: the confirmation of a deletion,
  // whose Cancel comes back to the form as it was left); the focus goes to the control that leads

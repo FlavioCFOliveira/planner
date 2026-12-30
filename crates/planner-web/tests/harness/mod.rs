@@ -512,6 +512,8 @@ pub fn script_all(s: &FakeServices, w: &World) {
 
     let p = s.projects();
     p.list_projects.set_default(Ok(w.projects.clone()));
+    p.administered_projects
+        .set_default(Ok(w.administered.clone()));
     p.project_switcher
         .set_default(Ok(w.caller.switcher.clone().expect("switcher").list));
     p.project_context.set_default(Ok(w.project.clone()));

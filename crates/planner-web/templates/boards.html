@@ -2,41 +2,68 @@
 {%- import "macros.html" as m -%}
 {%- block title %}Boards - {{+ project.name.as_str() +}} - planner{% endblock -%}
 {%- block nav %}{% let section = "boards" %}{% include "nav_project.html" %}{% endblock -%}
-{%- block header %}
-<div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">{{ project.name.as_str() }}</div>
-<h1 class="page-title">Boards</h1>
-</div>
-{%- if project.can_manage_settings %}
-<div class="col-auto ms-auto d-print-none">
-<div class="btn-list">
-<button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/boards/new" hx-target="#board-form-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New board</button>
-</div>
-</div>
-{%- endif %}
-</div>
-</div>
-</div>
-{%- endblock -%}
+{%- block container %}container-fluid{% endblock -%}
 {%- block content %}
+{#- The board list, as the Sprint list (FR-KBN-086 to FR-KBN-088; architecture.md, Lists of projects,
+    boards and tokens). A board is configured and deleted on its own page, so a row has no action. -#}
+<h1 class="visually-hidden">Boards</h1>
+{%- let (ascending, descending) = ("name A to Z", "name Z to A") +%}
+<div class="board-topbar wi-list-topbar">
+{%- let bar = self.bar() %}
+{% include "fragments/filter_bar.html" %}
+<div class="btn-list">
+{%- include "fragments/list_order.html" %}
 {%- if project.can_manage_settings %}
-<div id="board-form-slot" data-dialog-slot></div>
+<button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/boards/new" hx-target="#board-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New board</button>
 {%- endif %}
-<div class="card">
-{%- if page.items.is_empty() %}
-<div class="card-body">
-<p class="text-secondary mb-0">No boards.</p>
 </div>
+</div>
+{%- if project.can_manage_settings %}
+<div id="board-dialog-slot" data-dialog-slot></div>
 {%- endif %}
-<ul class="list-group list-group-flush boards" id="board-list">
-{%- for board in page.items %}
-<li class="list-group-item"><a href="/projects/{{ project.name.as_str() }}/boards/{{ board.id.get() }}">{% call m::icon("layout-kanban", "me-2") %}{% endcall %}{{ board.name.as_str() }}</a></li>
+<section class="card wi-list" data-plan-list aria-label="Boards">
+<ul class="wi-rows" id="board-rows">
+{%- for board in list.page.items %}
+{%- let id = board.id.get() %}
+<li class="wi-row" data-plan-row tabindex="0" aria-labelledby="board-row-{{ id }}-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="board-row-{{ id }}-title" data-card-title>{% call m::icon("layout-kanban", "") %}{% endcall %}<a href="/projects/{{ project.name.as_str() }}/boards/{{ id }}">{{ board.name.as_str() }}</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#{{ id }}</span>
+{%- if crate::templates::boards::has_tag_column(board) %}
+<span class="wi-row-tags"><span class="visually-hidden">Columns: </span>
+{%- for column in board.columns %}
+{%- if let Some(tag) = column.tag %}
+<span class="wi-row-tag">{% call m::tag(tag) %}{% endcall %}</span>
+{%- endif %}
+{%- endfor %}</span>
+{%- else %}
+<span class="wi-row-item">No tag columns</span>
+{%- endif %}
+</div>
+</div>
+</div>
+</li>
 {%- endfor %}
 </ul>
+{%- if let Some(why) = self.empty() %}
+<div class="empty" data-wi-empty>
+{%- match why %}
+{%- when planner_business_contracts::dto::EmptyPlanningList::Project %}
+<p class="empty-title">No boards yet</p>
+{%- if project.can_manage_settings %}
+<div class="empty-action"><button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/boards/new" hx-target="#board-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New board</button></div>
+{%- endif %}
+{%- when planner_business_contracts::dto::EmptyPlanningList::Filter %}
+<p class="empty-title">No boards match this filter</p>
+<div class="empty-action"><a class="btn" href="{{ bar.clear() }}">Clear filter</a></div>
+{%- endmatch %}
+</div>
+{%- endif %}
 {%- let block = self.block() %}
 {% call m::pagination(block) %}{% endcall %}
-</div>
+</section>
 {%- endblock %}
+{#- No drawer of a Work Item on this page. -#}
+{%- block drawer %}{% endblock %}

@@ -2,8 +2,8 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AdminUserView, LoginCallbackInput, LoginRedirect, LoginSession, PageInput, PhotoInput,
-    ProfilePatch, ProfileView, ResultPage, UserCard,
+    AdminUserView, LoginCallbackInput, LoginRedirect, LoginSession, PhotoInput, PlanningListInput,
+    ProfilePatch, ProfileView, UserCard, UserListView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::identity::IIdentityService;
@@ -29,8 +29,8 @@ fake_service! {
         fn remove_own_photo(caller: &Caller => Caller) -> ProfileView;
         fn list_users(
             caller: &Caller => Caller,
-            page: &PageInput => PageInput,
-        ) -> ResultPage<AdminUserView>;
+            input: &PlanningListInput => PlanningListInput,
+        ) -> UserListView;
         fn user_profile(caller: &Caller => Caller, user_id: u32 => u32) -> ProfileView;
         fn update_user_profile(
             caller: &Caller => Caller,

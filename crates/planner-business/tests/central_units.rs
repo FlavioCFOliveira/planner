@@ -12,9 +12,10 @@ use planner_business::internal::identity_provider::IdpError;
 use planner_business::internal::secrets::{base64url, sha256};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AuthorizeInput, AuthorizeOutcome, CodeExchangeInput, ConsentOutcome, IssuedToken,
-    LoginCallbackInput, MemberPatch, NewMemberInput, NewProjectInput, PageInput, PhotoInput,
-    ProfilePatch, ProjectSettingsPatch, ProjectSwitcher, ReadableProject, RefreshInput, UserInput,
+    AdministeredProjectListView, AuthorizeInput, AuthorizeOutcome, CodeExchangeInput,
+    ConsentOutcome, EmptyPlanningList, FilterInput, IssuedToken, LoginCallbackInput, MemberPatch,
+    NewMemberInput, NewProjectInput, PageInput, PhotoInput, PlanningListInput, ProfilePatch,
+    ProjectListView, ProjectSettingsPatch, ProjectSwitcher, RefreshInput, UserInput, UserListView,
 };
 use planner_business_contracts::error::{Code, ErrorKind, FieldCode};
 use planner_business_contracts::services::access::IAccessService as _;
@@ -31,7 +32,7 @@ use planner_data::repositories::{
     SessionFilter, TokenFilter,
 };
 use planner_domain::enums::{
-    AuditAction, PlatformAuditEntity, ProjectAuditEntity, Role, TokenKind,
+    AuditAction, PlatformAuditEntity, ProjectAuditEntity, Role, TokenKind, UserState,
 };
 use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::values::{DeviceId, IdpSubject, PhotoKey, ProjectName};
@@ -489,13 +490,14 @@ async fn fr_prj_001_project_list_is_filtered_by_effective_permission() {
     let other = p.w.project("gamma").await;
     p.w.role(other, p.member, Role::Viewer).await;
     let unit = p.w.projects_unit();
-    let names = |r: planner_business_contracts::dto::ResultPage<_>| {
-        r.items
+    let names = |r: ProjectListView| {
+        r.page
+            .items
             .into_iter()
-            .map(|i: planner_business_contracts::dto::ReadableProject| i.name.as_str().to_owned())
+            .map(|i| i.name.as_str().to_owned())
             .collect::<Vec<_>>()
     };
-    let page = PageInput::default();
+    let page = PlanningListInput::default();
     assert_empty(&names(
         unit.list_projects(&p.outsider_c(), &page)
             .await
@@ -526,8 +528,8 @@ async fn fr_prj_001_project_list_is_filtered_by_effective_permission() {
     ));
 }
 
-fn project_names(page: &planner_business_contracts::dto::ResultPage<ReadableProject>) -> Vec<&str> {
-    page.items.iter().map(|p| p.name.as_str()).collect()
+fn project_names(view: &ProjectListView) -> Vec<&str> {
+    view.page.items.iter().map(|p| p.name.as_str()).collect()
 }
 
 fn switcher_names(switcher: &ProjectSwitcher) -> Vec<&str> {
@@ -541,6 +543,42 @@ fn page_input(offset: Option<&str>, limit: Option<&str>, order: Option<&str>) ->
         page: None,
         order: order.map(str::to_owned),
     }
+}
+
+/// The request of a list: the filter `pairs` and `page`.
+fn list_input(pairs: &[(&str, &str)], page: PageInput) -> PlanningListInput {
+    PlanningListInput {
+        filter: FilterInput {
+            pairs: pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        },
+        page,
+    }
+}
+
+/// The request of the first page of a list under the filter `pairs`.
+fn filtered(pairs: &[(&str, &str)]) -> PlanningListInput {
+    list_input(pairs, PageInput::default())
+}
+
+/// The field, the code, the requirement and the value of an entry of a refusal.
+type RefusedEntry = (String, FieldCode, &'static str, Option<String>);
+
+/// The [`RefusedEntry`] of each entry of the refusal `result`, which
+/// is `VALIDATION_FAILED`, and its detail.
+fn filter_refusal<T: std::fmt::Debug>(
+    result: Result<T, planner_business_contracts::error::BusinessError>,
+) -> (Vec<RefusedEntry>, String) {
+    let error = result.expect_err("refused");
+    assert_eq!(error.code(), Code::ValidationFailed);
+    let entries = error
+        .errors()
+        .iter()
+        .map(|e| (e.field.to_string(), e.code, e.requirement, e.value.clone()))
+        .collect();
+    (entries, error.detail().to_owned())
 }
 
 /// Projects `web_app`, `web2`, `api` and `web`, created in that order, besides `alpha`.
@@ -661,16 +699,20 @@ async fn fr_prj_011_list_projects_pages_by_name() {
     let unit = p.w.projects_unit();
     let admin = p.admin_c();
     let list = |page: PageInput| {
+        let input = list_input(&[], page);
         let unit = &unit;
         let admin = admin.clone();
-        async move { unit.list_projects(&admin, &page).await }
+        async move { unit.list_projects(&admin, &input).await }
     };
     let all = list(PageInput::default()).await.expect("list");
     assert_eq!(
         project_names(&all),
         ["alpha", "api", "web", "web2", "web_app"]
     );
-    assert_eq!((all.total, all.limit, all.offset), (5, 100, 0));
+    assert_eq!(
+        (all.page.total, all.page.limit, all.page.offset),
+        (5, 100, 0)
+    );
     // Each interval of the list by name, the total whatever the interval (FR-PLT-025).
     for (offset, order, expected) in [
         ("0", None, vec!["alpha", "api"]),
@@ -681,11 +723,15 @@ async fn fr_prj_011_list_projects_pages_by_name() {
         ("0", Some("desc"), vec!["web_app", "web2"]),
         ("4", Some("desc"), vec!["alpha"]),
     ] {
-        let page = list(page_input(Some(offset), Some("2"), order))
+        let view = list(page_input(Some(offset), Some("2"), order))
             .await
             .expect("list");
-        assert_eq!(project_names(&page), expected, "{offset} {order:?}");
-        assert_eq!((page.total, page.limit), (5, 2), "{offset} {order:?}");
+        assert_eq!(project_names(&view), expected, "{offset} {order:?}");
+        assert_eq!(
+            (view.page.total, view.page.limit),
+            (5, 2),
+            "{offset} {order:?}"
+        );
     }
     assert_field(
         list(page_input(Some("-1"), None, None)).await,
@@ -705,16 +751,226 @@ async fn fr_auth_008_a_token_lists_the_projects_of_its_users_roles_by_name() {
     let id = p.w.token(p.member, "dev-1").await;
     let token = token_caller(p.member, id, "dev-1");
     let page = unit
-        .list_projects(&token, &PageInput::default())
+        .list_projects(&token, &PlanningListInput::default())
         .await
         .expect("list");
     assert_eq!(project_names(&page), ["alpha", "api", "web"]);
     // The total counts only what the caller may consult (FR-PLT-025).
     let page = unit
-        .list_projects(&token, &page_input(Some("2"), Some("2"), None))
+        .list_projects(
+            &token,
+            &list_input(&[], page_input(Some("2"), Some("2"), None)),
+        )
         .await
         .expect("list");
-    assert_eq!((project_names(&page), page.total), (vec!["web"], 3));
+    assert_eq!((project_names(&page), page.page.total), (vec!["web"], 3));
+}
+
+/// BR-PRJ-003, FR-PRJ-032: the free text over the name, ignoring letter case, trimmed; `#<id>` is a
+/// text as any other; the total counts what the caller may read under the filter; and why the list
+/// is empty.
+#[tokio::test]
+async fn br_prj_003_the_project_list_is_filtered_by_name() {
+    use EmptyPlanningList::{Filter, Project};
+    let p = Proj::new().await;
+    four_projects(&p).await;
+    let unit = p.w.projects_unit();
+    let by_id = format!("#{}", p.id.get());
+    for (filter, names, empty) in [
+        (
+            &[][..],
+            vec!["alpha", "api", "web", "web2", "web_app"],
+            None,
+        ),
+        (&[("search", " WEB ")], vec!["web", "web2", "web_app"], None),
+        (&[("search", "a")], vec!["alpha", "api", "web_app"], None),
+        (&[("search", "_")], vec!["web_app"], None),
+        (&[("search", "%")], vec![], Some(Filter)),
+        (&[("search", by_id.as_str())], vec![], Some(Filter)),
+        (
+            &[("search", " ")],
+            vec!["alpha", "api", "web", "web2", "web_app"],
+            None,
+        ),
+    ] {
+        let view = unit
+            .list_projects(&p.admin_c(), &filtered(filter))
+            .await
+            .expect("list");
+        assert_eq!(project_names(&view), names, "{filter:?}");
+        assert_eq!(view.page.total as usize, names.len(), "{filter:?}");
+        assert_eq!(view.empty, empty, "{filter:?}");
+    }
+    // The reverse order, a page of the filtered list, and one beyond its end.
+    for (offset, names, empty) in [
+        ("0", vec!["web_app", "web2"], None),
+        ("2", vec!["web"], None),
+        ("4", vec![], Some(Filter)),
+    ] {
+        let input = list_input(
+            &[("search", " web")],
+            page_input(Some(offset), Some("2"), Some("desc")),
+        );
+        let view = unit
+            .list_projects(&p.admin_c(), &input)
+            .await
+            .expect("list");
+        assert_eq!((project_names(&view), view.page.total), (names, 3));
+        assert_eq!((view.search.as_deref(), view.empty), (Some("web"), empty));
+    }
+    // A session and a token of a member: only the projects of the member's roles.
+    for caller in [p.member_c(), p.token_c(p.member).await] {
+        let found = unit
+            .list_projects(&caller, &filtered(&[("search", "a")]))
+            .await
+            .expect("list");
+        assert_eq!(
+            (project_names(&found), found.page.total),
+            (vec!["alpha"], 1)
+        );
+        let none = unit
+            .list_projects(&caller, &filtered(&[("search", "web")]))
+            .await
+            .expect("list");
+        assert_eq!((none.page.total, none.empty), (0, Some(Filter)));
+    }
+    let none = unit
+        .list_projects(&p.outsider_c(), &filtered(&[]))
+        .await
+        .expect("list");
+    assert_eq!(none.empty, Some(Project));
+}
+
+/// FR-PRJ-025, FR-PRJ-032: the two lists of projects refuse a second free text and any field, each
+/// citing its own requirement.
+#[tokio::test]
+async fn fr_prj_032_the_refusals_of_the_filters_of_projects() {
+    let p = Proj::new().await;
+    let unit = p.w.projects_unit();
+    for (filter, entries) in [
+        (
+            &[("search", "a"), ("search", "b")][..],
+            vec![("search", FieldCode::SingleValue)],
+        ),
+        (
+            &[("state", "active"), ("not[search]", "x")],
+            vec![
+                ("state", FieldCode::UnknownField),
+                ("not[search]", FieldCode::UnknownField),
+            ],
+        ),
+    ] {
+        let input = filtered(filter);
+        let own = |requirement| -> Vec<_> {
+            entries
+                .iter()
+                .map(|(field, code)| ((*field).to_owned(), *code, requirement, None))
+                .collect()
+        };
+        let (got, _) = filter_refusal(unit.list_projects(&p.member_c(), &input).await);
+        assert_eq!(got, own("FR-PRJ-032"), "{filter:?}");
+        let (got, _) = filter_refusal(unit.administered_projects(&p.admin_c(), &input).await);
+        assert_eq!(got, own("FR-PRJ-025"), "{filter:?}");
+    }
+}
+
+/// FR-PRJ-024, BR-PRJ-002: every active project, with its id, the administrator's role, the members
+/// and the owners; by name both ways, filtered by name or `#<id>`.
+#[tokio::test]
+async fn fr_prj_024_the_administered_projects() {
+    use EmptyPlanningList::Filter;
+    let p = Proj::new().await;
+    let ids = four_projects(&p).await;
+    let [app, _, api, web] = ids;
+    p.w.role(api, p.admin, Role::Member).await;
+    p.w.role(web, p.viewer, Role::Owner).await;
+    p.w.role(web, p.member, Role::Owner).await;
+    p.w.deactivate(p.viewer).await;
+    let unit = p.w.projects_unit();
+    let admin = p.admin_c();
+    let list = async |input: &PlanningListInput| {
+        let view = unit.administered_projects(&admin, input).await;
+        view.expect("the administered projects")
+    };
+    let names = |view: &AdministeredProjectListView| -> Vec<String> {
+        let items = view.page.items.iter();
+        items.map(|p| p.name.as_str().to_owned()).collect()
+    };
+
+    let view = list(&filtered(&[])).await;
+    assert_eq!(names(&view), ["alpha", "api", "web", "web2", "web_app"]);
+    assert_eq!((view.page.total, view.empty), (5, None));
+    let rows: Vec<_> = view
+        .page
+        .items
+        .iter()
+        .map(|row| {
+            let owners: Vec<u32> = row.owners.iter().map(|owner| owner.id.get()).collect();
+            (row.id, row.role, row.members, owners)
+        })
+        .collect();
+    // The owners by id, a deactivated one included; the page orders them as it needs.
+    let mut both = vec![p.viewer.get(), p.member.get()];
+    both.sort_unstable();
+    assert_eq!(rows[0], (p.id, None, 3, vec![p.owner.get()]));
+    assert_eq!(rows[1], (api, Some(Role::Member), 1, vec![]));
+    let (id, role, members, mut owners) = rows[2].clone();
+    owners.sort_unstable();
+    assert_eq!((id, role, members, owners), (web, None, 2, both));
+    assert_eq!(rows[4], (app, None, 0, vec![]));
+    assert_eq!(
+        view.page.items[0].owners[0].display.as_deref(),
+        Some("owner")
+    );
+
+    let by_id = format!("#{}", web.get());
+    for (search, found) in [
+        (" WEB ", vec!["web", "web2", "web_app"]),
+        ("_", vec!["web_app"]),
+        ("%", vec![]),
+        (by_id.as_str(), vec!["web"]),
+        ("#99999999999999999999", vec![]),
+        // The owners are not searched.
+        ("owner", vec![]),
+    ] {
+        let view = list(&filtered(&[("search", search)])).await;
+        assert_eq!(names(&view), found, "{search}");
+        assert_eq!(view.page.total as usize, found.len(), "{search}");
+        assert_eq!(view.search.as_deref(), Some(search.trim()));
+        assert_eq!(view.empty, found.is_empty().then_some(Filter), "{search}");
+    }
+    let page = page_input(Some("1"), Some("2"), Some("desc"));
+    let view = list(&list_input(&[("search", "web")], page)).await;
+    assert_eq!(names(&view), ["web2", "web"]);
+    assert_eq!(view.page.total, 3);
+}
+
+/// FR-PRJ-024, FR-AUTH-047: only a session of a platform administrator reads the administered
+/// projects, and it is refused before the page and the filter are judged.
+#[tokio::test]
+async fn fr_prj_024_only_an_administrator_reads_the_administered_projects() {
+    let p = Proj::new().await;
+    let unit = p.w.projects_unit();
+    let mut wrong = filtered(&[("colour", "x")]);
+    wrong.page.limit = Some("0".to_owned());
+    for caller in [
+        p.owner_c(),
+        p.viewer_c(),
+        p.outsider_c(),
+        p.token_c(p.admin).await,
+    ] {
+        for input in [&filtered(&[]), &wrong] {
+            assert_code(
+                unit.administered_projects(&caller, input).await,
+                Code::Forbidden,
+            );
+        }
+    }
+    assert_field(
+        unit.administered_projects(&p.admin_c(), &wrong).await,
+        "limit",
+        FieldCode::OutOfRange,
+    );
 }
 
 // =============================================================================================
@@ -2723,7 +2979,25 @@ async fn fr_auth_004_028_044_token_list_and_website_revocation() {
         .expect("list");
     assert_eq!(page.items.len(), 2);
     assert!(page.items.iter().all(|v| v.can_revoke && !v.revoked));
-    let (login_view, setup_view) = (&page.items[0], &page.items[1]);
+    // The newest first when no order is given; the order given is kept (FR-AUTH-072).
+    let (setup_view, login_view) = (&page.items[0], &page.items[1]);
+    assert!(setup_view.id > login_view.id);
+    for (order, first, last) in [
+        ("asc", login_view, setup_view),
+        ("desc", setup_view, login_view),
+    ] {
+        let given = auth
+            .list_tokens(&p.member_c(), &page_input(None, None, Some(order)))
+            .await
+            .expect("list");
+        assert_eq!(given.items, [first.clone(), last.clone()], "{order}");
+    }
+    let first = auth
+        .list_tokens(&p.member_c(), &page_input(None, Some("1"), None))
+        .await
+        .expect("list");
+    assert_eq!(first.items, std::slice::from_ref(setup_view));
+    assert_eq!((first.total, first.order), (2, None));
     assert_eq!(login_view.kind, TokenKind::Login);
     assert!(login_view.last_use.is_some());
     assert_eq!(setup_view.kind, TokenKind::SetupToken);
@@ -2852,7 +3126,9 @@ async fn fr_auth_024_045_token_caller_refused_on_website_only_operations() {
     assert_code(auth.revoke_token(&token, 1).await, Code::Forbidden);
     let identity = p.w.identity();
     assert_code(
-        identity.list_users(&token, &PageInput::default()).await,
+        identity
+            .list_users(&token, &PlanningListInput::default())
+            .await,
         Code::Forbidden,
     );
     assert_code(
@@ -3118,4 +3394,136 @@ async fn security_pre_login_cookie_lives_as_long_as_its_content() {
         Code::AuthLoginInvalid,
     );
     assert_eq!(started.max_age, 600);
+}
+
+/// BR-IDN-002, FR-IDN-035: the state and the free text, over the name to display and the `email`,
+/// alone and together; the counts under the filter without its state; `email` and photo in the view;
+/// the order by name both ways, a user without a name included.
+#[tokio::test]
+async fn br_idn_002_the_user_list_is_filtered_and_counted() {
+    use EmptyPlanningList::Filter;
+    let p = Proj::new().await;
+    let new = planner_domain::entities::NewUser::from_idp(
+        IdpSubject::new("jose").expect("subject"),
+        Some("José Ribeiro"),
+        Some("jr@example.com"),
+        false,
+    );
+    let jose = planner_data::capabilities::ICreateRepository::create(
+        &p.w.users,
+        None,
+        &CentralScope,
+        &new,
+    )
+    .await
+    .expect("user");
+    p.w.deactivate(jose).await;
+    let nameless = planner_domain::entities::NewUser::from_idp(
+        IdpSubject::new("nameless").expect("subject"),
+        None,
+        None,
+        false,
+    );
+    let nameless = planner_data::capabilities::ICreateRepository::create(
+        &p.w.users,
+        None,
+        &CentralScope,
+        &nameless,
+    )
+    .await
+    .expect("user");
+    let unit = p.w.identity();
+    let admin = p.admin_c();
+    let list =
+        async |input: &PlanningListInput| unit.list_users(&admin, input).await.expect("the users");
+    let ids = |view: &UserListView| -> Vec<UserId> {
+        view.page.items.iter().map(|row| row.user.id).collect()
+    };
+
+    // admin, José Ribeiro, member, outsider, owner, User #<id>, viewer.
+    let every = vec![
+        p.admin, jose, p.member, p.outsider, p.owner, nameless, p.viewer,
+    ];
+    let active: Vec<UserId> = every.iter().copied().filter(|id| *id != jose).collect();
+    let by_id = format!("#{jose}", jose = jose.get());
+    for (filter, found, counts) in [
+        (&[][..], every.clone(), [6, 1, 7]),
+        (&[("state", "active")], active, [6, 1, 7]),
+        (&[("state", "deactivated")], vec![jose], [6, 1, 7]),
+        (&[("search", " JOSE ")], vec![jose], [0, 1, 1]),
+        (&[("search", "example")], vec![jose], [0, 1, 1]),
+        (
+            &[("search", "e"), ("state", "active")],
+            vec![p.member, p.outsider, p.owner, p.viewer],
+            [4, 1, 5],
+        ),
+        (
+            &[("search", "jose"), ("state", "active")],
+            vec![],
+            [0, 1, 1],
+        ),
+        (&[("search", by_id.as_str())], vec![jose], [0, 1, 1]),
+        (&[("search", "#16777216")], vec![], [0, 0, 0]),
+        (&[("search", " ")], every.clone(), [6, 1, 7]),
+    ] {
+        let view = list(&filtered(filter)).await;
+        assert_eq!(ids(&view), found, "{filter:?}");
+        assert_eq!(view.page.total as usize, found.len(), "{filter:?}");
+        assert_eq!(
+            [view.active, view.deactivated, view.all],
+            counts,
+            "{filter:?}"
+        );
+        assert_eq!(view.empty, found.is_empty().then_some(Filter), "{filter:?}");
+    }
+    let view = list(&filtered(&[("state", "deactivated"), ("search", " Jose")])).await;
+    assert_eq!(view.state, Some(UserState::Deactivated));
+    assert_eq!(view.search.as_deref(), Some("Jose"));
+    let row = &view.page.items[0];
+    assert_eq!(row.email.as_deref(), Some("jr@example.com"));
+    assert!(row.is_deactivated && !row.has_photo);
+
+    let mut backwards = every;
+    backwards.reverse();
+    let page = page_input(Some("2"), Some("3"), Some("desc"));
+    let view = list(&list_input(&[], page)).await;
+    assert_eq!(ids(&view), backwards[2..5]);
+    assert_eq!((view.page.total, view.all), (7, 7));
+}
+
+/// FR-IDN-035, FR-SPR-039: the refusals of the filter of the users, and who reads the list.
+#[tokio::test]
+async fn fr_idn_035_the_refusals_of_the_user_list() {
+    let p = Proj::new().await;
+    let unit = p.w.identity();
+    for value in ["Active", "removed", ""] {
+        let input = filtered(&[("state", value)]);
+        let (entries, detail) = filter_refusal(unit.list_users(&p.admin_c(), &input).await);
+        assert_eq!(
+            entries,
+            [(
+                "state".to_owned(),
+                FieldCode::Malformed,
+                "FR-IDN-035",
+                Some(value.to_owned())
+            )]
+        );
+        assert!(detail.contains("active, deactivated"), "{detail}");
+    }
+    let input = filtered(&[
+        ("state", "active"),
+        ("state", "deactivated"),
+        ("search", "a"),
+        ("search", "b"),
+    ]);
+    let (entries, _) = filter_refusal(unit.list_users(&p.admin_c(), &input).await);
+    let single = |field: &str| (field.to_owned(), FieldCode::SingleValue, "FR-IDN-035", None);
+    assert_eq!(entries, [single("state"), single("search")]);
+    // The permission before the filter.
+    let wrong = filtered(&[("role", "owner")]);
+    for caller in [p.owner_c(), p.token_c(p.admin).await] {
+        assert_code(unit.list_users(&caller, &wrong).await, Code::Forbidden);
+    }
+    let (entries, _) = filter_refusal(unit.list_users(&p.admin_c(), &wrong).await);
+    assert_eq!(entries[0].1, FieldCode::UnknownField);
 }

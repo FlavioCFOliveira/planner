@@ -11,16 +11,17 @@ use planner_data::backend::IDataBackend;
 use planner_data::capabilities::CentralScope;
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::query::WorkItemQuery;
+use planner_data::query::{AuditQuery, WorkItemQuery};
 use planner_data::repositories::{
     ActivityFilter, ActivityPage, AssignedTo, AssignedWorkItem, AuditPage, ChildProgress,
     DatedWorkItem, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
-    IBoardRepository, ICommentRepository, IProjectAuditLogRepository, IProjectRepository,
-    IProjectRoleRepository, IRefreshCredentialRepository, IReleaseRepository, ISessionRepository,
-    ISprintRepository, ITagRepository, ITokenRepository, IUserRepository, IWorkItemRepository,
-    IWorkItemTagRepository, MemberCounts, MemberFilter, OpenWorkItem, ReleaseCounts, ReleaseFilter,
-    SprintCounts, SprintFilter, TagCounts, TagFilter, UserFound, UserSearch, WorkItemCount,
-    WorkItemEnds, WorkItemFilter,
+    IBoardRepository, ICentralAuditLogRepository, ICommentRepository, IProjectAuditLogRepository,
+    IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository, IReleaseRepository,
+    ISessionRepository, ISprintRepository, ITagRepository, ITokenRepository, IUserRepository,
+    IWorkItemRepository, IWorkItemTagRepository, MemberCounts, MemberFilter, OpenWorkItem,
+    ProjectListFilter, ReleaseCounts, ReleaseFilter, SprintCounts, SprintFilter, TagCounts,
+    TagFilter, UserCounts, UserFound, UserListFilter, UserSearch, WorkItemCount, WorkItemEnds,
+    WorkItemFilter,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,7 +29,7 @@ use planner_domain::entities::{
     AuditEntry, Blocking, Board, BoardCard, Comment, NewUser, Project, ProjectRole,
     RefreshCredential, Sprint, Tag, Token, User, WorkItem, WorkItemTag,
 };
-use planner_domain::enums::{ProjectAuditEntity, ProjectState};
+use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity, ProjectState};
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ReleaseId, SprintId, TagId,
     TokenId, UserId, WorkItemId,
@@ -625,8 +626,171 @@ where
     }
 }
 
-/// `IProjectAuditLogRepository::page`, plain read: a page of the project's log, its exact total and
-/// how many entries the total had to count (FR-AUD-010, FR-PLT-025).
+/// `IUserRepository::list_by_display_name`, plain read in `tx`: a page of the users of `filter`, in
+/// the order of the member list (FR-IDN-035, FR-ACC-028, FR-IDN-030).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn users_by_name<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    filter: &'a UserListFilter,
+    page: &'a PageRequest,
+) -> impl Future<Output = Result<Page<User>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IUserRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_by_display_name(Some(tx), filter, NAMELESS_PREFIX, page)
+            .await
+            .on(users::TABLE)
+    }
+}
+
+/// `IUserRepository::count_by_state`, plain read in `tx`: the users of `filter` by state.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn users_by_state<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    filter: &'a UserListFilter,
+) -> impl Future<Output = Result<UserCounts, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IUserRepository<B> + Sync,
+{
+    async move {
+        repository
+            .count_by_state(Some(tx), filter)
+            .await
+            .on(users::TABLE)
+    }
+}
+
+/// `IUserRepository::ids_by_display_name`, plain read: the users that the free text of an audit log
+/// finds (BR-AUD-003).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn users_named<'a, B, R>(
+    repository: &'a R,
+    text: &'a str,
+) -> impl Future<Output = Result<Vec<UserId>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IUserRepository<B> + Sync,
+{
+    async move {
+        repository
+            .ids_by_display_name(None, text)
+            .await
+            .on(users::TABLE)
+    }
+}
+
+/// `IProjectRepository::list_by_name`, plain read in `tx`: a page of the projects of `filter`
+/// (FR-PRJ-024).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn projects_by_name<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    filter: &'a ProjectListFilter,
+    page: &'a PageRequest,
+) -> impl Future<Output = Result<Page<Project>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_by_name(Some(tx), filter, page)
+            .await
+            .on(projects::TABLE)
+    }
+}
+
+/// `IProjectRoleRepository::count_members_of`, plain read in `tx`: the number of members of each of
+/// `projects` that has one.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn member_counts<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    projects: &'a [ProjectId],
+) -> impl Future<Output = Result<BTreeMap<ProjectId, u32>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRoleRepository<B> + Sync,
+{
+    async move {
+        Ok(repository
+            .count_members_of(Some(tx), projects)
+            .await
+            .on(project_roles::TABLE)?
+            .into_iter()
+            .collect())
+    }
+}
+
+/// `IProjectRoleRepository::list_owners_of`, plain read in `tx`: the owners of `projects`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn owners_of<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    projects: &'a [ProjectId],
+) -> impl Future<Output = Result<Vec<(ProjectId, UserId)>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRoleRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_owners_of(Some(tx), projects)
+            .await
+            .on(project_roles::TABLE)
+    }
+}
+
+/// `ICentralAuditLogRepository::page`, plain read: a page of the central log under `query`, with the
+/// counts by action (FR-AUD-011, FR-AUD-023).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn central_audit_page<'a, B, R>(
+    repository: &'a R,
+    query: &'a AuditQuery,
+    page: &'a PageRequest,
+) -> impl Future<Output = Result<AuditPage<PlatformAuditEntity>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ICentralAuditLogRepository<B> + Sync,
+{
+    async move {
+        repository
+            .page(None, query, page)
+            .await
+            .on(audit_log::TABLE)
+    }
+}
+
+/// `IProjectAuditLogRepository::page`, plain read: a page of the project's log under `query`, its
+/// exact total, the counts by action and how many entries they had to read (FR-AUD-010, FR-AUD-023,
+/// FR-PLT-025).
 #[expect(
     clippy::manual_async_fn,
     reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
@@ -634,15 +798,16 @@ where
 pub fn audit_page<'a, B, R>(
     repository: &'a R,
     project: &'a ProjectName,
+    query: &'a AuditQuery,
     page: &'a PageRequest,
-) -> impl Future<Output = Result<AuditPage, OpError>> + Send + 'a
+) -> impl Future<Output = Result<AuditPage<ProjectAuditEntity>, OpError>> + Send + 'a
 where
     B: IDataBackend,
     R: IProjectAuditLogRepository<B> + Sync,
 {
     async move {
         repository
-            .page(None, project, page)
+            .page(None, project, query, page)
             .await
             .on(audit_log::TABLE)
     }

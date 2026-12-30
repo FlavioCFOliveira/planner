@@ -1,0 +1,43 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`action`, CAST(COUNT(*) AS UNSIGNED) AS `entries!: u64` FROM `planner`.`audit_log` AS t WHERE t.`entity` IN ('project', 'user', 'role', 'token') AND t.`entityid` = ? AND t.`createddt` BETWEEN ? AND ? GROUP BY t.`action`",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "action",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | MULTIPLE_KEY | BINARY | ENUM | NO_DEFAULT_VALUE",
+          "collation": 224,
+          "max_size": 24
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.audit_log",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "entries!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "fc83ed2174315bae5a2c067a5d9deb2dd2d1d727b90d3ea230f141161e0e16cb"
+}

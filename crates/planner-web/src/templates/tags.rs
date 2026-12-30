@@ -16,11 +16,11 @@ use planner_domain::entities::Tag;
 use planner_domain::enums::TagType;
 use planner_domain::values::Color;
 
-use super::filter_bar::{FieldBar, FieldListUrl, StateLink};
+use super::filter_bar::{BarField, FieldBar, FieldListUrl, StateLink};
 use super::layout::PageCaller;
 use super::pagination::{ListAt, PageBlock};
 use super::urls::project_url;
-use crate::filter::{FieldQuery, ListField};
+use crate::filter::{ListField, ListQuery};
 
 /// The pill colour of a tag without a colour: `#737373`, Tabler's `--tblr-secondary`
 /// (gray-500), substituted before rendering (architecture.md A17, Tag without colour).
@@ -131,12 +131,12 @@ pub fn value_color(color: Color) -> ValueColor {
 
 /// The canonical query of the filter applied to the tag list (FR-TAG-023).
 #[must_use]
-pub fn tag_query(list: &TagListView) -> FieldQuery<'_> {
-    FieldQuery {
-        field: ListField::Type,
-        value: list.tag_type.map(TagType::as_str),
-        search: list.search.as_deref(),
-    }
+pub fn tag_query(list: &TagListView) -> ListQuery<'_> {
+    ListQuery::of(
+        ListField::Type,
+        list.tag_type.map(TagType::as_str),
+        list.search.as_deref(),
+    )
 }
 
 /// `tags.html`: the tag list of `/projects/{p}/tags`, as the Sprint list
@@ -161,8 +161,8 @@ impl TagsPage<'_> {
     pub fn bar(&self) -> FieldBar<'_> {
         FieldBar::new(
             project_url(&self.project.name, "/tags"),
+            const { &[BarField::literals(ListField::Type, TagType::LITERALS)] },
             tag_query(self.list),
-            TagType::LITERALS,
             self.at,
         )
     }

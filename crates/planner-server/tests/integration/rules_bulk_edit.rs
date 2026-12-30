@@ -15,7 +15,8 @@ use crate::rules_support;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BoardReadInput, BulkEditInput, BulkEditResult, NewBoardInput, NewReleaseInput, NewSprintInput,
-    NewTagInput, NewWorkItemInput, PageInput, ReleaseInput, UserInput, WorkItemPatch,
+    NewTagInput, NewWorkItemInput, PageInput, PlanningListInput, ReleaseInput, UserInput,
+    WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::audit::IAuditService;
@@ -46,16 +47,21 @@ async fn log_len(env: &Env) -> usize {
 
 /// The entries after the first `since`, each a `modify` of a Work Item.
 async fn modified(env: &Env, since: usize) -> Vec<Entry> {
-    let page = PageInput {
-        limit: Some("200".to_owned()),
-        offset: Some(since.to_string()),
-        ..PageInput::default()
+    let input = PlanningListInput {
+        page: PageInput {
+            limit: Some("200".to_owned()),
+            offset: Some(since.to_string()),
+            page: None,
+            order: Some("asc".to_owned()),
+        },
+        ..PlanningListInput::default()
     };
     env.services()
         .audit()
-        .project_audit(&env.admin.caller, PROJECT, &page)
+        .project_audit(&env.admin.caller, PROJECT, &input)
         .await
         .expect("project audit")
+        .page
         .items
         .iter()
         .map(|view| {

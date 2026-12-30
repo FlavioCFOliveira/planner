@@ -4,7 +4,7 @@
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/projects/{p}/boards` | GET (`all`, `page`, `limit`, `order`), POST (`name`, repeated `tag`) | page: boards (paged); a full-page `GET` with an empty query and a remembered board: 303 to it / 200 with `HX-Redirect: /projects/{p}/boards/{id}` |
+//! | `/projects/{p}/boards` | GET (`all`, the filter, `order`, `limit`, `page`), POST (`name`, repeated `tag`) | page: list and filter bar (paged), 303 to the canonical address, which has `all=1`; a full-page `GET` with an empty query and a remembered board: 303 to it / 200 with `HX-Redirect: /projects/{p}/boards/{id}` |
 //! | `/projects/{p}/boards/new` | GET | fragment: create form |
 //! | `/projects/{p}/boards/switcher` | GET (`q`, `current`, the filter) | fragment: the switcher's board items |
 //! | `/projects/{p}/boards/{id}` | GET (the filter), PATCH (`name`, `columns`, repeated `tag`, `base`, `base_name`, repeated `base_tag`), DELETE | page: `BoardView`, 303 to the canonical address, the remembered-board cookie on a 200 / 200 with `HX-Redirect` to the board as shown / 200 with `HX-Redirect: /projects/{p}/boards?all=1` |
@@ -44,13 +44,14 @@ use planner_business_contracts::services::views::IViewService;
 use super::extract::{
     Act, HX_CURRENT_URL, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
 };
+use super::planning::planning_request;
 use super::render::{fragment, no_content, page, redirect, see_other_to};
-use crate::filter::{self, PageParams, WEB_CARD_KEYS};
+use crate::filter::{self, ALL_BOARDS, PageParams, WEB_CARD_KEYS};
 use crate::http::p4_origin::PublicOrigin;
 use crate::http::p8_cookies::{self, BoardCookie};
 use crate::templates::boards::{
     BoardConfig, BoardNew, BoardPage, BoardSwitcherItems, BoardsPage, CardPlaces, ColumnCards,
-    ColumnHeader, ColumnItemNew, ColumnNew, ColumnOrder, ColumnTag,
+    ColumnHeader, ColumnItemNew, ColumnNew, ColumnOrder, ColumnTag, board_query,
 };
 
 /// The routes of this module.
@@ -189,22 +190,26 @@ pub(super) fn not_found<S: IServices>(web: &Web<S>, detail: &'static str) -> Web
     ))
 }
 
-/// `GET /projects/{p}/boards` (`all`, `page`, `limit`, `order`): the boards page. A full-page request with
-/// an empty query string answers 303 to the remembered board of the project, with its filter
-/// resolved leniently, when the cookie names one the caller may open; `all=1`, which every page
-/// and size link carries, `page` or `limit` never does (FR-KBN-057, FR-KBN-061, FR-KBN-063; security.md SE13). That
-/// read, which has the check and the refusal of the list, answers in its place or gives nothing.
+/// `GET /projects/{p}/boards`: the boards page under the filter of the address (FR-KBN-085…089;
+/// web-api.md List pages). A full-page request with an empty query string answers 303 to the remembered
+/// board of the project, with its filter resolved leniently, when the cookie names one the caller may
+/// open, else the list; an address with a parameter never does, and every address of the list has
+/// `all=1` (FR-KBN-057, FR-KBN-061, FR-KBN-063; security.md SE13). That read, which has the check and
+/// the refusal of the list, answers in its place or gives nothing. `all` says which page is meant, so
+/// it stays here; the rest goes to the business layer.
 async fn boards<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
-    WebQuery(query): WebQuery,
+    WebQuery(mut query): WebQuery,
     uri: Uri,
     headers: HeaderMap,
 ) -> WebResult {
-    web.accept(&query, &["all", "page", "limit", "order"], &[])?;
-    let request = web.list_at(&query)?;
+    let bare = uri.query().is_none_or(str::is_empty);
+    web.once(&query, ALL_BOARDS.0)?;
+    query.0.retain(|(name, _)| name != ALL_BOARDS.0);
+    let (request, input) = planning_request(&web, query)?;
     if !web.htmx
-        && uri.query().is_none_or(str::is_empty)
+        && bare
         && let Some(cookie) = p8_cookies::remembered_board(&headers)
     {
         let filter = FilterInput {
@@ -225,14 +230,13 @@ async fn boards<S: IServices>(
         }
     }
     let list = web
-        .run(
-            web.services
-                .boards()
-                .list_boards(&web.caller, &p, &request.input),
-        )
+        .run(web.services.boards().list_boards(&web.caller, &p, &input))
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/boards")?, "all=1", &list) {
-        return Ok(last);
+    let path = web.in_project(&p, "/boards")?;
+    // Without a query, the list stays at the address that the user opened.
+    if !bare && let Some(canonical) = request.canonical(&uri, &path, board_query(&list), &list.page)
+    {
+        return Ok(canonical);
     }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -241,8 +245,8 @@ async fn boards<S: IServices>(
         &BoardsPage {
             caller: &web.ctx,
             project: &project,
-            page: &list,
-            at: request.at(&list),
+            list: &list,
+            at: request.at(&list.page),
         },
     ))
 }

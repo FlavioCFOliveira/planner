@@ -9,6 +9,7 @@ mod deadlocks;
 mod guard;
 mod lock_order;
 mod migration_assignee;
+mod migration_audit_filter;
 mod migration_list_totals;
 mod migration_ms_dates;
 mod migration_wip_limit;

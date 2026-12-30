@@ -563,6 +563,7 @@ fn cases_by_hand() -> Vec<Case> {
         limits_of_reads(),
         fields_of_reads(),
         filters(),
+        filters_of_the_other_lists(),
         dates(),
         names_with_spaces(),
     ]
@@ -1559,8 +1560,9 @@ fn reads() -> Vec<Case> {
             "column #3 → #2 on board #1"),
         read("audit log: cards put in order", Owner, Shown::Audit, "/audit", same("order=desc"),
             "card order of column #2"),
-        read("audit log: second page", Owner, Shown::Audit, "/audit", SECOND, r#"shows ["2"#),
-        read("audit log as a viewer", Viewer, Shown::Audit, "/audit", FIRST, r#"shows ["2"#),
+        read("audit log: second page", Owner, Shown::Audit, "/audit",
+            ("limit=50&page=2&order=asc", "limit=50&offset=50&order=asc"), r#"shows ["2"#),
+        read("audit log as a viewer", Viewer, Shown::Audit, "/audit", same("order=desc"), r#"shows ["2"#),
         read("audit log without a role", Outsider, Shown::Audit, "/audit", FIRST, "FORBIDDEN"),
         read("search users", Owner, Shown::Users, "/user-search", same("q=er-1"),
             r#"["3", "2", "5", "4"]"#),
@@ -1773,6 +1775,53 @@ fn filters() -> Vec<Case> {
             "assignee=9999&colour=red", "assignee=nobody%40example.test&colour=red", "UNKNOWN_FIELD"),
         two("filter: nobody by e-mail address, and a wrong kind", "assignee=9999&kind=bug",
             "assignee=nobody%40example.test&kind=bug", "[kind MALFORMED"),
+    ]
+}
+
+/// FR-AUD-023, FR-AUD-024, FR-KBN-085, FR-PRJ-032: the filter of the lists of audit entries, boards and
+/// projects, with the same parameters in both applications.
+#[rustfmt::skip]
+fn filters_of_the_other_lists() -> Vec<Case> {
+    let audit = |name, query: &'static str, expect| {
+        read(name, Viewer, Shown::Audit, "/audit", (query, query), expect)
+    };
+    let boards = |name, query: &'static str, expect| {
+        read(name, Viewer, Shown::Boards, "/boards", (query, query), expect)
+    };
+    let projects = |name, query: &'static str, expect| {
+        read(name, Member, Shown::Projects, "/projects", (query, query), expect)
+    };
+    vec![
+        audit("audit log: no order", "action=create&limit=1", r#"shows ["2"#),
+        audit("audit log: the oldest first", "order=asc&action=create&limit=1", "what=\"created tag #1\""),
+        audit("audit log: what was modified", "order=desc&action=modify", "what=\"modified "),
+        audit("audit log: an object", "order=asc&search=%231&action=create", "what=\"created sprint #1\""),
+        audit("audit log: a user", "order=desc&search=+OLGA+", "user=\"Olga Owner\""),
+        audit("audit log: nobody", "order=asc&search=nobody", "shows [] of 0"),
+        audit("audit log: every day", "order=asc&from=1000-01-01&to=9999-12-31&limit=1",
+            "what=\"created tag #1\""),
+        audit("audit log: days before", "order=asc&to=2000-01-01", "shows [] of 0"),
+        audit("audit log: from a day after its last", "from=2026-12-30&to=2026-12-29",
+            "[from END_BEFORE_START FR-AUD-024, to END_BEFORE_START FR-AUD-024]"),
+        audit("audit log: a day that is none", "from=2026-02-30", "[from MALFORMED FR-AUD-024]"),
+        audit("audit log: an empty day", "to=", "[to MALFORMED FR-AUD-024]"),
+        audit("audit log: a year typed with two digits", "from=0026-12-01", "[from OUT_OF_RANGE"),
+        audit("audit log: two days", "from=2026-12-01&from=2026-12-02", "[from SINGLE_VALUE FR-AUD-024]"),
+        audit("audit log: an action that is none", "action=Create", "[action MALFORMED FR-AUD-024]"),
+        audit("audit log: two actions", "action=create&action=delete", "[action SINGLE_VALUE FR-AUD-024]"),
+        audit("audit log: a field that does not exist", "entity=tag", "[entity UNKNOWN_FIELD FR-AUD-024]"),
+        boards("list boards: from Z to A", "order=desc", r#"["2", "1"] of 2"#),
+        boards("list boards: a text", "search=+DELI+", r#"["1"] of 1"#),
+        boards("list boards: an id", "search=%232", r#"["2"] of 1"#),
+        boards("list boards: a text of nothing", "search=nope", "shows [] of 0"),
+        boards("list boards: two texts", "search=a&search=b", "[search SINGLE_VALUE FR-KBN-085]"),
+        boards("list boards: a field that does not exist", "state=open", "[state UNKNOWN_FIELD FR-KBN-085]"),
+        projects("list projects: from Z to A", "order=desc", r#"["q", "p"] of 2"#),
+        projects("list projects: a text", "search=Q", r#"["q"] of 1"#),
+        projects("list projects: a text of nothing", "search=nope", "shows [] of 0"),
+        projects("list projects: two texts", "search=a&search=b", "[search SINGLE_VALUE FR-PRJ-032]"),
+        projects("list projects: a field that does not exist", "state=open",
+            "[state UNKNOWN_FIELD FR-PRJ-032]"),
     ]
 }
 

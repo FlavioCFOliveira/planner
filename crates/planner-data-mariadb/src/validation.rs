@@ -597,6 +597,16 @@ pub(crate) mod project_checks {
         holds(row.entries <= row.upto_id, "entries")
     }
 
+    /// `ck_audit_checkpoint_actions`: `create_entries + modify_entries + delete_entries = entries` (D37).
+    pub(crate) fn ck_audit_checkpoint_actions(
+        row: &audit_checkpoint::CheckRow,
+    ) -> Result<(), &'static str> {
+        let actions = u64::from(row.create_entries)
+            + u64::from(row.modify_entries)
+            + u64::from(row.delete_entries);
+        holds(actions == u64::from(row.entries), "entries")
+    }
+
     /// `ck_audit_log_deviceid`: `deviceid = 'GUI' OR deviceid REGEXP '^[A-Za-z0-9]{24}$'`.
     pub(crate) fn ck_audit_log_deviceid(row: &audit_log::CheckRow<'_>) -> Result<(), &'static str> {
         holds(

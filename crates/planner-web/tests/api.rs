@@ -600,10 +600,10 @@ async fn unparsable_requests_are_invalid_request_without_an_operation_call() {
         Req::new(Method::POST, "/api/v1/projects/demo/members")
             .bearer()
             .body(Body::from(r#"{"user": 3}"#)),
-        Req::get("/api/v1/projects?colour=red").bearer(),
+        // A list with a filter passes an unknown name on, and the business layer refuses it.
+        Req::get("/api/v1/projects/demo/workitems/10/comments?colour=red").bearer(),
         // No list takes a cursor, and a page parameter comes once (web-api.md Pagination).
-        Req::get("/api/v1/projects?after=demo").bearer(),
-        Req::get("/api/v1/projects/demo/boards?after=1").bearer(),
+        Req::get("/api/v1/projects/demo/workitems/10/comments?after=1").bearer(),
         Req::get("/api/v1/projects/demo/sprints?offset=1&offset=1").bearer(),
         Req::get("/api/v1/projects/demo/tags?limit=1&limit=2").bearer(),
         Req::get("/api/v1/projects/demo/workitems/abc").bearer(),
@@ -700,11 +700,14 @@ async fn fr_plt_024_the_page_parameters_are_business_validation() {
     let calls = app.services.projects().list_projects.calls();
     assert_eq!(
         calls[0].1,
-        PageInput {
-            limit: Some("1001".to_owned()),
-            page: None,
-            offset: Some(String::new()),
-            order: Some("sideways".to_owned()),
+        planner_business_contracts::dto::PlanningListInput {
+            page: PageInput {
+                limit: Some("1001".to_owned()),
+                page: None,
+                offset: Some(String::new()),
+                order: Some("sideways".to_owned()),
+            },
+            ..Default::default()
         }
     );
 }
@@ -743,15 +746,15 @@ async fn fr_plt_025_every_list_answers_items_total_limit_and_offset() {
         let s = &app.services;
         let page = |input: &PageInput| (input.limit.clone(), input.offset.clone());
         let given = match path.rsplit('/').next().expect("a segment") {
-            "projects" => page(&s.projects().list_projects.calls()[0].1),
+            "projects" => page(&s.projects().list_projects.calls()[0].1.page),
             "members" => page(&s.access().list_members.calls()[0].2.page),
             "workitems" => page(&s.work_items().list_work_items.calls()[0].2.page),
             "comments" => page(&s.comments().list_comments.calls()[0].3),
             "tags" => page(&s.tags().list_tags.calls()[0].2.page),
             "sprints" => page(&s.sprints().list_sprints.calls()[0].2.page),
             "releases" => page(&s.releases().list_releases.calls()[0].2.page),
-            "boards" => page(&s.boards().list_boards.calls()[0].2),
-            "audit" => page(&s.audit().project_audit.calls()[0].2),
+            "boards" => page(&s.boards().list_boards.calls()[0].2.page),
+            "audit" => page(&s.audit().project_audit.calls()[0].2.page),
             _ => {
                 let input = &s.boards().column_cards.calls()[0].4;
                 (input.limit.clone(), input.offset.clone())
@@ -765,16 +768,19 @@ async fn fr_plt_025_every_list_answers_items_total_limit_and_offset() {
     }
     // The values applied come from the business layer; an offset beyond the end is no refusal.
     let app = App::scripted();
-    app.services
-        .projects()
-        .list_projects
-        .push_ok(planner_business_contracts::dto::ResultPage {
-            items: Vec::new(),
-            total: 120,
-            limit: 1_000,
-            offset: u64::MAX,
-            order: None,
-        });
+    app.services.projects().list_projects.push_ok(
+        planner_business_contracts::dto::ProjectListView {
+            page: planner_business_contracts::dto::ResultPage {
+                items: Vec::new(),
+                total: 120,
+                limit: 1_000,
+                offset: u64::MAX,
+                order: None,
+            },
+            search: None,
+            empty: None,
+        },
+    );
     let body = app
         .send(Req::get("/api/v1/projects?limit=1000&offset=99999999999999999999").bearer())
         .await
@@ -787,12 +793,37 @@ async fn fr_plt_025_every_list_answers_items_total_limit_and_offset() {
     assert_eq!(app.services.projects().project_switcher.call_count(), 0);
 }
 
-/// FR-SPR-038, FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028 (LA10): every parameter of the lists of
-/// Sprints, Releases, tags and members but those of the page is the filter, which reaches the business layer as given, in the order
+/// The address of `list`: of the project `demo`, or that of the projects.
+fn list_address(list: &str) -> String {
+    match list {
+        "projects" => "/api/v1/projects".to_owned(),
+        list => format!("/api/v1/projects/demo/{list}"),
+    }
+}
+
+/// FR-AUD-023: the order that a request does not give reaches the business layer as not given; the
+/// WEB API sets none of its own.
+#[tokio::test]
+async fn fr_aud_023_an_absent_order_is_passed_on_as_absent() {
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/api/v1/projects/demo/audit").bearer())
+        .await;
+    assert_eq!(response.status, StatusCode::OK);
+    let (_, _, input) = app.services.audit().project_audit.calls()[0].clone();
+    assert_eq!(
+        input,
+        planner_business_contracts::dto::PlanningListInput::default()
+    );
+}
+
+/// FR-SPR-038, FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028, FR-AUD-024, FR-KBN-085, FR-PRJ-032
+/// (LA10): every parameter of the lists of
+/// Sprints, Releases, tags, members, boards, audit entries and projects but those of the page is the filter, which reaches the business layer as given, in the order
 /// of the request: a repeated one, an empty one and one of another name included.
 #[tokio::test]
 async fn fr_spr_038_the_filter_of_the_planning_lists_is_passed_on_as_given() {
-    let cases: [(&str, &[(&str, &str)]); 12] = [
+    let cases: [(&str, &[(&str, &str)]); 13] = [
         ("", &[]),
         ("state=closed", &[("state", "closed")]),
         (
@@ -828,11 +859,22 @@ async fn fr_spr_038_the_filter_of_the_planning_lists_is_passed_on_as_given() {
             "not%5Btype%5D=simple&not%5Brole%5D=",
             &[("not[type]", "simple"), ("not[role]", "")],
         ),
+        (
+            "to=2026-12-29&action=Create&from=2026-12-30&from=",
+            &[
+                ("to", "2026-12-29"),
+                ("action", "Create"),
+                ("from", "2026-12-30"),
+                ("from", ""),
+            ],
+        ),
     ];
-    for list in ["sprints", "releases", "tags", "members"] {
+    for list in [
+        "sprints", "releases", "tags", "members", "boards", "audit", "projects",
+    ] {
         for (query, given) in cases {
             let app = App::scripted();
-            let address = format!("/api/v1/projects/demo/{list}?limit=20&{query}&order=desc");
+            let address = format!("{}?limit=20&{query}&order=desc", list_address(list));
             let response = app.send(Req::get(&address).bearer()).await;
             assert_eq!(
                 response.status,
@@ -845,6 +887,9 @@ async fn fr_spr_038_the_filter_of_the_planning_lists_is_passed_on_as_given() {
                 "sprints" => s.sprints().list_sprints.calls()[0].2.clone(),
                 "releases" => s.releases().list_releases.calls()[0].2.clone(),
                 "tags" => s.tags().list_tags.calls()[0].2.clone(),
+                "boards" => s.boards().list_boards.calls()[0].2.clone(),
+                "audit" => s.audit().project_audit.calls()[0].2.clone(),
+                "projects" => s.projects().list_projects.calls()[0].1.clone(),
                 _ => s.access().list_members.calls()[0].2.clone(),
             };
             let pairs: Vec<(&str, &str)> = input
@@ -868,7 +913,8 @@ async fn fr_spr_038_the_filter_of_the_planning_lists_is_passed_on_as_given() {
     }
 }
 
-/// FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028: a refused filter comes back as the business layer gives it, the field, the
+/// FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028, FR-AUD-024, FR-KBN-085, FR-PRJ-032: a refused filter
+/// comes back as the business layer gives it, the field, the
 /// value and the detail included.
 #[tokio::test]
 async fn fr_spr_039_a_refused_filter_is_answered_as_business_gives_it() {
@@ -877,6 +923,9 @@ async fn fr_spr_039_a_refused_filter_is_answered_as_business_gives_it() {
         ("releases", "state", "Closed", "FR-REL-031"),
         ("tags", "type", "Scoped", "FR-TAG-022"),
         ("members", "role", "Owner", "FR-ACC-028"),
+        ("audit", "from", "2026-02-30", "FR-AUD-024"),
+        ("boards", "tag", "bug", "FR-KBN-085"),
+        ("projects", "state", "active", "FR-PRJ-032"),
     ] {
         let app = App::scripted();
         let refusal = BusinessError::validation(
@@ -888,10 +937,13 @@ async fn fr_spr_039_a_refused_filter_is_answered_as_business_gives_it() {
             "sprints" => s.sprints().list_sprints.push_err(refusal),
             "releases" => s.releases().list_releases.push_err(refusal),
             "tags" => s.tags().list_tags.push_err(refusal),
+            "boards" => s.boards().list_boards.push_err(refusal),
+            "audit" => s.audit().project_audit.push_err(refusal),
+            "projects" => s.projects().list_projects.push_err(refusal),
             _ => s.access().list_members.push_err(refusal),
         }
         let response = app
-            .send(Req::get(&format!("/api/v1/projects/demo/{list}?{field}={value}")).bearer())
+            .send(Req::get(&format!("{}?{field}={value}", list_address(list))).bearer())
             .await;
         assert_eq!(response.status, StatusCode::BAD_REQUEST, "{list}");
         let problem = response.problem();
@@ -2778,7 +2830,10 @@ async fn fr_kbn_084_a_column_write_answers_the_board() {
 /// parameters are the filter, the business layer refuses it.
 #[tokio::test]
 async fn every_route_refuses_a_parameter_it_does_not_have() {
-    const FILTERED: [&str; 7] = [
+    const FILTERED: [&str; 10] = [
+        "/projects",
+        "/projects/{}/audit",
+        "/projects/{}/boards",
         "/projects/{}/members",
         "/projects/{}/workitems",
         "/projects/{}/tags",

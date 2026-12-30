@@ -24,10 +24,27 @@ reported by `planner --version` and `planner-server --version`.
   tag and every member (FR-TAG-022, FR-ACC-028).
 - CLI: `planner tag list` takes `--type` and `--search`, and `planner member list` takes `--role` and
   `--search`, with the same meaning (FR-CLI-028).
+- WEB API: `GET /api/v1/projects/{project}/audit` takes a filter: `action` (`create`, `modify` or
+  `delete`), `from` and `to` (UTC dates, both included) and `search`, a text contained in the name of the
+  user who performed the operation, or `#` followed by the id of an object. The `total` counts what the
+  filter selects. Without them the list is as before, the oldest first (FR-AUD-023, FR-AUD-024).
+- WEB API: `GET /api/v1/projects` and `GET /api/v1/projects/{project}/boards` take `search`, a text
+  contained in the name; for the boards also `#` followed by an id (FR-PRJ-032, FR-KBN-085).
+- CLI: `planner audit list` takes `--action`, `--from`, `--to` and `--search`, and `planner project
+  list` and `planner board list` take `--search`, with the same meaning (FR-CLI-029, FR-CLI-030).
+- Database: central migration 4 and project migration 6 add the indexes of the filter of the audit logs
+  and divide the stored number of entries by action. The server applies them at its first start.
 - WEBSITE: the lists of Sprints and Releases have a filter bar with search, a state selector with the
   number of Sprints or Releases in each state, and an order control. The filter, the order and the page
   are in the address (FR-SPR-041 to FR-SPR-044, FR-REL-032). The lists of tags and members have the
   same, with a selector of the type and of the role (FR-TAG-023, FR-ACC-029).
+- WEBSITE: the lists of projects and of boards have a search and an order control; the administration
+  list of users has also a selector of the state; and the audit log of a project and the central one
+  have a selector of the action, a range of days and a search by the name of the user or by `#` and an
+  id. A filter that is refused is said on the same page of the audit log, which keeps what was typed
+  (FR-PRJ-026, FR-PRJ-033, FR-KBN-086, FR-IDN-036, FR-AUD-025, FR-AUD-030, FR-AUD-031).
+- WEBSITE: the administration list of projects shows the number of members and the owners of each
+  project (FR-PRJ-028).
 
 ### Changed
 
@@ -40,10 +57,24 @@ reported by `planner --version` and `planner-server --version`.
   added and their role changed, in a dialog; a click on a row opens the dialog that edits it, for who
   may do it. The rows of the members show the photo (FR-TAG-023 to FR-TAG-026, FR-ACC-029 to
   FR-ACC-034).
+- WEBSITE: the lists of the administration (projects, users, audit log), the audit log of a project, the
+  projects, the boards and the CLI tokens have the same look too: they fill the whole width, in rows of
+  two lines. A project is created in a dialog, in which the owners chosen stay visible; the actions of a
+  user and the revocation of a token ask for a confirmation; and after a change the list is shown again
+  at the same address (FR-PLT-041 to FR-PLT-044, FR-PRJ-024 to FR-PRJ-035, FR-IDN-035 to FR-IDN-040,
+  FR-AUD-025 to FR-AUD-029, FR-KBN-086 to FR-KBN-089, FR-AUTH-072 to FR-AUTH-074).
+- WEBSITE: the audit logs show the newest entries first when no order is chosen; before, they showed the
+  oldest first. The WEB API and the CLI still give the oldest first. A saved address with a page and no
+  order now counts that page from the newest (FR-AUD-023).
+- WEBSITE: the CLI tokens are listed with the newest first (FR-AUTH-072).
+- WEBSITE: only a platform administrator can open the administration list of projects; any other user is
+  refused, as in the other pages of the administration (FR-PRJ-024).
 - WEBSITE, WEB API and CLI: the list of the members of a project is ordered by name, without letter
   case and accents, no longer by the order in which they were added; the list of tags is ordered by
   name and then by value, a tag without a value first, no longer by id. `order=desc` reverses both.
   A saved address of a page of these lists can show other items (FR-ACC-028, FR-TAG-022).
+- WEBSITE, WEB API and CLI: the boards of a project are listed by name, without letter case, no longer
+  by id. `order=desc` reverses it (FR-KBN-085).
 - WEBSITE: in the lists of Sprints, Releases, tags and members, the place in the list and the row with
   the focus are kept after a change and with Back and Forward; a dialog that asks for a confirmation
   names the item; and a dialog that creates or edits opens on its first field. After a creation the

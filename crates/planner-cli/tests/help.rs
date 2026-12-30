@@ -444,6 +444,65 @@ fn fr_cli_028_the_help_of_the_lists_of_tags_and_members_states_the_filter() {
     assert!(search.contains("use `member list --search`"), "{search}");
 }
 
+/// FR-CLI-030: the help of `project list` and of `board list` states `--search`, that it looks in
+/// the name and ignores letter case, `#<id>` for the boards alone, and the order.
+#[test]
+fn fr_cli_030_the_help_of_the_lists_of_projects_and_boards_states_the_filter() {
+    let words = |path: &[&str]| help(path).split_whitespace().collect::<Vec<_>>().join(" ");
+    for (noun, parts) in [
+        (
+            "project",
+            [
+                "Only projects whose name contains this text, ignoring letter case",
+                "`#<id>` has no special meaning",
+                "Order by project name: asc, from A to Z, or desc, the exact reverse (default asc)",
+            ],
+        ),
+        (
+            "board",
+            [
+                "Only boards whose name contains this text, ignoring letter case",
+                "`#<id>` selects only the board with that id",
+                "asc, from A to Z, or desc, the exact reverse (default asc)",
+            ],
+        ),
+    ] {
+        let text = words(&[noun, "list"]);
+        for part in ["--search <TEXT>", "`SINGLE_VALUE`"].iter().chain(&parts) {
+            assert!(text.contains(part), "{noun}: {part}: {text}");
+        }
+    }
+}
+
+/// FR-CLI-029: the help of `audit list` states the four options, the values of `--action`, that both
+/// dates are included, the order and what `--search` does.
+#[test]
+fn fr_cli_029_the_help_of_the_audit_log_states_the_filter() {
+    let text = help(&["audit", "list"])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for part in [
+        "--action <ACTION>",
+        "- create:",
+        "- modify:",
+        "- delete:",
+        "--from <DATE>",
+        "Only entries of this day or later: a UTC date YYYY-MM-DD, that day included",
+        "--to <DATE>",
+        "Only entries of this day or earlier: a UTC date YYYY-MM-DD, that day included in full",
+        "--search <TEXT>",
+        "whose name to display contains this text, ignoring letter case and accents",
+        "the user who performed the operation",
+        "`#<id>` selects instead the entries of the objects with that id, whatever their type",
+        "combine with AND",
+        "Order by entry id: asc, the oldest first, or desc, the newest first (default asc)",
+        "the central one is not offered",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
 /// The help texts the agent-driven test asked for (FR-SPR-009, FR-REL-005, FR-CLS-002/003/006,
 /// FR-KBN-031, FR-WI-014, FR-AUTH-064).
 #[test]

@@ -9,8 +9,9 @@
 //! `Request` the first failing step refuses, every entry of that step together; in mode
 //! `Remembered` a failing token is dropped and the others kept (FR-KBN-063).
 //!
-//! [`PlanningFilter`] reads the filter of the Sprint, the Release, the tag and the member lists by the
-//! same keys and steps (FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028).
+//! [`PlanningFilter`] reads the filter of the Sprint, the Release, the tag, the member and the
+//! administration lists and of the audit logs by the same keys and steps (FR-SPR-039, FR-REL-031,
+//! FR-TAG-022, FR-ACC-028, FR-PRJ-025, FR-IDN-035, FR-AUD-024).
 
 use std::cmp::Ordering;
 
@@ -25,11 +26,12 @@ use planner_data::query::{Condition, NameSearch, Search, WorkItemQuery};
 use planner_domain::entities::Tag;
 use planner_domain::enums::{ILiteralEnum, ReleaseState, WorkItemKind};
 use planner_domain::ids::{ReleaseId, SprintId, UserId, WorkItemId};
+use planner_domain::time::UtcDate;
 use planner_domain::values::{ProjectName, TagName, TagValue};
 
 use crate::internal::calls;
 use crate::internal::designators::user_of_email;
-use crate::internal::input::{is_digits, trimmed, whole};
+use crate::internal::input::{is_digits, one_date, trimmed, whole};
 use crate::internal::outputs::{user_label, user_ref};
 use crate::internal::plumbing::central::users;
 use crate::internal::plumbing::project::{releases, sprints, work_items};
@@ -469,20 +471,57 @@ fn one_search(searches: &[String], requirement: &'static str, step: &mut Step) -
 }
 
 /// The filter of a list with one field and a free text, `S` being the type of the field: the state of
-/// a Sprint or of a Release, the type of a tag, or the role of a member (BR-SPR-004, BR-REL-003,
-/// BR-TAG-004, BR-ACC-004).
+/// a Sprint, of a Release or of a user, the type of a tag, the role of a member, or the action of an
+/// audit entry (BR-SPR-004, BR-REL-003, BR-IDN-002, BR-TAG-004, BR-ACC-004, BR-AUD-003). A list with
+/// a free text alone has [`NoField`] (BR-PRJ-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanningFilter<S> {
     /// The value of the field to keep.
     pub value: Option<S>,
     /// The free text, trimmed and not empty.
     pub search: Option<String>,
+    /// The first date to keep, always `None` for a list without dates.
+    pub from: Option<UtcDate>,
+    /// The last date to keep, always `None` for a list without dates.
+    pub to: Option<UtcDate>,
+}
+
+/// The keys of the interval of dates of an audit log.
+const FROM: &str = "from";
+const TO: &str = "to";
+
+/// The field of a list that has none: no value exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoField {}
+
+impl ILiteralEnum for NoField {
+    const LITERALS: &'static [&'static str] = &[];
+
+    fn from_literal(_: &str) -> Option<Self> {
+        None
+    }
+}
+
+impl PlanningFilter<NoField> {
+    /// Reads `input` as [`PlanningFilter::parse`] for a list that takes a free text and no field
+    /// (FR-PRJ-025).
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` with every entry of the first failing step, each citing `requirement`:
+    /// `UNKNOWN_FIELD` for any key but `search`, or `SINGLE_VALUE`.
+    pub fn parse_search(
+        input: &FilterInput,
+        requirement: &'static str,
+    ) -> Result<Self, BusinessError> {
+        Self::read(input, None, false, requirement)
+    }
 }
 
 impl<S: ILiteralEnum> PlanningFilter<S> {
     /// Reads `input` by the keys, the steps and the codes of the Work Item filter ([`parse`]), with
     /// `field` as its only field and `=` as its only operator (FR-SPR-039, FR-REL-031, FR-TAG-022,
-    /// FR-ACC-028).
+    /// FR-ACC-028, FR-IDN-035, FR-AUD-024).
     ///
     /// # Errors
     ///
@@ -494,6 +533,33 @@ impl<S: ILiteralEnum> PlanningFilter<S> {
         field: &'static str,
         requirement: &'static str,
     ) -> Result<Self, BusinessError> {
+        Self::read(input, Some(field), false, requirement)
+    }
+
+    /// Reads `input` as [`PlanningFilter::parse`] for a list that also takes an interval of dates:
+    /// `from` and `to`, each a UTC date `YYYY-MM-DD`, both included (BR-AUD-003).
+    ///
+    /// # Errors
+    ///
+    /// As [`PlanningFilter::parse`], and for `from` and `to`, naming the value: `MALFORMED`, an empty
+    /// one included; `OUT_OF_RANGE` citing FR-PLT-037 with the dates accepted; or, on both,
+    /// `END_BEFORE_START` when `from` is later than `to` (FR-AUD-024).
+    pub fn parse_dated(
+        input: &FilterInput,
+        field: &'static str,
+        requirement: &'static str,
+    ) -> Result<Self, BusinessError> {
+        Self::read(input, Some(field), true, requirement)
+    }
+
+    /// The reading of [`PlanningFilter::parse`], `field` being `None` for a list without one
+    /// and `dates` whether it takes [`FROM`] and [`TO`].
+    fn read(
+        input: &FilterInput,
+        field: Option<&'static str>,
+        dates: bool,
+        requirement: &'static str,
+    ) -> Result<Self, BusinessError> {
         // `no_assignee` is an alias of the Work Item filter: here it is a key like any other.
         let (groups, _, _) = group(&input.pairs, false);
 
@@ -501,15 +567,20 @@ impl<S: ILiteralEnum> PlanningFilter<S> {
         let mut operators = Step::default();
         let mut given = Vec::new();
         let mut searches = Vec::new();
+        let (mut froms, mut tos) = (Vec::new(), Vec::new());
         for group in groups {
             match operator(&group.key) {
                 (FilterOp::Is, SEARCH) => searches = group.values,
-                (FilterOp::Is, name) if name == field => given = group.values,
-                (_, name) if name == field => operators.push(FieldError::new(
-                    group.key,
-                    FieldCode::OperatorNotAllowed,
-                    requirement,
-                )),
+                (FilterOp::Is, name) if Some(name) == field => given = group.values,
+                (FilterOp::Is, FROM) if dates => froms = group.values,
+                (FilterOp::Is, TO) if dates => tos = group.values,
+                (_, name) if Some(name) == field || (dates && [FROM, TO].contains(&name)) => {
+                    operators.push(FieldError::new(
+                        group.key,
+                        FieldCode::OperatorNotAllowed,
+                        requirement,
+                    ));
+                }
                 _ => step.push(FieldError::new(
                     group.key,
                     FieldCode::UnknownField,
@@ -520,6 +591,8 @@ impl<S: ILiteralEnum> PlanningFilter<S> {
         step.finish(FilterMode::Request)?;
         operators.finish(FilterMode::Request)?;
 
+        // Without a field nothing is given for it, so its name is never written.
+        let field = field.unwrap_or_default();
         let mut read = Vec::with_capacity(given.len());
         let mut malformed = Vec::new();
         for text in given {
@@ -530,23 +603,54 @@ impl<S: ILiteralEnum> PlanningFilter<S> {
                 ),
             }
         }
+        let mut accepted = Vec::new();
         if !malformed.is_empty() {
-            let detail = format!(
-                "The filter is invalid: {field} is one of {}.",
-                S::LITERALS.join(", ")
-            );
-            return Err(BusinessError::validation(detail, malformed));
+            accepted.push(format!("{field} is one of {}", S::LITERALS.join(", ")));
+        }
+        let from = filter_dates(FROM, &froms, requirement, &mut malformed);
+        let to = filter_dates(TO, &tos, requirement, &mut malformed);
+        for name in [FROM, TO] {
+            if malformed.iter().any(|error| error.field == name) {
+                accepted.push(format!("{name} is a date YYYY-MM-DD"));
+            }
+        }
+        if !malformed.is_empty() {
+            return Err(BusinessError::validation(
+                format!("The filter is invalid: {}.", accepted.join("; ")),
+                malformed,
+            ));
         }
 
         let mut step = Step::default();
+        for (field, dates) in [(FROM, &from), (TO, &to)] {
+            if dates.len() > 1 {
+                step.push(FieldError::new(field, FieldCode::SingleValue, requirement));
+            }
+        }
         if read.len() > 1 {
             step.push(FieldError::new(field, FieldCode::SingleValue, requirement));
         }
         let search = one_search(&searches, requirement, &mut step);
         step.finish(FilterMode::Request)?;
+
+        let (from, to) = (from.first().copied(), to.first().copied());
+        if let (Some(from), Some(to)) = (from, to)
+            && to < from
+        {
+            let refuse = |field, date: UtcDate| {
+                FieldError::new(field, FieldCode::EndBeforeStart, requirement)
+                    .with_value(date.format())
+            };
+            return Err(BusinessError::validation(
+                "The filter is invalid: from is not later than to.",
+                vec![refuse(FROM, from), refuse(TO, to)],
+            ));
+        }
         Ok(Self {
             value: read.pop(),
             search,
+            from,
+            to,
         })
     }
 
@@ -554,7 +658,8 @@ impl<S: ILiteralEnum> PlanningFilter<S> {
     /// without the value of its field.
     #[must_use]
     pub const fn why_empty(&self, all: u32) -> EmptyPlanningList {
-        if self.value.is_none() && self.search.is_none() && all == 0 {
+        let dated = self.from.is_some() || self.to.is_some();
+        if self.value.is_none() && self.search.is_none() && !dated && all == 0 {
             EmptyPlanningList::Project
         } else {
             EmptyPlanningList::Filter
@@ -562,7 +667,8 @@ impl<S: ILiteralEnum> PlanningFilter<S> {
     }
 
     /// The free text as a search, an id being made by `id` from its number, `None` for a number
-    /// beyond the id range (BR-SPR-004, BR-REL-003, BR-TAG-004, BR-ACC-004).
+    /// beyond the id range (BR-SPR-004, BR-REL-003, BR-TAG-004, BR-ACC-004, BR-PRJ-002, BR-IDN-002,
+    /// BR-AUD-003).
     #[must_use]
     pub fn name_search<N: TryFrom<u64>, I>(
         &self,
@@ -575,6 +681,28 @@ impl<S: ILiteralEnum> PlanningFilter<S> {
                 .map_or(NameSearch::Nothing, NameSearch::Id),
         })
     }
+}
+
+/// The dates given for `field`, an empty one being none; those refused are pushed to `refused`,
+/// each naming its value.
+fn filter_dates(
+    field: &'static str,
+    values: &[String],
+    requirement: &'static str,
+    refused: &mut Vec<FieldError>,
+) -> Vec<UtcDate> {
+    let mut dates = Vec::with_capacity(values.len());
+    for value in values {
+        let date = one_date(field, value, requirement).and_then(|date| {
+            date.ok_or_else(|| FieldError::new(field, FieldCode::Malformed, requirement).into())
+        });
+        match date {
+            Ok(date) => dates.push(date),
+            Err(error) => refused.push(error.with_value(value.clone())),
+        }
+    }
+    dates.dedup();
+    dates
 }
 
 /// The digits of the free text `text`, already trimmed, when it is `#` followed only by digits: it

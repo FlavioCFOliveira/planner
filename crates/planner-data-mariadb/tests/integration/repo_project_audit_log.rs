@@ -9,6 +9,7 @@ use crate::support_repo;
 
 use planner_data::capabilities::{ICreateRepository, IReadRepository};
 use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::query::{AuditQuery, AuditSearch};
 use planner_data::repositories::{
     ActivityFilter, ActivityKey, ActivityPage, ICommentRepository, IProjectAuditLogRepository,
     ProjectAuditLogFilter,
@@ -21,8 +22,8 @@ use planner_domain::ids::{AuditEntryId, BoardColumnId, CommentId, UserId, WorkIt
 use planner_domain::time::UtcDateTimeMs;
 use planner_domain::values::{DeviceId, LongText, ProjectName};
 use support_repo::{
-    Env, MEDIUMINT_MAX, assert_empty, assert_invalid, assert_other, create_work_item, database, dt,
-    dt_ms, set_auto_increment,
+    Env, MEDIUMINT_MAX, assert_empty, assert_invalid, assert_other, audit_entries, audit_queries,
+    create_work_item, database, dt, dt_ms, set_auto_increment, wanted,
 };
 
 /// The `changes` every test entry records: one name-only field of each entity used here.
@@ -489,7 +490,12 @@ async fn d34_the_total_is_exact_whatever_count_is_stored() {
     };
     let read = async |offset| {
         let found = repo
-            .page(None, &p, &page(offset, 2, Order::Desc))
+            .page(
+                None,
+                &p,
+                &AuditQuery::default(),
+                &page(offset, 2, Order::Desc),
+            )
             .await
             .expect("page");
         let all = repo
@@ -532,24 +538,94 @@ async fn d34_the_total_is_exact_whatever_count_is_stored() {
     );
     repo.create_many(None, &p, &some(2)).await.expect("create");
     assert_eq!(read(0).await, (11, 2));
-    assert_eq!(read(10).await, (11, 0), "the last page gives the total");
+    // The counts by action come with every page, so the last one reads the entries too (D37).
+    assert_eq!(read(10).await, (11, 2), "the last page");
     assert_eq!(read(50).await, (11, 2), "beyond the end");
 
     // In a transaction that began before a new count was stored, the count and the entries are
     // those of its snapshot.
     let mut tx = env.begin().await;
     let before = repo
-        .page(Some(&mut tx), &p, &page(0, 1, Order::Asc))
+        .page(
+            Some(&mut tx),
+            &p,
+            &AuditQuery::default(),
+            &page(0, 1, Order::Asc),
+        )
         .await
         .expect("page");
     repo.create_many(None, &p, &some(6)).await.expect("create");
     let last = repo.last_id(None, &p).await.expect("last").expect("some");
     assert!(repo.store_count(None, &p, last).await.expect("store"));
     let after = repo
-        .page(Some(&mut tx), &p, &page(0, 1, Order::Asc))
+        .page(
+            Some(&mut tx),
+            &p,
+            &AuditQuery::default(),
+            &page(0, 1, Order::Asc),
+        )
         .await
         .expect("page");
     assert_eq!(after, before);
     env.rollback(tx).await;
     assert_eq!(read(0).await, (17, 0));
+}
+
+/// BR-AUD-003, FR-AUD-023, FR-AUD-025: the pages, the totals and the counts by action of every
+/// filter are those of the whole log read entry by entry, in both orders, before and after a count is
+/// stored in the middle of the log and at its end (D36, D37).
+#[tokio::test]
+async fn br_aud_003_the_pages_and_counts_of_every_filter() {
+    let (env, p) = Env::project().await;
+    let repo = ProjectAuditLogRepository::new(env.pool.clone());
+    let new = audit_entries(&ProjectAuditEntity::ALL, |entity| Some(changes(entity)));
+    repo.create_many(None, &p, &new).await.expect("create");
+    for stored in [None, Some(id(25)), Some(id(60))] {
+        if let Some(upto) = stored {
+            assert!(repo.store_count(None, &p, upto).await.expect("store"));
+        }
+        let log = repo
+            .list_all(None, &p, &ProjectAuditLogFilter {})
+            .await
+            .expect("every entry");
+        assert_eq!(log.len(), 60);
+        for query in audit_queries() {
+            let (mut expected, counts) = wanted(&log, &query);
+            for order in [Order::Asc, Order::Desc] {
+                for offset in [0, 4] {
+                    let found = repo
+                        .page(None, &p, &query, &page(offset, 7, order))
+                        .await
+                        .expect("page");
+                    let at = usize::try_from(offset).expect("small");
+                    let part: Vec<AuditEntryId> =
+                        expected.iter().copied().skip(at).take(7).collect();
+                    assert_eq!(ids(&found.page.items), part, "{query:?} {order:?} {offset}");
+                    assert_eq!(found.page.total as usize, expected.len(), "{query:?}");
+                    assert_eq!(found.counts, counts, "{query:?}");
+                }
+                expected.reverse();
+            }
+        }
+    }
+    // A list of users far beyond the parameters of a statement.
+    let users = (1..=70_000)
+        .map(|n| UserId::new(n).expect("in range"))
+        .collect();
+    let query = AuditQuery {
+        search: Some(AuditSearch::Users(users)),
+        ..AuditQuery::default()
+    };
+    let found = repo
+        .page(None, &p, &query, &page(0, 1, Order::Asc))
+        .await
+        .expect("page");
+    assert_eq!(found.page.total, 60);
+    assert_invalid(
+        repo.page(None, &p, &AuditQuery::default(), &page(0, 0, Order::Asc))
+            .await,
+        "audit_log",
+        "limit",
+        RULE_LIMIT,
+    );
 }

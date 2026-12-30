@@ -181,7 +181,7 @@
 //! | `/tokens` | POST | [`authentication::IAuthenticationService::issue_token`] | |
 //! | `/tokens/new` | GET | [`authentication::IAuthenticationService::token_issue_choices`] | |
 //! | `/tokens/{id}/revoke` | POST | [`authentication::IAuthenticationService::revoke_token`] | |
-//! | `/admin/projects` | GET | [`projects::IProjectService::list_projects`] (by name) | |
+//! | `/admin/projects` | GET | [`projects::IProjectService::administered_projects`] (by name) | |
 //! | `/admin/projects` | POST | [`projects::IProjectService::create_project`] | |
 //! | `/admin/projects/new` | GET | [`projects::IProjectService::new_project_form`] | |
 //! | `/admin/projects/{p}` | DELETE | [`projects::IProjectService::delete_project`] | |

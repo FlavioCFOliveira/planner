@@ -19,7 +19,7 @@ use time::Duration;
 
 use crate::enums::{
     AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity,
-    ProjectState, ReleaseState, Role, SprintState, TagType, TokenKind, WorkItemKind,
+    ProjectState, ReleaseState, Role, SprintState, TagType, TokenKind, UserState, WorkItemKind,
 };
 use crate::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
@@ -2610,6 +2610,16 @@ impl User {
     #[must_use]
     pub const fn is_deactivated(&self) -> bool {
         self.is_deactivated
+    }
+
+    /// The state of the user: `deactivated`, or `active` otherwise.
+    #[must_use]
+    pub const fn state(&self) -> UserState {
+        if self.is_deactivated {
+            UserState::Deactivated
+        } else {
+            UserState::Active
+        }
     }
 
     /// Planner edit of the name (FR-IDN-007, FR-IDN-022); `None` clears it.

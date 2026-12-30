@@ -1,0 +1,40 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<div class="modal modal-blur fade" id="project-dialog" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="project-dialog-title" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+<div class="modal-content" data-dialog-step="form" data-error-scope>
+<div class="modal-header">
+<h2 class="modal-title" id="project-dialog-title" data-dialog-title>New project</h2>
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+</div>
+<div class="modal-body">
+<div data-error-box tabindex="-1"></div>
+<form novalidate id="project-add" class="mb-3" hx-post="/admin/projects" hx-swap="none">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<label class="form-label" for="project-add-name">Name</label>
+<input type="text" class="form-control" id="project-add-name" name="name" required autocomplete="off" data-dialog-focus aria-describedby="project-add-name-hint">
+<small class="form-hint" id="project-add-name-hint">1 to 50 characters: lowercase letters, digits and underscore, starting with a letter. The name cannot be changed later.</small>
+</form>
+<div data-owners>
+<fieldset class="mb-3">
+<legend class="form-label">Owners</legend>
+<p class="text-secondary mb-0" data-owners-none>No owner chosen yet.</p>
+<div class="list-group user-search-results" data-owners-chosen hidden></div>
+</fieldset>
+<div class="mb-3">
+<label class="form-label" for="project-owner-search">Find a user</label>
+<input type="search" class="form-control" id="project-owner-search" name="q" data-owners-search data-error-for="owners" autocomplete="off" hx-get="/admin/user-search" hx-trigger="input delay:300ms" hx-target="#project-owner-results">
+</div>
+<div id="project-owner-results" data-owners-found></div>
+<p class="text-secondary mb-0" data-owners-all hidden>Every user found is already an owner.</p>
+<div class="visually-hidden" role="status" data-owners-status data-added="added to the owners" data-removed="removed from the owners"></div>
+</div>
+</div>
+<div class="modal-footer">
+<button type="button" class="btn" data-bs-dismiss="modal">Cancel</button>
+<button type="submit" form="project-add" class="btn btn-primary">Create</button>
+</div>
+</div>
+</div><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div>

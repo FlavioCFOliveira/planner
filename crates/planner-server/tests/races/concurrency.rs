@@ -165,9 +165,10 @@ impl World {
         self.server
             .services()
             .audit()
-            .project_audit(&self.admin_caller, P, &PageInput::default())
+            .project_audit(&self.admin_caller, P, &PlanningListInput::default())
             .await
             .unwrap_or_else(|e| panic!("read the audit log: {}", e.detail()))
+            .page
             .total
     }
 
@@ -347,9 +348,10 @@ async fn last_admin_demotion_race() {
             (second, &second_caller, world.admin)
         };
         let users = identity
-            .list_users(remaining_caller, &PageInput::default())
+            .list_users(remaining_caller, &PlanningListInput::default())
             .await
-            .expect("list users");
+            .expect("list users")
+            .page;
         let admins: Vec<u32> = users
             .items
             .iter()

@@ -1,11 +1,11 @@
 //! WEBSITE pages of projects, settings and membership (FR-PRJ-001, FR-PRJ-010, FR-ACC-001,
-//! FR-ACC-009, FR-ACC-014, FR-ACC-018, FR-ACC-019, FR-ACC-020, FR-ACC-028…035; web-api.md WEBSITE
-//! routes).
+//! FR-ACC-009, FR-ACC-014, FR-ACC-018, FR-ACC-019, FR-ACC-020, FR-ACC-028…035, FR-PRJ-032…035;
+//! web-api.md WEBSITE routes).
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
-//! | `/` | GET | 303 to `/projects/{q}`, `q` the current project (FR-PRJ-016, FR-PRJ-017); with no current project, 200 with the page of `/projects` |
-//! | `/projects` | GET | page: the project list page, the caller's project list in name order, unpaged; "No projects" when it is empty (FR-PRJ-011, FR-PRJ-012) |
+//! | `/` | GET | 303 to `/projects/{q}`, `q` the current project (FR-PRJ-016, FR-PRJ-017); with no current project, 200 with the page of `/projects`, whose links go to `/projects` |
+//! | `/projects` | GET (the filter, `order`, `limit`, `page`) | page: list and filter bar (paged), 303 to the canonical address (FR-PRJ-011, FR-PRJ-012) |
 //! | `/projects/{p}` | GET, PATCH (`desc`) | page: the Overview, project with `desc` and `ProjectOverview` / fragment: `desc` |
 //! | `/projects/{p}/edit` | GET | fragment: `desc` form |
 //! | `/projects/{p}/members` | GET (the filter, `order`, `limit`, `page`), POST (`user`, `role`) | page: list and filter bar (paged), 303 to the canonical address / `HX-Refresh` |
@@ -17,10 +17,9 @@
 use axum::Router;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
-use axum::response::Response;
 use axum::routing::get;
 use planner_business_contracts::dto::{
-    MemberPatch, NewMemberInput, ProjectSettingsPatch, ReadableProject, UserInput,
+    MemberPatch, NewMemberInput, PlanningListInput, ProjectSettingsPatch, UserInput,
 };
 use planner_business_contracts::services::access::IAccessService;
 use planner_business_contracts::services::projects::IProjectService;
@@ -28,13 +27,13 @@ use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
 use super::extract::{
-    Act, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
+    Act, ListRequest, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write, deleted_from,
 };
 use super::planning::planning_request;
 use super::render::{fragment, page, refresh, see_other};
 use crate::templates::projects::{
-    MEMBER_ADD_FORM, MemberAddDialog, MemberDialog, Members, ProjectDesc, ProjectDescForm,
-    ProjectPage, Projects, UserSearch, member_query,
+    MEMBER_ADD_FORM, MemberAddDialog, MemberDialog, Members, PROJECTS_PATH, ProjectDesc,
+    ProjectDescForm, ProjectPage, Projects, UserSearch, member_query, project_query,
 };
 
 /// The routes of this module.
@@ -64,8 +63,9 @@ pub fn routes<S: IServices>() -> Router<WebState<S>> {
 }
 
 /// `GET /`: the WEBSITE home, 303 See Other to the Overview of the current project, resolved
-/// from the remembered-project cookie by the extractor; with no current project, the project
-/// list page with "No projects" (FR-PRJ-016, FR-PRJ-017; web-api.md WEBSITE routes).
+/// from the remembered-project cookie by the extractor; with no current project, the first page of
+/// the project list, whose links go to `/projects` (FR-PRJ-016, FR-PRJ-017; web-api.md WEBSITE
+/// routes).
 async fn home<S: IServices>(mut web: Web<S>) -> WebResult {
     web.load_switcher().await?;
     let switcher = web.switcher()?;
@@ -74,26 +74,42 @@ async fn home<S: IServices>(mut web: Web<S>) -> WebResult {
     {
         return Ok(see_other(location));
     }
-    Ok(project_list(&web, &switcher.projects))
-}
-
-/// `GET /projects`: the project list page (FR-PRJ-011, FR-PRJ-012).
-async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> WebResult {
-    web.accept(&query, &[], &[])?;
-    web.load_switcher().await?;
-    let switcher = web.switcher()?;
-    Ok(project_list(&web, &switcher.projects))
-}
-
-/// The project list page of `projects`, the caller's project list.
-fn project_list<S>(web: &Web<S>, projects: &[ReadableProject]) -> Response {
-    page(
+    let request = ListRequest::new(1, None, None);
+    let input = PlanningListInput::default();
+    let list = web
+        .run(web.services.projects().list_projects(&web.caller, &input))
+        .await?;
+    Ok(page(
         StatusCode::OK,
         &Projects {
             caller: &web.ctx,
-            projects,
+            list: &list,
+            at: request.at(&list.page),
         },
-    )
+    ))
+}
+
+/// `GET /projects`: the project list page under the filter of the address (FR-PRJ-011, FR-PRJ-012,
+/// FR-PRJ-032…035; web-api.md List pages). An address that is not in canonical form is answered with
+/// 303 to the canonical one.
+async fn projects<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery, uri: Uri) -> WebResult {
+    let (request, input) = planning_request(&web, query)?;
+    let list = web
+        .run(web.services.projects().list_projects(&web.caller, &input))
+        .await?;
+    let filter = project_query(&list);
+    if let Some(canonical) = request.canonical(&uri, PROJECTS_PATH, filter, &list.page) {
+        return Ok(canonical);
+    }
+    web.load_switcher().await?;
+    Ok(page(
+        StatusCode::OK,
+        &Projects {
+            caller: &web.ctx,
+            list: &list,
+            at: request.at(&list.page),
+        },
+    ))
 }
 
 /// `GET /projects/{p}`: the Overview page (FR-PRJ-010, FR-VIEW-019, FR-VIEW-106). `get_settings`

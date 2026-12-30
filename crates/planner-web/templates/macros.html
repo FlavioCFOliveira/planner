@@ -373,6 +373,7 @@
 {%- match value -%}
 {%- when crate::templates::filter_bar::PillValue::Filter(v) -%}{% call filter_value(v) %}{% endcall %}
 {%- when crate::templates::filter_bar::PillValue::Literal(literal) -%}{{ literal }}
+{%- when crate::templates::filter_bar::PillValue::Day(_) -%}{{ value.text() }}
 {%- endmatch -%}
 {%- endmacro -%}
 
@@ -390,6 +391,13 @@
 {%- let key = crate::filter::key(f, op) -%}
 {%- let label = crate::templates::filter_bar::field_label(f) -%}
 <button type="button" class="dropdown-item" data-filter-value="{{ pill.text() }}" data-filter-key="{{ key }}"{% if single +%} data-filter-single{% endif %}><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">{{ label }}</span><span class="filter-token-op">{{ op.symbol() }}</span><span class="filter-token-value">{% call pill_value(pill) %}{% endcall %}</span><input type="hidden" name="{{ key }}" value="{{ pill.text() }}"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter {{+ label +}} {{+ op.symbol() +}} {{+ pill.plain() }}"></button></span></template>{{ caller() }}</button>
+{%- endmacro -%}
+
+{#- The token of the field `f`, which takes a day, with `op` and no value yet: `planner.js` writes in it
+    the day that the user gives (FR-AUD-030). -#}
+{%- macro day_token(f, op) -%}
+{%- let label = crate::templates::filter_bar::field_label(f) -%}
+<span class="tag filter-token" data-filter-token><span class="filter-token-field">{{ label }}</span><span class="filter-token-op">{{ op.symbol() }}</span><span class="filter-token-value"></span><input type="hidden" name="{{ crate::filter::key(f, op) }}" value=""><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter {{+ label +}} {{+ op.symbol() }}"></button></span>
 {%- endmacro -%}
 
 {#- The pager item of a board column (FR-KBN-050, FR-PLT-033; architecture.md, Board page, Load

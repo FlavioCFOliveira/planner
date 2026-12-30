@@ -89,6 +89,14 @@ impl DateTimeInput for Option<UtcDateTimeMs> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DateText(Option<UtcDate>);
 
+impl DateText {
+    /// The text of `date`.
+    #[must_use]
+    pub const fn of(date: UtcDate) -> Self {
+        Self(Some(date))
+    }
+}
+
 impl fmt::Display for DateText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Some(date) = self.0 else {

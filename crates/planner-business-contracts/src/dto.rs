@@ -9,11 +9,11 @@
 
 use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, WorkItem};
 use planner_domain::enums::{
-    BoardColumnKind, ProjectAuditEntity, ReleaseState, Role, SprintState, TagType, TokenKind,
-    WorkItemKind,
+    AuditAction, BoardColumnKind, ProjectAuditEntity, ReleaseState, Role, SprintState, TagType,
+    TokenKind, UserState, WorkItemKind,
 };
 use planner_domain::ids::{
-    BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
+    BoardColumnId, BoardId, ProjectId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime};
 use planner_domain::values::{CliDeviceId, LongText, Name200, ProjectName, Title, WipLimit};
@@ -159,8 +159,7 @@ pub struct ProjectContext {
 /// A project the caller can read (security.md, Authorisation); for an administrator, every
 /// project.
 ///
-/// Paged by name by `list_projects` as `ResultPage<ReadableProject>`, for
-/// `/api/v1/projects` and the administrator project page (web-api.md Project listing); listed
+/// Paged by name by `list_projects` as [`ProjectListView`] (web-api.md Project listing); listed
 /// unpaged by [`ProjectSwitcher`] (FR-PRJ-001, FR-PRJ-011, FR-ACC-006, FR-ACC-007).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadableProject {
@@ -169,6 +168,45 @@ pub struct ReadableProject {
     /// The caller's role; `None` for an administrator without a role
     /// (FR-PRJ-001, FR-ACC-006, FR-ACC-007).
     pub role: Option<Role>,
+}
+
+/// The list of the projects that the caller can read, under its free text (FR-PRJ-011, FR-PRJ-032).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectListView {
+    /// The page, by project name in code point order (FR-PRJ-011).
+    pub page: ResultPage<ReadableProject>,
+    /// The free text applied, trimmed; `None` without one.
+    pub search: Option<String>,
+    /// Why the page has no project; `None` when it has some.
+    pub empty: Option<EmptyPlanningList>,
+}
+
+/// Item of the administration list of projects: an active project as an administrator manages it
+/// (FR-PRJ-024).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdministeredProject {
+    /// The project `id`, by which the central audit log designates it (FR-AUD-008).
+    pub id: ProjectId,
+    /// The project name (FR-PRJ-005).
+    pub name: ProjectName,
+    /// The caller's role; `None` without one.
+    pub role: Option<Role>,
+    /// The number of its members, in any role.
+    pub members: u32,
+    /// Its owners, by name to display, one without a name as `User #<id>`, ties by user id
+    /// (FR-IDN-021, FR-IDN-030).
+    pub owners: Vec<UserRef>,
+}
+
+/// The administration list of projects (FR-PRJ-024, BR-PRJ-002).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdministeredProjectListView {
+    /// The page, by project name in code point order (FR-PRJ-011).
+    pub page: ResultPage<AdministeredProject>,
+    /// The free text applied, trimmed; `None` without one.
+    pub search: Option<String>,
+    /// Why the page has no project; `None` when it has some.
+    pub empty: Option<EmptyPlanningList>,
 }
 
 /// The WEBSITE project switcher: the caller's project list and current project
@@ -591,10 +629,13 @@ pub struct MemberListView {
     pub empty: Option<EmptyPlanningList>,
 }
 
-/// Why a page of the Sprint, the Release, the tag or the member list has no item.
+/// Why a page of the Sprint, the Release, the tag, the member, the board, the user, the project, the
+/// administered project or an audit list has no item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmptyPlanningList {
-    /// The project has none, and the list has no filter.
+    /// The list has no filter and there is none: in the project, in the platform for the
+    /// administered projects, the users and the central audit log, or among those that the caller can
+    /// read for the projects.
     Project,
     /// Any other empty page: none satisfies the filter, or the page is beyond the list.
     Filter,
@@ -901,6 +942,18 @@ pub struct BoardSummary {
     /// In board order: `open`, the tag columns by position, `closed` (FR-KBN-002, FR-KBN-023,
     /// FR-KBN-027).
     pub columns: Vec<BoardColumnSummary>,
+}
+
+/// The list of the boards of a project, under its free text (FR-KBN-001, FR-KBN-085).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardListView {
+    /// The page, by name ignoring letter case, equal names by id: the order of the board switcher
+    /// (FR-KBN-053).
+    pub page: ResultPage<BoardSummary>,
+    /// The free text applied, trimmed; `None` without one.
+    pub search: Option<String>,
+    /// Why the page has no board; `None` when it has some.
+    pub empty: Option<EmptyPlanningList>,
 }
 
 /// One column of a [`BoardSummary`], and of the `columns` of `KBN_SOURCE_AMBIGUOUS`
@@ -1636,15 +1689,43 @@ pub struct Progress {
 // Audit entries
 // ---------------------------------------------------------------------------------------------
 
-/// Item of an audit list: `ResultPage<AuditEntryView<ProjectAuditEntity>>`
-/// (FR-AUD-010) or `ResultPage<AuditEntryView<PlatformAuditEntity>>`
-/// (FR-AUD-011). Structured fields only; the readable description is presentation (LA30).
+/// Item of an [`AuditListView`]. Structured fields only; the readable description is presentation (LA30).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditEntryView<E> {
     /// The audit entry (FR-AUD-010, FR-AUD-011).
     pub entry: AuditEntry<E>,
     /// The actor (FR-IDN-026).
     pub user: UserRef,
+}
+
+/// An audit list, with the filter as applied and the number of entries of each action: that of a
+/// project, of [`ProjectAuditEntity`] (FR-AUD-010), or the central one, of `PlatformAuditEntity`
+/// (FR-AUD-011); FR-AUD-023, BR-AUD-003.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditListView<E> {
+    /// The page, by entry `id` (FR-AUD-023).
+    pub page: ResultPage<AuditEntryView<E>>,
+    /// The action applied; `None` for every action.
+    pub action: Option<AuditAction>,
+    /// The free text applied, trimmed; `None` without one.
+    pub search: Option<String>,
+    /// The first date applied, UTC, included; `None` without one.
+    pub from: Option<UtcDate>,
+    /// The last date applied, UTC, included; `None` without one.
+    pub to: Option<UtcDate>,
+    /// The order applied, the one given or the default of the caller: newest first for a session,
+    /// oldest first for a token (FR-AUD-023, FR-PLT-035).
+    pub order: ListOrder,
+    /// The `create` entries under the filter without its action.
+    pub create: u32,
+    /// The `modify` entries under the filter without its action.
+    pub modify: u32,
+    /// The `delete` entries under the filter without its action.
+    pub delete: u32,
+    /// The entries under the filter without its action: the three counts together.
+    pub all: u32,
+    /// Why the page has no entry; `None` when it has some.
+    pub empty: Option<EmptyPlanningList>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1812,8 +1893,8 @@ pub struct MeView {
 // Administration
 // ---------------------------------------------------------------------------------------------
 
-/// Item of the administrator user list, `ResultPage<AdminUserView>`
-/// (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015).
+/// Item of the administration list of users, [`UserListView`]
+/// (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015, FR-IDN-035).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -1822,6 +1903,10 @@ pub struct MeView {
 pub struct AdminUserView {
     /// The user (FR-ACC-007, FR-IDN-026).
     pub user: UserRef,
+    /// The `email`; `None` without one (FR-IDN-037).
+    pub email: Option<String>,
+    /// The user has a photo, as [`WorkItemRowView::assignee_has_photo`] (FR-IDN-006, FR-IDN-037).
+    pub has_photo: bool,
     /// True when the user is an administrator (FR-ACC-013).
     pub is_admin: bool,
     /// True when the user is deactivated (FR-IDN-010, FR-IDN-015).
@@ -1834,6 +1919,26 @@ pub struct AdminUserView {
     pub can_grant_admin: bool,
     /// The user is an administrator (LA29; FR-ACC-013).
     pub can_remove_admin: bool,
+}
+
+/// The administration list of users, with the filter as applied and the number of users in each
+/// state (FR-IDN-035, BR-IDN-002).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserListView {
+    /// The page, by name to display, letter case and accents ignored (FR-IDN-035, FR-ACC-028).
+    pub page: ResultPage<AdminUserView>,
+    /// The state applied; `None` for both.
+    pub state: Option<UserState>,
+    /// The free text applied, trimmed; `None` without one.
+    pub search: Option<String>,
+    /// The active users under the filter without its state.
+    pub active: u32,
+    /// The deactivated users under the filter without its state.
+    pub deactivated: u32,
+    /// The users under the filter without its state: both counts together.
+    pub all: u32,
+    /// Why the page has no user; `None` when it has some.
+    pub empty: Option<EmptyPlanningList>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2026,10 +2131,14 @@ pub struct WorkItemListInput {
     pub page: PageInput,
 }
 
-/// The request of the Sprint, the Release, the tag or the member list: the filter and the page. The
-/// fields of the filter are `search` and `state` (FR-SPR-038, FR-SPR-039, BR-SPR-004, FR-REL-031,
-/// BR-REL-003), `type` for the tags (FR-TAG-022, BR-TAG-004) or `role` for the members (FR-ACC-028,
-/// BR-ACC-004).
+/// The request of the Sprint, the Release, the tag, the member, the board, the user, the project, the
+/// administered project or an audit list: the filter and the page. The fields of the filter are `search` and `state`
+/// (FR-SPR-038, FR-SPR-039, BR-SPR-004, FR-REL-031, BR-REL-003; the users, FR-IDN-035, BR-IDN-002),
+/// `type` for the tags (FR-TAG-022, BR-TAG-004), `role` for the members (FR-ACC-028, BR-ACC-004) or
+/// `action` for the audit logs (FR-AUD-023, FR-AUD-024, BR-AUD-003), which also take `from` and `to`,
+/// two UTC dates `YYYY-MM-DD`, both included, and whose order, when none is given, is the newest first
+/// for a session and the oldest first for a token; the projects (FR-PRJ-032), the administered
+/// projects (FR-PRJ-025, BR-PRJ-002) and the boards (FR-KBN-085) have `search` alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanningListInput {
     /// The filter, as the request carries it.

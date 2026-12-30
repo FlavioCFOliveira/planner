@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BoardCardView, BoardColumnSummary, BoardColumnView, BoardConfiguration, BoardPatch,
-    BoardReadInput, BoardRef, BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions,
-    BoardView, CardColumnView, CardMoveInput, CardPageInput, CardPlace, CardPlacesView,
-    ColumnCardsView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CreationColumn,
-    DEFAULT_CARD_LIMIT, FilterInput, FilterMode, FilterView, NewBoardInput, NewColumnInput,
-    PageInput, RECENT_BOARDS, ReleaseOption, RememberedBoard, ResultPage, WorkItemDetail,
+    BoardCardView, BoardColumnSummary, BoardColumnView, BoardConfiguration, BoardListView,
+    BoardPatch, BoardReadInput, BoardRef, BoardSummary, BoardSwitcher, BoardTagOption,
+    BoardTagOptions, BoardView, CardColumnView, CardMoveInput, CardPageInput, CardPlace,
+    CardPlacesView, ColumnCardsView, ColumnOrderInput, ColumnPatch, ColumnPlaceInput,
+    CreationColumn, DEFAULT_CARD_LIMIT, FilterInput, FilterMode, FilterView, NewBoardInput,
+    NewColumnInput, PlanningListInput, RECENT_BOARDS, ReleaseOption, RememberedBoard, ResultPage,
+    WorkItemDetail,
 };
 use planner_business_contracts::error::{
     BusinessError, Code, ErrorExtension, ErrorKind, FieldCode, FieldError,
@@ -20,7 +21,7 @@ use planner_business_contracts::error::{
 use planner_business_contracts::services::boards::IBoardService;
 use planner_data::backend::IDataBackend;
 use planner_data::page::{LockMode, PageRequest};
-use planner_data::query::{Condition, WorkItemQuery};
+use planner_data::query::{Condition, NameSearch, WorkItemQuery};
 use planner_data::repositories::{BoardCardFilter, BoardFilter, ReleaseFilter, TagFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
@@ -39,7 +40,7 @@ use crate::internal::cards::{self, CardPosition};
 use crate::internal::changes::{self, WorkItemChanges};
 use crate::internal::clock::IClock;
 use crate::internal::designators;
-use crate::internal::filter::{self, LabelSearch};
+use crate::internal::filter::{self, LabelSearch, PlanningFilter};
 use crate::internal::input::{
     Fields, card_page_request, invalid_field, page_request, project_path, trimmed, wip_limit,
 };
@@ -55,7 +56,7 @@ use crate::internal::rows::{self, RowContext};
 use crate::internal::tag_names::{self, AppliedTags};
 use crate::internal::tx_runner::OpError;
 use crate::internal::unit::{
-    ProjectDeps, check_read_in, check_write, check_write_alone, write_audit,
+    ProjectDeps, check_read_in, check_write, check_write_alone, listing_page, write_audit,
 };
 use crate::internal::work_item_detail;
 use crate::internal::work_item_edit::{
@@ -215,7 +216,7 @@ fn limited_columns(boards: &[Board]) -> Vec<BoardColumnId> {
 /// counts of its limited columns from `counts` (FR-KBN-027, FR-KBN-037).
 fn summary(
     board: Board,
-    tags: &BTreeMap<TagId, Option<Tag>>,
+    tags: &BTreeMap<TagId, Tag>,
     counts: &BTreeMap<BoardColumnId, u32>,
 ) -> BoardSummary {
     let columns = board
@@ -233,17 +234,14 @@ fn summary(
 /// The [`BoardColumnSummary`] of `column` (FR-KBN-027, FR-KBN-030, FR-KBN-037).
 fn column_summary(
     column: &BoardColumn,
-    tags: &BTreeMap<TagId, Option<Tag>>,
+    tags: &BTreeMap<TagId, Tag>,
     counts: &BTreeMap<BoardColumnId, u32>,
 ) -> BoardColumnSummary {
     let count = counts.get(&column.id).copied().unwrap_or(0);
     BoardColumnSummary {
         id: column.id,
         kind: column.kind,
-        tag: column
-            .kind
-            .tag_id()
-            .and_then(|t| tags.get(&t).cloned().flatten()),
+        tag: column.kind.tag_id().and_then(|t| tags.get(&t).cloned()),
         wip_limit: column.wip_limit(),
         wip_exceeded: wip_exceeded(count, column.wip_limit()),
     }
@@ -266,6 +264,15 @@ fn tag_options(tags: Vec<Tag>, columns: &[BoardColumnSummary]) -> BoardTagOption
     }
 }
 
+/// Sorts `boards` as every list of boards orders them (FR-KBN-053, FR-KBN-085): by the name that `of`
+/// gives, after `str::to_lowercase`, ties by id.
+fn sort_by_label<T>(boards: &mut [T], of: impl Fn(&T) -> (&str, BoardId)) {
+    boards.sort_by_cached_key(|board| {
+        let (name, id) = of(board);
+        (name.to_lowercase(), id)
+    });
+}
+
 /// The board switcher of `boards`, every board of the project (FR-KBN-053, FR-KBN-054,
 /// FR-KBN-058): ordered by `name` after `str::to_lowercase`, ties by id; the first 200 of those
 /// that [`LabelSearch`] finds for `q`, when given, `more` when others match; the
@@ -273,11 +280,8 @@ fn tag_options(tags: Vec<Tag>, columns: &[BoardColumnSummary]) -> BoardTagOption
 /// when the project has more than 10 boards. A `q` empty after trimming is no search (FR-PLT-006).
 fn switcher(boards: Vec<BoardRef>, recent: &[u16], q: Option<&str>) -> BoardSwitcher {
     let total = boards.len();
-    let mut ordered: Vec<(String, BoardRef)> = boards
-        .into_iter()
-        .map(|b| (b.name.as_str().to_lowercase(), b))
-        .collect();
-    ordered.sort_by(|(a, x), (b, y)| a.cmp(b).then(x.id.cmp(&y.id)));
+    let mut ordered = boards;
+    sort_by_label(&mut ordered, |board| (board.name.as_str(), board.id));
     let search = LabelSearch::new(q);
     let mut recent_refs = Vec::new();
     if trimmed(q).is_none() && total > RECENT_THRESHOLD {
@@ -288,14 +292,13 @@ fn switcher(boards: Vec<BoardRef>, recent: &[u16], q: Option<&str>) -> BoardSwit
             if recent_refs.iter().any(|r: &BoardRef| r.id.get() == *id) {
                 continue;
             }
-            if let Some((_, board)) = ordered.iter().find(|(_, b)| b.id.get() == *id) {
+            if let Some(board) = ordered.iter().find(|b| b.id.get() == *id) {
                 recent_refs.push(board.clone());
             }
         }
     }
     let mut matching = ordered
         .into_iter()
-        .map(|(_, b)| b)
         .filter(|b| search.finds(b.name.as_str()));
     let listed: Vec<BoardRef> = matching.by_ref().take(SWITCHER_BOARDS).collect();
     let more = matching.next().is_some();
@@ -355,27 +358,21 @@ where
             .map_err(from_op)
     }
 
-    /// The [`BoardSummary`] of each of `boards`: the tag of each tag column read by id, each
-    /// tag once, and the unfiltered count of each tag column with a WIP limit, with plain reads
+    /// The [`BoardSummary`] of each of `boards`: the tags of the project read
+    /// once when a board has a tag column, and the unfiltered count of each tag column with a WIP limit, with plain reads
     /// after the read permission check (FR-KBN-027, FR-KBN-037).
     async fn summaries(
         &self,
         name: &ProjectName,
         boards: Vec<Board>,
     ) -> Result<Vec<BoardSummary>, BusinessError> {
-        let mut cache: BTreeMap<TagId, Option<Tag>> = BTreeMap::new();
-        let wanted: BTreeSet<TagId> = boards
-            .iter()
-            .flat_map(|b| b.columns().iter().filter_map(|c| c.kind.tag_id()))
-            .collect();
-        for tag in wanted {
-            if let std::collections::btree_map::Entry::Vacant(slot) = cache.entry(tag) {
-                let row = tags::get::<B, P::Tags>(self.deps.project.tags(), None, name, &tag)
-                    .await
-                    .map_err(from_op)?;
-                slot.insert(row);
-            }
-        }
+        let mut columns = boards.iter().flat_map(Board::columns);
+        let tags: BTreeMap<TagId, Tag> = if columns.any(|c| c.kind.tag_id().is_some()) {
+            let every = self.all_tags(name).await?;
+            every.into_iter().map(|tag| (tag.id, tag)).collect()
+        } else {
+            BTreeMap::new()
+        };
         let limited = limited_columns(&boards);
         let counts = calls::count_by_column::<B, P::BoardCards>(
             self.deps.project.board_cards(),
@@ -388,7 +385,7 @@ where
         .map_err(from_op)?;
         Ok(boards
             .into_iter()
-            .map(|board| summary(board, &cache, &counts))
+            .map(|board| summary(board, &tags, &counts))
             .collect())
     }
 }
@@ -1512,7 +1509,7 @@ where
                     let row =
                         tags::get::<B, P::Tags>(repositories.tags(), Some(&mut *tx), name, &tag)
                             .await?;
-                    tag_rows.insert(tag, row);
+                    tag_rows.extend(row.map(|row| (tag, row)));
                 }
             }
             let limited: Vec<BoardColumnId> = board
@@ -1863,26 +1860,44 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput,
-    ) -> Result<ResultPage<BoardSummary>, BusinessError> {
-        let request = page_request(page)?;
+        input: &PlanningListInput,
+    ) -> Result<BoardListView, BusinessError> {
+        let request = page_request(&input.page)?;
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
-        let page = boards::list::<B, P::Boards>(
+        let asked = PlanningFilter::parse_search(&input.filter, "FR-KBN-085")?;
+        // Every board, as the switcher reads them: MariaDB cannot order as it does (FR-KBN-053).
+        let mut boards = boards::list_all::<B, P::Boards>(
             self.deps.project.boards(),
             None,
             name,
             &BoardFilter {},
-            &request,
         )
         .await
         .map_err(from_op)?;
-        Ok(ResultPage {
-            items: self.summaries(name, page.items).await?,
-            total: page.total,
-            limit: request.limit,
-            offset: request.offset,
-            order: request.given,
+        match asked.name_search(|id: u16| Some(BoardId::new(id))) {
+            None => {}
+            Some(NameSearch::Id(id)) => boards.retain(|board| board.id == id),
+            Some(NameSearch::Nothing) => boards.clear(),
+            Some(NameSearch::Name(text)) => {
+                let search = LabelSearch::new(Some(&text));
+                boards.retain(|board| search.finds(board.name.as_str()));
+            }
+        }
+        sort_by_label(&mut boards, |board| (board.name.as_str(), board.id));
+        let page = listing_page(boards, &request);
+        // The filter has no field, so the total is that of the free text.
+        let empty = page.items.is_empty().then(|| asked.why_empty(page.total));
+        Ok(BoardListView {
+            page: ResultPage {
+                items: self.summaries(name, page.items).await?,
+                total: page.total,
+                limit: page.limit,
+                offset: page.offset,
+                order: page.order,
+            },
+            search: asked.search,
+            empty,
         })
     }
 

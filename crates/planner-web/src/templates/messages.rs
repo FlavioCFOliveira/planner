@@ -15,7 +15,7 @@ use planner_business_contracts::dto::{
     MAX_BULK_ITEMS, MAX_PAGE_LIMIT, MAX_PHOTO_BYTES, MIN_SEARCH_CHARS,
 };
 use planner_domain::entities::MAX_TAG_COLUMNS;
-use planner_domain::enums::{ReleaseState, Role, SprintState, TagType};
+use planner_domain::enums::{AuditAction, ReleaseState, Role, SprintState, TagType, UserState};
 use planner_domain::values::{
     CliDeviceId, Email, LONG_TEXT_MAX_BYTES, Name64, Name200, ProjectName, TagName, TagValue,
     Title, WipLimit,
@@ -73,6 +73,7 @@ fn cited(
 }
 
 const DATE: &str = "Enter a date as YYYY-MM-DD.";
+const FROM_TO: &str = "The day of From must not be later than the day of To.";
 const FROM_LIST: &str = "Choose a value from the list.";
 const WORK_ITEM_ID: &str = "Enter a Work Item id (a whole number above 0).";
 const PAGE_START: &str = "Enter a whole number of at least 0.";
@@ -211,6 +212,20 @@ fn field_messages() -> Vec<FieldMessage> {
         ),
         cited("MALFORMED", "type", "FR-TAG-022", one_of(TagType::LITERALS)),
         cited("MALFORMED", "role", "FR-ACC-028", one_of(Role::LITERALS)),
+        cited(
+            "MALFORMED",
+            "state",
+            "FR-IDN-035",
+            one_of(UserState::LITERALS),
+        ),
+        cited(
+            "MALFORMED",
+            "action",
+            "FR-AUD-024",
+            one_of(AuditAction::LITERALS),
+        ),
+        cited("MALFORMED", "from", "FR-AUD-024", DATE),
+        cited("MALFORMED", "to", "FR-AUD-024", DATE),
         on("MALFORMED", "add_tags", FROM_LIST),
         on("MALFORMED", "remove_tags", FROM_LIST),
         on("MALFORMED", "parent", WORK_ITEM_ID),
@@ -233,6 +248,8 @@ fn field_messages() -> Vec<FieldMessage> {
             "END_BEFORE_START",
             "The end date must be on or after the start date.",
         ),
+        cited("END_BEFORE_START", "from", "FR-AUD-024", FROM_TO),
+        cited("END_BEFORE_START", "to", "FR-AUD-024", FROM_TO),
         generic("REPEATED", "An entry is given more than once."),
         on("REPEATED", "owners", "An owner is chosen more than once."),
         on("REPEATED", "wiid", "A card is named more than once."),

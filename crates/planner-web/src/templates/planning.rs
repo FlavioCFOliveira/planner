@@ -17,32 +17,32 @@ use planner_business_contracts::dto::{
 use planner_domain::entities::{Release, Sprint};
 use planner_domain::enums::{ReleaseState, SprintState};
 
-use super::filter_bar::{FieldBar, FieldListUrl, StateLink};
+use super::filter_bar::{BarField, FieldBar, FieldListUrl, StateLink};
 use super::filters;
 use super::layout::PageCaller;
 use super::pagination::{ListAt, PageBlock};
 use super::planning_items::PlanningSection;
 use super::urls::project_url;
-use crate::filter::{FieldQuery, ListField};
+use crate::filter::{ListField, ListQuery};
 
 /// The canonical query of the filter applied to the Sprint list (FR-SPR-044).
 #[must_use]
-pub fn sprint_query(list: &SprintListView) -> FieldQuery<'_> {
-    FieldQuery {
-        field: ListField::STATE,
-        value: list.state.map(SprintState::as_str),
-        search: list.search.as_deref(),
-    }
+pub fn sprint_query(list: &SprintListView) -> ListQuery<'_> {
+    ListQuery::of(
+        ListField::STATE,
+        list.state.map(SprintState::as_str),
+        list.search.as_deref(),
+    )
 }
 
 /// The canonical query of the filter applied to the Release list (FR-REL-032).
 #[must_use]
-pub fn release_query(list: &ReleaseListView) -> FieldQuery<'_> {
-    FieldQuery {
-        field: ListField::STATE,
-        value: list.state.map(ReleaseState::as_str),
-        search: list.search.as_deref(),
-    }
+pub fn release_query(list: &ReleaseListView) -> ListQuery<'_> {
+    ListQuery::of(
+        ListField::STATE,
+        list.state.map(ReleaseState::as_str),
+        list.search.as_deref(),
+    )
 }
 
 /// The class of the badge of a Sprint in the state `state`, which holds it in text too.
@@ -86,8 +86,8 @@ impl SprintsPage<'_> {
     pub fn bar(&self) -> FieldBar<'_> {
         FieldBar::new(
             project_url(&self.project.name, "/sprints"),
+            const { &[BarField::literals(ListField::STATE, SprintState::LITERALS)] },
             sprint_query(self.list),
-            SprintState::LITERALS,
             self.at,
         )
     }
@@ -221,8 +221,8 @@ impl ReleasesPage<'_> {
     pub fn bar(&self) -> FieldBar<'_> {
         FieldBar::new(
             project_url(&self.project.name, "/releases"),
+            const { &[BarField::literals(ListField::STATE, ReleaseState::LITERALS)] },
             release_query(self.list),
-            ReleaseState::LITERALS,
             self.at,
         )
     }

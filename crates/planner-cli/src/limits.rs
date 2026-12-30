@@ -110,6 +110,14 @@ pub const TAG_TYPE: Listed = listed(&limits::TAG_TYPES, |tag_type| match tag_typ
     _ => "",
 });
 
+/// The parser of the action of an audit entry.
+pub const ACTION: Listed = listed(&limits::AUDIT_ACTIONS, |action| match action {
+    "create" => "Entries of an object created",
+    "modify" => "Entries of an object modified: the ones that carry changes",
+    "delete" => "Entries of an object deleted",
+    _ => "",
+});
+
 /// The parser of a project role.
 pub const ROLE: Listed = listed(&limits::ROLES, |role| match role {
     "owner" => "Everything a member can, and also changes the project's settings (FR-ACC-003)",

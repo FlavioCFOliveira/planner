@@ -1,0 +1,43 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`action`, CAST(COUNT(*) AS UNSIGNED) AS `entries!: u64` FROM `planner`.`audit_log` AS t WHERE t.`user_id` IN (SELECT l.`id` FROM JSON_TABLE(?, '$[*]' COLUMNS (`id` INT UNSIGNED PATH '$')) AS l) AND t.`createddt` BETWEEN ? AND ? GROUP BY t.`action`",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "action",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | MULTIPLE_KEY | BINARY | ENUM | NO_DEFAULT_VALUE",
+          "collation": 224,
+          "max_size": 24
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.audit_log",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "entries!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a2b319df849c90137da193afa029bff508b0bafc3f5a43e1e28867e0659b3b81"
+}

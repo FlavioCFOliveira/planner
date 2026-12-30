@@ -17,23 +17,25 @@ use askama::Template;
 use common::{CSRF, REQUEST_ID, Variant, World, XSS, at};
 use html::{Dom, attr, elements, strings, text, with_attr, with_class};
 use planner_business_contracts::dto::{
-    ActivityItem, ActivityNames, ActivityShow, AppliedFilter, BoardColumnSummary, BoardTagOption,
-    BoardTagOptions, BulkEditFields, BulkEditParents, CardPlacesView, CreationOptions, EmptyList,
-    EmptyPlanningList, FilterField, FilterOp, FilterValue, GanttRow, GanttView, LinkRole,
-    MemberListView, MyWork, OpenIssues, OverviewSprint, PlanningItems, PlanningTarget,
-    ProjectContext, ProjectOverview, ReleaseListView, SpecialValue, SprintListView, SprintTime,
-    TagListView, UnassignedWork, UserCard, Velocity, WorkItemCandidates, WorkItemPageView,
-    WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemTotals,
+    ActivityItem, ActivityNames, ActivityShow, AdministeredProjectListView, AppliedFilter,
+    AuditListView, BoardColumnSummary, BoardListView, BoardTagOption, BoardTagOptions,
+    BulkEditFields, BulkEditParents, CardPlacesView, CreationOptions, EmptyList, EmptyPlanningList,
+    FilterField, FilterOp, FilterValue, GanttRow, GanttView, LinkRole, MemberListView, MyWork,
+    OpenIssues, OverviewSprint, PlanningItems, PlanningTarget, ProjectContext, ProjectListView,
+    ProjectOverview, ReleaseListView, ResultPage, SpecialValue, SprintListView, SprintTime,
+    TagListView, TokenView, UnassignedWork, UserCard, UserListView, Velocity, WorkItemCandidates,
+    WorkItemPageView, WorkItemRowView, WorkItemRowsView, WorkItemState, WorkItemTotals,
 };
 use planner_domain::entities::{AuditChange, AuditValue, Release, Sprint, Tag};
 use planner_domain::enums::{
-    BoardColumnKind, ReleaseState, Role, SprintState, TagType, WorkItemKind,
+    AuditAction, BoardColumnKind, PlatformAuditEntity, ProjectAuditEntity, ReleaseState, Role,
+    SprintState, TagType, TokenKind, UserState, WorkItemKind,
 };
 use planner_domain::values::DeviceId;
 use planner_web::templates as t;
 use planner_web::templates::activity::{Activity, ActivityAt, ActivitySection};
-use planner_web::templates::admin::{AdminProjectForm, AdminUserRow};
-use planner_web::templates::audit::PlatformAuditPage;
+use planner_web::templates::admin::{AdminProjectsPage, AdminUsersPage, ProjectDialog};
+use planner_web::templates::audit::{PlatformAuditPage, ProjectAuditPage};
 use planner_web::templates::boards::{BoardConfig, BoardNew, BoardPage, BoardsPage, ColumnTag};
 use planner_web::templates::comments::{CommentFragment, Comments, CommentsAt};
 use planner_web::templates::gantt::{GanttFilters, GanttPage, LABEL_WIDTH, PX_PER_DAY};
@@ -48,10 +50,11 @@ use planner_web::templates::planning::{
     ReleaseFragment, ReleasePage, ReleasesPage, SprintFragment, SprintPage, SprintsPage,
 };
 use planner_web::templates::projects::{
-    MEMBER_ADD_FORM, MemberAddDialog, MemberDialog, Members, ProjectDesc, ProjectPage, UserSearch,
+    MEMBER_ADD_FORM, MemberAddDialog, MemberDialog, Members, ProjectDesc, ProjectPage, Projects,
+    UserSearch,
 };
 use planner_web::templates::tags::{TagDialog, TagsPage};
-use planner_web::templates::tokens::TokenRow;
+use planner_web::templates::tokens::TokensPage;
 use planner_web::templates::work_items::{
     ChildrenAt, PanelPlace, PanelSection, RowPlace, WorkItemBulk, WorkItemBulkFields,
     WorkItemBulkResult, WorkItemDetailPage, WorkItemForm, WorkItemLinks, WorkItemLinksForm,
@@ -129,7 +132,7 @@ crate::every_template!(snapshots);
 #[test]
 fn fieldless_templates() {
     check("login", &Login::default());
-    check("admin_project_form", &AdminProjectForm { csrf_token: CSRF });
+    check("project_dialog", &ProjectDialog { csrf_token: CSRF });
     check("oauth_refused", &RefusedPage);
 }
 
@@ -363,29 +366,19 @@ fn work_item_flags_drive_the_controls() {
 #[test]
 fn token_flag_drives_revoke() {
     let w = world(Variant::Typical);
-    flags(
-        "token_row",
-        [&["hx-post /tokens/5/revoke"]],
-        |[can_revoke]| {
-            let mut token = w.token.clone();
-            token.can_revoke = can_revoke;
-            token.revoked = !can_revoke;
-            controls(&render(
-                "token_row",
-                &TokenRow {
-                    token: &token,
-                    csrf_token: CSRF,
-                },
-            ))
-        },
-    );
+    flags("tokens", [&["hx-post /tokens/5/revoke"]], |[can_revoke]| {
+        let mut token = w.token.clone();
+        token.can_revoke = can_revoke;
+        token.revoked = !can_revoke;
+        controls(&tokens_dom(w, &common::whole(vec![token])))
+    });
 }
 
 #[test]
 fn admin_user_flags_drive_the_controls() {
     let w = world(Variant::Typical);
     flags(
-        "admin_user_row",
+        "admin_users",
         [
             &["hx-post /admin/users/3/deactivate"],
             &["hx-post /admin/users/3/reactivate"],
@@ -403,13 +396,7 @@ fn admin_user_flags_drive_the_controls() {
             view.can_reactivate = can_reactivate;
             view.can_grant_admin = can_grant_admin;
             view.can_remove_admin = can_remove_admin;
-            controls(&render(
-                "admin_user_row",
-                &AdminUserRow {
-                    view: &view,
-                    csrf_token: CSRF,
-                },
-            ))
+            controls(&users_dom(w, &common::user_list(common::whole(vec![view]))))
         },
     );
 }
@@ -699,8 +686,8 @@ fn can_manage_settings_drives_the_settings_controls() {
             &BoardsPage {
                 caller: &w.caller,
                 project: &with(on),
-                page: &w.boards,
-                at: at(&w.boards, None),
+                list: &w.boards,
+                at: at(&w.boards.page, None),
             },
         ))
     });
@@ -858,14 +845,11 @@ fn a_nameless_user_reads_user_hash_id() {
         ["User #1", "User #2"]
     );
     assert_eq!(
-        user_texts(&render(
-            "admin_user_row",
-            &AdminUserRow {
-                view: &w.admin_user,
-                csrf_token: CSRF
-            }
+        user_texts(&users_dom(
+            w,
+            &common::user_list(common::whole(vec![w.admin_user.clone()]))
         )),
-        ["User #2"]
+        ["User #1", "User #2"]
     );
     assert_eq!(
         user_texts(&render(
@@ -892,8 +876,8 @@ fn a_nameless_user_reads_user_hash_id() {
         &PlatformAuditPage {
             caller: &w.caller,
             project: None,
-            page: &m.platform_audit,
-            at: at(&m.platform_audit, None),
+            list: &m.platform_audit,
+            at: at(&m.platform_audit.page, None),
         },
     );
     assert_eq!(
@@ -1913,32 +1897,40 @@ fn fr_plt_039_the_page_size_control() {
     assert_eq!(block.2[1].2, Some(format!("{list}&limit=75")));
 }
 
-/// FR-PLT-040: the order switch of both audit logs keeps the page size of the address.
+/// FR-PLT-040, FR-AUD-028: the order control of the audit log keeps the page size of the address, and
+/// shows the order applied, also when the address states none; the other links then state none either.
 #[test]
 fn fr_plt_040_the_order_of_the_audit_log_keeps_the_page_size() {
     let w = world(Variant::Typical);
     for (limit, kept) in [(None, ""), (Some(500), "&limit=500")] {
-        let dom = render(
-            "project_audit",
-            &t::audit::ProjectAuditPage {
-                caller: &w.caller,
-                project: Some(&w.project),
-                page: &w.project_audit,
-                at: t::pagination::ListAt {
+        for (order, shown, other) in [
+            (ListOrder::Desc, "Newest first", "asc"),
+            (ListOrder::Asc, "Oldest first", "desc"),
+        ] {
+            let mut list = w.project_audit.clone();
+            list.order = order;
+            let dom = audit_dom(
+                w,
+                &list,
+                t::pagination::ListAt {
                     limit,
                     ..t::pagination::ListAt::FIRST
                 },
-            },
-        );
-        let group = &with_class(&dom, "btn-group")[0];
-        let links: Vec<Option<String>> = element_children(group)
-            .iter()
-            .map(|a| attr(a, "href"))
-            .collect();
-        assert_eq!(
-            links,
-            ["asc", "desc"].map(|o| Some(format!("/projects/demo/audit?order={o}{kept}")))
-        );
+            );
+            let (text, _, href) = order_control(&dom);
+            assert_eq!(text, shown);
+            assert_eq!(
+                href,
+                Some(format!("/projects/demo/audit?order={other}{kept}"))
+            );
+            assert_eq!(
+                blocks(&dom)[0].2[2].2,
+                Some(with_suffix(
+                    "/projects/demo/audit",
+                    format!("{kept}&page=2").trim_start_matches('&')
+                ))
+            );
+        }
     }
 }
 
@@ -2065,6 +2057,7 @@ fn closed_cards(dom: &Dom) -> usize {
 #[test]
 fn fr_plt_027_every_paged_list_has_one_block() {
     let paged: BTreeSet<&str> = [
+        "projects",
         "members",
         "wi_list",
         "wi_activity",
@@ -2625,14 +2618,14 @@ fn fr_plt_030_page_links_keep_the_parameters_of_the_list() {
         entries[4].2,
         Some(format!("{list}?{query}&order=desc&page=3"))
     );
-    let boards = common::paged(w.boards.items.clone(), 51, 1);
+    let boards = common::board_list(common::paged(w.boards.page.items.clone(), 51, 1));
     let dom = render(
         "boards",
         &BoardsPage {
             caller: &w.caller,
             project: &w.project,
-            page: &boards,
-            at: at(&boards, None),
+            list: &boards,
+            at: at(&boards.page, None),
         },
     );
     let entries = &blocks(&dom)[0].2;
@@ -3871,16 +3864,16 @@ fn family(
 
 #[test]
 fn admin_projects_and_project_description_resolve_their_fields() {
-    let dom = render("admin_project_form", &AdminProjectForm { csrf_token: CSRF });
+    let dom = render("project_dialog", &ProjectDialog { csrf_token: CSRF });
     family(
-        "admin_project_form",
+        "project_dialog",
         &dom,
         ("hx-post", "/admin/projects"),
         &[
-            ("name", Some("#admin-project-name")),
-            ("owners", Some("#admin-project-owner-search")),
+            ("name", Some("#project-add-name")),
+            ("owners", Some("#project-owner-search")),
         ],
-        &[("#admin-project-name", &["required"])],
+        &[("#project-add-name", &["required"])],
     );
     for variant in Variant::ALL {
         let w = world(variant);
@@ -4714,19 +4707,16 @@ fn fr_plt_014_015_edit_forms_restore_and_create_forms_close_their_slot() {
         for dom in &edits {
             assert_form_cancel(&name("edit form"), dom, true);
         }
-        let creates = [
-            render(
-                "comment_form",
-                &t::comments::CommentForm {
-                    limit: None,
-                    drawer: true,
-                    project: &w.project,
-                    wiid: w.detail.item.id,
-                    csrf_token: CSRF,
-                },
-            ),
-            render("admin_project_form", &AdminProjectForm { csrf_token: CSRF }),
-        ];
+        let creates = [render(
+            "comment_form",
+            &t::comments::CommentForm {
+                limit: None,
+                drawer: true,
+                project: &w.project,
+                wiid: w.detail.item.id,
+                csrf_token: CSRF,
+            },
+        )];
         for dom in &creates {
             assert_form_cancel(&name("create form"), dom, false);
         }
@@ -4800,14 +4790,14 @@ fn fr_plt_015_every_form_slot_is_marked() {
             members_dom(w, &project, &w.members, at(&w.members.page, None)),
         ),
         (
-            "board-form-slot",
+            "board-dialog-slot",
             render(
                 "boards",
                 &BoardsPage {
                     caller: &w.caller,
                     project: &project,
-                    page: &w.boards,
-                    at: at(&w.boards, None),
+                    list: &w.boards,
+                    at: at(&w.boards.page, None),
                 },
             ),
         ),
@@ -4823,15 +4813,8 @@ fn fr_plt_015_every_form_slot_is_marked() {
             ),
         ),
         (
-            "admin-project-form-slot",
-            render(
-                "admin_projects",
-                &t::admin::AdminProjectsPage {
-                    caller: &w.caller,
-                    page: &w.projects,
-                    at: at(&w.projects, None),
-                },
-            ),
+            "project-dialog-slot",
+            admin_projects_dom(w, &w.administered, at(&w.administered.page, None)),
         ),
         (
             "comment-form-slot",
@@ -4858,7 +4841,8 @@ fn fr_plt_015_every_form_slot_is_marked() {
                 | "release-dialog-slot"
                 | "tag-dialog-slot"
                 | "member-dialog-slot"
-                | "board-form-slot"
+                | "board-dialog-slot"
+                | "project-dialog-slot"
                 | "board-config-slot"
         );
         assert_eq!(attr(&node, "data-dialog-slot").is_some(), dialog, "{slot}");
@@ -4961,7 +4945,8 @@ fn fr_kbn_070_the_answer_to_a_column_drag_is_the_order_given() {
 }
 
 /// architecture.md, Date-times and audit changes: a change of the audit log is read as its line, the
-/// field, the two values and the arrow apart from each other: `state planned → active`.
+/// field, the two values and the arrow apart from each other: `state planned → active`, where a screen
+/// reader hears "to" in place of the arrow.
 #[test]
 fn the_parts_of_an_audit_change_are_set_apart() {
     let w = world(Variant::Typical);
@@ -4981,7 +4966,7 @@ fn the_parts_of_an_audit_change_are_set_apart() {
                     format!("{dot}{}", value.text())
                 };
                 format!(
-                    "{} {} → {}{}",
+                    "{} {} → to {}{}",
                     line.label,
                     shown(&before),
                     shown(&after),
@@ -4992,16 +4977,8 @@ fn the_parts_of_an_audit_change_are_set_apart() {
         })
         .collect();
     assert!(lines.iter().filter(|line| line.contains(" → ")).count() > 5);
-    let page = common::whole(vec![view]);
-    let dom = render(
-        "project_audit",
-        &t::audit::ProjectAuditPage {
-            caller: &w.caller,
-            project: Some(&w.project),
-            page: &page,
-            at: at(&page, None),
-        },
-    );
+    let log = common::audit_list(common::whole(vec![view]));
+    let dom = audit_dom(w, &log, at(&log.page, None));
     let list = &with_class(&dom, "audit-changes")[0];
     let shown: Vec<String> = element_children(list).iter().map(text).collect();
     assert_eq!(shown, lines);
@@ -5761,13 +5738,7 @@ fn fr_plt_018_single_actions_go_through_a_confirm_dialog() {
     let mut view = w.admin_user.clone();
     view.can_grant_admin = true;
     view.can_reactivate = true;
-    let dom = render(
-        "admin_user_row",
-        &AdminUserRow {
-            view: &view,
-            csrf_token: CSRF,
-        },
-    );
+    let dom = users_dom(w, &common::user_list(common::whole(vec![view])));
     assert_confirm_step(
         "make administrator",
         &dom,
@@ -5778,7 +5749,7 @@ fn fr_plt_018_single_actions_go_through_a_confirm_dialog() {
     assert_confirm_step(
         "reactivate",
         &dom,
-        "reactivate-3",
+        "user-reactivate-3",
         ("hx-post", "/admin/users/3/reactivate"),
         "Reactivate",
     );
@@ -9642,8 +9613,8 @@ fn fr_spr_049_the_forms_of_the_lists_are_dialogs() {
     }
 }
 
-/// FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028: the message of a refused `state`, `type` or `role`
-/// gives the values accepted, those of the domain; the state of a Work Item keeps its own.
+/// FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028, FR-IDN-035, FR-AUD-024: the message of a refused
+/// `state`, `type`, `role` or `action` gives the values accepted, those of the domain; the state of a Work Item keeps its own.
 #[test]
 fn a_refused_state_names_the_values_accepted() {
     for (field, requirement, literals) in [
@@ -9651,6 +9622,8 @@ fn a_refused_state_names_the_values_accepted() {
         ("state", "FR-REL-031", ReleaseState::LITERALS),
         ("type", "FR-TAG-022", TagType::LITERALS),
         ("role", "FR-ACC-028", Role::LITERALS),
+        ("state", "FR-IDN-035", UserState::LITERALS),
+        ("action", "FR-AUD-024", AuditAction::LITERALS),
     ] {
         assert_eq!(
             messages::field_message("MALFORMED", field, Some(requirement)),
@@ -10103,6 +10076,10 @@ fn a_dialog_of_the_lists_opens_on_its_first_field() {
             "member-search",
         ),
         (member_dialog_dom(w), "member-role"),
+        (
+            render("project_dialog", &ProjectDialog { csrf_token: CSRF }),
+            "project-add-name",
+        ),
     ] {
         let first = with_any_attr(&dom, "data-dialog-focus");
         assert_eq!(first.len(), 1, "{field}");
@@ -10134,7 +10111,18 @@ fn a_confirm_dialog_of_the_lists_names_its_item() {
     for view in &mut releases.page.items {
         (view.can_release, view.can_delete) = (true, true);
     }
+    let mut users = w.admin_users.clone();
+    for view in &mut users.page.items {
+        (view.can_grant_admin, view.can_remove_admin) = (true, true);
+        (view.can_deactivate, view.can_reactivate) = (true, true);
+    }
     for (dom, actions) in [
+        (
+            admin_projects_dom(w, &w.administered, at(&w.administered.page, None)),
+            1,
+        ),
+        (users_dom(w, &users), 4),
+        (tokens_dom(w, &w.tokens), 1),
         (
             sprints_dom(w, &w.project, &sprints, at(&sprints.page, None)),
             3,
@@ -10167,4 +10155,543 @@ fn a_confirm_dialog_of_the_lists_names_its_item() {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Administration lists, and lists of projects, boards and tokens (architecture.md)
+// ---------------------------------------------------------------------------------------------
+
+fn admin_projects_dom(
+    w: &World,
+    list: &AdministeredProjectListView,
+    at: t::pagination::ListAt,
+) -> Dom {
+    render(
+        "admin_projects",
+        &AdminProjectsPage {
+            caller: &w.caller,
+            list,
+            at,
+        },
+    )
+}
+
+fn users_dom(w: &World, list: &UserListView) -> Dom {
+    render(
+        "admin_users",
+        &AdminUsersPage {
+            caller: &w.caller,
+            list,
+            at: at(&list.page, None),
+        },
+    )
+}
+
+fn audit_dom(
+    w: &World,
+    list: &AuditListView<ProjectAuditEntity>,
+    at: t::pagination::ListAt,
+) -> Dom {
+    render(
+        "project_audit",
+        &ProjectAuditPage {
+            caller: &w.caller,
+            project: Some(&w.project),
+            list,
+            at,
+        },
+    )
+}
+
+fn central_audit_dom(w: &World, list: &AuditListView<PlatformAuditEntity>) -> Dom {
+    render(
+        "platform_audit",
+        &PlatformAuditPage {
+            caller: &w.caller,
+            project: None,
+            list,
+            at: at(&list.page, None),
+        },
+    )
+}
+
+fn projects_dom(w: &World, list: &ProjectListView) -> Dom {
+    render(
+        "projects",
+        &Projects {
+            caller: &w.caller,
+            list,
+            at: at(&list.page, None),
+        },
+    )
+}
+
+fn boards_dom(w: &World, project: &ProjectContext, list: &BoardListView) -> Dom {
+    render(
+        "boards",
+        &BoardsPage {
+            caller: &w.caller,
+            project,
+            list,
+            at: at(&list.page, None),
+        },
+    )
+}
+
+fn tokens_dom(w: &World, page: &ResultPage<TokenView>) -> Dom {
+    render(
+        "tokens",
+        &TokensPage {
+            caller: &w.caller,
+            page,
+            at: at(page, None),
+        },
+    )
+}
+
+/// The parts of the top bar of a list, each by its mark: the state selector, the menu of the filter
+/// bar and the order control.
+const TOP_BAR: [&str; 3] = ["data-wi-states", "data-filter-bar", "data-wi-order"];
+
+/// FR-PRJ-026, FR-PRJ-033, FR-IDN-036, FR-AUD-025, FR-KBN-086, FR-AUTH-072: every other list fills the
+/// content area as the Work Item list does: a hidden `h1`, the top bar, then the one list. A list
+/// filtered by a text alone has no menu of suggestions, and that of the tokens no filter.
+#[test]
+fn the_other_lists_have_the_shape_of_the_work_item_list() {
+    // The parts of `TOP_BAR`, and the filter bars.
+    let text_only = ([false, false, true], 1);
+    let whole = ([true, true, true], 1);
+    let none = ([false, false, false], 0);
+    for variant in Variant::ALL {
+        let w = world(variant);
+        for (name, dom, parts) in [
+            ("project-rows", projects_dom(w, &w.projects), text_only),
+            (
+                "admin-project-rows",
+                admin_projects_dom(w, &w.administered, at(&w.administered.page, None)),
+                text_only,
+            ),
+            (
+                "board-rows",
+                boards_dom(w, &w.project, &w.boards),
+                text_only,
+            ),
+            ("user-rows", users_dom(w, &w.admin_users), whole),
+            (
+                "audit-rows",
+                audit_dom(w, &w.project_audit, at(&w.project_audit.page, None)),
+                whole,
+            ),
+            ("audit-rows", central_audit_dom(w, &w.platform_audit), whole),
+            ("token-rows", tokens_dom(w, &w.tokens), none),
+        ] {
+            let main = by_id(&dom, "content");
+            assert!(all_in(&main, |n| has_class(n, "container-xl")).is_empty());
+            assert_eq!(all_in(&main, |n| has_class(n, "container-fluid")).len(), 1);
+            assert!(elements(&dom, "table").is_empty(), "{name}");
+            assert!(with_class(&dom, "page-header").is_empty(), "{name}");
+            assert!(with_class(&dom, "offcanvas").is_empty(), "{name}");
+            let headings = elements(&dom, "h1");
+            assert_eq!(headings.len(), 1, "{name}");
+            assert!(has_class(&headings[0], "visually-hidden"), "{name}");
+            let bar = &with_class(&dom, "wi-list-topbar")[0];
+            let has = |wanted: &str| {
+                let found = with_any_attr(&dom, wanted);
+                assert!(found.len() < 2, "{name}: {wanted}");
+                assert!(found.iter().all(|n| inside(n, bar)), "{name}: {wanted}");
+                !found.is_empty()
+            };
+            let forms = with_class(&dom, "filter-bar").len();
+            assert_eq!((TOP_BAR.map(has), forms), parts, "{name}");
+            let [_, has_menu, _] = parts.0;
+            assert_eq!(
+                !with_any_attr(&dom, "data-filter-step").is_empty(),
+                has_menu,
+                "{name}"
+            );
+            let list = &with_any_attr(&dom, "data-plan-list")[0];
+            assert!(has_class(list, "wi-list"), "{name}");
+            assert!(attr(list, "aria-label").is_some(), "{name}");
+            let rows = by_id(&dom, name);
+            assert!(inside(&rows, list));
+            assert_eq!(element_children(&rows).len(), plan_rows(&dom).len());
+            for row in plan_rows(&dom) {
+                assert_eq!(attr(&row, "tabindex").as_deref(), Some("0"));
+                let title = by_id(&dom, &attr(&row, "aria-labelledby").expect("a label"));
+                assert!(inside(&title, &row), "{name}");
+            }
+            for modal in with_class(&dom, "modal") {
+                assert!(!inside(&modal, list), "the list is a container: it clips");
+            }
+        }
+    }
+}
+
+/// FR-PRJ-028, FR-IDN-038, FR-AUTH-073, FR-PRJ-034, FR-KBN-087: what the rows of these lists show.
+#[test]
+fn the_rows_of_the_other_lists() {
+    let w = world(Variant::Typical);
+    let rows =
+        |dom: &Dom| -> Vec<Vec<String>> { plan_rows(dom).iter().map(plan_row_parts).collect() };
+    let owner = w.caller.user.display.clone().expect("a name");
+    assert_eq!(
+        rows(&admin_projects_dom(
+            w,
+            &w.administered,
+            at(&w.administered.page, None)
+        )),
+        [
+            vec![
+                "demo".to_owned(),
+                "#1".to_owned(),
+                "1 member".to_owned(),
+                format!("Owners: {owner}"),
+                "member".to_owned(),
+            ],
+            vec![
+                "ops".to_owned(),
+                "#2".to_owned(),
+                "2 members".to_owned(),
+                format!("Owners: {owner}, User #42"),
+                "viewer".to_owned(),
+            ],
+            vec![
+                "website".to_owned(),
+                "#3".to_owned(),
+                "3 members".to_owned(),
+                format!("Owners: {owner}, User #42, User #43"),
+                "owner".to_owned(),
+            ],
+        ]
+    );
+    let mut users = w.admin_users.clone();
+    users.page.items[1].is_deactivated = true;
+    let dom = users_dom(w, &users);
+    assert_eq!(
+        rows(&dom),
+        [
+            vec![
+                "Admin",
+                "#1",
+                "admin@example.com",
+                "administrator",
+                "active"
+            ],
+            vec!["Rui Costa", "#3", "deactivated"],
+        ]
+    );
+    assert_eq!(with_attr(&dom, "href", "/admin/users/3").len(), 1);
+    assert_eq!(
+        rows(&tokens_dom(w, &w.tokens)),
+        [[
+            "Device Ab3dEf6hIj9kLm2nOp5qRs8t",
+            "#5",
+            "Issued 2026-11-30 14:05:09 UTC",
+            "Last use 2026-11-30 14:05:09 UTC",
+            "Expires 2026-12-30 14:05:09 UTC",
+            "login",
+        ]]
+    );
+    assert_eq!(
+        rows(&projects_dom(w, &w.projects)),
+        [["demo", "member"], ["ops", "viewer"], ["website", "owner"]]
+    );
+    let dom = boards_dom(w, &w.project, &w.boards);
+    for (row, board) in plan_rows(&dom).iter().zip(&w.boards.page.items) {
+        let columns = board.columns.iter().filter(|c| c.tag.is_some()).count();
+        assert_eq!(
+            all_in(row, |n| has_class(n, "wi-row-tag")).len(),
+            columns,
+            "one tag for each column"
+        );
+        assert!(
+            all_in(row, |n| html::tag(n).as_deref() == Some("a"))
+                .iter()
+                .all(|a| attr(a, "href")
+                    == Some(format!("/projects/demo/boards/{}", board.id.get())))
+        );
+    }
+}
+
+/// FR-AUD-026, FR-AUD-027: an entry names its object by type and id and has no link and no action.
+#[test]
+fn fr_aud_027_an_entry_has_no_link_and_no_action() {
+    let w = world(Variant::Typical);
+    for (dom, titles) in [
+        (
+            audit_dom(w, &w.project_audit, at(&w.project_audit.page, None)),
+            vec!["created work item #123", "modified comment #7"],
+        ),
+        (
+            central_audit_dom(w, &w.platform_audit),
+            vec!["created project #1"],
+        ),
+    ] {
+        let rows = plan_rows(&dom);
+        assert_eq!(rows.len(), titles.len());
+        for (row, title) in rows.iter().zip(titles) {
+            assert_eq!(plan_row_parts(row)[0], title);
+            assert!(
+                all_in(row, |n| matches!(
+                    html::tag(n).as_deref(),
+                    Some("a" | "button")
+                ))
+                .is_empty()
+            );
+        }
+    }
+}
+
+/// FR-IDN-036, FR-AUD-025: the state selectors, and what every address of these lists keeps.
+#[test]
+fn the_selectors_of_the_users_and_of_the_audit_log() {
+    let w = world(Variant::Typical);
+    let users = UserListView {
+        state: Some(UserState::Active),
+        search: Some("ana".to_owned()),
+        active: 5,
+        deactivated: 2,
+        all: 7,
+        ..w.admin_users.clone()
+    };
+    assert_eq!(
+        state_links(&users_dom(w, &users)),
+        [
+            ("Active 5", "?state=active&search=ana", true),
+            ("Deactivated 2", "?state=deactivated&search=ana", false),
+            ("All 7", "?search=ana", false),
+        ]
+        .map(|(text, query, current)| (
+            text.to_owned(),
+            format!("/admin/users{query}"),
+            current
+        ))
+    );
+    let log = AuditListView {
+        action: Some(AuditAction::Modify),
+        from: Some(common::date(2026, 12, 1)),
+        to: Some(common::date(2026, 12, 7)),
+        create: 1,
+        modify: 2,
+        delete: 3,
+        all: 6,
+        ..w.project_audit.clone()
+    };
+    let dom = audit_dom(w, &log, at(&log.page, Some(ListOrder::Asc)));
+    let path = "/projects/demo/audit";
+    let kept = "from=2026-12-01&to=2026-12-07&order=asc";
+    let links: Vec<(String, bool)> = state_links(&dom)
+        .into_iter()
+        .map(|(_, href, current)| (href, current))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            (format!("{path}?action=create&{kept}"), false),
+            (format!("{path}?action=modify&{kept}"), true),
+            (format!("{path}?action=delete&{kept}"), false),
+            (format!("{path}?{kept}"), false),
+        ]
+    );
+    let shown: Vec<(String, String)> = pills(&dom)
+        .into_iter()
+        .map(|pill| (pill.2, pill.5))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("modify".to_owned(), format!("{path}?{kept}")),
+            (
+                "2026-12-01".to_owned(),
+                format!("{path}?action=modify&to=2026-12-07&order=asc")
+            ),
+            (
+                "2026-12-07".to_owned(),
+                format!("{path}?action=modify&from=2026-12-01&order=asc")
+            ),
+        ]
+    );
+}
+
+/// FR-AUD-030, FR-AUD-031: the suggestions of an audit log are in the page: the action with its values,
+/// and the two days, whose step holds the token to complete; the one input of a day says that it is in
+/// UTC and is no field of the form, which is asked for before the page is left.
+#[test]
+fn fr_aud_030_the_days_of_the_audit_filter() {
+    let w = world(Variant::Typical);
+    let dom = audit_dom(w, &w.project_audit, at(&w.project_audit.page, None));
+    let steps: Vec<(Option<String>, Option<String>)> = with_any_attr(&dom, "data-filter-step")
+        .iter()
+        .map(|n| (attr(n, "data-filter-step"), attr(n, "data-filter-for")))
+        .collect();
+    let step = |step: &str, field: Option<&str>| (Some(step.to_owned()), field.map(str::to_owned));
+    assert_eq!(
+        steps,
+        [
+            step("field", None),
+            step("op", Some("action")),
+            step("value", Some("action")),
+            step("op", Some("from")),
+            step("value", Some("from")),
+            step("op", Some("to")),
+            step("value", Some("to")),
+        ]
+    );
+    assert_eq!(with_any_attr(&dom, "data-filter-day").len(), 2);
+    for field in ["from", "to"] {
+        assert_eq!(with_attr(&dom, "name", field).len(), 1, "{field}: a token");
+    }
+    let form = &with_any_attr(&dom, "data-filter-ask")[0];
+    let day = &with_attr(&dom, "type", "date")[0];
+    assert!(inside(day, form));
+    assert_eq!(attr(day, "name"), None);
+    assert!(attr(day, "aria-label").is_some_and(|label| label.contains("UTC")));
+    // No other list has a day, or is asked for.
+    for dom in [
+        users_dom(w, &w.admin_users),
+        sprints_dom(w, &w.project, &w.sprints, at(&w.sprints.page, None)),
+    ] {
+        assert!(with_any_attr(&dom, "data-filter-date").is_empty());
+        assert!(with_any_attr(&dom, "data-filter-ask").is_empty());
+    }
+}
+
+/// FR-PRJ-030, FR-PRJ-035, FR-IDN-040, FR-AUD-029, FR-KBN-089, FR-AUTH-072: an empty list says why, with
+/// the way out of it.
+#[test]
+fn an_empty_list_of_the_others_says_why() {
+    let w = world(Variant::Typical);
+    let mut project = w.project.clone();
+    project.can_manage_settings = false;
+    let said = |dom: &Dom| -> Vec<String> {
+        assert!(plan_rows(dom).is_empty());
+        element_children(&with_any_attr(dom, "data-wi-empty")[0])
+            .iter()
+            .map(words)
+            .collect()
+    };
+    for (why, projects, administered, boards, entries) in [
+        (
+            EmptyPlanningList::Project,
+            vec!["No projects"],
+            vec!["No projects yet", "New project"],
+            vec!["No boards yet"],
+            vec!["No entries yet"],
+        ),
+        (
+            EmptyPlanningList::Filter,
+            vec!["No projects match this filter", "Clear filter"],
+            vec!["No projects match this filter", "Clear filter"],
+            vec!["No boards match this filter", "Clear filter"],
+            vec!["No entries match this filter", "Clear filter"],
+        ),
+    ] {
+        let mut list = common::project_list(common::whole(Vec::new()));
+        list.empty = Some(why);
+        assert_eq!(said(&projects_dom(w, &list)), projects);
+        let mut list = common::administered_list(&list, &w.caller.user);
+        list.empty = Some(why);
+        let dom = admin_projects_dom(w, &list, at(&list.page, None));
+        assert_eq!(said(&dom), administered);
+        let mut list = common::board_list(common::whole(Vec::new()));
+        list.empty = Some(why);
+        assert_eq!(said(&boards_dom(w, &project, &list)), boards);
+        let mut list = common::audit_list(common::whole(Vec::new()));
+        list.empty = Some(why);
+        assert_eq!(said(&audit_dom(w, &list, at(&list.page, None))), entries);
+    }
+    let mut list = common::user_list(common::whole(Vec::new()));
+    list.empty = Some(EmptyPlanningList::Filter);
+    assert_eq!(
+        said(&users_dom(w, &list)),
+        ["No users match this filter", "Clear filter"]
+    );
+    assert_eq!(
+        said(&tokens_dom(w, &common::whole(Vec::new()))),
+        ["No active tokens"]
+    );
+}
+
+/// FR-AUTH-074: the confirmation of a revocation says what stops and how to go on, by the kind of token.
+#[test]
+fn fr_auth_074_a_revocation_says_what_stops() {
+    let w = world(Variant::Typical);
+    for (kind, command) in [
+        (TokenKind::Login, "run planner auth login there."),
+        (TokenKind::SetupToken, "run planner auth setup-token."),
+    ] {
+        let mut token = w.token.clone();
+        token.kind = kind;
+        let dom = tokens_dom(w, &common::whole(vec![token]));
+        let modal = words(&by_id(&dom, "confirm-token-revoke-5"));
+        assert!(modal.contains(command), "{modal}");
+    }
+}
+
+/// FR-PLT-044: the administration pages and those of the own profile have their navigation, whose entry
+/// of the page is current; the profile of another user, which an administrator opens, has none.
+#[test]
+fn fr_plt_044_the_pages_have_their_navigation() {
+    let w = world(Variant::Typical);
+    let profile = |base: ProfilePath| {
+        render(
+            "profile_page",
+            &ProfilePage {
+                caller: &w.caller,
+                profile: &w.profile,
+                base,
+            },
+        )
+    };
+    let current = |dom: &Dom| -> Vec<Option<String>> {
+        with_attr(dom, "aria-current", "page")
+            .iter()
+            .filter(|a| has_class(a, "nav-link"))
+            .map(|a| attr(a, "href"))
+            .collect()
+    };
+    for (dom, path) in [
+        (
+            admin_projects_dom(w, &w.administered, at(&w.administered.page, None)),
+            "/admin/projects",
+        ),
+        (users_dom(w, &w.admin_users), "/admin/users"),
+        (central_audit_dom(w, &w.platform_audit), "/admin/audit"),
+        (projects_dom(w, &w.projects), "/projects"),
+        (tokens_dom(w, &w.tokens), "/tokens"),
+        (profile(ProfilePath::Own), "/profile"),
+    ] {
+        assert_eq!(current(&dom), [Some(path.to_owned())]);
+    }
+    let other = profile(ProfilePath::Admin(
+        planner_domain::ids::UserId::new(3).expect("user id"),
+    ));
+    assert_eq!(current(&other).len(), 0);
+}
+
+/// FR-PRJ-029: the dialog of a new project keeps the search of the owners out of the form, and the places
+/// that `planner.js` needs for those chosen; its Cancel closes it.
+#[test]
+fn fr_prj_029_the_dialog_of_a_new_project() {
+    let dom = render("project_dialog", &ProjectDialog { csrf_token: CSRF });
+    let form = &elements(&dom, "form")[0];
+    assert_eq!(attr(form, "hx-post").as_deref(), Some("/admin/projects"));
+    assert_eq!(attr(form, "hx-swap").as_deref(), Some("none"));
+    assert!(!inside(&by_id(&dom, "project-owner-search"), form));
+    let owners = &with_any_attr(&dom, "data-owners")[0];
+    for place in [
+        "data-owners-none",
+        "data-owners-chosen",
+        "data-owners-search",
+        "data-owners-found",
+        "data-owners-all",
+        "data-owners-status",
+    ] {
+        let found = with_any_attr(&dom, place);
+        assert_eq!(found.len(), 1, "{place}");
+        assert!(inside(&found[0], owners), "{place}");
+    }
+    let found = cancels(&dom);
+    assert_eq!(found.len(), 1);
+    assert_eq!(attr(&found[0], "data-bs-dismiss").as_deref(), Some("modal"));
 }

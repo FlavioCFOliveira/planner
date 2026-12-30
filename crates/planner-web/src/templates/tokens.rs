@@ -1,5 +1,5 @@
-//! The CLI token list of `/tokens` and its rows (FR-AUTH-004, FR-AUTH-005, FR-AUTH-028,
-//! FR-AUTH-044, FR-AUTH-045; web-api.md W7).
+//! The CLI token list of `/tokens` (FR-AUTH-004, FR-AUTH-005, FR-AUTH-028, FR-AUTH-044, FR-AUTH-045,
+//! FR-AUTH-072…074; web-api.md W7).
 //!
 //! The structs borrow the business output `TokenView` as the services return it (LA28). The
 //! list holds the active tokens only; revoke renders from `TokenView::can_revoke` (LA29). There
@@ -7,13 +7,31 @@
 
 use askama::Template;
 use planner_business_contracts::dto::{ResultPage, TokenView};
+use planner_domain::enums::TokenKind;
 
 use super::filters;
 use super::layout::PageCaller;
 use super::pagination::{ListAddress, ListAt, PageBlock};
 
-/// `tokens.html`: the caller's active tokens of `/tokens`: id, kind, `DEVICE-ID`, `issueddt`,
-/// last use (none for a setup token) and `expiresdt` (FR-AUTH-044).
+/// What the revocation of a token of the kind `kind` does, and the command that creates another
+/// (FR-AUTH-074).
+#[must_use]
+pub const fn revoke_effect(kind: &TokenKind) -> &'static str {
+    match *kind {
+        TokenKind::Login => {
+            "The CLI on that device can no longer use this token. To use it again, run planner auth \
+             login there."
+        }
+        TokenKind::SetupToken => {
+            "The automation that uses this token stops working. To create another one, run planner \
+             auth setup-token."
+        }
+    }
+}
+
+/// `tokens.html`: the caller's active tokens of `/tokens`: `DEVICE-ID`, id, kind, `issueddt`, last use
+/// (none for a setup token), `expiresdt` and revoke, with the look of the other lists but no filter and
+/// no order control (FR-AUTH-044, FR-AUTH-072…074).
 #[derive(Debug, Template)]
 #[template(path = "tokens.html")]
 pub struct TokensPage<'a> {
@@ -33,15 +51,4 @@ impl TokensPage<'_> {
     }
 }
 
-/// `fragments/token_row.html`: one token, also the response to `POST /tokens/{id}/revoke`,
-/// marked revoked when `can_revoke` is false (LA29; FR-AUTH-004, FR-AUTH-028).
-#[derive(Debug, Template)]
-#[template(path = "fragments/token_row.html")]
-pub struct TokenRow<'a> {
-    /// The token.
-    pub token: &'a TokenView,
-    /// The session's synchronizer token.
-    pub csrf_token: &'a str,
-}
-
-crate::render_size!(TokensPage<'_>, TokenRow<'_>);
+crate::render_size!(TokensPage<'_>);

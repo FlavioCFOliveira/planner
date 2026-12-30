@@ -19,7 +19,7 @@ use planner_business_contracts::services::authentication::IAuthenticationService
 use planner_business_contracts::url::normalise_http_url;
 use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
-use planner_data::page::LockMode;
+use planner_data::page::{LockMode, Order};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     EntityError, LOGIN_CODE_LIFETIME, NewAuthCode, NewRefreshCredential, NewToken, Session, Token,
@@ -1018,7 +1018,12 @@ where
     ) -> Result<ResultPage<TokenView>, BusinessError> {
         require_session(caller)?;
         actor::active_user::<B, R::Users>(self.central.users(), caller).await?;
-        let request = page_request(page)?;
+        let mut request = page_request(page)?;
+        if request.given.is_none() {
+            // The newest first: the token that the user has just created is the one looked for
+            // (FR-AUTH-072).
+            request.request.order = Order::Desc;
+        }
         let page = calls::active_tokens_of_user::<B, R::Tokens>(
             self.central.tokens(),
             caller.user(),
