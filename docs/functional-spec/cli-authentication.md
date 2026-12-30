@@ -1,8 +1,8 @@
 ---
 title: CLI authentication and DEVICE-ID
 status: draft
-last-reviewed: 2026-12-10
-related: [overview.md, cli.md, actors-and-roles.md, users-and-identity.md, audit-log.md, multi-project.md, open-questions.md]
+last-reviewed: 2026-12-30
+related: [overview.md, cli.md, actors-and-roles.md, users-and-identity.md, audit-log.md, multi-project.md, open-questions.md, sprints.md]
 ---
 
 # CLI authentication and DEVICE-ID
@@ -70,7 +70,16 @@ These rules were decided by the user on 2026-12-04, together with the answers to
 - FR-AUTH-042: WHEN the user runs `planner auth logout`, the CLI SHALL ask the server to revoke the token kept on the device and SHALL remove that token from the device in every case, including when the server cannot be reached or refuses the revocation. The CLI SHALL report whether the server revoked the token. Logout SHALL act only on the token kept on the device; it SHALL NOT revoke or otherwise affect a setup token supplied through the environment variables.
 - FR-AUTH-004: The system SHALL allow the user to revoke, on the WEBSITE, any of their own tokens at any time.
 - FR-AUTH-043: WHEN a token is revoked, by logout (FR-AUTH-042), on the WEBSITE (FR-AUTH-004), by a new login on the same device (FR-AUTH-048), by the reuse of a replaced refresh credential (FR-AUTH-053), by the reuse of a login code (FR-AUTH-071) or by the deactivation of its user (BR-AUTH-004), its access credential and, for a token of kind `login`, its refresh credential SHALL be invalid from that moment.
-- FR-AUTH-044: The WEBSITE SHALL list the user's own tokens. The list SHALL hold the user's active tokens only, and SHALL show, for each token, its `kind` (FR-AUTH-062), its `DEVICE-ID`, its `issueddt`, for a token of kind `login`, its `refresheddt` as the token's last use (FR-AUTH-049), and its `expiresdt`. A setup token SHALL show no last use.
+- FR-AUTH-044: The WEBSITE SHALL list the user's own tokens. The list SHALL hold the user's active tokens only, and SHALL show, for each token, its `kind` (FR-AUTH-062), its `DEVICE-ID`, its `issueddt`, for a token of kind `login`, its `refresheddt` as the token's last use (FR-AUTH-049), and its `expiresdt`. A setup token SHALL show no last use. The page of the list is specified in FR-AUTH-072 to FR-AUTH-074.
+- FR-AUTH-072: On 2026-12-30 the user directed that the list of the user's own tokens take the style of the other lists (OQ-303, FR-PLT-043); every other point of FR-AUTH-072 to FR-AUTH-074 is a coordinator default, for the user to confirm (OQ-307). FR-SPR-040 SHALL apply to the page of that list on the WEBSITE, with the token in the place of the Sprint and with these differences:
+  - the heading is `CLI tokens`;
+  - in the place of the bar of FR-SPR-041, the page SHALL state that tokens are created by logging in from the CLI, with `planner auth login`, or `planner auth setup-token` for automation. It has no selector, no filter, no order control and no control that creates (FR-AUTH-045);
+  - the list SHALL show the token created last first, by descending token `id`. An address MAY carry the other order (`order=asc`); the page offers no control for it;
+  - WHERE the user has no active token, the page SHALL show `No active tokens` in the place of the rows.
+
+  The list is a paged list and keeps the pagination block (FR-PLT-027, FR-PLT-031).
+- FR-AUTH-073: Each row of that list SHALL show its token on two lines: on the first, the icon of the tokens, hidden from assistive technology, and `Device` followed by the `DEVICE-ID`, whole; on the second, the token `id`, written `#<id>`, by which the central audit log designates it (FR-AUD-016), and, each with a word that tells which it is and in the format of FR-PLT-008, the `issueddt`, the last use (`refresheddt`), WHERE FR-AUTH-044 shows one, and the `expiresdt`; on the right, the `kind`, in text, so that colour is never the only information, and the action `Revoke`. A token has no page: choosing a row, with any button or key held, and pressing the Enter key WHILE it has the focus SHALL do nothing. The other rules of FR-SPR-047 SHALL apply to the rows: selecting text, reaching each row with the keyboard, the arrow keys, and the Enter key on `Revoke`.
+- FR-AUTH-074: `Revoke` SHALL keep its confirmation dialog (FR-PLT-019), which SHALL name the token by its `DEVICE-ID` and its `id` and SHALL state the effect: for a token of kind `login`, that the CLI on that device can no longer use it, and that `planner auth login` run there creates another; for a setup token, that the automation that uses it stops working, and that `planner auth setup-token` creates another. FR-SPR-050 SHALL apply to the list after a revocation and to a refused one (FR-AUTH-028), with the token in the place of the Sprint: the token revoked leaves the list at once, since the list holds active tokens only.
 - FR-AUTH-005: The system SHALL allow a user to have several active tokens at the same time, with no maximum number, and to revoke each one individually.
 - FR-AUTH-045: Tokens SHALL be created only through the browser login started by the CLI (FR-AUTH-030), or by another WEB API client under FR-AUTH-024, in the two kinds of FR-AUTH-062: `login` and `setup-token`. The WEBSITE SHALL NOT offer the issue of a token by hand. The CLI SHALL NOT accept a token or a credential entered by hand, except a setup token supplied through the environment variable of FR-AUTH-061. Issuing tokens by hand on the WEBSITE was considered and rejected by the user on 2026-12-04.
 - FR-AUTH-028: IF a request would revoke a token that is already revoked, THEN the system SHALL refuse it.
@@ -255,6 +264,14 @@ Acceptance criteria:
 - Given a third-party client, when it tries to create a project, then the request is refused.
 - Given a valid token of a user who holds a role only in project `p`, and a user with no role in `p` whose `displayname` is `ana`, when the token is used to read that user's `photo` and name to display, then the request is accepted and the name returned is `ana`; when it is used to change that user's `displayname` or to read their `email`, then the request is refused.
 - Given a valid token of a user who holds a role only in project `p`, and a user with no role in `p`, `name` `Ana Silva` and no `displayname`, when the token is used to read that user's name to display, then the name returned is `Ana Silva`.
+
+Page of the user's own tokens:
+
+- Given a user with token #11 of kind `login`, issued on 1 December 2026 at 14:05:10 UTC and last used on 30 December 2026 at 09:12:44 UTC, and setup token #12, created later, when the user opens the page of their tokens, then #12 is shown before #11; the row of #11 shows `Device` with its whole `DEVICE-ID`, `#11`, `2026-12-01 14:05:10 UTC` as issued, `2026-12-30 09:12:44 UTC` as last use, `2027-01-29 09:12:44 UTC` as expiry, `login` and `Revoke`; and the row of #12 shows no last use (FR-AUTH-072, FR-AUTH-073).
+- Given the page, then it states `planner auth login` and `planner auth setup-token` and offers no filter, no order control and no control that creates a token; when the user chooses a row or presses Enter while it has the focus, then nothing opens (FR-AUTH-072, FR-AUTH-073).
+- Given the page, when the user chooses `Revoke` on #11, then a dialog names its `DEVICE-ID` and `#11` and names `planner auth login`; when the user chooses Cancel, then nothing changes; when the user confirms, then #11 leaves the list, the number of records falls by 1 and the row now in its place has the focus (FR-AUTH-074, FR-PLT-042).
+- Given a token shown in the list that was revoked meanwhile by a logout, when the user confirms `Revoke` on it, then the refusal of FR-AUTH-028 is shown and the list stays as it was (FR-AUTH-074).
+- Given a user with no active token, when they open the page, then it shows `No active tokens`, and the pagination block states 0 records and 0 pages (FR-AUTH-072).
 
 ## Inputs / Outputs
 

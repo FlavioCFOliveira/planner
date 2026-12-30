@@ -255,7 +255,7 @@ A version of the software that a project delivers, to which Work Items other tha
 
 ### Remembered board
 
-For each browser and each project, the board of that project last shown on that browser, with the filter applied to it, which the WEBSITE shows when the user opens the project's board list page. An address that names a board always prevails over it. See [kanban-boards.md](kanban-boards.md#remembered-board).
+For each browser and each project, the board of that project last shown on that browser, with the filter applied to it, which the WEBSITE shows when the user opens the project's board list page at an address that carries nothing. An address that names a board always prevails over it. See [kanban-boards.md](kanban-boards.md#remembered-board).
 
 ### Remembered project
 
