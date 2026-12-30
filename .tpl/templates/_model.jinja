@@ -26,6 +26,11 @@
       {"field": f, "flag": s}              -- a `bool` field: true adds the condition s
                                               (no `?`), false drops it,
     is never required.
+  * `count_by`, optional and of a project table only: `{"name": n, "sql": s, "type": t}` gives
+    `count_by_<n>`, the rows matching the filter counted per value of the expression s, read
+    as the Rust type t.
+  * `list_by`, optional: `{"name": n, "columns": [c, …]}` gives `list_by_<n>`, a `list` ordered by
+    these columns, which form a unique key (R1), in the place of the primary key.
 
   `audit_checkpoint` is absent from the map too: the repository of `audit_log` reads and writes its
   one row by hand (database-schema.md D34).
@@ -107,13 +112,28 @@
     "repository": "ISprintRepository",
     "caps": "RCUD",
     "mutable": ["name", "goal", "startdt", "enddt", "state"],
-    "filter": [],
+    "filter": [
+      {"field": "state", "column": "state"},
+      {"field": "id", "column": "id"},
+      {"field": "name", "sql": "t.`name` COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!'",
+       "binds": 1, "type_column": "name"},
+      {"field": "nothing", "flag": "FALSE"},
+    ],
+    "count_by": {"name": "state", "sql": "t.`state`", "type": "String"},
   },
   "releases": {
     "repository": "IReleaseRepository",
     "caps": "RCUD",
     "mutable": ["name", "description", "plandt", "releaseddt"],
-    "filter": [],
+    "filter": [
+      {"field": "released", "flag": "t.`releaseddt` IS NOT NULL"},
+      {"field": "unreleased", "flag": "t.`releaseddt` IS NULL"},
+      {"field": "id", "column": "id"},
+      {"field": "name", "sql": "t.`name` COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!'",
+       "binds": 1, "type_column": "name"},
+      {"field": "nothing", "flag": "FALSE"},
+    ],
+    "count_by": {"name": "state", "sql": "t.`releaseddt` IS NOT NULL", "type": "bool"},
   },
   "work_items": {
     "repository": "IWorkItemRepository",
@@ -139,7 +159,16 @@
     "repository": "ITagRepository",
     "caps": "RCUD",
     "mutable": ["name", "value", "color", "description"],
-    "filter": [],
+    "filter": [
+      {"field": "simple", "flag": "t.`value` = ''"},
+      {"field": "scoped", "flag": "t.`value` <> ''"},
+      {"field": "id", "column": "id"},
+      {"field": "written", "sql": "CONVERT(IF(t.`value` = '', t.`name`, CONCAT(t.`name`, '::', t.`value`)) USING utf8mb4) COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!'",
+       "binds": 1, "type_column": "name"},
+      {"field": "nothing", "flag": "FALSE"},
+    ],
+    "count_by": {"name": "type", "sql": "t.`value` <> ''", "type": "bool"},
+    "list_by": {"name": "name", "columns": ["name", "value"]},
   },
   "work_item_tags": {
     "repository": "IWorkItemTagRepository",

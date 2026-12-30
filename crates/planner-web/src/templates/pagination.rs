@@ -63,6 +63,22 @@ impl ListAt {
         order: None,
         limit: None,
     };
+
+    /// True when the newest come first (`order=desc`).
+    #[must_use]
+    pub const fn newest_first(&self) -> bool {
+        matches!(self.order, Some(ListOrder::Desc))
+    }
+
+    /// The order that is not shown, for the order control (FR-VIEW-053).
+    #[must_use]
+    pub const fn other_order(&self) -> ListOrder {
+        if self.newest_first() {
+            ListOrder::Asc
+        } else {
+            ListOrder::Desc
+        }
+    }
 }
 
 /// The addresses of the pages of one list.

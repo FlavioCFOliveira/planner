@@ -25,6 +25,7 @@ pub const SCRIPT: &[Reviewed] = &[
      give the focus back there. The order is the one the page has.",
         places: &[
             "fhi: k >= l.length",
+            "nth: Math.min(i, l.length - 1)",
             r#"on keydown: Math.max(0, Math.min(l.length - 1, i + (k === "ArrowDown" ? 1: -1)))"#,
             r#"on keydown: Math.max(0, Math.min(l.length - 1, s.hi + (e.key === "ArrowDown" ? 1: -1)))"#,
             "on keydown: Math.min(i, n.length - 1)",
@@ -33,10 +34,10 @@ pub const SCRIPT: &[Reviewed] = &[
             "on keydown: j < cs.length",
             "on keydown: l.indexOf(c)",
             "on keydown: l.indexOf(pk.hi)",
+            "on pagehide: shownCards(b).indexOf(c)",
             "ptype: l.indexOf(pk.hi)",
             r#"renew: [].indexOf.call(h.querySelectorAll("button"), f) [2 times]"#,
             "renewList: links(s).indexOf(f)",
-            "seat: Math.min(o.i, l.length - 1)",
             "trace: controls(r).indexOf(a)",
             "where: [].indexOf.call(l.querySelectorAll(CARD), c)",
         ],
@@ -52,11 +53,22 @@ pub const SCRIPT: &[Reviewed] = &[
             "landed: act.dataset.wiid === w",
             "landed: f.dataset.wiid === w",
             "on htmx:after:swap: picks().find(function(x) { return x.value === n.dataset.bulkUntitled; })",
+            "placeBack: l.find(function(c) { return rowName(c) === v.row; })",
             "renewList/name: (n.labels && n.labels[0] || n).textContent.trim()",
             "renewList: links(b).find(function(n) { return !n.closest(CARD) && name(n) === k; })",
             "renewPage: l.find(function(i) { return i[0].contains(f); })",
             "seat: l.find(function(x) { return where(x).col === o.col; })",
             "track: l.find(function(n) { return does(n) === o.k; })",
+        ],
+    },
+    Reviewed {
+        why: "The row of what a dialog has just created, looked for by the user or by the texts that the form \
+     sent, to give it the focus. When the page has no such row, the control that creates has it: \
+     nothing is shown or stored because of it.",
+        places: &[
+            r#"created: l.find(function(c) { return x.u ? rowName(c) === "member-row-" + x.u + "-title": titled(c) === x.t; })"#,
+            r#"on htmx:after:request: [l.name, l.value].map(function(i) { return i ? i.value.trim(): ""; }).filter(Boolean).join("\n")"#,
+            "titled: n.textContent.trim()",
         ],
     },
     Reviewed {
@@ -110,9 +122,10 @@ pub const SCRIPT: &[Reviewed] = &[
     },
     Reviewed {
         why: "Pixels, and the place of the scroll kept in the browser across a reload: `<offset> <Work Item>` or \
-     `end`.",
+     `end`; that of a list is for a page loaded again, not for one that a link opens.",
         places: &[
             r#"on htmx:after:request: w === "end""#,
+            r#"placeBack: n.type === "navigate""#,
             "pplace: Math.min(room, 320)",
             "pplace: h > room",
             "pplace: r.top - 12 > room",
@@ -252,7 +265,9 @@ pub const SCRIPT: &[Reviewed] = &[
      one.",
         places: &[
             r#"main: [].find.call((e.detail && e.detail.tasks) || [], function(i) { return i.type === "main"; })"#,
+            r#"on htmx:after:request: c.request.method.toUpperCase() !== "POST""#,
             r#"on htmx:before:request: m.toUpperCase() === "GET""#,
+            r#"on htmx:before:swap: k.swapSpec.style === "none""#,
             r#"on htmx:before:swap: String(c.request.method).toUpperCase() === "GET""#,
             r#"on htmx:before:swap: k.swapSpec.style === "outerHTML""#,
             "on htmx:before:swap: s >= 400",
@@ -275,7 +290,7 @@ pub const SCRIPT: &[Reviewed] = &[
         places: &[
             r#"bulkSync: id(y + "-why").textContent = why ? why.textContent: """#,
             r#"failed: n.querySelector("[data-panel-failed-text]").textContent = m ? m.textContent: "The server could not show it. Try again.""#,
-            "fload: m.innerHTML = h",
+            "fput: m.innerHTML = h",
             r#"fpend: a.textContent = s.field ? s.fieldLabel: """#,
             r#"fpend: b.textContent = s.op ? s.opLabel: """#,
             r#"loadPanel: " " + t.textContent.trim()"#,
@@ -361,8 +376,8 @@ pub const TEMPLATES: &[Reviewed] = &[
         places: &[
             "fragments/board_switcher.html: current == Some(b.id.get())",
             "fragments/comment_form.html: kind == planner_domain::enums::CommentKind::Note",
-            "fragments/member_row.html: role == member.role",
-            "fragments/member_row.html: role == member.role INSIDE project.can_manage_settings",
+            "fragments/member_add_dialog.html: role == planner_business_contracts::dto::NEW_MEMBER_FORM_ROLE",
+            "fragments/member_dialog.html: role == member.role",
             "gantt.html: filters.release == Some(r.id.get())",
             "gantt.html: filters.sprint == Some(s.id.get())",
             "macros.html: size == block.limit [2 times]",
@@ -445,6 +460,12 @@ pub const TEMPLATES: &[Reviewed] = &[
      that a list is empty or which list is shown.",
         places: &[
             "fragments/wi_activity_new.html: activity.is_history() INSIDE project.can_write",
+            "releases.html: project.can_write INSIDE let Some(why) = self.empty()",
+            "releases.html: project.can_write INSIDE why",
+            "sprints.html: project.can_write INSIDE let Some(why) = self.empty()",
+            "sprints.html: project.can_write INSIDE why",
+            "tags.html: project.can_write INSIDE let Some(why) = self.empty()",
+            "tags.html: project.can_write INSIDE why",
             "wi_list.html: project.can_write INSIDE let Some(why) = self.empty()",
             "wi_list.html: project.can_write INSIDE why",
             "wi_list.html: rows.page.items.is_empty() INSIDE project.can_write",
@@ -454,8 +475,6 @@ pub const TEMPLATES: &[Reviewed] = &[
         why: "The colour of a badge, a heading, or which end of a link the text names; also in the list of states \
      tested by a template (`no_template_tests_a_state_or_a_kind`).",
         places: &[
-            r#"fragments/sprint.html: view.sprint.state().as_str() == "active""#,
-            r#"fragments/sprint.html: view.sprint.state().as_str() == "closed""#,
             "fragments/wi_links_results.html: role == LinkRole::BlockedBy",
             r#"oauth_consent.html: view.kind.as_str() == "setup-token""#,
         ],
@@ -512,8 +531,9 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
             "templates/activity.rs is_history: matches!(self.at.show, ActivityShow::History)",
             "templates/activity.rs newest_first: matches!(self.order, Some(ListOrder::Desc))",
             "templates/activity.rs shows: self.at.show == show",
+            "templates/filter_bar.rs link: self.filter.value == value",
+            "templates/pagination.rs newest_first: matches!(self.order, Some(ListOrder::Desc))",
             "templates/work_items.rs filter_state: filter.tokens.iter().filter(|token|token.field == FilterField::State).flat_map(|token|&token.values).find_map(|value|match value { FilterValue::State(state) => Some(*state), _ => None, })",
-            "templates/work_items.rs newest_first: matches!(self.at.order, Some(ListOrder::Desc))",
             "templates/work_items.rs states: shown == state",
         ],
     },

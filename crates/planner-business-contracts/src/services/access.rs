@@ -5,8 +5,8 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    AdminUserView, MemberPatch, NewMemberInput, PageInput, ProjectMember, ResultPage, UserInput,
-    UserSearchResult,
+    AdminUserView, MemberListView, MemberPatch, NewMemberInput, PlanningListInput, ProjectMember,
+    UserInput, UserSearchResult,
 };
 use crate::error::BusinessError;
 
@@ -17,14 +17,15 @@ use crate::error::BusinessError;
 /// web-api.md Member designation): an `email` of no active user is `NOT_FOUND` (FR-CLI-019), of
 /// several `ACC_USER_AMBIGUOUS` with `matching_users` (FR-CLI-020).
 pub trait IAccessService: Send + Sync {
-    /// The members of a project with their roles; needs `read` (FR-ACC-001, FR-IDN-026).
+    /// The members of a project with their roles, under a filter by role and free text, with the
+    /// counts by role; needs `read` (FR-ACC-001, FR-ACC-028, BR-ACC-004, FR-IDN-026).
     /// `GET /projects/{p}/members`.
     fn list_members(
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput,
-    ) -> impl Future<Output = Result<ResultPage<ProjectMember>, BusinessError>> + Send;
+        input: &PlanningListInput,
+    ) -> impl Future<Output = Result<MemberListView, BusinessError>> + Send;
 
     /// Gives a user with a profile a role in the project; `owner` or administrator
     /// (FR-ACC-002, FR-ACC-009, FR-ACC-018). `POST /projects/{p}/members`.
@@ -33,6 +34,16 @@ pub trait IAccessService: Send + Sync {
         caller: &Caller,
         project: &str,
         input: &NewMemberInput,
+    ) -> impl Future<Output = Result<ProjectMember, BusinessError>> + Send;
+
+    /// One member, for the form that changes their role; `owner` or administrator (FR-ACC-009,
+    /// FR-ACC-033). It refuses the project, the caller and a user who is not a member as
+    /// [`Self::update_member`] does. Of the WEBSITE only.
+    fn get_member(
+        &self,
+        caller: &Caller,
+        project: &str,
+        user: &UserInput,
     ) -> impl Future<Output = Result<ProjectMember, BusinessError>> + Send;
 
     /// Changes a member's role, keeping at least one `owner`; `owner` or administrator

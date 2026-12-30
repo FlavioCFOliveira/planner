@@ -243,7 +243,7 @@ where
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
         let name = grant.project.name();
         let repository = self.deps.project.tags();
-        let filter = TagFilter {};
+        let filter = TagFilter::default();
         let tags = tags::list_all::<B, P::Tags>(repository, None, name, &filter)
             .await
             .map_err(from_op)?;
@@ -499,7 +499,7 @@ where
         repositories.sprints(),
         Some(&mut *tx),
         name,
-        &SprintFilter {},
+        &SprintFilter::default(),
     )
     .await?;
     let context = RowContext::new(&sprints, today);
@@ -857,7 +857,7 @@ where
             self.deps.project.sprints(),
             None,
             name,
-            &SprintFilter {},
+            &SprintFilter::default(),
         )
         .await
         .map_err(from_op)
@@ -869,7 +869,7 @@ where
             self.deps.project.releases(),
             None,
             name,
-            &ReleaseFilter {},
+            &ReleaseFilter::default(),
         )
         .await
         .map_err(from_op)
@@ -954,7 +954,7 @@ where
                 users.into_iter().map(FilterValue::User).collect()
             }
             FilterField::Tag => {
-                let filter = TagFilter {};
+                let filter = TagFilter::default();
                 let mut tags =
                     tags::list_all::<B, P::Tags>(repositories.tags(), None, name, &filter)
                         .await

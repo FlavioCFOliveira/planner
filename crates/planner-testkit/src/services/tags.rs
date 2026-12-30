@@ -1,7 +1,7 @@
 //! Fake of `ITagService`.
 
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{NewTagInput, PageInput, ResultPage, TagPatch};
+use planner_business_contracts::dto::{NewTagInput, PlanningListInput, TagListView, TagPatch};
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::tags::ITagService;
 use planner_domain::entities::Tag;
@@ -14,8 +14,8 @@ fake_service! {
         fn list_tags(
             caller: &Caller => Caller,
             project: &str => String,
-            page: &PageInput => PageInput,
-        ) -> ResultPage<Tag>;
+            input: &PlanningListInput => PlanningListInput,
+        ) -> TagListView;
         fn create_tag(
             caller: &Caller => Caller,
             project: &str => String,

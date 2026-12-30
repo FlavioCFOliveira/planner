@@ -5,16 +5,22 @@ use planner_api_types::dto::{TagCreateRequest, TagPatchRequest};
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, PageArgs, ProjectArg};
+use crate::cmd::args::{self, IntervalArgs, ProjectArg};
 use crate::cmd::designators::TagArg;
 use crate::exit::Exit;
+use crate::limits::{Choice, ORDER, TAG_TYPE};
 use crate::output::CliError;
 use crate::schema::{Meta, Sends};
 
 /// `planner tag <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum TagCommand {
-    /// List the project's tags by id (a page).
+    /// List the project's tags by name and value (a page), optionally filtered.
+    ///
+    /// --type and --search filter the list and combine with AND; without them every tag is listed.
+    /// The page's total counts the tags that pass the filter.
+    ///
+    /// Example: `planner tag list --project <p> --type scoped --search prioridade::`.
     List(ListArgs),
     /// Show a tag, given by its id or its name / `name::value`.
     Show(IdArgs),
@@ -36,8 +42,25 @@ pub enum TagCommand {
 pub struct ListArgs {
     #[command(flatten)]
     project: ProjectArg,
+    /// Only tags of this type: simple (value null) or scoped (value set), in lower case as
+    /// written; a tag has no field `type`, its value gives it. Any other type is refused
+    /// (`MALFORMED`, FR-TAG-022), and so are two different ones (`SINGLE_VALUE`).
+    #[arg(long = "type", value_name = "TYPE", value_parser = TAG_TYPE)]
+    tag_type: Vec<Choice>,
+    /// Only tags whose written form, `name` or `name::value`, contains this text, ignoring letter
+    /// case; the `::` can be part of the text, and the description is not searched. `#<id>`
+    /// selects only the tag with that id (quote it in a shell: '#3'); the server trims the text,
+    /// and an empty one applies no filter (BR-TAG-004); two different texts are refused
+    /// (`SINGLE_VALUE`).
+    #[arg(long, value_name = "TEXT")]
+    search: Vec<String>,
     #[command(flatten)]
-    page: PageArgs,
+    interval: IntervalArgs,
+    /// Order by name, then by value, not by id; a tag without a value comes before the others of
+    /// its name, and characters compare by code point (`-`, digits, `_`, letters): asc, from A to
+    /// Z, or desc, the exact reverse (default asc).
+    #[arg(long, value_name = "ORDER", value_parser = ORDER)]
+    order: Option<Choice>,
 }
 
 /// The help of a positional tag argument (C17).
@@ -109,8 +132,9 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<Tag>",
         sends: Sends::Get,
-        codes: &[],
-        field_codes: &[],
+        // A --type outside its list, or two different values of an option (FR-TAG-022).
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["MALFORMED", "SINGLE_VALUE"],
     },
     Meta {
         verb: "show",
@@ -158,8 +182,10 @@ pub fn run(command: TagCommand, ctx: &Context) -> Result<Exit, CliError> {
 pub(super) fn request(command: TagCommand) -> Result<ApiRequest, CliError> {
     Ok(match command {
         TagCommand::List(a) => {
-            a.page
-                .apply(ApiRequest::get(&["projects", &a.project.project, "tags"]))
+            let list = ApiRequest::get(&["projects", &a.project.project, "tags"]);
+            a.interval
+                .apply(args::list_filter(list, "type", &a.tag_type, &a.search))
+                .query_opt("order", a.order.as_ref().map(|order| &order.0))
         }
         TagCommand::Show(a) => ApiRequest::get(&tag(&a.project, &a.tag)),
         TagCommand::Create(a) => {
@@ -201,6 +227,40 @@ mod tests {
     use super::*;
     use crate::cmd::Command;
     use crate::cmd::testing::{parse, target};
+
+    /// FR-CLI-028, FR-PLT-034: `--type` and `--search` are sent as given, before the page
+    /// parameters, one that the server refuses and a repeated one included.
+    #[test]
+    fn list_sends_the_filter_as_given() {
+        for (options, query) in [
+            (&[][..], ""),
+            (&["--type", "scoped"], "?type=scoped"),
+            (&["--search", " Prio::1 "], "?search=+Prio%3A%3A1+"),
+            (&["--search", "#3"], "?search=%233"),
+            (&["--search", ""], "?search="),
+            (&["--type", "Scoped"], "?type=Scoped"),
+            (&["--type", "a", "--type", "b"], "?type=a&type=b"),
+            (
+                &[
+                    "--order", "desc", "--limit", "10", "--search", "prio", "--type", "simple",
+                ],
+                "?type=simple&search=prio&limit=10&order=desc",
+            ),
+        ] {
+            let mut args = vec!["tag", "list", "--project", "p1"];
+            args.extend(options);
+            let Ok(Command::Tag(command)) = parse(&args) else {
+                panic!("not a tag command: {options:?}");
+            };
+            let request = request(command).expect("request");
+            assert_eq!(request.method(), Method::GET, "{options:?}");
+            assert_eq!(
+                target(&request),
+                format!("/api/v1/projects/p1/tags{query}"),
+                "{options:?}"
+            );
+        }
+    }
 
     /// FR-CLI-014 (C17): `tag show|update|delete` pass on a tag id or its written form as given,
     /// percent-encoded; the server resolves it (FR-TAG-021).

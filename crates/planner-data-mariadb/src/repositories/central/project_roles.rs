@@ -5,8 +5,11 @@ use planner_data::capabilities::{
     IUpdateRepository,
 };
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{IProjectRoleRepository, ProjectRoleFilter};
+use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::query::NameSearch;
+use planner_data::repositories::{
+    IProjectRoleRepository, MemberCounts, MemberFilter, ProjectRoleFilter,
+};
 use planner_domain::entities::{NewProjectRole, ProjectRole};
 use planner_domain::enums::Role;
 use planner_domain::ids::{ProjectId, ProjectRoleId, UserId};
@@ -17,6 +20,7 @@ use crate::backend::MariaDb;
 use crate::error_map::map_error;
 use crate::pool::RuntimePool;
 use crate::repositories::base::central::project_roles::{self as base, Key, NewRef, Row, RowRef};
+use crate::repositories::base::{in_snapshot, known_total, name_pattern, total};
 use crate::validation::{self, Value, central::PROJECT_ROLES};
 
 /// The MariaDB repository of `planner`.`project_roles`.
@@ -78,6 +82,146 @@ fn check_project_user(project: ProjectId, user: UserId) -> Result<(), DataError>
         "user_id",
         Value::Unsigned(user.get().into()),
     )
+}
+
+/// The values that the conditions of a [`MemberFilter`] bind.
+#[derive(Debug, Clone, Copy)]
+struct MemberBinds<'a> {
+    project: u16,
+    role: Option<&'static str>,
+    user: Option<u32>,
+    pattern: Option<&'a str>,
+    nothing: bool,
+}
+
+impl<'a> MemberBinds<'a> {
+    /// The values of `filter`, `pattern` being the pattern of its search.
+    ///
+    /// # Errors
+    ///
+    /// `DataError::InvalidValue` for a value that its column cannot hold (LA19).
+    fn new(filter: &MemberFilter, pattern: Option<&'a str>) -> Result<Self, DataError> {
+        let user = match filter.search {
+            Some(NameSearch::Id(id)) => Some(id.get()),
+            _ => None,
+        };
+        let project = filter.project.get();
+        validation::check(
+            &PROJECT_ROLES,
+            "project_id",
+            Value::Unsigned(project.into()),
+        )?;
+        if let Some(user) = user {
+            validation::check(&PROJECT_ROLES, "user_id", Value::Unsigned(user.into()))?;
+        }
+        Ok(Self {
+            project,
+            role: filter.role.map(Role::as_str),
+            user,
+            pattern,
+            nothing: matches!(filter.search, Some(NameSearch::Nothing)),
+        })
+    }
+}
+
+/// The statements of `list_members` (R1): the interval, then the count unless the interval gives
+/// the total. The rows of the project come through `uq_project_roles`, each with its user by primary
+/// key. The text searched is the name to display (FR-IDN-021), absent without one, and the `email`,
+/// under the collation of the user search (BR-ACC-004; web-api.md User search). The order is that of
+/// the user search (FR-ACC-028): `nameless_prefix` and the id order a user without a name.
+async fn members(
+    tx: &mut Tx<'_>,
+    binds: MemberBinds<'_>,
+    nameless_prefix: &str,
+    page: &PageRequest,
+) -> Result<Page<ProjectRole>, DataError> {
+    let MemberBinds {
+        project,
+        role,
+        user,
+        pattern,
+        nothing,
+    } = binds;
+    let rows = match page.order {
+        Order::Asc => {
+            sqlx::query_as!(
+                Row,
+                "SELECT t.`id` AS `id: u32`, t.`project_id`, t.`user_id` AS `user_id: u32`, t.`role` \
+                 FROM `planner`.`project_roles` AS t JOIN `planner`.`users` AS u ON u.`id` = t.`user_id` \
+                 WHERE t.`project_id` = ? AND (? IS NULL OR t.`role` = ?) AND (? IS NULL OR t.`user_id` = ?) \
+                 AND (? IS NULL OR COALESCE(u.`displayname`, u.`name`) COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
+                 OR u.`email` COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') AND NOT ? \
+                 ORDER BY COALESCE(u.`displayname`, u.`name`, CONCAT(?, u.`id`)) COLLATE utf8mb4_uca1400_ai_ci ASC, u.`id` ASC LIMIT ? OFFSET ?",
+                project,
+                role,
+                role,
+                user,
+                user,
+                pattern,
+                pattern,
+                pattern,
+                nothing,
+                nameless_prefix,
+                page.limit,
+                page.offset
+            )
+            .fetch_all(&mut **tx)
+            .await
+        }
+        Order::Desc => {
+            sqlx::query_as!(
+                Row,
+                "SELECT t.`id` AS `id: u32`, t.`project_id`, t.`user_id` AS `user_id: u32`, t.`role` \
+                 FROM `planner`.`project_roles` AS t JOIN `planner`.`users` AS u ON u.`id` = t.`user_id` \
+                 WHERE t.`project_id` = ? AND (? IS NULL OR t.`role` = ?) AND (? IS NULL OR t.`user_id` = ?) \
+                 AND (? IS NULL OR COALESCE(u.`displayname`, u.`name`) COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
+                 OR u.`email` COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') AND NOT ? \
+                 ORDER BY COALESCE(u.`displayname`, u.`name`, CONCAT(?, u.`id`)) COLLATE utf8mb4_uca1400_ai_ci DESC, u.`id` DESC LIMIT ? OFFSET ?",
+                project,
+                role,
+                role,
+                user,
+                user,
+                pattern,
+                pattern,
+                pattern,
+                nothing,
+                nameless_prefix,
+                page.limit,
+                page.offset
+            )
+            .fetch_all(&mut **tx)
+            .await
+        }
+    }
+    .map_err(map_error)?;
+    let count = if let Some(count) = known_total(page, rows.len()) {
+        count
+    } else {
+        sqlx::query_scalar!(
+            "SELECT CAST(COUNT(*) AS UNSIGNED) AS `total!: u64` \
+             FROM `planner`.`project_roles` AS t JOIN `planner`.`users` AS u ON u.`id` = t.`user_id` \
+             WHERE t.`project_id` = ? AND (? IS NULL OR t.`role` = ?) AND (? IS NULL OR t.`user_id` = ?) \
+             AND (? IS NULL OR COALESCE(u.`displayname`, u.`name`) COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
+             OR u.`email` COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') AND NOT ?",
+            project,
+            role,
+            role,
+            user,
+            user,
+            pattern,
+            pattern,
+            pattern,
+            nothing
+        )
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(map_error)?
+    };
+    Ok(Page {
+        items: rows.iter().map(entity).collect::<Result<_, _>>()?,
+        total: total(count)?,
+    })
 }
 
 impl IRepository for ProjectRoleRepository {
@@ -291,6 +435,65 @@ impl IProjectRoleRepository<MariaDb> for ProjectRoleRepository {
             .into_iter()
             .map(user_id)
             .collect()
+    }
+
+    async fn list_members(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        filter: &MemberFilter,
+        nameless_prefix: &str,
+        page: &PageRequest,
+    ) -> Result<Page<ProjectRole>, DataError> {
+        validation::check_limit(&PROJECT_ROLES, page.limit)?;
+        let pattern = name_pattern(filter.search.as_ref());
+        let binds = MemberBinds::new(filter, pattern.as_deref())?;
+        in_snapshot!(tx, self.pool, |tx| members(
+            tx,
+            binds,
+            nameless_prefix,
+            page
+        )
+        .await)
+    }
+
+    async fn count_members(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        filter: &MemberFilter,
+    ) -> Result<MemberCounts, DataError> {
+        let pattern = name_pattern(filter.search.as_ref());
+        let MemberBinds {
+            project,
+            role,
+            user,
+            pattern,
+            nothing,
+        } = MemberBinds::new(filter, pattern.as_deref())?;
+        // The conditions of `members`.
+        let query = sqlx::query!(
+            "SELECT CAST(COUNT(IF(t.`role` = 'owner', 1, NULL)) AS UNSIGNED) AS `owner!: u64`, \
+             CAST(COUNT(IF(t.`role` = 'member', 1, NULL)) AS UNSIGNED) AS `member!: u64`, \
+             CAST(COUNT(IF(t.`role` = 'viewer', 1, NULL)) AS UNSIGNED) AS `viewer!: u64` \
+             FROM `planner`.`project_roles` AS t JOIN `planner`.`users` AS u ON u.`id` = t.`user_id` \
+             WHERE t.`project_id` = ? AND (? IS NULL OR t.`role` = ?) AND (? IS NULL OR t.`user_id` = ?) \
+             AND (? IS NULL OR COALESCE(u.`displayname`, u.`name`) COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' \
+             OR u.`email` COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') AND NOT ?",
+            project,
+            role,
+            role,
+            user,
+            user,
+            pattern,
+            pattern,
+            pattern,
+            nothing
+        );
+        let counts = run!(query, tx, self.pool, fetch_one)?;
+        Ok(MemberCounts {
+            owner: total(counts.owner)?,
+            member: total(counts.member)?,
+            viewer: total(counts.viewer)?,
+        })
     }
 
     async fn list_owned_projects(

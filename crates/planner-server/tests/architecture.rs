@@ -1555,14 +1555,13 @@ fn no_template_tests_a_state_or_a_kind() {
         &found,
         &[
             // The colour of a badge, and a word beside a title.
-            "view.sprint.state().as_str() == \"active\" in fragments/sprint.html",
-            "view.sprint.state().as_str() == \"closed\" in fragments/sprint.html",
             "row.item.closeddt().is_some() in fragments/wi_row_body.html",
             "view.release.releaseddt().is_some() in fragments/release.html",
             // The date, where there is one.
             "item.closeddt().is_some() in fragments/wi_panel_main.html",
             "item.closeddt().is_some() in macros.html",
             "detail.item.closeddt().is_some() in wi_detail.html",
+            "let Some(releaseddt) = view.release.releaseddt() in releases.html",
             // The heading of the consent page, by the kind of token asked for.
             "view.kind.as_str() == \"setup-token\" in oauth_consent.html",
         ],

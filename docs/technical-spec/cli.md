@@ -45,6 +45,8 @@ The `planner` binary is a client of [`/api/v1`](web-api.md) whose primary user i
 | C28 | `board update` takes `--base <JSON>`, the member `base` of the board as last read ([web-api.md](web-api.md#decisions) W26), sent as given: its JSON, or its text when it is no JSON, which the server refuses. clap does not require it. | FR-KBN-083. That it is required is a rule of the business layer, so the server refuses its absence (FR-PLT-034, C15). | P, rmp #299 (`base` mandatory: coordinator default, OQ-242) |
 | C29 | `board add-column <BOARD> --column-tag <TAG>`, `board remove-column <BOARD> --column <ID>`, `board move-column <BOARD> --column <ID> --anchor <ID> --place before\|after`; each prints the board, asks for no confirmation and takes no `--base`. | FR-KBN-070, FR-KBN-084. `--column-tag` as in `board create`, `--column` as in `board wip-limit`, `--anchor` and `--place` as in `board move`. | P, rmp #299 (the operations: U, 2026-12-28, OQ-239; no confirmation: coordinator default, OQ-243) |
 | C30 | The start of a command that connects over TLS costs no more than about the CPU of `curl`: AWS-LC is built without CPU jitter entropy ([security.md](security.md#random-source-of-tls) SE18). The system's root certificates are still read and parsed at each start. | Every command is a new process, so an agent pays the start each time. The jitter measurement was 86 % of the CPU samples of a command on macOS; without it, a command fell from 62.5 ms to 4.8 ms of CPU on a Raspberry Pi 5 (`curl`: 13.1 ms), from 28.0 ms to 3.1 ms on an aarch64 Linux virtual machine and from 25.9 ms to 4.2 ms on macOS [S178]. Reading the Linux system store costs 1.3 ms more than one root file, because the bundle and the directory are both read; reading only the bundle would stop trusting a root present only in the directory, so it is rejected. | P, rmp #305 |
+| C31 | `sprint list` and `release list` take `--state <STATE>` and `--search <TEXT>` ([Sprint and Release list options](#sprint-and-release-list-options)). | FR-CLI-027. The names of `wi list`, so an agent that knows one knows the others. | Coordinator default, OQ-271 |
+| C32 | `tag list` takes `--type <TYPE>` and `--search <TEXT>`, and `member list` `--role <ROLE>` and `--search <TEXT>` ([Tag and member list options](#tag-and-member-list-options)). | FR-CLI-028. As C31. `member search` stays apart: it finds whom to add, among every active user. | Coordinator default, OQ-281 |
 
 ## Command map
 
@@ -53,12 +55,12 @@ Each project-scoped command takes `--project <name>`. The set equals FR-CLI-005 
 | Noun | Verbs | API resource |
 |------|-------|--------------|
 | `project` | `list`, `show`, `update` (`--desc`) | `/projects`, `/projects/{p}` |
-| `member` | `list` (every role; items `{"user": {"id", "display"}, "email", "role"}`, FR-ACC-027), `search` (`--q`; prints `{"items", "more"}`), `add`, `set-role`, `remove` (`--user <USER>`: user `id` or `email`, C18) | `/projects/{p}/members`, `/projects/{p}/user-search` (FR-ACC-019, FR-ACC-020) |
+| `member` | `list` (`--role`, `--search`, C32; every role; items `{"user": {"id", "display"}, "email", "role"}`, FR-ACC-027), `search` (`--q`; prints `{"items", "more"}`), `add`, `set-role`, `remove` (`--user <USER>`: user `id` or `email`, C18) | `/projects/{p}/members`, `/projects/{p}/user-search` (FR-ACC-019, FR-ACC-020) |
 | `wi` | `list` (the [filter options](#filter-options), C24, FR-VIEW-035…046), `show`, `create` (`--assignee <USER>`, C23, FR-WI-038; `--tag <TAG>` repeatable, C25, FR-WI-039), `update` (no `--kind`: the kind never changes, FR-WI-010; no `--assignee`, C23), `bulk-edit` (C27, [Bulk commands](#bulk-commands)), `delete`, `close`, `reopen`, `tag`, `untag` (`--tag <TAG>`, C17), `block`, `unblock`, `assign <id> --user <USER>`, `unassign <id>` (C23; print the Work Item, FR-WI-028) | `/projects/{p}/workitems…` |
 | `comment` | `list` (`--wi`), `show`, `add`, `edit <id>` (`--text` or `--text-file`, one required; no `--kind`: a comment's type is fixed at creation, user decision 2026-12-04), `delete` | `…/comments` |
-| `tag` | `list`, `show <TAG>`, `create`, `update <TAG>`, `delete <TAG>` (C17) | `/projects/{p}/tags` |
-| `sprint` | `list`, `show`, `create`, `update`, `delete`, `activate`, `close`, `assign <id> --wi <ID>…`, `unassign <id> --wi <ID>…` (`--wi` repeatable, at least one; sent as `wiids` in the given order, repeats included, so the server refuses them; [Bulk commands](#bulk-commands)) | `/projects/{p}/sprints`, `…/sprints/{id}/assign`, `…/unassign` ([bulk edit](web-api.md#bulk-edit)) |
-| `release` | `list`, `show`, `create`, `update` (no `--releaseddt`: only `release` sets it, FR-REL-013, FR-REL-014, FR-REL-019), `delete`, `release`, `assign <id> --wi <ID>…`, `unassign <id> --wi <ID>…` (as for `sprint`) | `/projects/{p}/releases`, `…/releases/{id}/assign`, `…/unassign` |
+| `tag` | `list` (`--type`, `--search`, C32), `show <TAG>`, `create`, `update <TAG>`, `delete <TAG>` (C17) | `/projects/{p}/tags` |
+| `sprint` | `list` (`--state`, `--search`, C31), `show`, `create`, `update`, `delete`, `activate`, `close`, `assign <id> --wi <ID>…`, `unassign <id> --wi <ID>…` (`--wi` repeatable, at least one; sent as `wiids` in the given order, repeats included, so the server refuses them; [Bulk commands](#bulk-commands)) | `/projects/{p}/sprints`, `…/sprints/{id}/assign`, `…/unassign` ([bulk edit](web-api.md#bulk-edit)) |
+| `release` | `list` (`--state`, `--search`, C31), `show`, `create`, `update` (no `--releaseddt`: only `release` sets it, FR-REL-013, FR-REL-014, FR-REL-019), `delete`, `release`, `assign <id> --wi <ID>…`, `unassign <id> --wi <ID>…` (as for `sprint`) | `/projects/{p}/releases`, `…/releases/{id}/assign`, `…/unassign` |
 | `board` | `list`, `show` (the [filter options](#filter-options) without `--state`; columns with `count`, `wip_limit`, `wip_exceeded`), `cards` (`--column`, the filter options without `--state`, `--limit`, `--offset`; C24, FR-KBN-034), `wip-limit <BOARD> --column <ID> (--limit <N> \| --clear)` (C25, FR-KBN-036; prints the board as `board list` gives it), `create`, `update` (`--base <JSON>`, C28; `--name`; `--column-tag <TAG>`, repeatable, C17, or `--clear-column-tags`), `add-column`, `remove-column`, `move-column` (C29), `delete`, `move <id> --wi --to [--from] [--anchor <wiid> --place before\|after]` (`--from` optional: without it the server uses the card's column, FR-KBN-029, and refuses an ambiguous one, FR-KBN-030; positioned move, FR-KBN-026; `--anchor` and `--place` both or neither; neither: bottom of the column, FR-KBN-021; prints the moved Work Item, FR-KBN-028), `reorder` (`--column`, `--wi` repeatable; or one `--wi` with `--place start\|end`, C25, FR-KBN-043) | `/projects/{p}/boards…` ([board column pages](web-api.md#board-column-pages)) |
 | `gantt` | `show` (`--sprint`, `--release`) | `/projects/{p}/gantt` |
 | `audit` | `list` | `/projects/{p}/audit` |
@@ -347,6 +349,34 @@ C24. FR-CLI-001, FR-VIEW-035…046, FR-KBN-034. `wi list`, `board show` and `boa
 - `gantt show` keeps `--sprint <ID>` and `--release <ID>` (FR-VIEW-006): ids only.
 - Shapes: `board show` prints the board read with each column's `count`, `wip_limit` and `wip_exceeded` (W22, FR-CLI-001); `board list` prints each column's `wip_limit` and `wip_exceeded`.
 - `planner schema`: each filter option carries `repeatable: true`, its type (`USER`, `TAG`, `SPRINT`, `RELEASE`, `KIND`, `PARENT`, `STATE`, `TEXT`), `allowed_values` for kinds and states, and `special_values`, the literals the field takes; the convention `filter` (kept when a selected command takes a filter option) states: options of different keys and the free text combine with AND; `--x` is "is", `--not-x` "is not one of", `--or-x` "is one of"; repeated `--tag` means every tag given; at most 20 tokens and 50 values per option; `None` and `Any` only with the plain option and alone.
+
+### Sprint and Release list options
+
+C31. FR-CLI-027, FR-SPR-039, FR-REL-031. `sprint list` and `release list` take the [Sprint and Release filter](web-api.md#sprint-and-release-filter), before the page parameters, `state` first:
+
+| Option | Key sent | Value |
+|--------|----------|-------|
+| `--state <STATE>` | `state` | `sprint list`: `planned`, `active` or `closed`; `release list`: `unreleased` or `released`; exact letter case |
+| `--search <TEXT>` | `search` | Text in the `name`, letter case ignored, accents not; `#<id>` selects that Sprint or Release |
+
+- Both combine with AND. The values are sent as given, a repeated option included, and the server judges them (FR-PLT-034): the same value twice counts once, two different ones are `SINGLE_VALUE`, and a state outside the list is `MALFORMED`, the `detail` stating the states accepted. Both commands declare these codes with `VALIDATION_FAILED`.
+- The states listed in the help come from `planner_api_types::limits` (`SPRINT_STATES`, `RELEASE_STATES`; LA36).
+- `planner schema`: as the filter options above (`STATE` with `allowed_values`, `TEXT`); the convention `filter` states what these two commands take.
+
+### Tag and member list options
+
+C32. FR-CLI-028, FR-TAG-022, FR-ACC-028. `tag list` and `member list` take the [Tag and member filter](web-api.md#tag-and-member-filter), before the page parameters, `type` or `role` first:
+
+| Command | Option | Key sent | Value |
+|---------|--------|----------|-------|
+| `tag list` | `--type <TYPE>` | `type` | `simple` or `scoped`; exact letter case |
+| `tag list` | `--search <TEXT>` | `search` | Text in the written form, `name` or `name::value`, letter case ignored; `#<id>` selects that tag |
+| `member list` | `--role <ROLE>` | `role` | `owner`, `member` or `viewer`; exact letter case |
+| `member list` | `--search <TEXT>` | `search` | Text in the name to display or in the `email`, letter case and accents ignored; `#<id>` selects the member with that user `id` |
+
+- The values are sent, judged and refused as those of the [Sprint and Release list options](#sprint-and-release-list-options), with the same declared codes.
+- The help states what tells these lists from the others: `--search` of `member list` ignores accents; its `--order` is that of the names to display, as `member search` orders them, and that of `tag list` is `name`, then `value`, neither by id; `member list --search` looks among the members of the project, for every role, and `member search` among every active user of the platform, for the `owner`.
+- The values listed in the help come from `planner_api_types::limits` (`TAG_TYPES`, `ROLES`; LA36). In `planner schema` the two fields have the types `TYPE` and `ROLE`, with `allowed_values`; the `--role` of `member add` and `member set-role` stays an `enum`.
 
 ## Help content
 

@@ -249,7 +249,8 @@ pub fn operations() -> Vec<Operation> {
             &[],
             "access.list_members",
         )
-        .input(Input::Pages),
+        .input(Input::FilteredPages)
+        .extra(member_filters()),
         operation(
             "Add a member",
             ("POST", "/projects/{p}/members"),
@@ -469,7 +470,8 @@ pub fn operations() -> Vec<Operation> {
             &[],
             "tags.list_tags",
         )
-        .input(Input::Pages),
+        .input(Input::FilteredPages)
+        .extra(tag_filters()),
         operation(
             "Create a tag",
             ("POST", "/projects/{p}/tags"),
@@ -505,7 +507,8 @@ pub fn operations() -> Vec<Operation> {
             &[],
             "sprints.list_sprints",
         )
-        .input(Input::Pages),
+        .input(Input::FilteredPages)
+        .extra(planning_filters()),
         operation(
             "Create a Sprint",
             ("POST", "/projects/{p}/sprints"),
@@ -551,7 +554,8 @@ pub fn operations() -> Vec<Operation> {
             &[],
             "releases.list_releases",
         )
-        .input(Input::Pages),
+        .input(Input::FilteredPages)
+        .extra(planning_filters()),
         operation(
             "Create a Release",
             ("POST", "/projects/{p}/releases"),
@@ -728,6 +732,130 @@ fn no_colour() -> Extra {
         "name=bug&color=%231122aa&color_none=1",
         r#"{"name":"bug","color":null}"#,
     )
+}
+
+/// The filter of the Sprint list and of the Release list, beside what [`Input::FilteredPages`] tries:
+/// each state of both, a state that no list has, and what FR-SPR-039 refuses. The business layer
+/// tells them apart, so both lists try them all.
+fn planning_filters() -> Vec<Extra> {
+    vec![
+        Extra::query("state", "planned", "state=planned"),
+        Extra::query("state", "active", "state=active"),
+        Extra::query("state", "closed", "state=closed"),
+        Extra::query("state", "unreleased", "state=unreleased"),
+        Extra::query("state", "released", "state=released"),
+        Extra::query("state", "in capitals", "state=PLANNED"),
+        Extra::query("state", "with a space after it", "state=planned%20"),
+        Extra::query("state", "nothing and a value", "state=&state=planned"),
+        Extra::query("search", "an id and spaces", "search=%20%232%20"),
+        Extra::query("search", "accents", "search=Vers%C3%A3o"),
+        Extra::query("state and search", "a Sprint", "state=planned&search=pay"),
+        Extra::query(
+            "state and search",
+            "a Release",
+            "state=unreleased&search=pay",
+        ),
+        Extra::query(
+            "state and search",
+            "twice each",
+            "state=planned&search=a&search=b&state=active",
+        ),
+        Extra::query(
+            "state and search",
+            "the same twice each",
+            "state=planned&search=pay&state=planned&search=pay",
+        ),
+        Extra::query("state", "with another operator", "not%5Bstate%5D=planned"),
+        Extra::query("search", "with an operator", "not%5Bsearch%5D=pay"),
+        Extra::query("name", UNKNOWN, "name=pay"),
+        Extra::query(
+            "state and search",
+            "of a Sprint, with an order and a limit",
+            "state=planned&search=pay&limit=10&order=desc",
+        ),
+        Extra::query(
+            "state and search",
+            "of a Release, with an order and a limit",
+            "state=unreleased&search=pay&limit=10&order=desc",
+        ),
+        Extra::query("search", "the id of the fixture", "search=%232"),
+    ]
+}
+
+/// The filter of the tag list, beside what [`Input::FilteredPages`] tries: each type, and what
+/// FR-TAG-022 refuses.
+fn tag_filters() -> Vec<Extra> {
+    vec![
+        Extra::query("type", "simple", "type=simple"),
+        Extra::query("type", "scoped", "type=scoped"),
+        Extra::query("type", "in capitals", "type=SCOPED"),
+        Extra::query("type", "nothing", "type="),
+        Extra::query("type", "nothing and a value", "type=&type=simple"),
+        Extra::query("type", "with a space after it", "type=simple%20"),
+        Extra::query("type", "with another operator", "not%5Btype%5D=simple"),
+        Extra::query("type", "one of", "or%5Btype%5D=simple"),
+        Extra::query("search", "a written form", "search=prio%3A%3A1"),
+        Extra::query("search", "an id and spaces", "search=%20%232%20"),
+        Extra::query("search", "with an operator", "not%5Bsearch%5D=prio"),
+        Extra::query("search", "the id of the fixture", "search=%232"),
+        Extra::query("type and search", "a tag", "type=scoped&search=prio"),
+        Extra::query(
+            "type and search",
+            "twice each",
+            "type=simple&search=a&search=b&type=scoped",
+        ),
+        Extra::query(
+            "type and search",
+            "the same twice each",
+            "type=scoped&search=prio&type=scoped&search=prio",
+        ),
+        Extra::query(
+            "type and search",
+            "with an order and a limit",
+            "type=scoped&search=prio&limit=10&order=desc",
+        ),
+        Extra::query("name", UNKNOWN, "name=prio"),
+        Extra::query("role", UNKNOWN, "role=owner"),
+    ]
+}
+
+/// The filter of the member list, beside what [`Input::FilteredPages`] tries: each role, and what
+/// FR-ACC-028 refuses.
+fn member_filters() -> Vec<Extra> {
+    vec![
+        Extra::query("role", "owner", "role=owner"),
+        Extra::query("role", "member", "role=member"),
+        Extra::query("role", "viewer", "role=viewer"),
+        Extra::query("role", "in capitals", "role=OWNER"),
+        Extra::query("role", "nothing", "role="),
+        Extra::query("role", "nothing and a value", "role=&role=owner"),
+        Extra::query("role", "with a space after it", "role=owner%20"),
+        Extra::query("role", "with another operator", "not%5Brole%5D=owner"),
+        Extra::query("role", "one of", "or%5Brole%5D=owner"),
+        Extra::query("search", "accents", "search=JOS%C3%89"),
+        Extra::query("search", "an e-mail address", "search=ana%40example.com"),
+        Extra::query("search", "an id and spaces", "search=%20%232%20"),
+        Extra::query("search", "with an operator", "not%5Bsearch%5D=ana"),
+        Extra::query("search", "the id of the fixture", "search=%232"),
+        Extra::query("role and search", "a member", "role=owner&search=ana"),
+        Extra::query(
+            "role and search",
+            "twice each",
+            "role=owner&search=a&search=b&role=viewer",
+        ),
+        Extra::query(
+            "role and search",
+            "the same twice each",
+            "role=owner&search=ana&role=owner&search=ana",
+        ),
+        Extra::query(
+            "role and search",
+            "with an order and a limit",
+            "role=owner&search=ana&limit=10&order=desc",
+        ),
+        Extra::query("email", UNKNOWN, "email=ana"),
+        Extra::query("type", UNKNOWN, "type=simple"),
+    ]
 }
 
 fn sprint_fields() -> Vec<Field> {
@@ -1117,6 +1245,9 @@ pub const ONE_PATH_ONLY: &[OnePathOnly] = &[
                       follows is an operation above",
         routes: &[
             ("GET", "/projects/{p}/edit"),
+            ("GET", "/projects/{p}/members/new"),
+            // Asks `access.get_member`, which no shared route does (FR-ACC-033).
+            ("GET", "/projects/{p}/members/{user_id}/edit"),
             ("GET", "/projects/{p}/workitems/new"),
             ("GET", "/projects/{p}/workitems/{id}/panel"),
             ("GET", "/projects/{p}/workitems/{id}/panel/{section}"),

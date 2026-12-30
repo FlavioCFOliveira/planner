@@ -2,31 +2,15 @@
 source: crates/planner-web/tests/templates.rs
 expression: "html::normalise(&out)"
 ---
-<tr>
-<td>priority</td>
-<td class="text-secondary">high</td>
-<td><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></td>
-<td class="text-secondary"><span class="badge badge-dot" style="background-color: #007ACC"></span> #007ACC</td>
-<td class="text-secondary"></td><td>
-<div class="btn-list flex-nowrap">
-<button type="button" class="btn btn-sm" hx-get="/projects/demo/tags/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-tag-2">Delete</button>
-<div class="modal modal-blur fade" id="delete-tag-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-tag-2-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-2-title">Delete this tag?</h3>
-<div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
+<li class="wi-row" data-plan-row tabindex="0" aria-labelledby="tag-row-2-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="tag-row-2-title" data-card-title><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#2</span></div>
 </div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/demo/tags/2" hx-target="closest tr" hx-swap="outerHTML">Delete this tag</button></div>
+<div class="wi-row-meta"><span class="wi-row-item"><span class="badge badge-dot" style="background-color: #007ACC"></span>#007ACC</span><div class="btn-list plan-row-actions"><button type="button" class="btn btn-sm" data-row-edit hx-get="/projects/demo/tags/2/edit" hx-target="#tag-dialog-slot" hx-swap="innerHTML" aria-label="Edit priority::high">Edit</button>
+<button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-tag-delete-2" aria-label="Delete priority::high">Delete</button></div>
 </div>
 </div>
-</div>
-</div>
-</div>
-</div></div>
-</td></tr>
+</li>

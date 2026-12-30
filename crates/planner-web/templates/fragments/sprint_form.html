@@ -1,47 +1,20 @@
-{%- if let Some(s) = sprint %}
+{#- The edit form of a Sprint on its item page, in place of its row (FR-PLT-014); the Sprint list has
+    `fragments/sprint_dialog.html`. -#}
 <tr class="edit" data-restore><td colspan="6">
-<form novalidate class="card card-sm sprint-form" hx-patch="/projects/{{ project.name.as_str() }}/sprints/{{ s.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
+<form novalidate class="card card-sm sprint-form" hx-patch="/projects/{{ project.name.as_str() }}/sprints/{{ sprint.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">
 <div class="card-header">
 <h2 class="card-title">Edit Sprint</h2>
 </div>
-{%- else %}
-<form novalidate class="card mb-3 sprint-form" hx-post="/projects/{{ project.name.as_str() }}/sprints" hx-swap="none">
-<div class="card-header">
-<h2 class="card-title">New Sprint</h2>
-</div>
-{%- endif %}
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <div class="card-body">
-<div class="mb-3">
-<label class="form-label" for="sprint-name">Name</label>
-<input type="text" class="form-control" id="sprint-name" name="name" required value="{% if let Some(s) = sprint %}{{ s.name().as_str() }}{% endif %}">
-</div>
-<div class="mb-3">
-<label class="form-label" for="sprint-goal">Goal</label>
-<textarea class="form-control" id="sprint-goal" name="goal" rows="3">{% if let Some(s) = sprint %}{% if let Some(goal) = s.goal() %}{{ goal.as_str() }}{% endif %}{% endif %}</textarea>
-</div>
-<div class="row g-3">
-<div class="col-md-6">
-<label class="form-label" for="sprint-startdt">Start</label>
-<input type="date" class="form-control" id="sprint-startdt" name="startdt" required value="{% if let Some(s) = sprint %}{{ s.startdt()|utc_date }}{% endif %}">
-</div>
-<div class="col-md-6">
-<label class="form-label" for="sprint-enddt">End</label>
-<input type="date" class="form-control" id="sprint-enddt" name="enddt" required value="{% if let Some(s) = sprint %}{{ s.enddt()|utc_date }}{% endif %}">
-</div>
-</div>
+{%- let in_dialog = false %}
+{%+ include "fragments/sprint_fields.html" +%}
 </div>
 <div class="card-footer">
 <div class="btn-list justify-content-end">
-{%- if sprint.is_some() %}
 <button type="button" class="btn" data-cancel="restore">Cancel</button>
-{%- else %}
-<button type="button" class="btn" data-cancel="slot">Cancel</button>
-{%- endif %}
 <button type="submit" class="btn btn-primary">Save</button>
 </div>
 </div>
 </form>
-{%- if sprint.is_some() %}
 </td></tr>
-{%- endif %}

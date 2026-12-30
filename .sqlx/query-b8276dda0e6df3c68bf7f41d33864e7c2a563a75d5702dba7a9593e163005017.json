@@ -1,0 +1,82 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`id` AS `id: u32`, t.`project_id`, t.`user_id` AS `user_id: u32`, t.`role` FROM `planner`.`project_roles` AS t JOIN `planner`.`users` AS u ON u.`id` = t.`user_id` WHERE t.`project_id` = ? AND (? IS NULL OR t.`role` = ?) AND (? IS NULL OR t.`user_id` = ?) AND (? IS NULL OR COALESCE(u.`displayname`, u.`name`) COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR u.`email` COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') AND NOT ? ORDER BY COALESCE(u.`displayname`, u.`name`, CONCAT(?, u.`id`)) COLLATE utf8mb4_uca1400_ai_ci ASC, u.`id` ASC LIMIT ? OFFSET ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | AUTO_INCREMENT",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.project_roles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": {
+          "type": "Short",
+          "flags": "NOT_NULL | MULTIPLE_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 5
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.project_roles",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id: u32",
+        "type_info": {
+          "type": "Int24",
+          "flags": "NOT_NULL | MULTIPLE_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 8
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.project_roles",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "role",
+        "type_info": {
+          "type": "String",
+          "flags": "NOT_NULL | BINARY | ENUM | NO_DEFAULT_VALUE",
+          "collation": 224,
+          "max_size": 24
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.project_roles",
+            "name": "role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 12
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b8276dda0e6df3c68bf7f41d33864e7c2a563a75d5702dba7a9593e163005017"
+}

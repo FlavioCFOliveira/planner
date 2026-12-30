@@ -14,14 +14,14 @@ use crate::support_repo;
 
 use planner_data::capabilities::{ICreateRepository, IReadRepository, IUpdateRepository};
 use planner_data::page::{Order, PageRequest};
-use planner_data::query::{Condition, ReleaseState, Search, WorkItemQuery};
+use planner_data::query::{Condition, Search, WorkItemQuery};
 use planner_data::repositories::{IBoardCardRepository, IWorkItemRepository};
 use planner_data_mariadb::repositories::project::{
     BlockingRepository, BoardCardRepository, BoardColumnRepository, BoardRepository,
     WorkItemRepository, WorkItemTagRepository,
 };
 use planner_domain::entities::{Blocking, BoardColumn, NewBoard, ParentRef, WorkItemTag};
-use planner_domain::enums::{BoardColumnKind, WorkItemKind};
+use planner_domain::enums::{BoardColumnKind, ReleaseState, WorkItemKind};
 use planner_domain::ids::{BoardColumnId, UserId, WorkItemId};
 use planner_domain::values::{Name200, ProjectName, WipLimit};
 use support_repo::{

@@ -1,8 +1,6 @@
-//! The tag management page, its row fragments, the tag row and the tag form (FR-TAG-001…015;
-//! web-api.md W3, W7).
+//! The tag list, its row and its form dialog (FR-TAG-001…015, FR-TAG-022…027; web-api.md W3, W7).
 //!
-//! The structs borrow the domain `Tag`s as the services return them (LA28); the tag list is
-//! paged, a `ResultPage<Tag>` with the pagination block (business-outputs.md `TagOptions`). Tag controls follow
+//! The structs borrow the business outputs as the services return them (LA28). Tag controls follow
 //! `ProjectContext::can_write` (FR-TAG-011, LA29). The colour swatch is a Tabler status dot
 //! whose `style` attribute takes `Color`'s `Display` (`#RRGGBB`, FR-TAG-015), a typed value
 //! (security.md SE7, `style` attribute values).
@@ -13,13 +11,16 @@
 //! colour of a scoped tag's value part ([`value_color`]), without allocating.
 
 use askama::Template;
-use planner_business_contracts::dto::{ProjectContext, ResultPage};
+use planner_business_contracts::dto::{EmptyPlanningList, ProjectContext, TagListView};
 use planner_domain::entities::Tag;
+use planner_domain::enums::TagType;
 use planner_domain::values::Color;
 
+use super::filter_bar::{FieldBar, FieldListUrl, StateLink};
 use super::layout::PageCaller;
-use super::pagination::{ListAddress, ListAt, PageBlock};
-use super::urls::{ProjectUrl, project_url};
+use super::pagination::{ListAt, PageBlock};
+use super::urls::project_url;
+use crate::filter::{FieldQuery, ListField};
 
 /// The pill colour of a tag without a colour: `#737373`, Tabler's `--tblr-secondary`
 /// (gray-500), substituted before rendering (architecture.md A17, Tag without colour).
@@ -128,8 +129,19 @@ pub fn value_color(color: Color) -> ValueColor {
     }
 }
 
-/// `tags.html`: the tags of `/projects/{p}/tags` (name, value, the tag pill as its label,
-/// swatch, desc); "New tag" loading `…/tags/new` when `can_write` (FR-TAG-001…011).
+/// The canonical query of the filter applied to the tag list (FR-TAG-023).
+#[must_use]
+pub fn tag_query(list: &TagListView) -> FieldQuery<'_> {
+    FieldQuery {
+        field: ListField::Type,
+        value: list.tag_type.map(TagType::as_str),
+        search: list.search.as_deref(),
+    }
+}
+
+/// `tags.html`: the tag list of `/projects/{p}/tags`, as the Sprint list
+/// ([`super::planning::SprintsPage`]); "New tag" loads the dialog of `…/tags/new` when `can_write`
+/// (FR-TAG-022…026; LA29).
 #[derive(Debug, Template)]
 #[template(path = "tags.html")]
 pub struct TagsPage<'a> {
@@ -137,29 +149,57 @@ pub struct TagsPage<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The page shown of the project's tags.
-    pub page: &'a ResultPage<Tag>,
+    /// The page of tags, the filter as applied and the counts of the selector.
+    pub list: &'a TagListView,
     /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
 impl TagsPage<'_> {
-    /// The pagination block of the list (FR-PLT-027).
+    /// The filter bar, whose links keep the order and the page size (FR-TAG-023).
     #[must_use]
-    pub const fn block(&self) -> PageBlock<ListAddress<ProjectUrl<'_>, &'static str>> {
-        PageBlock::list(
+    pub fn bar(&self) -> FieldBar<'_> {
+        FieldBar::new(
             project_url(&self.project.name, "/tags"),
-            "",
+            tag_query(self.list),
+            TagType::LITERALS,
             self.at,
-            self.page,
         )
+    }
+
+    /// The selector: `Simple`, `Scoped` and `All` (FR-TAG-023).
+    #[must_use]
+    pub fn states(&self) -> [StateLink<FieldListUrl<'_>>; 3] {
+        let bar = self.bar();
+        [
+            bar.link(Some(TagType::Simple.as_str()), self.list.simple),
+            bar.link(Some(TagType::Scoped.as_str()), self.list.scoped),
+            bar.link(None, self.list.all),
+        ]
+    }
+
+    /// The list in the other order (FR-TAG-023).
+    #[must_use]
+    pub fn other_order(&self) -> FieldListUrl<'_> {
+        self.bar().other_order()
+    }
+
+    /// Why the page has no row, as the business layer says; `None` when it has rows (FR-TAG-023).
+    #[must_use]
+    pub const fn empty(&self) -> Option<EmptyPlanningList> {
+        self.list.empty
+    }
+
+    /// The pagination block of the list, whose links keep the filter and the order (FR-PLT-027).
+    #[must_use]
+    pub fn block(&self) -> PageBlock<FieldListUrl<'_>> {
+        self.bar().block(&self.list.page)
     }
 }
 
-/// `fragments/tag_row.html`: one tag, the response to
-/// `PATCH /projects/{p}/tags/{id}` and `GET /projects/{p}/tags/{id}`; edit and delete when
-/// `can_write` (FR-TAG-009, FR-TAG-010, FR-TAG-011). The delete form is an `hx-delete` form,
-/// covered by the `X-CSRF-Token` header alone (security.md CSRF step 2), so it takes no token.
+/// `fragments/tag_row.html`: one row of the tag list, which `tags.html` includes, and the response to
+/// `GET /projects/{p}/tags/{id}`; edit and delete when `can_write` (FR-TAG-009, FR-TAG-010,
+/// FR-TAG-011, FR-TAG-024). The confirm dialog of the deletion is in the page.
 #[derive(Debug, Template)]
 #[template(path = "fragments/tag_row.html")]
 pub struct TagRow<'a> {
@@ -179,13 +219,13 @@ pub struct TagMatches<'a> {
     pub tags: &'a [Tag],
 }
 
-/// `fragments/tag_form.html`: the create form of `…/tags/new` (`tag` = `None`) and the edit
-/// form of `…/tags/{id}/edit`, which takes the place of the tag's row: name, value, colour,
-/// desc (FR-TAG-002, FR-TAG-009). The colour is a colour well with the "No colour" checkbox
-/// `color_none` (web-api.md W7, Tag colour).
+/// `fragments/tag_dialog.html`: a dialog of the tag list, the create form of `…/tags/new` (`tag` =
+/// `None`) and the edit form of `…/tags/{id}/edit`: name, value, colour, desc (FR-TAG-002,
+/// FR-TAG-009, FR-TAG-026). The colour is a colour well with the "No colour" checkbox `color_none`
+/// (web-api.md W7, Tag colour).
 #[derive(Debug, Template)]
-#[template(path = "fragments/tag_form.html")]
-pub struct TagForm<'a> {
+#[template(path = "fragments/tag_dialog.html")]
+pub struct TagDialog<'a> {
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
     /// The tag to edit; `None` for the create form.
@@ -194,7 +234,7 @@ pub struct TagForm<'a> {
     pub csrf_token: &'a str,
 }
 
-impl TagForm<'_> {
+impl TagDialog<'_> {
     /// True when the "No colour" checkbox starts checked: always on the create form, and on the
     /// edit form of a tag without a colour (web-api.md W7, Tag colour).
     #[must_use]
@@ -203,7 +243,7 @@ impl TagForm<'_> {
     }
 }
 
-crate::render_size!(TagsPage<'_>, TagRow<'_>, TagMatches<'_>, TagForm<'_>);
+crate::render_size!(TagsPage<'_>, TagRow<'_>, TagMatches<'_>, TagDialog<'_>);
 
 #[cfg(test)]
 mod tests {

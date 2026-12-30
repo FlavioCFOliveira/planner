@@ -20,14 +20,14 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{FilterInput, PageInput};
+use planner_business_contracts::dto::{FilterInput, PageInput, PlanningListInput};
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::auth::ApiCaller;
 use crate::error::{ApiError, PresentationCode, PresentationRefusal, request_id_in};
-use crate::filter::{self, PageParams};
+use crate::filter::{self, API_LIST_KEYS, PageParams};
 use crate::http::p6_request_parsing::no_parameter;
 use crate::http::p7_request_id::RequestId;
 
@@ -124,6 +124,27 @@ impl<S> Api<S> {
                     .with_detail(format!("The parameter `{key}` is given more than once.")),
                 self.request_id.clone(),
             )
+        })
+    }
+
+    /// The input of the lists of Sprints, Releases, tags and members: every parameter but those of
+    /// the page is the filter, passed on as given for the business layer to accept or refuse
+    /// (web-api.md Sprint and Release filter, Tag and member filter; FR-SPR-038, FR-SPR-039,
+    /// FR-REL-031, FR-TAG-022, FR-ACC-028).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::split`].
+    pub fn planning_list(&self, query: ApiFilterQuery) -> ApiResult<PlanningListInput> {
+        let (filter, page) = self.split(query, API_LIST_KEYS)?;
+        Ok(PlanningListInput {
+            filter,
+            page: PageInput {
+                limit: page.limit,
+                offset: page.offset,
+                page: None,
+                order: page.order,
+            },
         })
     }
 }

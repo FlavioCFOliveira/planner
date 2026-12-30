@@ -29,7 +29,8 @@ use planner_domain::values::ProjectName;
 use super::activity::{
     ACTIVITY, ACTIVITY_LIMIT, ACTIVITY_ORDER, ACTIVITY_PAGE, Activity, ActivityAt, show_param,
 };
-use super::filter_bar::FilterBar;
+use super::boards::capitalised;
+use super::filter_bar::{FilterBar, StateLink};
 use super::filters;
 use super::layout::PageCaller;
 use super::messages::error_message;
@@ -80,19 +81,6 @@ pub const WORK_ITEM_KINDS: [(WorkItemKind, &str); 8] = [
 
 /// The address of a page of the Work Item list: the canonical filter, then the order.
 pub type WorkItemListUrl<'a> = ListAddress<ProjectUrl<'a>, Canonical<'a>>;
-
-/// One link of the state selector of the Work Item list (FR-VIEW-052).
-#[derive(Debug, Clone, Copy)]
-pub struct StateLink<'a> {
-    /// `Open`, `Closed` or `All`.
-    pub label: &'static str,
-    /// The Work Items it shows under the other tokens of the filter.
-    pub count: u64,
-    /// The list shown is this one.
-    pub current: bool,
-    /// The list with the `state` token replaced, at its first page.
-    pub href: WorkItemListUrl<'a>,
-}
 
 /// The state that the `state` token of `filter` asks for; `None` without one.
 fn filter_state(filter: &AppliedFilter) -> Option<WorkItemState> {
@@ -184,7 +172,7 @@ impl WorkItemList<'_> {
 
     /// The state selector: `Open`, `Closed` and `All`, which counts both (FR-VIEW-052).
     #[must_use]
-    pub fn states(&self) -> [StateLink<'_>; 3] {
+    pub fn states(&self) -> [StateLink<WorkItemListUrl<'_>>; 3] {
         let shown = filter_state(&self.rows.filter);
         let (open, closed) = (u64::from(self.rows.open), u64::from(self.rows.closed));
         let all = u64::from(self.rows.all);
@@ -194,7 +182,7 @@ impl WorkItemList<'_> {
             ("All", all, None),
         ]
         .map(|(label, count, state)| StateLink {
-            label,
+            label: capitalised(label),
             count,
             current: shown == state,
             href: self.url(
@@ -204,21 +192,10 @@ impl WorkItemList<'_> {
         })
     }
 
-    /// True when the newest Work Items come first (`order=desc`).
-    #[must_use]
-    pub const fn newest_first(&self) -> bool {
-        matches!(self.at.order, Some(ListOrder::Desc))
-    }
-
     /// The first page of the list in the other order, under the same filter (FR-VIEW-053).
     #[must_use]
     pub const fn other_order(&self) -> WorkItemListUrl<'_> {
-        let order = if self.newest_first() {
-            ListOrder::Asc
-        } else {
-            ListOrder::Desc
-        };
-        self.url(canonical(&self.rows.filter), Some(order))
+        self.url(canonical(&self.rows.filter), Some(self.at.other_order()))
     }
 
     /// The list with the `state` token left out: `Show all` of the empty state.

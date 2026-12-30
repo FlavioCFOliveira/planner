@@ -47,7 +47,7 @@ impl RowContext {
             repositories.sprints(),
             Some(&mut *tx),
             name,
-            &SprintFilter {},
+            &SprintFilter::default(),
         )
         .await?;
         Ok(Self::new(&sprints, today))

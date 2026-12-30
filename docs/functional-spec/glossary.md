@@ -139,7 +139,7 @@ A Work Item type: a software component that delivers clear value to the end user
 
 ### Filter token
 
-One condition of the filter shared by the Work Item list and Kanban boards: a field (such as `assignee` or `tag`), an operator (`=` is, `!=` is not one of, `||` is one of) and one or more values, which may be special values such as `None`, `Any`, `Me` or `Current`. A filter combines its tokens and an optional free text with AND. See [project-views.md](project-views.md#work-item-filter).
+One condition of the filter shared by the Work Item list and Kanban boards: a field (such as `assignee` or `tag`), an operator (`=` is, `!=` is not one of, `||` is one of) and one or more values, which may be special values such as `None`, `Any`, `Me` or `Current`. A filter combines its tokens and an optional free text with AND. On the WEBSITE, the filter bars of the Sprint list and of the Release list also show their `state` as a token, and those of the tag list and of the member list their `type` and their `role`; each is part of the filter of its own list, with its own values. See [project-views.md](project-views.md#work-item-filter), [sprints.md](sprints.md#sprint-list), [releases.md](releases.md#release-list), [tags.md](tags.md#tag-list) and [actors-and-roles.md](actors-and-roles.md#member-list).
 
 ### Focus mode
 
@@ -159,7 +159,7 @@ A Work Item type: an item that blocks the progress of the team's work. It is not
 
 ### Item page
 
-A project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint, a Release or a tag. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher); for the item page of a Work Item, also called the Work Item page, see [project-views.md](project-views.md#work-item-page).
+A project page that shows one entity of the project designated by its identifier, such as a Work Item, a board, a Sprint or a Release. A tag and a member have no item page. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher); for the item page of a Work Item, also called the Work Item page, see [project-views.md](project-views.md#work-item-page).
 
 ### Kanban board
 

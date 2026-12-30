@@ -58,10 +58,10 @@ expression: "html::normalise(&out)"
 <a class="nav-link" href="/projects/demo/gantt"><span class="nav-link-icon"><span class="icon ti ti-chart-bar" aria-hidden="true"></span></span><span class="nav-link-title">Gantt</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/demo/sprints"><span class="nav-link-icon"><span class="icon ti ti-run" aria-hidden="true"></span></span><span class="nav-link-title">Sprints</span></a>
+<a class="nav-link" href="/projects/demo/sprints?order=desc"><span class="nav-link-icon"><span class="icon ti ti-run" aria-hidden="true"></span></span><span class="nav-link-title">Sprints</span></a>
 </li>
 <li class="nav-item">
-<a class="nav-link" href="/projects/demo/releases"><span class="nav-link-icon"><span class="icon ti ti-package" aria-hidden="true"></span></span><span class="nav-link-title">Releases</span></a>
+<a class="nav-link" href="/projects/demo/releases?order=desc"><span class="nav-link-icon"><span class="icon ti ti-package" aria-hidden="true"></span></span><span class="nav-link-title">Releases</span></a>
 </li>
 <li class="nav-item active">
 <a class="nav-link" href="/projects/demo/tags" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-tags" aria-hidden="true"></span></span><span class="nav-link-title">Tags</span></a>
@@ -79,108 +79,57 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 <div class="page-wrapper">
-<main id="content" class="d-flex flex-column flex-fill"><div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">demo</div>
-<h1 class="page-title">Tags</h1>
-</div><div class="col-auto ms-auto d-print-none">
-<div class="btn-list">
-<button type="button" class="btn btn-primary" hx-get="/projects/demo/tags/new" hx-target="#tag-form-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New tag</button>
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-body">
+<div class="container-fluid">
+<div id="errors" tabindex="-1"></div><h1 class="visually-hidden">Tags</h1>
+<div class="board-topbar wi-list-topbar">
+<nav class="wi-list-states" aria-label="Type" data-wi-states><a class="btn" href="/projects/demo/tags?type=simple">Simple <span class="badge">0</span></a><a class="btn" href="/projects/demo/tags?type=scoped">Scoped <span class="badge">1</span></a><a class="btn active" href="/projects/demo/tags" aria-current="page">All <span class="badge">0</span></a></nav><form novalidate class="filter-bar" method="get" action="/projects/demo/tags" data-filter-bar>
+<div class="form-control filter-bar-box"><span class="icon ti ti-search" aria-hidden="true"></span><span class="filter-tokens" data-filter-tokens></span>
+<span class="tag filter-token filter-token-pending" data-filter-pending hidden><span class="filter-token-field" data-filter-pending-field></span><span class="filter-token-op" data-filter-pending-op></span></span>
+<input type="text" class="filter-bar-input" name="search" value="" data-filter-input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="filter-menu" aria-label="Search or filter results" autocomplete="off" placeholder="Search or filter results">
+<div class="dropdown-menu filter-bar-menu" id="filter-menu" role="listbox" data-filter-menu></div>
 </div>
-</div></div>
+<a class="btn btn-icon" href="/projects/demo/tags" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
+<button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
+<button type="reset" class="btn">Cancel</button>
+</form><div class="btn-list"><a class="btn" data-wi-order="asc" href="/projects/demo/tags?order=desc" aria-label="Order: name A to Z. Show name Z to A"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Name A to Z</a><button type="button" class="btn btn-primary" hx-get="/projects/demo/tags/new" hx-target="#tag-dialog-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New tag</button></div>
+</div><template data-filter-step="field"><h6 class="dropdown-header">Filter by</h6><button type="button" class="dropdown-item" data-filter-field="type" data-filter-label="Type"><span class="icon ti ti-tags me-2" aria-hidden="true"></span>Type</button></template>
+<template data-filter-step="op"><h6 class="dropdown-header">Type</h6><button type="button" class="dropdown-item" data-filter-op="eq" data-filter-label="="><span class="filter-token-op me-2">=</span>is</button></template>
+<template data-filter-step="value"><button type="button" class="dropdown-item" data-filter-value="simple" data-filter-key="type" data-filter-single><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">Type</span><span class="filter-token-op">=</span><span class="filter-token-value">simple</span><input type="hidden" name="type" value="simple"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter Type = simple"></button></span></template>simple</button><button type="button" class="dropdown-item" data-filter-value="scoped" data-filter-key="type" data-filter-single><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">Type</span><span class="filter-token-op">=</span><span class="filter-token-value">scoped</span><input type="hidden" name="type" value="scoped"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter Type = scoped"></button></span></template>scoped</button></template><div id="tag-dialog-slot" data-dialog-slot></div><section class="card wi-list" data-plan-list aria-label="Tags">
+<ul class="wi-rows" id="tag-rows"><li class="wi-row" data-plan-row tabindex="0" aria-labelledby="tag-row-1-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="tag-row-1-title" data-card-title><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#1</span><span class="plan-row-whole">A defect to fix.</span></div>
 </div>
-</div><div class="page-body">
-<div class="container-xl">
-<div id="errors" tabindex="-1"></div><div id="tag-form-slot" data-form-slot></div><div class="card">
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Name</th><th>Value</th><th>Label</th><th>Colour</th><th>Description</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
-<tbody id="tag-rows"><tr>
-<td>bug</td>
-<td class="text-secondary"></td>
-<td><span class="badge badge-pill planner-tag" style="background-color:#D63A2F;border-color:#D63A2F;color:#ffffff">bug</span></td>
-<td class="text-secondary"><span class="badge badge-dot" style="background-color: #D63A2F"></span> #D63A2F</td>
-<td class="text-secondary">A defect to fix.</td><td>
-<div class="btn-list flex-nowrap">
-<button type="button" class="btn btn-sm" hx-get="/projects/demo/tags/1/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-tag-1">Delete</button>
-<div class="modal modal-blur fade" id="delete-tag-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-tag-1-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-1-title">Delete this tag?</h3>
-<div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
-</div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/demo/tags/1" hx-target="closest tr" hx-swap="outerHTML">Delete this tag</button></div>
+<div class="wi-row-meta"><span class="wi-row-item"><span class="badge badge-dot" style="background-color: #D63A2F"></span>#D63A2F</span><div class="btn-list plan-row-actions"><button type="button" class="btn btn-sm" data-row-edit hx-get="/projects/demo/tags/1/edit" hx-target="#tag-dialog-slot" hx-swap="innerHTML" aria-label="Edit bug">Edit</button>
+<button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-tag-delete-1" aria-label="Delete bug">Delete</button></div>
 </div>
 </div>
+</li><li class="wi-row" data-plan-row tabindex="0" aria-labelledby="tag-row-2-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="tag-row-2-title" data-card-title><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#2</span></div>
+</div>
+<div class="wi-row-meta"><span class="wi-row-item"><span class="badge badge-dot" style="background-color: #007ACC"></span>#007ACC</span><div class="btn-list plan-row-actions"><button type="button" class="btn btn-sm" data-row-edit hx-get="/projects/demo/tags/2/edit" hx-target="#tag-dialog-slot" hx-swap="innerHTML" aria-label="Edit priority::high">Edit</button>
+<button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-tag-delete-2" aria-label="Delete priority::high">Delete</button></div>
 </div>
 </div>
+</li><li class="wi-row" data-plan-row tabindex="0" aria-labelledby="tag-row-3-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="tag-row-3-title" data-card-title><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#3</span></div>
 </div>
-</div></div>
-</td></tr><tr>
-<td>priority</td>
-<td class="text-secondary">high</td>
-<td><span class="badge badge-pill planner-tag planner-tag-scoped" style="background-color:#007ACC;border-color:#007ACC"><span class="planner-tag-name" style="background-color:#007ACC;color:#000000">priority</span><span class="visually-hidden">::</span><span class="planner-tag-value" style="color:#e5e5e5">high</span></span></td>
-<td class="text-secondary"><span class="badge badge-dot" style="background-color: #007ACC"></span> #007ACC</td>
-<td class="text-secondary"></td><td>
-<div class="btn-list flex-nowrap">
-<button type="button" class="btn btn-sm" hx-get="/projects/demo/tags/2/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-tag-2">Delete</button>
-<div class="modal modal-blur fade" id="delete-tag-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-tag-2-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-2-title">Delete this tag?</h3>
-<div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
-</div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/demo/tags/2" hx-target="closest tr" hx-swap="outerHTML">Delete this tag</button></div>
+<div class="wi-row-meta"><div class="btn-list plan-row-actions"><button type="button" class="btn btn-sm" data-row-edit hx-get="/projects/demo/tags/3/edit" hx-target="#tag-dialog-slot" hx-swap="innerHTML" aria-label="Edit frontend">Edit</button>
+<button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-tag-delete-3" aria-label="Delete frontend">Delete</button></div>
 </div>
 </div>
-</div>
-</div>
-</div>
-</div></div>
-</td></tr><tr>
-<td>frontend</td>
-<td class="text-secondary"></td>
-<td><span class="badge badge-pill planner-tag" style="background-color:#737373;border-color:#737373;color:#ffffff">frontend</span></td>
-<td class="text-secondary"></td>
-<td class="text-secondary"></td><td>
-<div class="btn-list flex-nowrap">
-<button type="button" class="btn btn-sm" hx-get="/projects/demo/tags/3/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-tag-3">Delete</button>
-<div class="modal modal-blur fade" id="delete-tag-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-tag-3-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-tag-3-title">Delete this tag?</h3>
-<div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div>
-</div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/demo/tags/3" hx-target="closest tr" hx-swap="outerHTML">Delete this tag</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></div>
-</td></tr></tbody>
-</table>
-</div><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
+</li></ul><div class="empty" data-wi-empty><p class="empty-title">No tags yet</p><div class="empty-action"><button type="button" class="btn btn-primary" hx-get="/projects/demo/tags/new" hx-target="#tag-dialog-slot" hx-swap="innerHTML"><span class="icon ti ti-plus" aria-hidden="true"></span>New tag</button></div></div><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
 <p class="m-0 me-auto text-secondary">0 records, 0 pages</p>
 <nav aria-label="Pagination">
 <ul class="pagination flex-wrap justify-content-end"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
@@ -189,7 +138,58 @@ expression: "html::normalise(&out)"
 <button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="50 per page, Pagination">50 per page</button>
 <div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/projects/demo/tags?limit=50" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/projects/demo/tags?limit=100">100</a><a class="dropdown-item" data-page-size href="/projects/demo/tags?limit=500">500</a><a class="dropdown-item" data-page-size href="/projects/demo/tags?limit=1000">1000</a></div>
 </div>
-</div></div></div>
+</div></section><div class="modal modal-blur fade" id="confirm-tag-delete-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-tag-delete-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-tag-delete-1-title">Delete this tag?</h3><div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div><p class="confirm-item">bug <span class="text-secondary">#1</span></p>
+<form novalidate id="confirm-tag-delete-1-form" hx-delete="/projects/demo/tags/1" hx-swap="none"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-tag-delete-1-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="modal modal-blur fade" id="confirm-tag-delete-2" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-tag-delete-2-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-tag-delete-2-title">Delete this tag?</h3><div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div><p class="confirm-item">priority::high <span class="text-secondary">#2</span></p>
+<form novalidate id="confirm-tag-delete-2-form" hx-delete="/projects/demo/tags/2" hx-swap="none"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-tag-delete-2-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="modal modal-blur fade" id="confirm-tag-delete-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-tag-delete-3-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-tag-delete-3-title">Delete this tag?</h3><div class="text-secondary">The tag is removed from every Work Item and every board column it defines is removed.</div><p class="confirm-item">frontend <span class="text-secondary">#3</span></p>
+<form novalidate id="confirm-tag-delete-3-form" hx-delete="/projects/demo/tags/3" hx-swap="none"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-tag-delete-3-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div>
 </div>
 </main>
 </div>
@@ -214,15 +214,7 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-label="Work Item" data-bs-scroll="true" data-bs-backdrop="false">
-<div class="offcanvas-header">
-<div class="d-flex flex-fill align-items-center gap-2 me-2" id="wi-panel-head" data-panel-head><h2 class="offcanvas-title">Work Item</h2></div>
-<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
-</div>
-<div class="mx-3" data-error-box tabindex="-1"></div>
-<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
-<template data-panel-loading><div class="wi-panel-skeleton placeholder-glow" role="status"><span class="visually-hidden">Loading the Work Item…</span><span class="placeholder col-9"></span><span class="placeholder col-4"></span><span class="placeholder col-12"></span><span class="placeholder col-12"></span><span class="placeholder col-7"></span></div></template>
-<template data-panel-failed><div class="alert alert-danger" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">Could not show this Work Item</h3><div class="alert-description" data-panel-failed-text>No answer from the server. Check your connection and try again.</div><button type="button" class="btn btn-sm mt-2" data-panel-retry>Try again</button></div></div></template><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
+</div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>

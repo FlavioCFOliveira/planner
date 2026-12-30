@@ -2,7 +2,7 @@
 //! DM6).
 
 use planner_domain::entities::{EntityError, NewRelease, NewSprint, Release, Sprint};
-use planner_domain::enums::SprintState;
+use planner_domain::enums::{ReleaseState, SprintState};
 use planner_domain::ids::{ReleaseId, SprintId};
 use planner_domain::time::UtcDate;
 use planner_domain::values::{LongText, Name200};
@@ -327,6 +327,14 @@ fn what_the_state_allows_is_what_the_methods_accept() {
     for released in [None, Some(date(3))] {
         let r = release(released);
         assert_eq!(r.is_released(), released.is_some());
+        // FR-REL-004, BR-REL-003: the state is derived from `releaseddt`.
+        let state = if released.is_some() {
+            ReleaseState::Released
+        } else {
+            ReleaseState::Unreleased
+        };
+        assert_eq!(r.state(), state);
+        assert_eq!(state.has_releaseddt(), r.releaseddt().is_some());
         assert_eq!(r.can_delete(), released.is_none());
         assert_eq!(r.can_edit(), r.clone().rename(name("R")).is_ok());
         assert_eq!(r.can_edit(), r.clone().set_desc(None).is_ok());

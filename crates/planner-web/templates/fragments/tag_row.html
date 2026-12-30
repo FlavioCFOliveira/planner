@@ -1,16 +1,29 @@
 {%- import "macros.html" as m -%}
-<tr>
-<td>{{ tag.name.as_str() }}</td>
-<td class="text-secondary">{% if let Some(value) = tag.value %}{{ value.as_str() }}{% endif %}</td>
-<td>{% call m::tag(tag) %}{% endcall %}</td>
-<td class="text-secondary">{% if let Some(color) = tag.color %}{% call m::swatch(color) %}{% endcall +%} {{+ color }}{% endif %}</td>
-<td class="text-secondary">{% if let Some(desc) = tag.desc %}{{ desc.as_str() }}{% endif %}</td>
-{%- if project.can_write %}
-<td>
-<div class="btn-list flex-nowrap">
-<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/tags/{{ tag.id.get() }}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</button>
-{% call m::confirm("tag", tag.id.get(), "Delete", "Delete this tag?", "The tag is removed from every Work Item and every board column it defines is removed.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/projects/{{ project.name.as_str() }}/tags/{{ tag.id.get() }}" hx-target="closest tr" hx-swap="outerHTML">Delete this tag</button>{% endcall %}
-</div>
-</td>
+{#- A row of the tag list (FR-TAG-024): its confirm dialog is in the page, outside the list. A tag has no
+    item page that shows more, so nothing is cut. `data-row-edit` is the control that choosing the row
+    stands for (FR-TAG-025). -#}
+{%- let id = tag.id.get() %}
+<li class="wi-row" data-plan-row tabindex="0" aria-labelledby="tag-row-{{ id }}-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="tag-row-{{ id }}-title" data-card-title>{% call m::tag(tag) %}{% endcall %}</h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#{{ id }}</span>
+{%- if let Some(desc) = tag.desc %}
+<span class="plan-row-whole">{{ desc.as_str() }}</span>
 {%- endif %}
-</tr>
+</div>
+</div>
+<div class="wi-row-meta">
+{%- if let Some(color) = tag.color %}
+<span class="wi-row-item">{% call m::swatch(color) %}{% endcall %}{{ color }}</span>
+{%- endif %}
+<div class="btn-list plan-row-actions">
+{%- if project.can_write %}
+<button type="button" class="btn btn-sm" data-row-edit hx-get="/projects/{{ project.name.as_str() }}/tags/{{ id }}/edit" hx-target="#tag-dialog-slot" hx-swap="innerHTML" aria-label="Edit {{+ tag.written_form() }}">Edit</button>
+<button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-tag-delete-{{ id }}" aria-label="Delete {{+ tag.written_form() }}">Delete</button>
+{%- endif %}
+</div>
+</div>
+</div>
+</li>

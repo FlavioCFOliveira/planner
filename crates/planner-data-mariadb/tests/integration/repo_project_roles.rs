@@ -15,7 +15,10 @@ use planner_data::capabilities::{
 };
 use planner_data::error::ForeignKeyKind;
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{IProjectRoleRepository, ProjectRoleFilter};
+use planner_data::query::NameSearch;
+use planner_data::repositories::{
+    IProjectRoleRepository, MemberCounts, MemberFilter, ProjectRoleFilter,
+};
 use planner_data_mariadb::repositories::central::{
     ProjectRepository, ProjectRoleRepository, UserRepository,
 };
@@ -23,12 +26,15 @@ use planner_data_mariadb::validation::RULE_LIMIT;
 use planner_domain::entities::{NewProject, NewProjectRole, NewUser, ProjectRole};
 use planner_domain::enums::Role;
 use planner_domain::ids::{ProjectId, ProjectRoleId, UserId};
-use planner_domain::values::{IdpSubject, ProjectName};
+use planner_domain::values::{IdpSubject, Name200, ProjectName};
 use support_repo::{
     Env, assert_fk, assert_invalid, assert_lock_wait, assert_retryable, assert_unique,
 };
 
 const S: CentralScope = CentralScope;
+
+/// The text that, with the id, orders a user without a name.
+const PREFIX: &str = "User #";
 
 async fn user(env: &Env, subject: &str) -> UserId {
     UserRepository::new(env.pool.clone())
@@ -383,4 +389,196 @@ async fn mediumint_ids_above_255_round_trip() {
         Some(r)
     );
     env.rollback(tx).await;
+}
+
+/// BR-ACC-004, FR-ACC-028: the members of one project by role and free text, over the name to display
+/// and the `email` without letter case and accents; `%`, `_` and `!` are plain text; the order is that
+/// of the names; the counts by role follow the same filter.
+#[tokio::test]
+async fn the_member_filter_selects_pages_and_counts() {
+    let env = Env::central().await;
+    let repo = ProjectRoleRepository::new(env.pool.clone());
+    let users = UserRepository::new(env.pool.clone());
+    let person = async |sub: &str, name: Option<&str>, email: Option<&str>| {
+        let subject = IdpSubject::new(sub).expect("valid");
+        let new = NewUser::from_idp(subject, name, email, false);
+        users.create(None, &S, &new).await.expect("create user")
+    };
+    let ana = person("a", Some("Maria Costa"), Some("ana@example.com")).await;
+    let mut row = users
+        .get(None, &S, &ana)
+        .await
+        .expect("get")
+        .expect("exists");
+    row.displayname = Some(Name200::new("ana").expect("valid"));
+    assert!(users.update(None, &S, &row).await.expect("displayname"));
+    let jose = person("j", Some("José 50%"), None).await;
+    let nameless = person("n", None, Some("x_1!@example.com")).await;
+    let other = person("o", Some("José"), Some("o@example.com")).await;
+    let (p, elsewhere) = (project(&env, "p").await, project(&env, "q").await);
+    let new = |project, user, role| NewProjectRole::new(project, user, role);
+    for role in [
+        new(p, jose, Role::Owner),
+        new(elsewhere, other, Role::Owner),
+        new(p, ana, Role::Member),
+        new(p, nameless, Role::Viewer),
+    ] {
+        repo.create(None, &S, &role).await.expect("create role");
+    }
+    let every = MemberFilter {
+        project: p,
+        role: None,
+        search: None,
+    };
+    let with_role = |role| MemberFilter {
+        role: Some(role),
+        ..every.clone()
+    };
+    let by = |search| MemberFilter {
+        search: Some(search),
+        ..every.clone()
+    };
+    let text = |text: &str| by(NameSearch::Name(text.to_owned()));
+    let members =
+        |roles: &[ProjectRole]| -> Vec<UserId> { roles.iter().map(ProjectRole::user).collect() };
+    for (filter, expected, counts) in [
+        (every.clone(), vec![ana, jose, nameless], [1, 1, 1]),
+        (with_role(Role::Owner), vec![jose], [1, 0, 0]),
+        (with_role(Role::Member), vec![ana], [0, 1, 0]),
+        (with_role(Role::Viewer), vec![nameless], [0, 0, 1]),
+        (text("JOSE"), vec![jose], [1, 0, 0]),
+        (text("Ána"), vec![ana], [0, 1, 0]),
+        (text("EXAMPLE"), vec![ana, nameless], [0, 1, 1]),
+        (text("costa"), vec![], [0, 0, 0]),
+        (text("User #"), vec![], [0, 0, 0]),
+        (text("%"), vec![jose], [1, 0, 0]),
+        (text("_"), vec![nameless], [0, 0, 1]),
+        (text("!"), vec![nameless], [0, 0, 1]),
+        (by(NameSearch::Id(nameless)), vec![nameless], [0, 0, 1]),
+        (by(NameSearch::Id(other)), vec![], [0, 0, 0]),
+        (by(NameSearch::Nothing), vec![], [0, 0, 0]),
+        (
+            MemberFilter {
+                role: Some(Role::Viewer),
+                ..text("example")
+            },
+            vec![nameless],
+            [0, 0, 1],
+        ),
+    ] {
+        let total = u32::try_from(expected.len()).expect("small");
+        let first = repo
+            .list_members(None, &filter, PREFIX, &page(0, 1))
+            .await
+            .expect("first page");
+        assert_eq!(
+            (members(&first.items), first.total),
+            (expected.iter().copied().take(1).collect(), total),
+            "{filter:?}"
+        );
+        let beyond = repo
+            .list_members(None, &filter, PREFIX, &page(50, 10))
+            .await
+            .expect("beyond the end");
+        assert_eq!((beyond.items.len(), beyond.total), (0, total), "{filter:?}");
+        let newest = PageRequest {
+            order: Order::Desc,
+            ..page(0, 10)
+        };
+        let mut tx = env.begin().await;
+        let last = repo
+            .list_members(Some(&mut tx), &filter, PREFIX, &newest)
+            .await
+            .expect("from Z to A");
+        assert_eq!(
+            (members(&last.items), last.total),
+            (expected.iter().copied().rev().collect(), total),
+            "{filter:?}"
+        );
+        let [owner, member, viewer] = counts;
+        assert_eq!(
+            repo.count_members(Some(&mut tx), &filter)
+                .await
+                .expect("counts"),
+            MemberCounts {
+                owner,
+                member,
+                viewer
+            },
+            "{filter:?}"
+        );
+        env.rollback(tx).await;
+    }
+    assert_invalid(
+        repo.list_members(None, &every, PREFIX, &page(0, 0)).await,
+        "project_roles",
+        "limit",
+        RULE_LIMIT,
+    );
+}
+
+/// FR-ACC-028: the pages of the members by name to display, as MariaDB compares it: letter case and
+/// accents ignored, the `displayname` before the `name`, `User #<id>` without either, equal names by
+/// user id; the pages of `desc` are the exact reverse, so none repeats or skips a member.
+#[tokio::test]
+async fn the_members_are_paged_by_name() {
+    let env = Env::central().await;
+    let repo = ProjectRoleRepository::new(env.pool.clone());
+    let users = UserRepository::new(env.pool.clone());
+    let p = project(&env, "p").await;
+    let mut ids = Vec::new();
+    for (at, name, display) in [
+        (0, Some("bruno"), None),
+        (1, Some("ana"), None),
+        (2, None, None),
+        (3, Some("Ána"), None),
+        (4, Some("Aaron"), Some("ANA")),
+        (5, Some("Usma"), None),
+        (6, Some("álvaro"), None),
+        (7, Some("usado"), None),
+        (8, Some("Ângela"), None),
+        (9, Some("usfa"), None),
+    ] {
+        let subject = IdpSubject::new(format!("m{at}").as_str()).expect("valid");
+        let new = NewUser::from_idp(subject, name, None, false);
+        let id = users.create(None, &S, &new).await.expect("create user");
+        if let Some(display) = display {
+            let mut row = users
+                .get(None, &S, &id)
+                .await
+                .expect("get")
+                .expect("exists");
+            row.displayname = Some(Name200::new(display).expect("valid"));
+            assert!(users.update(None, &S, &row).await.expect("displayname"));
+        }
+        ids.push(id);
+    }
+    for id in ids.iter().rev() {
+        let role = NewProjectRole::new(p, *id, Role::Member);
+        repo.create(None, &S, &role).await.expect("create role");
+    }
+    // álvaro; ana, Ána and ANA by id; Ângela; bruno; usado; User #<id>; usfa; Usma.
+    let mut want: Vec<UserId> = [6, 1, 3, 4, 8, 0, 7, 2, 9, 5].map(|at| ids[at]).into();
+    let filter = MemberFilter {
+        project: p,
+        role: None,
+        search: None,
+    };
+    for order in [Order::Asc, Order::Desc] {
+        let mut seen = Vec::new();
+        for offset in [0, 3, 6, 9] {
+            let request = PageRequest {
+                order,
+                ..page(offset, 3)
+            };
+            let found = repo
+                .list_members(None, &filter, PREFIX, &request)
+                .await
+                .expect("a page");
+            assert_eq!(found.total, 10, "{order:?} {offset}");
+            seen.extend(found.items.iter().map(ProjectRole::user));
+        }
+        assert_eq!(seen, want, "{order:?}");
+        want.reverse();
+    }
 }

@@ -2,8 +2,8 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, BulkEditResult, NewSprintInput, PageInput, ResultPage, SprintPatch,
-    SprintView,
+    BulkAssignmentInput, BulkEditResult, NewSprintInput, PlanningListInput, SprintListView,
+    SprintPatch, SprintView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::sprints::ISprintService;
@@ -16,8 +16,8 @@ fake_service! {
         fn list_sprints(
             caller: &Caller => Caller,
             project: &str => String,
-            page: &PageInput => PageInput,
-        ) -> ResultPage<SprintView>;
+            input: &PlanningListInput => PlanningListInput,
+        ) -> SprintListView;
         fn create_sprint(
             caller: &Caller => Caller,
             project: &str => String,

@@ -1,8 +1,8 @@
 ---
 title: Tags
 status: draft
-last-reviewed: 2026-12-28
-related: [work-items.md, kanban-boards.md, actors-and-roles.md, overview.md, project-views.md, cli.md, audit-log.md]
+last-reviewed: 2026-12-29
+related: [work-items.md, kanban-boards.md, actors-and-roles.md, overview.md, project-views.md, cli.md, audit-log.md, sprints.md, multi-project.md]
 ---
 
 # Tags
@@ -43,11 +43,34 @@ The rule of FR-TAG-005 is a directive of the user of 2026-12-27 (OQ-225). FR-TAG
 - FR-TAG-019: FR-TAG-005 SHALL hold whatever requests are made at the same time. In particular, two concurrent requests that apply different tags with the same `name` to a Work Item SHALL leave it with only one of them, and an edit of a tag concurrent with the application of another SHALL NOT leave a Work Item with two tags of the same `name`.
 - FR-TAG-020: The system SHALL NOT change by itself a Work Item that already had two or more tags with the same `name` when the rule of FR-TAG-005 was introduced. Such a Work Item SHALL keep them until one of these operations leaves it with a single tag of that `name`: a tag with that `name` that it does not have is applied to it (FR-TAG-016); a bulk edit adds a tag with that `name`, also one that it already has (FR-VIEW-101); its card is moved to a column whose tag has that `name`, also one that it already has (FR-KBN-019); or a user removes the tags in excess. Outside a bulk edit and a card move, applying a tag that it already has stays refused (FR-TAG-006). No other change of such a Work Item SHALL be refused because of them.
 
+### Tag list
+
+On 2026-12-29 the user directed that the list of tags and the [list of members](actors-and-roles.md#member-list) receive the same changes as the lists of Sprints and Releases, adapted to what they are (OQ-279), and decided that a tag is created and edited in a modal dialog (OQ-280) and that the list is ordered by `name` and then by `value` (OQ-291). Every other point of this subsection and of BR-TAG-004 is a coordinator default, for the user to confirm (OQ-281 to OQ-286, OQ-288, OQ-292).
+
+- FR-TAG-022: The WEBSITE, the WEB API and the CLI SHALL each offer the list of the tags of a project, filterable by the filter of BR-TAG-004. FR-SPR-038 and FR-SPR-039 SHALL apply to it, with the tag in the place of the Sprint, BR-TAG-004 in the place of BR-SPR-004 and the field `type` in the place of `state`: who can consult it, the total, the parameters, which are `type` and `search`, and the refusals, which name the value refused and state the values `simple` and `scoped`. The order differs: on every interface, the list SHALL be ordered by `name` and then by `value`; decided by the user on 2026-12-29 (OQ-291). A simple tag SHALL come before the scoped tags of the same `name`. Each field SHALL be compared on its own, character by character by Unicode code point, a text that is a prefix of another coming first; thus the hyphen comes before the digits, the digits before the underscore and the underscore before the letters (FR-TAG-012). Because the pair is unique (BR-TAG-002), no two tags tie. The order SHALL be ascending (`asc`), which is the order WHERE none is given, or descending (`desc`), the exact reverse. These details are a coordinator default (OQ-292). This order concerns the tag list only: the tags shown on a Work Item, the values suggested in a filter and the other places that offer tags are unchanged.
+- FR-TAG-023: On the WEBSITE, FR-SPR-040 to FR-SPR-044, FR-SPR-048 and FR-SPR-050 SHALL apply to the page of the tag list, with the tag in the place of the Sprint, the `type` in the place of the `state` and FR-TAG-011 in the place of FR-SPR-013, and with these differences:
+  - the heading is `Tags` and the control that creates is `New tag`;
+  - the selector offers `Simple`, `Scoped` and `All`, in this order, for the `type` `simple`, the `type` `scoped` and no `type`; the number of `All` is the sum of the other two; and the filter bar offers `type` as its only field, with the values `simple` and `scoped`;
+  - the order control shows `Name A to Z` (`order=asc`) or `Name Z to A` (`order=desc`), the order of FR-TAG-022;
+  - the entry `Tags` of the project's navigation opens the list at an address that carries no filter and no order, that is, with every tag, from A to Z;
+  - the messages of an empty list are `No tags yet` and `No tags match this filter`;
+  - the operations of FR-SPR-050 are creation, edit and deletion.
+- FR-TAG-024: Each row of the tag list on the WEBSITE SHALL show its tag in two parts, one below the other:
+  - in the first, the tag as a coloured label with its written form as text, with the appearance that it has on a card (FR-KBN-040). It is not a link;
+  - in the second, its `id`, written `#<id>`, and its `desc`, WHERE it has one, shown whole to every user and wrapping onto further lines as needed, never cut, because a tag has no item page that would show the rest (FR-TAG-025);
+  - on the right, its `color`, WHERE it has one, as a swatch with the value `#RRGGBB` in text, so that colour is never the only information, and, for the users who may manage tags (FR-TAG-011), the actions `Edit` and `Delete`. `Delete` SHALL keep its confirmation dialog (FR-PLT-019), which states that the tag is removed from every Work Item and that every board column it defines is removed (FR-TAG-010).
+
+  Users with the `viewer` role SHALL be offered neither action, nor `New tag`; they SHALL see the same rows, numbers, filter and order.
+- FR-TAG-025: A tag has no item page. WHEN a user who may manage tags chooses a row anywhere other than on its controls, or presses the Enter key WHILE the row has the keyboard focus, the WEBSITE SHALL open the dialog that edits its tag (FR-TAG-026). For every other user, choosing a row or pressing the Enter key on it SHALL do nothing. Choosing a row with the Ctrl, Cmd or Shift key held, or with the middle button of the pointer, SHALL do nothing for any user, and no gesture on a row SHALL open a new browser tab. The other rules of FR-SPR-047 SHALL apply to the rows, for every user: selecting text, reaching each row with the keyboard, the arrow keys, and the Enter key on a control of a row.
+- FR-TAG-026: WHEN the user chooses `New tag`, `Edit` on a row, or a row as FR-TAG-025 states, the WEBSITE SHALL open the form that creates or edits the tag in a modal dialog over the page. That both forms open in a modal dialog was decided by the user on 2026-12-29 (OQ-280); the rest of this requirement is a coordinator default (OQ-284). The form SHALL offer `name`, `value`, `color`, which the user can leave without a colour, and `desc`; its confirm action SHALL be `Save`. FR-KBN-067 SHALL apply to the dialog, reading "list" for "board": in particular, IF the request is refused, for example under FR-TAG-007 or FR-TAG-018, THEN the dialog SHALL stay open, SHALL show the refusal with the data that it names and SHALL keep what the user entered.
+- FR-TAG-027: FR-TAG-023 to FR-TAG-026 SHALL apply to the WEBSITE only; the list itself, its filter and its order (FR-TAG-022, BR-TAG-004) SHALL be the same through the WEB API and the CLI ([cli.md](cli.md), FR-CLI-028).
+
 ## Business Rules
 
 - BR-TAG-001: The same tag cannot be applied twice to the same Work Item.
 - BR-TAG-002: Within a project, the combination of `name` and `value` is unique. `prioridade::1-critica` and `prioridade::2-alta` are distinct tags; the simple tag `prioridade` is distinct from both; there cannot be two `prioridade::1-critica` tags, nor two simple `frontend` tags.
 - BR-TAG-003: A Work Item has at most one tag of each `name`, whatever the values. `prioridade`, `prioridade::1-critica` and `prioridade::2-alta` can all exist in a project, but a Work Item has at most one of them. Directed by the user on 2026-12-27 (OQ-225). GitLab lets a simple label stay beside a scoped one of the same name; planner deliberately does not. The only exception is the tags stored before the rule (FR-TAG-020).
+- BR-TAG-004: The list of tags has one filter, with the same meaning on the WEBSITE, in the WEB API and in the CLI. It has two criteria, both optional: `type`, which is `simple` (the tag has no `value`) or `scoped` (it has one), in exactly this letter case; and one free text, `search`, which selects the tags whose written form (`name`, or `name::value` for a scoped tag) contains it. The free text, `#` followed only by digits included, the combination of the two criteria and the list without a filter follow BR-SPR-004, with the tag in the place of the Sprint and the written form in the place of the `name`. A tag has no field named `type`: the criterion is derived from its `value`. Coordinator default (OQ-281).
 
 ## Acceptance Criteria
 
@@ -71,6 +94,18 @@ The rule of FR-TAG-005 is a directive of the user of 2026-12-27 (OQ-225). FR-TAG
 - Given a Work Item with no tag, when two users apply `prioridade::1-critica` and `prioridade::2-alta` to it at the same time, then it ends with exactly one of the two (FR-TAG-019).
 - Given a Work Item that had `prioridade::1-critica` and `prioridade::2-alta` before the rule, when a user edits its `title`, then the edit is accepted and it keeps both tags; when a user then applies `prioridade::3-baixa`, then it has `prioridade::3-baixa` and neither of the others (FR-TAG-020).
 
+Tag list:
+
+- Given the tags #1 `frontend`, #2 `prioridade::1-critica`, #3 `prioridade::2-alta` and #4 `prioridade`, when a user lists the tags with the `type` `scoped` through the WEBSITE, the WEB API or the CLI, then each gives #2 and #3 and the total 2; with the free text ` PRIORIDADE `, #4, #2 and #3, in this order; with both, #2 and #3; with the free text `prioridade::1`, #2 only; with `#4`, #4 only; with no filter, #1, #4, #2 and #3, in this order; with no filter and the order `desc`, #3, #2, #4 and #1 (BR-TAG-004, FR-TAG-022).
+- Given the tags `qa::b`, `qa-x`, `qa` and `qa::a`, when a user lists the tags with no order, then they are given in the order `qa`, `qa::a`, `qa::b`, `qa-x`, because the `name` is compared before the `value` (FR-TAG-022).
+- Given a project, when a user lists its tags with the `type` `Scoped`, `other` or an empty one, through the WEBSITE, the WEB API or the CLI, then each request is refused, and the refusal names `type` and the value given and states `simple` and `scoped` (FR-TAG-022).
+- Given the same four tags, when a user chooses `Tags` in the project's navigation, then the address carries neither a filter nor an order, #1, #4, #2 and #3 are shown in this order, the order control reads `Name A to Z`, and the selector shows `Simple` 2, `Scoped` 2 and `All` 4, marked as current; when the user then chooses `Scoped`, then #2 and #3 are shown and the numbers are the same (FR-TAG-023).
+- Given tag #2 with the `color` `#FF0000` and a `desc` of three lines, and tag #4 with neither, when a `member` opens the list, then the row of #2 shows its coloured label, `#2`, the whole `desc`, on as many lines as it needs, a swatch with `#FF0000`, `Edit` and `Delete`, and the row of #4 shows no `desc` and no colour; a `viewer` sees the same rows with no action and no `New tag` (FR-TAG-024).
+- Given the list, when a `member` chooses the row of #2 outside its controls, or presses Enter while that row has the focus, then the dialog that edits #2 opens; with Ctrl held, or with the middle button, then nothing opens; when a `viewer` does any of these, then nothing opens; for both, the Down key moves the focus to the next row (FR-TAG-025).
+- Given the list, when a `member` chooses `New tag` and saves the `name` `frontend`, which tag #1 has, then the dialog stays open, shows the refusal of FR-TAG-007 and keeps what was entered; when the `member` changes the `name` to `backend` and saves, then the dialog closes and the list is shown again at the same address, with the numbers up to date; when the `member` instead chooses Cancel, then nothing is created (FR-TAG-023, FR-TAG-026).
+- Given the list filtered with the `type` `scoped`, when a `member` clears the `value` of #3 in the dialog and the project has no simple tag with that `name`, then #3 leaves the list, the number of `Scoped` falls by 1 and that of `Simple` rises by 1 (FR-TAG-023).
+- Given a project with no tag, when a `member` opens the list from the navigation, then it shows `No tags yet` and `New tag`; with the free text `x` applied, it shows `No tags match this filter` and `Clear filter` (FR-TAG-023).
+
 ## Inputs / Outputs
 
 | Field | Description | Required |
@@ -82,7 +117,7 @@ The rule of FR-TAG-005 is a directive of the user of 2026-12-27 (OQ-225). FR-TAG
 
 ## Dependencies
 
-Kanban board columns are defined by tags, and a card move follows the rule of one tag of each name ([kanban-boards.md](kanban-boards.md), FR-KBN-019). Creation with tags: [work-items.md](work-items.md) (FR-WI-039). Bulk edit: [project-views.md](project-views.md#bulk-edit) (FR-VIEW-101, FR-VIEW-102). What the CLI reports: [cli.md](cli.md) (FR-CLI-024). Audit entries: [audit-log.md](audit-log.md) (FR-AUD-018). Refusals: [overview.md](overview.md) (FR-PLT-010).
+Kanban board columns are defined by tags, and a card move follows the rule of one tag of each name ([kanban-boards.md](kanban-boards.md), FR-KBN-019). Creation with tags: [work-items.md](work-items.md) (FR-WI-039). Bulk edit: [project-views.md](project-views.md#bulk-edit) (FR-VIEW-101, FR-VIEW-102). What the CLI reports: [cli.md](cli.md) (FR-CLI-024). Audit entries: [audit-log.md](audit-log.md) (FR-AUD-018). Refusals: [overview.md](overview.md) (FR-PLT-010). Tag list: [sprints.md](sprints.md#sprint-list) (FR-SPR-038 to FR-SPR-044, FR-SPR-047, FR-SPR-048, FR-SPR-050, BR-SPR-004), [kanban-boards.md](kanban-boards.md) (FR-KBN-040, FR-KBN-067), [overview.md](overview.md#website-forms) (FR-PLT-015, FR-PLT-019) and [cli.md](cli.md) (FR-CLI-028).
 
 ## Glossary References
 

@@ -4,8 +4,8 @@
 
 use crate::caller::Caller;
 use crate::dto::{
-    BulkAssignmentInput, BulkEditResult, NewReleaseInput, PageInput, ReleaseInput, ReleasePatch,
-    ReleaseView, ResultPage,
+    BulkAssignmentInput, BulkEditResult, NewReleaseInput, PlanningListInput, ReleaseInput,
+    ReleaseListView, ReleasePatch, ReleaseView,
 };
 use crate::error::BusinessError;
 
@@ -14,14 +14,15 @@ use crate::error::BusinessError;
 /// Reads need `read`; writes need `read+write` (FR-REL-008). Writes are audited with `entity`
 /// `release` (FR-REL-009).
 pub trait IReleaseService: Send + Sync {
-    /// The Releases of the project with their flags (FR-REL-001, FR-REL-002; LA29).
+    /// The Releases of the project under a state and a free text, with their flags and their counts by
+    /// state (FR-REL-001, FR-REL-002, FR-REL-031, BR-REL-003; LA29). Any other filter is `VALIDATION_FAILED`.
     /// `GET /projects/{p}/releases`.
     fn list_releases(
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput,
-    ) -> impl Future<Output = Result<ResultPage<ReleaseView>, BusinessError>> + Send;
+        input: &PlanningListInput,
+    ) -> impl Future<Output = Result<ReleaseListView, BusinessError>> + Send;
 
     /// Creates an unreleased Release (FR-REL-010…012, FR-REL-017, FR-REL-021).
     /// `POST /projects/{p}/releases`.

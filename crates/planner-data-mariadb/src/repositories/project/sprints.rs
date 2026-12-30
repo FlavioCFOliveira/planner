@@ -8,7 +8,8 @@ use planner_data::capabilities::{
 };
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{ISprintRepository, SprintFilter};
+use planner_data::query::NameSearch;
+use planner_data::repositories::{ISprintRepository, SprintCounts, SprintFilter};
 use planner_domain::entities::{NewSprint, Sprint};
 use planner_domain::enums::SprintState;
 use planner_domain::ids::SprintId;
@@ -20,7 +21,7 @@ use super::mapping::{self, Tx, run};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::base::project::sprints as base;
-use crate::repositories::base::project_database;
+use crate::repositories::base::{name_pattern, project_database, total};
 
 const TABLE: &str = "sprints";
 
@@ -79,6 +80,19 @@ fn new_row(new: &NewSprint) -> base::NewRef<'_> {
     }
 }
 
+/// The base filter of `filter`, `pattern` being the pattern of its search.
+fn filter<'a>(filter: &SprintFilter, pattern: Option<&'a str>) -> base::Filter<'a> {
+    base::Filter {
+        state: filter.state.map(SprintState::as_str),
+        id: match filter.search {
+            Some(NameSearch::Id(id)) => Some(id.get()),
+            _ => None,
+        },
+        name: pattern,
+        nothing: matches!(filter.search, Some(NameSearch::Nothing)),
+    }
+}
+
 impl IRepository for SprintRepository {
     type Scope = ProjectName;
     type Id = SprintId;
@@ -112,10 +126,18 @@ impl IReadRepository<MariaDb> for SprintRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
-        _filter: &SprintFilter,
+        filter: &SprintFilter,
         page: &PageRequest,
     ) -> Result<Page<Sprint>, DataError> {
-        let rows = base::list(tx, &self.pool, scope, &base::Filter, page).await?;
+        let pattern = name_pattern(filter.search.as_ref());
+        let rows = base::list(
+            tx,
+            &self.pool,
+            scope,
+            &self::filter(filter, pattern.as_deref()),
+            page,
+        )
+        .await?;
         mapping::page(rows, |row| entity(&row))
     }
 
@@ -123,13 +145,19 @@ impl IReadRepository<MariaDb> for SprintRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         scope: &ProjectName,
-        _filter: &SprintFilter,
+        filter: &SprintFilter,
     ) -> Result<Vec<Sprint>, DataError> {
-        base::list_all(tx, &self.pool, scope, &base::Filter)
-            .await?
-            .iter()
-            .map(entity)
-            .collect()
+        let pattern = name_pattern(filter.search.as_ref());
+        base::list_all(
+            tx,
+            &self.pool,
+            scope,
+            &self::filter(filter, pattern.as_deref()),
+        )
+        .await?
+        .iter()
+        .map(entity)
+        .collect()
     }
 
     async fn get_locked(
@@ -149,10 +177,11 @@ impl IReadRepository<MariaDb> for SprintRepository {
         &self,
         tx: &mut Tx<'_>,
         scope: &ProjectName,
-        _filter: &SprintFilter,
+        filter: &SprintFilter,
         mode: LockMode,
     ) -> Result<Vec<Sprint>, DataError> {
-        base::list_locked(tx, scope, &base::Filter, mode)
+        let pattern = name_pattern(filter.search.as_ref());
+        base::list_locked(tx, scope, &self::filter(filter, pattern.as_deref()), mode)
             .await?
             .iter()
             .map(entity)
@@ -235,5 +264,27 @@ impl ISprintRepository<MariaDb> for SprintRepository {
         .await
         .map_err(crate::error_map::map_error)?;
         Ok(id.map(SprintId::new))
+    }
+
+    async fn count_by_state(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        project: &ProjectName,
+        filter: &SprintFilter,
+    ) -> Result<SprintCounts, DataError> {
+        let pattern = name_pattern(filter.search.as_ref());
+        let filter = self::filter(filter, pattern.as_deref());
+        let mut counts = SprintCounts::default();
+        for (literal, count) in base::count_by_state(tx, &self.pool, project, &filter).await? {
+            let state = SprintState::from_literal(&literal)
+                .ok_or_else(|| mapping::unknown_literal(TABLE, "state", &literal))?;
+            let of_state = match state {
+                SprintState::Planned => &mut counts.planned,
+                SprintState::Active => &mut counts.active,
+                SprintState::Closed => &mut counts.closed,
+            };
+            *of_state = total(count)?;
+        }
+        Ok(counts)
     }
 }

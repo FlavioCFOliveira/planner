@@ -525,6 +525,7 @@ pub fn script_all(s: &FakeServices, w: &World) {
 
     let a = s.access();
     a.list_members.set_default(Ok(w.members.clone()));
+    a.get_member.set_default(Ok(w.member.clone()));
     a.add_member.set_default(Ok(w.member.clone()));
     a.update_member.set_default(Ok(w.member.clone()));
     a.remove_member.set_default(Ok(()));

@@ -2,41 +2,59 @@
 {%- import "macros.html" as m -%}
 {%- block title %}Tags - {{+ project.name.as_str() +}} - planner{% endblock -%}
 {%- block nav %}{% let section = "tags" %}{% include "nav_project.html" %}{% endblock -%}
-{%- block header %}
-<div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">{{ project.name.as_str() }}</div>
-<h1 class="page-title">Tags</h1>
-</div>
-{%- if project.can_write %}
-<div class="col-auto ms-auto d-print-none">
-<div class="btn-list">
-<button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/tags/new" hx-target="#tag-form-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New tag</button>
-</div>
-</div>
-{%- endif %}
-</div>
-</div>
-</div>
-{%- endblock -%}
+{%- block container %}container-fluid{% endblock -%}
 {%- block content %}
+{#- The tag list, as the Sprint list (FR-TAG-023 to FR-TAG-026; architecture.md, Tag and
+    member lists). A tag has no item page: choosing its row opens the dialog that edits it. -#}
+<h1 class="visually-hidden">Tags</h1>
+{%- let selector = "Type" %}
+{%- let (ascending, descending) = ("name A to Z", "name Z to A") +%}
+<div class="board-topbar wi-list-topbar">
+{%+ include "fragments/list_states.html" %}
+{%- let bar = self.bar() %}
+{% include "fragments/filter_bar.html" %}
+<div class="btn-list">
+{%- include "fragments/list_order.html" %}
 {%- if project.can_write %}
-<div id="tag-form-slot" data-form-slot></div>
+<button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/tags/new" hx-target="#tag-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New tag</button>
 {%- endif %}
-<div class="card">
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Name</th><th>Value</th><th>Label</th><th>Colour</th><th>Description</th>{% if project.can_write %}<th class="w-1"><span class="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
-<tbody id="tag-rows">
-{%- for tag in page.items %}
+</div>
+</div>
+{% include "fragments/field_values.html" %}
+{%- if project.can_write %}
+<div id="tag-dialog-slot" data-dialog-slot></div>
+{%- endif %}
+<section class="card wi-list" data-plan-list aria-label="Tags">
+<ul class="wi-rows" id="tag-rows">
+{%- for tag in list.page.items %}
 {% include "fragments/tag_row.html" %}
 {%- endfor %}
-</tbody>
-</table>
+</ul>
+{%- if let Some(why) = self.empty() %}
+<div class="empty" data-wi-empty>
+{%- match why %}
+{%- when planner_business_contracts::dto::EmptyPlanningList::Project %}
+<p class="empty-title">No tags yet</p>
+{%- if project.can_write %}
+<div class="empty-action"><button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/tags/new" hx-target="#tag-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New tag</button></div>
+{%- endif %}
+{%- when planner_business_contracts::dto::EmptyPlanningList::Filter %}
+<p class="empty-title">No tags match this filter</p>
+<div class="empty-action"><a class="btn" href="{{ bar.clear() }}">Clear filter</a></div>
+{%- endmatch %}
 </div>
+{%- endif %}
 {%- let block = self.block() %}
 {% call m::pagination(block) %}{% endcall %}
-</div>
+</section>
+{#- The confirm dialogs of the rows, outside the list, which is a container and would clip them. -#}
+{%- if project.can_write %}
+{%- for tag in list.page.items %}
+{%- let id = tag.id.get() %}
+{% call m::dialog("tag-delete", id, "Delete this tag?", "The tag is removed from every Work Item and every board column it defines is removed.", "Delete", "btn-danger") %}<p class="confirm-item">{{ tag.written_form() +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-tag-delete-{{ id }}-form" hx-delete="/projects/{{ project.name.as_str() }}/tags/{{ id }}" hx-swap="none"></form>{% endcall %}
+{%- endfor %}
+{%- endif %}
 {%- endblock %}
+{#- No drawer of a Work Item on this page. -#}
+{%- block drawer %}{% endblock %}

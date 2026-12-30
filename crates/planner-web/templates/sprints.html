@@ -2,42 +2,106 @@
 {%- import "macros.html" as m -%}
 {%- block title %}Sprints - {{+ project.name.as_str() +}} - planner{% endblock -%}
 {%- block nav %}{% let section = "sprints" %}{% include "nav_project.html" %}{% endblock -%}
-{%- block header %}
-<div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">{{ project.name.as_str() }}</div>
-<h1 class="page-title">Sprints</h1>
-</div>
-{%- if project.can_write %}
-<div class="col-auto ms-auto d-print-none">
-<div class="btn-list">
-<button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/sprints/new" hx-target="#sprint-form-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New Sprint</button>
-</div>
-</div>
-{%- endif %}
-</div>
-</div>
-</div>
-{%- endblock -%}
+{%- block container %}container-fluid{% endblock -%}
 {%- block content %}
+{#- The Sprint list, in the look of the Work Item list, whose fragments and classes it shares
+    (FR-SPR-040 to FR-SPR-050; architecture.md, Sprint and Release lists). Choosing a row opens the
+    item page of its Sprint. Every change made here reloads the list. -#}
 {%- let csrf_token = caller.csrf_token.as_str() %}
+<h1 class="visually-hidden">Sprints</h1>
+{%- let selector = "State" %}
+{%- let (ascending, descending) = ("oldest first", "newest first") +%}
+<div class="board-topbar wi-list-topbar">
+{%+ include "fragments/list_states.html" %}
+{%- let bar = self.bar() %}
+{% include "fragments/filter_bar.html" %}
+<div class="btn-list">
+{%- include "fragments/list_order.html" %}
 {%- if project.can_write %}
-<div id="sprint-form-slot" data-form-slot></div>
+<button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/sprints/new" hx-target="#sprint-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New Sprint</button>
 {%- endif %}
-<div class="card">
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Name</th><th>State</th><th>Start</th><th>End</th><th>Goal</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
-<tbody id="sprint-rows">
-{%- for view in page.items %}
-{% include "fragments/sprint.html" %}
-{%- endfor %}
-</tbody>
-</table>
 </div>
+</div>
+{% include "fragments/field_values.html" %}
+{%- if project.can_write %}
+<div id="sprint-dialog-slot" data-dialog-slot></div>
+{%- endif %}
+<section class="card wi-list" data-plan-list aria-label="Sprints">
+<ul class="wi-rows" id="sprint-rows">
+{%- for view in list.page.items %}
+{%- let id = view.sprint.id.get() %}
+{%- let name = view.sprint.name().as_str() %}
+<li class="wi-row" data-plan-row tabindex="0" aria-labelledby="sprint-row-{{ id }}-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="sprint-row-{{ id }}-title" data-card-title>{% call m::icon("run", "") %}{% endcall %}<a href="/projects/{{ project.name.as_str() }}/sprints/{{ id }}">{{ name }}</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#{{ id }}</span>
+<span class="wi-row-item">{% call m::icon("calendar", "") %}{% endcall %}{{ view.sprint.startdt()|utc_date +}} to {{+ view.sprint.enddt()|utc_date }}</span>
+{%- if let Some(goal) = view.sprint.goal() %}
+<span class="plan-row-text">{{ goal.as_str() }}</span>
+{%- endif %}
+</div>
+</div>
+<div class="wi-row-meta">
+<span class="wi-row-item"><span class="badge {{+ crate::templates::planning::sprint_badge(view.sprint.state()) }}">{{ view.sprint.state().as_str() }}</span></span>
+<div class="btn-list plan-row-actions">
+{%- if view.can_edit %}
+<button type="button" class="btn btn-sm" hx-get="/projects/{{ project.name.as_str() }}/sprints/{{ id }}/edit" hx-target="#sprint-dialog-slot" hx-swap="innerHTML" aria-label="Edit {{+ name }}">Edit</button>
+{%- endif %}
+{%- if view.can_activate %}
+<button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#confirm-sprint-activate-{{ id }}" aria-label="Activate {{+ name }}">{% call m::icon("player-play", "") %}{% endcall %}Activate</button>
+{%- endif %}
+{%- if view.can_close %}
+<button type="button" class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#confirm-sprint-close-{{ id }}" aria-label="Close {{+ name }}">{% call m::icon("check", "") %}{% endcall %}Close</button>
+{%- endif %}
+{%- if view.can_delete %}
+<button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-sprint-delete-{{ id }}" aria-label="Delete {{+ name }}">Delete</button>
+{%- endif %}
+</div>
+</div>
+</div>
+</li>
+{%- endfor %}
+</ul>
+{%- if let Some(why) = self.empty() %}
+<div class="empty" data-wi-empty>
+{%- match why %}
+{%- when planner_business_contracts::dto::EmptyPlanningList::Project %}
+<p class="empty-title">No Sprints yet</p>
+{%- if project.can_write %}
+<div class="empty-action"><button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/sprints/new" hx-target="#sprint-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New Sprint</button></div>
+{%- endif %}
+{%- when planner_business_contracts::dto::EmptyPlanningList::Filter %}
+<p class="empty-title">No Sprints match this filter</p>
+<div class="empty-action"><a class="btn" href="{{ bar.clear() }}">Clear filter</a></div>
+{%- endmatch %}
+</div>
+{%- endif %}
 {%- let block = self.block() %}
 {% call m::pagination(block) %}{% endcall %}
-</div>
+</section>
+{#- The confirm dialogs of the rows, outside the list, which is a container and would clip them. -#}
+{%- for view in list.page.items %}
+{%- let id = view.sprint.id.get() %}
+{%- let name = view.sprint.name().as_str() %}
+{%- if view.can_activate %}
+{% call m::dialog("sprint-activate", id, "Activate this Sprint?", "The Sprint becomes active.", "Activate", "btn-primary") %}<p class="confirm-item">{{ name +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-sprint-activate-{{ id }}-form" hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ id }}/activate" hx-swap="none">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+</form>{% endcall %}
+{%- endif %}
+{%- if view.can_close %}
+{% call m::dialog("sprint-close", id, "Close this Sprint?", "The Sprint is closed.", "Close", "btn-success") %}<p class="confirm-item">{{ name +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-sprint-close-{{ id }}-form" hx-post="/projects/{{ project.name.as_str() }}/sprints/{{ id }}/close" hx-swap="none">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+</form>{% endcall %}
+{%- endif %}
+{%- if view.can_delete %}
+{% call m::dialog("sprint-delete", id, "Delete this Sprint?", "The Sprint is deleted.", "Delete", "btn-danger") %}<p class="confirm-item">{{ name +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-sprint-delete-{{ id }}-form" hx-delete="/projects/{{ project.name.as_str() }}/sprints/{{ id }}" hx-swap="none"></form>{% endcall %}
+{%- endif %}
+{%- endfor %}
 {%- endblock %}
+{#- No drawer of a Work Item on this page. -#}
+{%- block drawer %}{% endblock %}

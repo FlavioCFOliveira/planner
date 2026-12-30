@@ -2,8 +2,9 @@
 //! domain-model.md Enumerations; BR-WI-014, BR-WI-016, FR-SPR-011, FR-REL-007).
 
 use planner_domain::enums::{
-    AuditAction, BoardColumnKind, CommentKind, PlatformAuditEntity, ProjectAuditEntity,
-    ProjectState, Role, SprintState, TokenKind, WorkItemKind,
+    AuditAction, BoardColumnKind, CommentKind, ILiteralEnum, PlatformAuditEntity,
+    ProjectAuditEntity, ProjectState, ReleaseState, Role, SprintState, TagType, TokenKind,
+    WorkItemKind,
 };
 use planner_domain::ids::TagId;
 
@@ -91,6 +92,44 @@ fn fr_spr_005_sprint_state_literals_round_trip() {
         SprintState::as_str,
         SprintState::from_literal,
     );
+}
+
+#[test]
+fn br_rel_003_release_state_literals_round_trip() {
+    round_trip(
+        &[
+            (ReleaseState::Unreleased, "unreleased"),
+            (ReleaseState::Released, "released"),
+        ],
+        ReleaseState::as_str,
+        ReleaseState::from_literal,
+    );
+}
+
+#[test]
+fn br_tag_004_tag_type_literals_round_trip() {
+    round_trip(
+        &[(TagType::Simple, "simple"), (TagType::Scoped, "scoped")],
+        TagType::as_str,
+        TagType::from_literal,
+    );
+}
+
+/// The trait gives the literals and the reading of the enumeration itself.
+#[test]
+fn a_literal_enum_is_read_generically() {
+    fn check<T: ILiteralEnum + PartialEq + std::fmt::Debug>(all: &[T]) {
+        let read: Vec<T> = T::LITERALS
+            .iter()
+            .filter_map(|literal| T::from_literal(literal))
+            .collect();
+        assert_eq!(read, all);
+        assert_eq!(T::from_literal("unknown"), None);
+    }
+    check(&SprintState::ALL);
+    check(&ReleaseState::ALL);
+    check(&TagType::ALL);
+    check(&Role::ALL);
 }
 
 #[test]

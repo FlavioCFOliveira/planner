@@ -16,9 +16,11 @@ use planner_data::repositories::{
     ActivityFilter, ActivityPage, AssignedTo, AssignedWorkItem, AuditPage, ChildProgress,
     DatedWorkItem, IAuthCodeRepository, IBlockingRepository, IBoardCardRepository,
     IBoardRepository, ICommentRepository, IProjectAuditLogRepository, IProjectRepository,
-    IProjectRoleRepository, IRefreshCredentialRepository, ISessionRepository, ISprintRepository,
-    ITagRepository, ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository,
-    OpenWorkItem, UserFound, UserSearch, WorkItemCount, WorkItemEnds, WorkItemFilter,
+    IProjectRoleRepository, IRefreshCredentialRepository, IReleaseRepository, ISessionRepository,
+    ISprintRepository, ITagRepository, ITokenRepository, IUserRepository, IWorkItemRepository,
+    IWorkItemTagRepository, MemberCounts, MemberFilter, OpenWorkItem, ReleaseCounts, ReleaseFilter,
+    SprintCounts, SprintFilter, TagCounts, TagFilter, UserFound, UserSearch, WorkItemCount,
+    WorkItemEnds, WorkItemFilter,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,11 +39,13 @@ use planner_domain::values::{
     TagValue,
 };
 
+use crate::internal::outputs::NAMELESS_PREFIX;
 use crate::internal::plumbing::central::{
     auth_codes, project_roles, projects, refresh_credentials, sessions, tokens, users,
 };
 use crate::internal::plumbing::project::{
-    audit_log, blockings, board_cards, boards, comments, sprints, tags, work_item_tags, work_items,
+    audit_log, blockings, board_cards, boards, comments, releases, sprints, tags, work_item_tags,
+    work_items,
 };
 use crate::internal::tx_runner::{OnTable, OpError};
 
@@ -111,6 +115,169 @@ where
             .lock_active(tx, project, mode)
             .await
             .on(sprints::TABLE)
+    }
+}
+
+/// `ISprintRepository::count_by_state`, plain read in `tx`: the Sprints of `filter` by state.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn sprints_by_state<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    filter: &'a SprintFilter,
+) -> impl Future<Output = Result<SprintCounts, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ISprintRepository<B> + Sync,
+{
+    async move {
+        repository
+            .count_by_state(Some(tx), project, filter)
+            .await
+            .on(sprints::TABLE)
+    }
+}
+
+/// `ITagRepository::list_by_name`, plain read in `tx`: a page of the tags of `filter`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn tags_by_name<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    filter: &'a TagFilter,
+    page: &'a PageRequest,
+) -> impl Future<Output = Result<Page<Tag>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ITagRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_by_name(Some(tx), project, filter, page)
+            .await
+            .on(tags::TABLE)
+    }
+}
+
+/// `ITagRepository::count_by_type`, plain read in `tx`: the tags of `filter` by type.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn tags_by_type<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    filter: &'a TagFilter,
+) -> impl Future<Output = Result<TagCounts, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: ITagRepository<B> + Sync,
+{
+    async move {
+        repository
+            .count_by_type(Some(tx), project, filter)
+            .await
+            .on(tags::TABLE)
+    }
+}
+
+/// `IProjectRoleRepository::list_members`, plain read in `tx`: a page of the members of `filter`, by
+/// name to display; `User #<id>` orders a user without one (FR-ACC-028, FR-IDN-030).
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn members<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    filter: &'a MemberFilter,
+    page: &'a PageRequest,
+) -> impl Future<Output = Result<Page<ProjectRole>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRoleRepository<B> + Sync,
+{
+    async move {
+        repository
+            .list_members(Some(tx), filter, NAMELESS_PREFIX, page)
+            .await
+            .on(project_roles::TABLE)
+    }
+}
+
+/// `IProjectRoleRepository::count_members`, plain read in `tx`: the members of `filter` by role.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn members_by_role<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    filter: &'a MemberFilter,
+) -> impl Future<Output = Result<MemberCounts, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRoleRepository<B> + Sync,
+{
+    async move {
+        repository
+            .count_members(Some(tx), filter)
+            .await
+            .on(project_roles::TABLE)
+    }
+}
+
+/// `IProjectRoleRepository::find_by_project_user`, plain read in `tx`: the role of `user` in
+/// `project`.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn role_of<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: ProjectId,
+    user: UserId,
+) -> impl Future<Output = Result<Option<ProjectRole>, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IProjectRoleRepository<B> + Sync,
+{
+    async move {
+        repository
+            .find_by_project_user(Some(tx), project, user)
+            .await
+            .on(project_roles::TABLE)
+    }
+}
+
+/// `IReleaseRepository::count_by_state`, plain read in `tx`: the Releases of `filter` by state.
+#[expect(
+    clippy::manual_async_fn,
+    reason = "the future is declared Send (rust-lang/rust#100013, module documentation)"
+)]
+pub fn releases_by_state<'a, B, R>(
+    repository: &'a R,
+    tx: &'a mut B::Tx<'_>,
+    project: &'a ProjectName,
+    filter: &'a ReleaseFilter,
+) -> impl Future<Output = Result<ReleaseCounts, OpError>> + Send + 'a
+where
+    B: IDataBackend,
+    R: IReleaseRepository<B> + Sync,
+{
+    async move {
+        repository
+            .count_by_state(Some(tx), project, filter)
+            .await
+            .on(releases::TABLE)
     }
 }
 

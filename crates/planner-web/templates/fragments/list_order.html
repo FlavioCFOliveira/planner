@@ -1,0 +1,10 @@
+{%- import "macros.html" as m -%}
+{#- The order control of a list, included by the pages of the Work Items, the Sprints, the Releases,
+    the tags and the members: `at` is the place that the address states, `other_order()` the list in
+    the other order, and `ascending` and `descending` the names of the two (FR-VIEW-053, FR-SPR-041,
+    FR-REL-032, FR-TAG-023, FR-ACC-029). -#}
+{%- if at.newest_first() %}
+<a class="btn" data-wi-order="desc" href="{{ self.other_order() }}" aria-label="Order: {{+ descending +}}. Show {{+ ascending }}">{% call m::icon("chevron-down", "") %}{% endcall %}{{ crate::templates::boards::capitalised(descending) }}</a>
+{%- else %}
+<a class="btn" data-wi-order="asc" href="{{ self.other_order() }}" aria-label="Order: {{+ ascending +}}. Show {{+ descending }}">{% call m::icon("chevron-down", "") %}{% endcall %}{{ crate::templates::boards::capitalised(ascending) }}</a>
+{%- endif %}

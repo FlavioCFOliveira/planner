@@ -103,6 +103,12 @@ impl ColumnTag {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Capitalised<'a>(&'a str);
 
+/// `text` with its first character in upper case.
+#[must_use]
+pub const fn capitalised(text: &str) -> Capitalised<'_> {
+    Capitalised(text)
+}
+
 impl fmt::Display for Capitalised<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut rest = self.0.chars();

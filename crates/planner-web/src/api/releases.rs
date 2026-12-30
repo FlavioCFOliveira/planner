@@ -12,12 +12,11 @@ use planner_api_types::dto::{
     BulkAssignmentRequest, BulkResult, Release, ReleaseCreateRequest, ReleaseListResponse,
     ReleasePatchRequest, ReleaseReleaseRequest,
 };
-use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{NewReleaseInput, ReleaseInput, ReleasePatch};
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::releases::IReleaseService;
 
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
+use super::extract::{Api, ApiFilterQuery, ApiJson, ApiPath, ApiResult, Created, NO_CONTENT};
 use super::{bulk, convert};
 
 /// The routes of this module, relative to `/api/v1`.
@@ -41,20 +40,21 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/releases` (`limit`, `offset`, `order`) (FR-REL-002).
+/// `GET /projects/{p}/releases` (`state`, `search`, `limit`, `offset`, `order`)
+/// (FR-REL-031).
 async fn list_releases<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
-    ApiQuery(query): ApiQuery<PageQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<ReleaseListResponse>> {
-    let page = page_input(query);
+    let input = api.planning_list(query)?;
     let releases = api
         .services
         .releases()
-        .list_releases(&api.caller, &project, &page)
+        .list_releases(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(releases, |view| {
+    Ok(Json(convert::page(releases.page, |view| {
         convert::release(&view)
     })))
 }

@@ -20,7 +20,8 @@ pub const API_LIST_KEYS: &[&str] = &["limit", "offset", "order"];
 /// The page parameters of a column's cards on `/api/v1`, which have one order.
 pub const API_CARD_KEYS: &[&str] = &["limit", "offset"];
 
-/// The page parameters of the Work Item list of the WEBSITE.
+/// The page parameters of the lists of the WEBSITE that have a filter: the Work Items, the Sprints,
+/// the Releases, the tags and the members.
 pub const WEB_LIST_KEYS: &[&str] = &["page", "limit", "order"];
 
 /// The page parameters of a column's cards on the WEBSITE.
@@ -206,12 +207,38 @@ pub fn value_text(value: &FilterValue) -> String {
     ValueText(value).to_string()
 }
 
+/// A field of the filter of a list: one of the Work Item filter, or the one field of another list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListField {
+    /// A field of the Work Item filter. The Sprints and the Releases have its `state`.
+    WorkItem(FilterField),
+    /// `type`, of the tags (BR-TAG-004).
+    Type,
+    /// `role`, of the members (BR-ACC-004).
+    Role,
+}
+
+impl ListField {
+    /// The state of a Sprint or of a Release (BR-SPR-004, BR-REL-003).
+    pub const STATE: Self = Self::WorkItem(FilterField::State);
+
+    /// The name of the field in an address.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::WorkItem(field) => field.as_str(),
+            Self::Type => "type",
+            Self::Role => "role",
+        }
+    }
+}
+
 /// The key of a token: `<field>`, `not[<field>]` or `or[<field>]`; with `encoded`, the
 /// brackets as `%5B` and `%5D`, as an address carries them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key {
     /// The field.
-    pub field: FilterField,
+    pub field: ListField,
     /// The operator.
     pub op: FilterOp,
     /// The brackets percent-encoded.
@@ -235,7 +262,7 @@ impl fmt::Display for Key {
 
 /// The unencoded key of `field` under `op` (the name of a hidden input), for a template.
 #[must_use]
-pub const fn key(field: &FilterField, op: &FilterOp) -> Key {
+pub const fn key(field: &ListField, op: &FilterOp) -> Key {
     Key {
         field: *field,
         op: *op,
@@ -309,7 +336,7 @@ impl<'a> Canonical<'a> {
     ) -> Result<(), E> {
         let key = |field, op| {
             Some(Key {
-                field,
+                field: ListField::WorkItem(field),
                 op,
                 encoded: true,
             })
@@ -502,6 +529,42 @@ impl QueryText for Canonical<'_> {
 impl QueryText for &str {
     fn is_empty(&self) -> bool {
         str::is_empty(self)
+    }
+}
+
+/// The canonical query of a list whose filter is one field and a free text, without `?`: the
+/// Sprints, the Releases, the tags and the members (FR-SPR-044, FR-REL-032, FR-TAG-023, FR-ACC-029;
+/// web-api.md Sprint and Release filter, Tag and member filter): the field, then `search`, each when
+/// the filter has it, written as [`Canonical`] writes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldQuery<'a> {
+    /// The one field of the filter.
+    pub field: ListField,
+    /// The literal of the domain that the field is given.
+    pub value: Option<&'static str>,
+    /// The free text applied.
+    pub search: Option<&'a str>,
+}
+
+impl fmt::Display for FieldQuery<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(value) = self.value {
+            let key = key(&self.field, &FilterOp::Is);
+            write!(f, "{key}={}", Encoded(value))?;
+        }
+        if let Some(search) = self.search {
+            if self.value.is_some() {
+                f.write_char('&')?;
+            }
+            write!(f, "{SEARCH_KEY}={}", Encoded(search))?;
+        }
+        Ok(())
+    }
+}
+
+impl QueryText for FieldQuery<'_> {
+    fn is_empty(&self) -> bool {
+        self.value.is_none() && self.search.is_none()
     }
 }
 
@@ -752,5 +815,34 @@ mod tests {
             }
             .is_empty()
         );
+    }
+
+    /// FR-SPR-044, FR-REL-032, FR-TAG-023, FR-ACC-029: the field under its own name before `search`,
+    /// the text percent-encoded, nothing for no filter.
+    #[test]
+    fn the_query_of_a_field_and_a_free_text() {
+        let of = |field, value, search| FieldQuery {
+            field,
+            value,
+            search,
+        };
+        let query = |value, search| of(ListField::STATE, value, search);
+        for (query, text) in [
+            (query(None, None), ""),
+            (query(Some("active"), None), "state=active"),
+            (query(None, Some("#3")), "search=%233"),
+            (
+                query(Some("closed"), Some("Versão 1&2")),
+                "state=closed&search=Vers%C3%A3o%201%262",
+            ),
+            (
+                of(ListField::Type, Some("scoped"), Some("p::1")),
+                "type=scoped&search=p::1",
+            ),
+            (of(ListField::Role, Some("viewer"), None), "role=viewer"),
+        ] {
+            assert_eq!(query.to_string(), text);
+            assert_eq!(QueryText::is_empty(&query), text.is_empty(), "{text}");
+        }
     }
 }

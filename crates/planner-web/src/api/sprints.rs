@@ -10,12 +10,11 @@ use planner_api_types::dto::{
     BulkAssignmentRequest, BulkResult, Sprint, SprintCreateRequest, SprintListResponse,
     SprintPatchRequest,
 };
-use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{NewSprintInput, SprintPatch};
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::sprints::ISprintService;
 
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
+use super::extract::{Api, ApiFilterQuery, ApiJson, ApiPath, ApiResult, Created, NO_CONTENT};
 use super::{bulk, convert};
 
 /// The routes of this module, relative to `/api/v1`.
@@ -40,20 +39,23 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         .route("/projects/{p}/sprints/{id}/close", post(close_sprint::<S>))
 }
 
-/// `GET /projects/{p}/sprints` (`limit`, `offset`, `order`) (FR-SPR-002).
+/// `GET /projects/{p}/sprints` (`state`, `search`, `limit`, `offset`, `order`)
+/// (FR-SPR-038, FR-SPR-039).
 async fn list_sprints<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
-    ApiQuery(query): ApiQuery<PageQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<SprintListResponse>> {
-    let page = page_input(query);
+    let input = api.planning_list(query)?;
     let sprints = api
         .services
         .sprints()
-        .list_sprints(&api.caller, &project, &page)
+        .list_sprints(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(sprints, |view| convert::sprint(&view))))
+    Ok(Json(convert::page(sprints.page, |view| {
+        convert::sprint(&view)
+    })))
 }
 
 /// `POST /projects/{p}/sprints` (FR-SPR-003…006).

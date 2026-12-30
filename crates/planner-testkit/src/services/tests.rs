@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use crate::clock::now;
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{IssuedToken, NewTagInput, PageInput, RefreshInput};
+use planner_business_contracts::dto::{
+    FilterInput, IssuedToken, NewTagInput, PageInput, PlanningListInput, RefreshInput,
+};
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::maintenance::IMaintenanceService;
@@ -29,12 +31,17 @@ fn not_found() -> BusinessError {
     BusinessError::new(ErrorKind::NotFound, Code::NotFound, "Not found.")
 }
 
-fn page() -> PageInput {
-    PageInput {
-        limit: Some("20".to_owned()),
-        offset: Some("40".to_owned()),
-        page: None,
-        order: Some("desc".to_owned()),
+fn list() -> PlanningListInput {
+    PlanningListInput {
+        filter: FilterInput {
+            pairs: vec![("type".to_owned(), "scoped".to_owned())],
+        },
+        page: PageInput {
+            limit: Some("20".to_owned()),
+            offset: Some("40".to_owned()),
+            page: None,
+            order: Some("desc".to_owned()),
+        },
     }
 }
 
@@ -84,15 +91,15 @@ async fn calls_record_their_owned_inputs_and_the_method_order() {
     tags.create_tag.push_err(not_found());
 
     let input = NewTagInput::default();
-    let _ = tags.list_tags(&caller(1), "acme", &page()).await;
+    let _ = tags.list_tags(&caller(1), "acme", &list()).await;
     let _ = tags.create_tag(&caller(2), "beta", &input).await;
-    let _ = tags.list_tags(&caller(3), "gamma", &page()).await;
+    let _ = tags.list_tags(&caller(3), "gamma", &list()).await;
 
     assert_eq!(
         tags.list_tags.calls(),
         vec![
-            (caller(1), "acme".to_owned(), page()),
-            (caller(3), "gamma".to_owned(), page()),
+            (caller(1), "acme".to_owned(), list()),
+            (caller(3), "gamma".to_owned(), list()),
         ]
     );
     assert_eq!(

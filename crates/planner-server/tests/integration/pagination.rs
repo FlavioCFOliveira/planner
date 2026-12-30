@@ -15,7 +15,7 @@ use crate::{rules_support, support};
 
 use planner_business_contracts::dto::{
     BoardReadInput, ColumnOrderInput, NewBoardInput, NewCommentInput, NewReleaseInput,
-    NewSprintInput, NewTagInput,
+    NewSprintInput, NewTagInput, ReleaseInput,
 };
 use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::comments::ICommentService;
@@ -333,11 +333,29 @@ async fn fr_plt_023_025_026_every_list_by_offset_over_http() {
         let (items, of, ..) = api_page(&env, &owner, &format!("{path}?offset={total}")).await;
         assert_eq!((items.len(), of), (0, total), "{path}");
         if !path.ends_with("cards") {
-            for query in ["after=1", "offset=0&offset=1"] {
-                let (status, body) = api(&env, &owner, &format!("{path}?{query}")).await;
-                assert_eq!(status, 400, "{path}?{query}: {body}");
-                assert_eq!(body["code"], "INVALID_REQUEST", "{path}?{query}");
+            // No cursor. On a filtered list `after` is a key of the filter, which has no such field.
+            let filtered = match path.rsplit('/').next() {
+                Some("sprints") => Some("FR-SPR-039"),
+                Some("releases") => Some("FR-REL-031"),
+                Some("tags") => Some("FR-TAG-022"),
+                Some("members") => Some("FR-ACC-028"),
+                _ => None,
+            };
+            let (status, body) = api(&env, &owner, &format!("{path}?after=1")).await;
+            assert_eq!(status, 400, "{path}?after=1: {body}");
+            if let Some(requirement) = filtered {
+                assert_eq!(body["code"], "VALIDATION_FAILED", "{path}?after=1");
+                assert_eq!(
+                    body["errors"],
+                    json!([{"field": "after", "code": "UNKNOWN_FIELD", "requirement": requirement}]),
+                    "{path}?after=1"
+                );
+            } else {
+                assert_eq!(body["code"], "INVALID_REQUEST", "{path}?after=1");
             }
+            let (status, body) = api(&env, &owner, &format!("{path}?offset=0&offset=1")).await;
+            assert_eq!(status, 400, "{path}, two offsets: {body}");
+            assert_eq!(body["code"], "INVALID_REQUEST", "{path}, two offsets");
         }
     }
     let (items, total, ..) = api_page(&env, &member, "/projects").await;
@@ -639,8 +657,15 @@ fn between<'h>(html: &'h str, start: &str, end: &str) -> &'h str {
         .0
 }
 
-/// The rows of the first table of `html`.
+/// The rows of the list of `html`: those of a list of Sprints, Releases, tags or members (FR-SPR-045,
+/// FR-TAG-024, FR-ACC-030), else those of the first table.
+#[track_caller]
 fn rows(html: &str) -> usize {
+    if html.contains(" data-plan-list ") {
+        return between(html, " data-plan-list ", "</section>")
+            .matches("<li class=\"wi-row\" data-plan-row ")
+            .count();
+    }
     between(html, "<tbody", "</tbody>").matches("<tr>").count()
 }
 
@@ -787,11 +812,15 @@ async fn fr_plt_027_032_every_list_page_and_its_writes() {
     }
     sprints(&env, 50).await;
     releases(&env, 50).await;
+    // The lists of tags and members are ordered by name: the names of the 51st are the last ones.
     let mut last_user = 0;
     for i in 4..=51 {
         last_user = env
             .server
-            .insert_user(&named(&format!("u-{i:03}"), &format!("User {i:03}")))
+            .insert_user(&named(
+                &format!("u-{i:03}"),
+                &format!("{} {i:03}", if i <= 50 { "User" } else { "Zoe" }),
+            ))
             .await;
         if i <= 50 {
             env.add_member(last_user, "viewer").await;
@@ -799,7 +828,7 @@ async fn fr_plt_027_032_every_list_page_and_its_writes() {
     }
     let user = last_user.to_string();
     for (list, form, shown) in [
-        ("tags", vec![("name", "last-tag")], "last-tag"),
+        ("tags", vec![("name", "z-last-tag")], "z-last-tag"),
         (
             "sprints",
             vec![
@@ -813,7 +842,7 @@ async fn fr_plt_027_032_every_list_page_and_its_writes() {
         (
             "members",
             vec![("user", user.as_str()), ("role", "viewer")],
-            "User 051",
+            "Zoe 051",
         ),
     ] {
         let path = format!("{p}/{list}");
@@ -894,6 +923,250 @@ async fn fr_plt_027_032_every_list_page_and_its_writes() {
             "Page 1",
             Some(&format!("{list}?order=desc&limit=50")),
         );
+    }
+    env.stop().await;
+}
+
+/// The ids of the rows of `html`, the page of a list of Sprints, Releases, tags or members, in order.
+fn planning_ids(html: &str) -> Vec<u64> {
+    html.split("<li class=\"wi-row\" data-plan-row ")
+        .skip(1)
+        .map(|row| {
+            let id = between(row, "<span class=\"wi-row-item\">#", "</span>");
+            id.parse().expect("an id")
+        })
+        .collect()
+}
+
+/// The numbers of the selector of `html`, in its order, `All` the last (FR-SPR-042).
+fn selector(html: &str) -> Vec<u64> {
+    between(html, "data-wi-states>", "</nav>")
+        .split("<span class=\"badge\">")
+        .skip(1)
+        .map(|rest| {
+            let count = rest.split_once('<').expect("the end of the number").0;
+            count.parse().expect("a number")
+        })
+        .collect()
+}
+
+/// FR-SPR-038, FR-REL-031, FR-TAG-022, FR-ACC-028 (BR-SPR-004, BR-REL-003, BR-TAG-004, BR-ACC-004):
+/// the filter in the address of each of the four pages selects the rows in MariaDB, with its rules of
+/// letter case and accents, and the numbers of the selector leave the field out; `/api/v1` gives
+/// the same rows and the same total, and both refuse the same value.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_filter_of_the_website_selects_the_rows_of_the_database() {
+    let env = Env::start().await;
+    let services = env.services();
+    let caller = &env.member.caller;
+
+    let (mut sprints, mut releases) = (Vec::new(), Vec::new());
+    for name in ["Versão 1", "versão 2", "Beta 100%"] {
+        let input = NewSprintInput {
+            name: Some(name.to_owned()),
+            goal: None,
+            startdt: Some("2026-01-01".to_owned()),
+            enddt: Some("2026-01-14".to_owned()),
+        };
+        let view = services
+            .sprints()
+            .create_sprint(caller, PROJECT, &input)
+            .await
+            .expect("sprint");
+        sprints.push(view.sprint.id.get());
+        let input = NewReleaseInput {
+            name: Some(name.to_owned()),
+            ..NewReleaseInput::default()
+        };
+        let view = services
+            .releases()
+            .create_release(caller, PROJECT, &input)
+            .await
+            .expect("release");
+        releases.push(view.release.id.get());
+    }
+    services
+        .sprints()
+        .activate_sprint(caller, PROJECT, sprints[0])
+        .await
+        .expect("activate");
+    let input = ReleaseInput {
+        releaseddt: Some("2026-01-14".to_owned()),
+    };
+    services
+        .releases()
+        .release_release(caller, PROJECT, releases[0], &input)
+        .await
+        .expect("release");
+    let mut tags = Vec::new();
+    for (name, value) in [
+        ("frontend", None),
+        ("priority", Some("1-critical")),
+        ("priority", Some("2-high")),
+    ] {
+        let input = NewTagInput {
+            name: Some(name.to_owned()),
+            value: value.map(str::to_owned),
+            ..NewTagInput::default()
+        };
+        let tag = services
+            .tags()
+            .create_tag(caller, PROJECT, &input)
+            .await
+            .expect("tag");
+        tags.push(tag.id.get());
+    }
+    let jose = env
+        .server
+        .insert_user(&named("ribeiro-1", "José Ribeiro"))
+        .await;
+    env.add_member(jose, "viewer").await;
+
+    let ids =
+        |all: &[u16], at: &[usize]| -> Vec<u64> { at.iter().map(|i| u64::from(all[*i])).collect() };
+    let by_id = |id: u32| format!("search=%23{id}");
+    let (owner, member, viewer, jose) = (
+        u64::from(env.owner.id),
+        u64::from(env.member.id),
+        u64::from(env.viewer.id),
+        u64::from(jose),
+    );
+    let cases: Vec<(&str, String, Vec<u64>, Vec<u64>)> = vec![
+        // Active, Planned, Closed, All.
+        (
+            "sprints",
+            "state=active&search=VERS%C3%83O".into(),
+            ids(&sprints, &[0]),
+            vec![1, 1, 0, 2],
+        ),
+        (
+            "sprints",
+            "search=vers%C3%A3o&order=desc".into(),
+            ids(&sprints, &[1, 0]),
+            vec![1, 1, 0, 2],
+        ),
+        ("sprints", "search=versao".into(), vec![], vec![0, 0, 0, 0]),
+        (
+            "sprints",
+            "search=%25".into(),
+            ids(&sprints, &[2]),
+            vec![0, 1, 0, 1],
+        ),
+        (
+            "sprints",
+            by_id(sprints[1].into()),
+            ids(&sprints, &[1]),
+            vec![0, 1, 0, 1],
+        ),
+        // Unreleased, Released, All.
+        (
+            "releases",
+            "state=unreleased&search=VERS%C3%83O".into(),
+            ids(&releases, &[1]),
+            vec![1, 1, 2],
+        ),
+        (
+            "releases",
+            "state=released".into(),
+            ids(&releases, &[0]),
+            vec![2, 1, 3],
+        ),
+        ("releases", "search=versao".into(), vec![], vec![0, 0, 0]),
+        (
+            "releases",
+            by_id(releases[2].into()),
+            ids(&releases, &[2]),
+            vec![1, 0, 1],
+        ),
+        // Simple, Scoped, All.
+        (
+            "tags",
+            "type=scoped&search=PRIORITY::1".into(),
+            ids(&tags, &[1]),
+            vec![0, 1, 1],
+        ),
+        (
+            "tags",
+            "type=simple".into(),
+            ids(&tags, &[0]),
+            vec![1, 2, 3],
+        ),
+        (
+            "tags",
+            "search=ri&order=desc".into(),
+            ids(&tags, &[2, 1]),
+            vec![0, 2, 2],
+        ),
+        (
+            "tags",
+            by_id(tags[0].into()),
+            ids(&tags, &[0]),
+            vec![1, 0, 1],
+        ),
+        // Owner, Member, Viewer, All: the accents are ignored too.
+        (
+            "members",
+            "role=viewer&search=JOSE".into(),
+            vec![jose],
+            vec![0, 0, 1, 1],
+        ),
+        (
+            "members",
+            "role=viewer&order=desc".into(),
+            vec![viewer, jose],
+            vec![1, 1, 2, 4],
+        ),
+        (
+            "members",
+            "search=mario".into(),
+            vec![member],
+            vec![0, 1, 0, 1],
+        ),
+        (
+            "members",
+            by_id(env.owner.id),
+            vec![owner],
+            vec![1, 0, 0, 1],
+        ),
+    ];
+    let site = Site::new(&env, &env.viewer.session);
+    let token = env.token(env.viewer.id).await;
+    for (list, query, want, numbers) in cases {
+        let address = format!("/projects/{PROJECT}/{list}?{query}");
+        let html = site.ok(&address).await;
+        assert_eq!(planning_ids(&html), want, "{address}");
+        assert_eq!(selector(&html), numbers, "{address}");
+        let (items, total, ..) = api_page(&env, &token, &address).await;
+        let of_api: Vec<u64> = items
+            .iter()
+            .map(|item| {
+                let id = if list == "members" {
+                    &item["user"]["id"]
+                } else {
+                    &item["id"]
+                };
+                id.as_u64().expect("an id")
+            })
+            .collect();
+        assert_eq!((of_api.len() as u64, of_api), (total, want), "{address}");
+    }
+
+    for (list, field) in [
+        ("sprints", "state"),
+        ("releases", "state"),
+        ("tags", "type"),
+        ("members", "role"),
+    ] {
+        let address = format!("/projects/{PROJECT}/{list}?{field}=Other");
+        let refused = site.get(&address).await;
+        assert_eq!(refused.status, 400, "{address}");
+        for part in ["data-code=\"VALIDATION_FAILED\"", field, "Other"] {
+            assert!(refused.body.contains(part), "{address}: {part}");
+        }
+        let (status, body) = api(&env, &token, &address).await;
+        assert_eq!(status, 400, "{address}: {body}");
+        assert_eq!(body["errors"][0]["field"], field, "{address}");
+        assert_eq!(body["errors"][0]["value"], "Other", "{address}");
     }
     env.stop().await;
 }

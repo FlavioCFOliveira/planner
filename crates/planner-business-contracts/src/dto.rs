@@ -8,7 +8,10 @@
 //! carries the `IdP` subject (FR-IDN-027): a user appears as [`UserRef`].
 
 use planner_domain::entities::{AuditEntry, Comment, Release, Sprint, Tag, WorkItem};
-use planner_domain::enums::{BoardColumnKind, ProjectAuditEntity, Role, TokenKind, WorkItemKind};
+use planner_domain::enums::{
+    BoardColumnKind, ProjectAuditEntity, ReleaseState, Role, SprintState, TagType, TokenKind,
+    WorkItemKind,
+};
 use planner_domain::ids::{
     BoardColumnId, BoardId, ReleaseId, SprintId, TokenId, UserId, WorkItemId,
 };
@@ -201,6 +204,8 @@ pub struct ProjectMember {
     pub email: Option<String>,
     /// The member's role (FR-ACC-001, FR-ACC-009).
     pub role: Role,
+    /// The member has a photo, as [`WorkItemRowView::assignee_has_photo`] (FR-IDN-006, FR-ACC-030).
+    pub has_photo: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -470,7 +475,7 @@ pub struct ColumnName {
 // Sprints and Releases
 // ---------------------------------------------------------------------------------------------
 
-/// Item of the Sprint list, `ResultPage<SprintView>` (FR-SPR-002).
+/// Item of the Sprint list, [`SprintListView`] (FR-SPR-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(
     clippy::struct_excessive_bools,
@@ -489,7 +494,7 @@ pub struct SprintView {
     pub can_delete: bool,
 }
 
-/// Item of the Release list, `ResultPage<ReleaseView>` (FR-REL-002).
+/// Item of the Release list, [`ReleaseListView`] (FR-REL-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseView {
     /// The Release (FR-REL-002).
@@ -500,6 +505,99 @@ pub struct ReleaseView {
     pub can_release: bool,
     /// `can_write`, and the Release is unreleased (LA29; FR-REL-013, FR-REL-019, FR-REL-020).
     pub can_delete: bool,
+}
+
+/// The Sprint list: one page under the filter, the filter as applied, and the counts of its state
+/// selector (FR-SPR-002, FR-SPR-038).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SprintListView {
+    /// The page, in id order (web-api.md W3).
+    pub page: ResultPage<SprintView>,
+    /// The state applied; `None` for every state.
+    pub state: Option<SprintState>,
+    /// The free text applied, trimmed; `None` without one.
+    pub search: Option<String>,
+    /// The `planned` Sprints under the filter without its state.
+    pub planned: u32,
+    /// The `active` Sprints under the filter without its state.
+    pub active: u32,
+    /// The `closed` Sprints under the filter without its state.
+    pub closed: u32,
+    /// The Sprints under the filter without its state: the three counts together.
+    pub all: u32,
+    /// Why the page has no Sprint; `None` when it has some.
+    pub empty: Option<EmptyPlanningList>,
+}
+
+/// The Release list, as [`SprintListView`] (FR-REL-002, FR-REL-031).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseListView {
+    /// The page, in id order (web-api.md W3).
+    pub page: ResultPage<ReleaseView>,
+    /// The state applied; `None` for every state.
+    pub state: Option<ReleaseState>,
+    /// The free text applied, trimmed; `None` without one.
+    pub search: Option<String>,
+    /// The unreleased Releases under the filter without its state.
+    pub unreleased: u32,
+    /// The released Releases under the filter without its state.
+    pub released: u32,
+    /// The Releases under the filter without its state: both counts together.
+    pub all: u32,
+    /// Why the page has no Release; `None` when it has some.
+    pub empty: Option<EmptyPlanningList>,
+}
+
+/// The tag list, as [`SprintListView`], with the type in the place of the state (FR-TAG-001,
+/// FR-TAG-022, BR-TAG-004).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagListView {
+    /// The page, by `name` and then by `value`, a simple tag before the scoped ones of its name
+    /// (FR-TAG-022).
+    pub page: ResultPage<Tag>,
+    /// The type applied; `None` for every type.
+    pub tag_type: Option<TagType>,
+    /// The free text applied, trimmed; `None` without one.
+    pub search: Option<String>,
+    /// The simple tags under the filter without its type.
+    pub simple: u32,
+    /// The scoped tags under the filter without its type.
+    pub scoped: u32,
+    /// The tags under the filter without its type: both counts together.
+    pub all: u32,
+    /// Why the page has no tag; `None` when it has some.
+    pub empty: Option<EmptyPlanningList>,
+}
+
+/// The member list, as [`SprintListView`], with the role in the place of the state (FR-ACC-027,
+/// FR-ACC-028, BR-ACC-004).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberListView {
+    /// The page, by name to display, letter case and accents ignored (FR-ACC-028).
+    pub page: ResultPage<ProjectMember>,
+    /// The role applied; `None` for every role.
+    pub role: Option<Role>,
+    /// The free text applied, trimmed; `None` without one.
+    pub search: Option<String>,
+    /// The members with the role `owner` under the filter without its role.
+    pub owner: u32,
+    /// The members with the role `member` under the filter without its role.
+    pub member: u32,
+    /// The members with the role `viewer` under the filter without its role.
+    pub viewer: u32,
+    /// The members under the filter without its role: the three counts together.
+    pub all: u32,
+    /// Why the page has no member; `None` when it has some.
+    pub empty: Option<EmptyPlanningList>,
+}
+
+/// Why a page of the Sprint, the Release, the tag or the member list has no item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyPlanningList {
+    /// The project has none, and the list has no filter.
+    Project,
+    /// Any other empty page: none satisfies the filter, or the page is beyond the list.
+    Filter,
 }
 
 /// Every Sprint and every Release of the project, unpaged, for the Sprint and Release filters
@@ -1928,6 +2026,18 @@ pub struct WorkItemListInput {
     pub page: PageInput,
 }
 
+/// The request of the Sprint, the Release, the tag or the member list: the filter and the page. The
+/// fields of the filter are `search` and `state` (FR-SPR-038, FR-SPR-039, BR-SPR-004, FR-REL-031,
+/// BR-REL-003), `type` for the tags (FR-TAG-022, BR-TAG-004) or `role` for the members (FR-ACC-028,
+/// BR-ACC-004).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlanningListInput {
+    /// The filter, as the request carries it.
+    pub filter: FilterInput,
+    /// The page (web-api.md Pagination).
+    pub page: PageInput,
+}
+
 /// Which items the activity of a Work Item shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum ActivityShow {
@@ -1994,6 +2104,10 @@ pub struct NewProjectInput {
     /// The user ids of the initial owners, at least one (FR-ACC-015, FR-ACC-018).
     pub owners: Vec<String>,
 }
+
+/// The role that the form that adds a member shows already chosen (FR-ACC-032). It is not a default of
+/// the operation: a request without a role is refused on every interface (FR-PLT-034).
+pub const NEW_MEMBER_FORM_ROLE: Role = Role::Viewer;
 
 /// `POST /projects/{p}/members` (`user`, `role`) (FR-ACC-009, FR-ACC-018).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

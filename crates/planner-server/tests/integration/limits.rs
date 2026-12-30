@@ -12,7 +12,7 @@ use planner_business_contracts::dto::{
     PAGE_SIZES, PageInput, SpecialValue, USER_SEARCH_RESULTS,
 };
 use planner_domain::entities::{LOGIN_CODE_LIFETIME, MAX_TAG_COLUMNS, REFRESH_LIFETIME};
-use planner_domain::enums::{CommentKind, Role, WorkItemKind};
+use planner_domain::enums::{CommentKind, ReleaseState, Role, SprintState, TagType, WorkItemKind};
 use planner_domain::ids::UserId;
 use planner_domain::time::UtcDate;
 use planner_domain::values::{
@@ -125,6 +125,15 @@ fn the_lists_shown_by_the_clients_are_those_of_the_domain() {
         CommentKind::ALL.map(CommentKind::as_str)
     );
     assert_eq!(limits::ROLES, Role::ALL.map(Role::as_str));
+    assert_eq!(limits::TAG_TYPES, TagType::ALL.map(TagType::as_str));
+    assert_eq!(
+        limits::SPRINT_STATES,
+        SprintState::ALL.map(SprintState::as_str)
+    );
+    assert_eq!(
+        limits::RELEASE_STATES,
+        ReleaseState::ALL.map(ReleaseState::as_str)
+    );
 }
 
 /// Two lists that no enumeration of the domain holds. The other two, `CARD_SIDES` and

@@ -20,7 +20,8 @@ use crate::{rules_support, support};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     MemberPatch, NewCommentInput, NewMemberInput, NewProjectInput, PageInput, PhotoInput,
-    ProfilePatch, ProjectSettingsPatch, UserInput, UserSearchResult, WorkItemPatch,
+    PlanningListInput, ProfilePatch, ProjectSettingsPatch, UserInput, UserSearchResult,
+    WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -87,9 +88,10 @@ async fn members(env: &Env, project: &str) -> Vec<(u32, &'static str)> {
     let page = env
         .services()
         .access()
-        .list_members(&env.admin.caller, project, &PageInput::default())
+        .list_members(&env.admin.caller, project, &PlanningListInput::default())
         .await
-        .expect("list members");
+        .expect("list members")
+        .page;
     let mut members: Vec<_> = page
         .items
         .iter()

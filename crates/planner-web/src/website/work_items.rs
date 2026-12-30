@@ -81,7 +81,7 @@ use crate::templates::activity::{
 };
 use crate::templates::boards::{CardBody, ColumnTag};
 use crate::templates::comments::{CommentEdit, CommentForm, CommentFragment, Comments, CommentsAt};
-use crate::templates::pagination::{self, ListAddress, page_count};
+use crate::templates::pagination::{self, page_count};
 use crate::templates::work_items::{
     CHILDREN_LIMIT, CHILDREN_PAGE, ChildrenAt, ItemUrl, PanelChoices, PanelPlace, PanelSection,
     RowPlace, WorkItemBulk, WorkItemBulkFields, WorkItemBulkParents, WorkItemBulkResult,
@@ -173,19 +173,9 @@ async fn list<S: IServices>(
         )
         .await?;
     let path = web.in_project(&p, "/workitems")?;
-    let at = request.at(&view.page);
-    let address = ListAddress {
-        path: path.as_str(),
-        query: filter::canonical(&view.filter),
-        order: at.order,
-        limit: at.limit,
-    };
-    let shown =
-        pagination::beyond(page_number, view.page.total, view.page.limit).unwrap_or(page_number);
-    let canonical = pagination::href(address, shown).to_string();
-    // A canonical filter carries no `?` of its own.
-    if uri.query().unwrap_or_default() != canonical.split_once('?').map_or("", |(_, q)| q) {
-        return Ok(see_other_to(&canonical));
+    let filter = filter::canonical(&view.filter);
+    if let Some(canonical) = request.canonical(&uri, &path, filter, &view.page) {
+        return Ok(canonical);
     }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -195,7 +185,7 @@ async fn list<S: IServices>(
             caller: &web.ctx,
             project: &project,
             rows: &view,
-            at,
+            at: request.at(&view.page),
         },
     ))
 }

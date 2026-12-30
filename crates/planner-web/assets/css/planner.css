@@ -678,6 +678,7 @@ body.is-drag-cancelled .sortable-fallback {
 .wi-panel-value .planner-tag,
 .wi-activity-text .planner-tag,
 .wi-row-tags .planner-tag,
+.wi-row-title .planner-tag,
 .tag-picker .planner-tag,
 .tag-picker-list .planner-tag,
 .modal-title .planner-tag {
@@ -769,9 +770,63 @@ body.is-drag-cancelled .sortable-fallback {
   border-end-end-radius: var(--tblr-border-radius);
 }
 
-/* At 320 px the three states stay on one line. */
-@media (max-width: 359.98px) {
+/* In a narrow window no link stands alone on a line, however long the counts are: three share one line,
+   and four (FR-SPR-042, FR-ACC-029) make two lines of two. A count goes below its label when a
+   line has no room for both. */
+@media (max-width: 575.98px) {
+  .wi-list-states:has(> :nth-child(4)) > .btn {
+    gap: 0.25rem;
+    padding-inline: 0.5rem;
+  }
+}
+
+@media (max-width: 479.98px) {
+  .wi-list-states {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+  }
+
   .wi-list-states > .btn {
+    flex-wrap: wrap;
+  }
+
+  .wi-list-states:has(> :nth-child(4)) {
+    grid-template-columns: repeat(2, auto);
+  }
+
+  .wi-list-states > .btn:nth-child(3):not(:last-child) {
+    margin-inline-start: 0;
+    border-end-start-radius: var(--tblr-border-radius);
+  }
+
+  .wi-list-states > .btn:nth-child(3):not(:last-child),
+  .wi-list-states > .btn:nth-child(4) {
+    margin-top: calc(-1 * var(--tblr-border-width));
+  }
+
+  .wi-list-states:has(> :nth-child(4)) > .btn:first-child {
+    border-end-start-radius: 0;
+  }
+
+  .wi-list-states:has(> :nth-child(4)) > .btn:nth-child(2) {
+    border-start-end-radius: var(--tblr-border-radius);
+  }
+
+  .wi-list-states > .btn:nth-child(4) {
+    border-start-end-radius: 0;
+  }
+}
+
+/* The lists other than that of the Work Items have longer labels. */
+@media (max-width: 379.98px) {
+  body:has([data-plan-list]) .wi-list-states > .btn {
+    gap: 0.25rem;
+    padding-inline: 0.5rem;
+  }
+}
+
+@media (max-width: 359.98px) {
+  body:not(:has([data-plan-list])) .wi-list-states > .btn {
     padding-inline: 0.625rem;
   }
 }
@@ -994,6 +1049,105 @@ body.is-drag-cancelled .sortable-fallback {
 @container wi-list (max-width: 43.99rem) {
   .wi-list > .card-footer {
     padding-inline: 0.75rem;
+  }
+}
+
+/* A row of the lists without a drawer. Of a Sprint or of a Release (FR-SPR-045, FR-REL-033), the name
+   and the free text each keep to one line, cut at its end; the item page shows them whole. In a
+   narrow list the badge and the actions have a line of their own. */
+.plan-row-body .wi-row-title > a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-row-text {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-row-body > .wi-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+/* What no item page shows whole is not cut: the description of a tag, the name and the e-mail of a
+   member (FR-TAG-024, FR-ACC-030). */
+.plan-row-whole {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The id beside it stands on its first line, at every width of the list. */
+.wi-row-item:has(+ .plan-row-whole) {
+  align-self: flex-start;
+}
+
+.wi-row-title > .user {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plan-row-body .wi-row-info:has(> .plan-row-whole) {
+  align-items: flex-start;
+}
+
+.plan-row-body > .wi-row-meta > .plan-row-actions {
+  margin-inline-start: auto;
+}
+
+/* A row that opens nothing, of a tag or of a member for who may not edit it (FR-TAG-025). */
+.wi-row[data-plan-row]:not(:has([data-card-title] > a, [data-row-edit])) {
+  cursor: auto;
+}
+
+/* The item that a dialog is about: the whole name and the id. */
+.confirm-item {
+  margin: 0.5rem 0 0;
+  font-weight: var(--tblr-font-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.confirm-item > span {
+  font-weight: var(--tblr-font-weight-normal);
+}
+
+.modal-body > .confirm-item:not(:last-child) {
+  margin-bottom: 0.5rem;
+}
+
+/* Without actions the badge stays beside the other items. */
+.plan-row-actions:empty {
+  display: none;
+}
+
+.plan-row-body > .wi-row-meta:has(> .plan-row-actions:empty) {
+  width: auto;
+}
+
+@container wi-list (min-width: 44rem) {
+  .plan-row-body .wi-row-info {
+    flex-wrap: nowrap;
+  }
+
+  .plan-row-body .wi-row-info > .wi-row-item {
+    flex: none;
+  }
+
+  .plan-row-body > .wi-row-meta {
+    flex-wrap: nowrap;
+    width: auto;
+    max-width: none;
   }
 }
 

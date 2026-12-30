@@ -69,8 +69,8 @@
 {%- set by_key = pkns.where | join(" AND ") -%}
 {%- set by_key_plain = pkns.plain | join(" AND ") -%}
 {%- set count_sql = "SELECT CAST(COUNT(*) AS UNSIGNED)" ~ (" AS `total!: u64`" if central else "") ~ " FROM " ~ dbq ~ "." ~ (table.name | quote) ~ " AS t" -%}
-{%- macro order_by(dir) -%}
-ORDER BY {% for k in pk %}t.{{ k | quote }} {{ dir }}{% if not loop.last %}, {% endif %}{% endfor %}
+{%- macro order_by(dir, columns=pk) -%}
+ORDER BY {% for k in columns %}t.{{ k | quote }} {{ dir }}{% if not loop.last %}, {% endif %}{% endfor %}
 {%- endmacro -%}
 {#- Filter conditions (R2). -#}
 {%- for f in spec.filter -%}
@@ -175,23 +175,28 @@ pub async fn exists(
     let found = {{ run("fetch_optional") }}?;
     Ok(found.is_some())
 }
+{%- set lists = [{"name": "list", "columns": pk, "doc": "in key order"}] -%}
+{%- if spec.list_by is defined -%}
+  {%- set lists = lists + [{"name": "list_by_" ~ spec.list_by.name, "columns": spec.list_by.columns, "doc": "by `" ~ (spec.list_by.columns | join("`, `")) ~ "`"}] -%}
+{%- endif -%}
+{%- for l in lists %}
 
-/// A page of the rows of `{{ table.name }}` matching `filter`, in key order, and their total (R1),
+/// A page of the rows of `{{ table.name }}` matching `filter`, {{ l.doc }}, and their total (R1),
 /// both read in one snapshot: in `tx`, or in one read-only transaction when it is `None`.
 /// Refuses `limit` = 0 (LA19).
-pub async fn list(
+pub async fn {{ l.name }}(
     {{ txp }}{{ projp }}
     filter: &Filter{{ "<'_>" if ns.filter_ref }},
     page: &::planner_data::page::PageRequest,
 ) -> Result<::planner_data::page::Page<Row>, {{ err }}> {
     crate::validation::check_limit(&{{ rules }}, page.limit)?;
     crate::repositories::base::in_snapshot!(tx, pool, |tx| {
-        list_in(tx, {{ "" if central else "project, " }}filter, page).await
+        {{ l.name }}_in(tx, {{ "" if central else "project, " }}filter, page).await
     })
 }
 
-/// The statements of [`list`]: the interval, then the count unless the interval gives the total.
-async fn list_in(
+/// The statements of [`{{ l.name }}`]: the interval, then the count unless the interval gives the total.
+async fn {{ l.name }}_in(
     {{ ltxp }}{{ projp }}
     {{ filter_arg }},
     page: &::planner_data::page::PageRequest,
@@ -201,11 +206,11 @@ async fn list_in(
 {%- endif %}
     let items = match page.order {
         ::planner_data::page::Order::Asc => {
-            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("ASC") ~ " LIMIT ? OFFSET ?", ns.cbinds + ["page.limit", "page.offset"]) }};
+            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("ASC", l.columns) ~ " LIMIT ? OFFSET ?", ns.cbinds + ["page.limit", "page.offset"]) }};
             query.fetch_all(&mut **tx).await
         }
         ::planner_data::page::Order::Desc => {
-            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("DESC") ~ " LIMIT ? OFFSET ?", ns.cbinds + ["page.limit", "page.offset"]) }};
+            let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("DESC", l.columns) ~ " LIMIT ? OFFSET ?", ns.cbinds + ["page.limit", "page.offset"]) }};
             query.fetch_all(&mut **tx).await
         }
     }
@@ -221,6 +226,7 @@ async fn list_in(
         total: crate::repositories::base::total(total)?,
     })
 }
+{%- endfor %}
 
 /// Every row of `{{ table.name }}` matching `filter`, in ascending key, in one statement (R8).
 pub async fn list_all(
@@ -233,6 +239,22 @@ pub async fn list_all(
     let query = {{ query("row", select ~ where_clause(ns.conds) ~ " " ~ order_by("ASC"), ns.cbinds) }};
     {{ run("fetch_all") }}
 }
+
+{%- if spec.count_by is defined %}
+{%- if central %}{{ fail("data-mariadb/sql: count_by is of project tables only") }}{% endif %}
+
+/// How many rows of `{{ table.name }}` match `filter` per value of {{ spec.count_by.sql }}, in one
+/// statement; a value without rows is absent.
+pub async fn count_by_{{ spec.count_by.name }}(
+    {{ txp }}{{ projp }}
+    {{ filter_arg }},
+) -> Result<Vec<({{ spec.count_by.type }}, u64)>, {{ err }}> {
+    let db = crate::repositories::base::project_database(project);
+    let query = ::sqlx::query_as::<_, ({{ spec.count_by.type }}, u64)>(::sqlx::AssertSqlSafe(::std::format!("SELECT {{ spec.count_by.sql }}, CAST(COUNT(*) AS UNSIGNED) FROM {db}.{{ table.name | quote }} AS t{{ where_clause(ns.conds) }} GROUP BY {{ spec.count_by.sql }}")))
+    {%- for b in ns.cbinds %}.bind({{ b }}){% endfor %};
+    {{ run("fetch_all") }}
+}
+{%- endif %}
 
 /// The row of `{{ table.name }}` with this key, read with a `mode` lock (L1, R5).
 pub async fn get_locked(

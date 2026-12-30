@@ -2,11 +2,12 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AdminUserView, CommentView, PhotoVersion, ProfileView, Progress, UserCard, UserRef,
+    AdminUserView, CommentView, PhotoVersion, ProfileView, Progress, ProjectMember, UserCard,
+    UserRef,
 };
 use planner_data::repositories::UserFound;
 use planner_domain::entities::{Comment, User};
-use planner_domain::enums::WorkItemKind;
+use planner_domain::enums::{Role, WorkItemKind};
 use planner_domain::values::Name200;
 use std::cmp::Reverse;
 
@@ -88,6 +89,18 @@ pub fn profile_view(user: &User) -> ProfileView {
         email: user.email().map(str::to_owned),
         displayname: user.displayname.clone(),
         photo: photo_version(user),
+    }
+}
+
+/// The member `user` with `role` (FR-ACC-027, FR-ACC-030): the photo is a fact of the row already
+/// read.
+#[must_use]
+pub fn project_member(user: &User, role: Role) -> ProjectMember {
+    ProjectMember {
+        user: user_ref(user),
+        email: user.email().map(str::to_owned),
+        role,
+        has_photo: user.photo.is_some(),
     }
 }
 

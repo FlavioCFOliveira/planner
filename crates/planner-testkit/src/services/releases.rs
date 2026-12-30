@@ -2,8 +2,8 @@
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    BulkAssignmentInput, BulkEditResult, NewReleaseInput, PageInput, ReleaseInput, ReleasePatch,
-    ReleaseView, ResultPage,
+    BulkAssignmentInput, BulkEditResult, NewReleaseInput, PlanningListInput, ReleaseInput,
+    ReleaseListView, ReleasePatch, ReleaseView,
 };
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::releases::IReleaseService;
@@ -16,8 +16,8 @@ fake_service! {
         fn list_releases(
             caller: &Caller => Caller,
             project: &str => String,
-            page: &PageInput => PageInput,
-        ) -> ResultPage<ReleaseView>;
+            input: &PlanningListInput => PlanningListInput,
+        ) -> ReleaseListView;
         fn create_release(
             caller: &Caller => Caller,
             project: &str => String,

@@ -1,8 +1,8 @@
 ---
 title: Releases
 status: draft
-last-reviewed: 2026-12-28
-related: [work-items.md, sprints.md, closing-rules.md, project-views.md, actors-and-roles.md, audit-log.md, overview.md, multi-project.md]
+last-reviewed: 2026-12-29
+related: [work-items.md, sprints.md, closing-rules.md, project-views.md, actors-and-roles.md, audit-log.md, overview.md, multi-project.md, cli.md]
 ---
 
 # Releases
@@ -63,6 +63,24 @@ Derived from the user's directive of 2026-12-27 to adapt the milestone page of G
 - FR-REL-029: The groups, the progress and the links of FR-REL-027 and FR-REL-028 SHALL be shown to every user who can consult the project (FR-ACC-005, FR-ACC-006), whether the Release is unreleased or released. The groups SHALL be read-only: they SHALL NOT offer to assign, unassign or move a Work Item. The rules on assignment, including FR-REL-026, are unchanged.
 - FR-REL-030: The groups, the progress and the links of FR-REL-027 and FR-REL-028 are a presentation of the WEBSITE only; the WEB API and the CLI are not required to offer them. Through the WEB API and the CLI, the same Work Items are obtained with the filter of FR-VIEW-035: the token `release` with the tokens `state` and `assignee`.
 
+### Release list
+
+Directed by the user on 2026-12-29 together with the list of Sprints (OQ-270); every other point is a coordinator default, for the user to confirm (OQ-271 to OQ-278).
+
+- FR-REL-031: The WEBSITE, the WEB API and the CLI SHALL each offer the list of the Releases of a project, filterable by the filter of BR-REL-003. FR-SPR-038 and FR-SPR-039 SHALL apply to it, with the Release in the place of the Sprint and BR-REL-003 in the place of BR-SPR-004: who can consult it, the order by `id`, the total, the parameters `state` and `search`, and the refusals, which name the value refused and state the values `unreleased` and `released`.
+- FR-REL-032: On the WEBSITE, FR-SPR-040 to FR-SPR-044 and FR-SPR-047 to FR-SPR-050 SHALL apply to the page of the Release list, with the Release in the place of the Sprint and FR-REL-008 in the place of FR-SPR-013, and with these differences:
+  - the heading is `Releases`, the control that creates is `New Release`, and the entry of the project's navigation is `Releases`;
+  - the state selector offers `Unreleased`, `Released` and `All`, in this order, for the `state` `unreleased`, the `state` `released` and no `state`; the number of `All` is the sum of the other two; and the filter bar offers the values `unreleased` and `released`;
+  - the messages of an empty list are `No Releases yet` and `No Releases match this filter`;
+  - the form that creates or edits a Release offers `name`, `desc` and `plandt`; the `releaseddt` is set by the action `Release`;
+  - the operations of FR-SPR-050 are creation, edit, release and deletion.
+- FR-REL-033: Each row of the Release list on the WEBSITE SHALL show its Release on two lines:
+  - on the first line, the icon of the Releases, hidden from assistive technology, and the `name`, as a link to the Release's item page;
+  - on the second line, its `id`, written `#<id>`; its `plandt` and its `releaseddt`, each WHERE it is set, in the format of FR-PLT-008 and with a visible word that tells which of the two it is (`Planned` or `Released`); and its `desc`, WHERE it has one, cut to one line, the whole `desc` being on the item page;
+  - on the right, a badge that reads `released` or `unreleased` (FR-REL-004), so that colour is never the only information, and the actions of FR-REL-034.
+- FR-REL-034: Each row SHALL offer, to the users who may manage Releases (FR-REL-008), WHILE its Release is unreleased, the actions `Edit`, `Release` and `Delete`; the row of a released Release SHALL offer none (FR-REL-019, FR-REL-020). `Release` SHALL keep its confirm step (FR-PLT-018), in which the user enters the `releaseddt` (FR-REL-013), and `Delete` its confirmation dialog (FR-PLT-019). Every rule on the operation, such as FR-REL-005, FR-REL-016 and FR-REL-018, SHALL still be checked when it is requested. Users with the `viewer` role SHALL be offered none of these actions, nor `New Release`; they SHALL see the same rows, numbers, filter and order.
+- FR-REL-035: FR-REL-032 to FR-REL-034 SHALL apply to the WEBSITE only; the list itself, its filter and its order (FR-REL-031, BR-REL-003) SHALL be the same through the WEB API and the CLI ([cli.md](cli.md), FR-CLI-027). They SHALL NOT change the item page of a Release, whose edit form still opens in the place of the values that it edits (FR-PLT-014).
+
 ### Permissions and audit
 
 - FR-REL-008: Users with the `owner` or `member` role SHALL be able to create, modify and delete Releases, release them, and assign Work Items to them. Users with the `viewer` role SHALL NOT. Release management is not a project setting.
@@ -72,6 +90,7 @@ Derived from the user's directive of 2026-12-27 to adapt the milestone page of G
 
 - BR-REL-001: A Release can be released only when every Work Item assigned to it is closed.
 - BR-REL-002: A released Release is final: it cannot be un-released, edited or deleted, and Work Items cannot be added to it or removed from it. Because its Work Items cannot be reopened (FR-CLS-006), every Work Item of a released Release stays closed.
+- BR-REL-003: The list of Releases has one filter, with the same meaning on the WEBSITE, in the WEB API and in the CLI. It has two criteria, both optional: `state`, which is `unreleased` (the `releaseddt` is empty) or `released` (it is set) (FR-REL-004), in exactly this letter case; and one free text, `search`, over the `name` of the Release. The free text, the combination of the two criteria and the list without a filter follow BR-SPR-004, with the Release in the place of the Sprint. A Release has no field named `state`: the criterion is derived from its `releaseddt`. Coordinator default (OQ-271).
 
 ## Use Cases
 
@@ -122,6 +141,15 @@ Release page. The criteria of the [Sprint page](sprints.md#acceptance-criteria) 
 - Given a released Release with 4 assigned Work Items, when a user opens the Release's page, then "Unstarted" and "Ongoing" are empty, "Completed" shows the 4 Work Items, and the progress shows `4/4` and 100 % (FR-REL-029, BR-REL-002).
 - Given a user with the `viewer` role in the project, when they open the page of a Release, then they see the same groups, progress and links as a `member`, and no group offers to assign, unassign or move a Work Item, to either of them (FR-REL-029).
 
+Release list. The criteria of the [Sprint list](sprints.md#acceptance-criteria) on accents, choosing a row, the keyboard, the dialogs and the window apply alike.
+
+- Given released Release #1 `1.0.0` and unreleased Releases #2 `1.1.0` and #3 `2.0.0`, when a user lists the Releases with the `state` `unreleased` through the WEBSITE, the WEB API or the CLI, then each gives #2 and #3 and the total 2; with the free text `1.`, #1 and #2; with both, #2 only; with the free text `#3`, #3 only; with no filter, all three, the lowest `id` first (BR-REL-003, FR-REL-031).
+- Given a project, when a user lists its Releases with the `state` `Released` or `closed`, through the WEBSITE, the WEB API or the CLI, then each request is refused, and the refusal names `state` and the value given and states `unreleased` and `released` (FR-REL-031).
+- Given the same three Releases, when a user chooses `Releases` in the project's navigation, then the address carries `order=desc` and no `state`, #3, #2 and #1 are shown in this order, and the state selector shows `Unreleased` 2, `Released` 1 and `All` 3, marked as current (FR-REL-032).
+- Given Release #1 with `plandt` 2026-11-30 and `releaseddt` 2026-12-02, and Release #3 with neither, when a `member` opens the list, then the row of #1 shows both dates, each with the word that tells which it is, the badge `released` and no action; and the row of #3 shows no date, the badge `unreleased` and the actions `Edit`, `Release` and `Delete`; a `viewer` sees the same rows with no action and no `New Release` (FR-REL-033, FR-REL-034).
+- Given the list filtered with the `state` `unreleased`, when a `member` chooses `Release` on the row of #2, whose Work Items are all closed, enters the current UTC date and confirms, then #2 leaves the list, the number of `Unreleased` falls by 1 and that of `Released` rises by 1; given open Task #7 assigned to #3, when the `member` releases #3, then the refusal of FR-REL-005, naming #7, is shown and the list is unchanged (FR-REL-032, FR-REL-034).
+- Given a project with no Release, when a `member` opens the list from the navigation, then it shows `No Releases yet` and `New Release`; with the free text `x` applied, it shows `No Releases match this filter` and `Clear filter` (FR-REL-032).
+
 ## Inputs / Outputs
 
 | Field | Description | Required |
@@ -134,8 +162,8 @@ Release page. The criteria of the [Sprint page](sprints.md#acceptance-criteria) 
 
 ## Dependencies
 
-[work-items.md](work-items.md), [closing-rules.md](closing-rules.md), [project-views.md](project-views.md) (filters and Gantt), [audit-log.md](audit-log.md). Groups and progress of the page: [sprints.md](sprints.md#sprint-page) (FR-SPR-030 to FR-SPR-034). Item pages: [multi-project.md](multi-project.md) (FR-PRJ-013). Refusals that identify their rule and carry the data named: [overview.md](overview.md) (FR-PLT-010).
+[work-items.md](work-items.md), [closing-rules.md](closing-rules.md), [project-views.md](project-views.md) (filters and Gantt), [audit-log.md](audit-log.md). Groups and progress of the page: [sprints.md](sprints.md#sprint-page) (FR-SPR-030 to FR-SPR-034). Item pages: [multi-project.md](multi-project.md) (FR-PRJ-013). Refusals that identify their rule and carry the data named: [overview.md](overview.md) (FR-PLT-010). Release list: [sprints.md](sprints.md#sprint-list) (FR-SPR-038 to FR-SPR-044, FR-SPR-047 to FR-SPR-050, BR-SPR-004), [overview.md](overview.md#website-forms) (FR-PLT-018, FR-PLT-019) and [cli.md](cli.md) (FR-CLI-027).
 
 ## Glossary References
 
-[Release](glossary.md#release), [Sprint](glossary.md#sprint), [Work Item](glossary.md#work-item-wi), [Assignee](glossary.md#assignee), [Open](glossary.md#open), [Closed](glossary.md#closed), [Item page](glossary.md#item-page).
+[Release](glossary.md#release), [Sprint](glossary.md#sprint), [Work Item](glossary.md#work-item-wi), [Assignee](glossary.md#assignee), [Open](glossary.md#open), [Closed](glossary.md#closed), [Item page](glossary.md#item-page), [Paged list](glossary.md#paged-list), [Pagination block](glossary.md#pagination-block).

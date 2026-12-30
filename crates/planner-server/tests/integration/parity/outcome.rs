@@ -192,6 +192,17 @@ impl Clients {
                 .insert_user(&NewUser::new(&format!("crowd-{at}")))
                 .await;
         }
+        // Equal names but for letter case and accents.
+        for (at, (name, id)) in [
+            ("Ána Zulmira", ids::ACCENTED),
+            ("ana zulmira", ids::PLAIN_NAME),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let user = named(&format!("equal-{at}"), name);
+            assert_eq!(server.insert_user(&user).await, id);
+        }
         let mut actors = Vec::new();
         for (who, id) in [
             (Who::Owner, env.owner.id),

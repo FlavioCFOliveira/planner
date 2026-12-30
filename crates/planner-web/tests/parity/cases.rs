@@ -135,6 +135,11 @@ impl Extra {
         }
     }
 
+    /// The query string `query`, the same for both applications.
+    pub const fn query(field: &'static str, variant: &'static str, query: &'static str) -> Self {
+        Self::body(field, variant, query, query)
+    }
+
     /// The photo of a user who has none.
     pub const fn no_photo() -> Self {
         Self {

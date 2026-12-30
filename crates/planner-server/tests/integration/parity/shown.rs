@@ -174,8 +174,8 @@ fn tags_in(html: &str, mark: &str, end: &str) -> Option<String> {
     some(tags.join(", "))
 }
 
-/// Every total that a list states: its pagination block (FR-PLT-029) and, on the Work Item list,
-/// the link of the state shown and the bar of the bulk edit. One number when they agree.
+/// Every total that a list states: its pagination block (FR-PLT-029), the link of the state
+/// shown where there is a state selector and, on the Work Item list, the bar of the bulk edit. One number when they agree.
 fn total(html: &str) -> String {
     let mut found: Vec<String> = Vec::new();
     let mut add = |stated: Option<&str>| {
@@ -411,26 +411,128 @@ fn work_item(html: &str) -> String {
     with_details(&title.unwrap_or_default(), &[line("fields", &fields)])
 }
 
-/// A row of the tags: name, value, label, colour, description, actions.
-fn tag_row(cells: &[&str]) -> Record {
-    let cell = |at: usize| cells.get(at).map(|cell| text(cell).trim().to_owned());
+/// The rows of the list of Sprints, Releases, tags or members (FR-SPR-045, FR-REL-033, FR-TAG-024,
+/// FR-ACC-030).
+fn planning_rows(html: &str) -> impl Iterator<Item = &str> {
+    pieces(html, "<li class=\"wi-row\" data-plan-row ", "</li>")
+}
+
+/// The name of the row `row` of a planning list.
+fn planning_name(row: &str) -> Option<String> {
+    let title = between(row, "data-card-title>", "</h2>")?;
+    let (_, name) = between(title, "<a ", "</a>")?.split_once('>')?;
+    some(text(name))
+}
+
+/// The parts of the second line of the row `row` of a planning list, before its text: `#id`, then the
+/// dates.
+fn planning_parts(row: &str) -> Vec<String> {
+    let line = between(row, "<div class=\"wi-row-info\">", "</div>").unwrap_or_default();
+    pieces(
+        line,
+        "<span class=\"wi-row-item\">",
+        "<span class=\"plan-row-text\">",
+    )
+    .map(|part| text(part).trim().to_owned())
+    .collect()
+}
+
+/// The goal or the description that the row `row` of a planning list shows.
+fn planning_text(row: &str) -> Option<String> {
+    text_between(row, "<span class=\"plan-row-text\">", "</span>")
+}
+
+/// The id that the second line of the row `row` states, `#<id>`.
+fn planning_id(row: &str) -> String {
+    text_between(row, "<span class=\"wi-row-item\">#", "</span>").unwrap_or_default()
+}
+
+/// The text of the badge at the right of the row `row` of a planning list.
+fn planning_badge(row: &str) -> Option<String> {
+    let (_, side) = row.split_once("<div class=\"wi-row-meta\">")?;
+    let (_, badge) = between(side, "<span class=\"badge ", "</span>")?.split_once('>')?;
+    some(text(badge))
+}
+
+/// The text that the row `row` of a tag or of a member shows whole: the description, the e-mail
+/// address.
+fn planning_whole(row: &str) -> Option<String> {
+    text_between(row, "<span class=\"plan-row-whole\">", "</span>")
+}
+
+/// A row of the list of tags: the pill, `#id`, the description, the colour in text after its swatch.
+/// The pill of a scoped tag has its name and its value apart.
+fn listed_tag(row: &str) -> Record {
+    let pill = between(row, "data-card-title>", "</h2>").unwrap_or_default();
+    let part = |class: &str| {
+        let (_, part) =
+            between(pill, &format!("<span class=\"{class}\""), "</span>")?.split_once('>')?;
+        some(text(part))
+    };
+    let label = some(text(pill));
+    let color = between(row, "<div class=\"wi-row-meta\">", "<div class=\"btn-list")
+        .and_then(|side| side.split_once("<span class=\"badge badge-dot\""))
+        .and_then(|(_, after)| text_between(after, "</span>", "</span>"));
     Record {
-        id: cells
-            .last()
-            .and_then(|actions| between(actions, "/tags/", "/edit\""))
-            .unwrap_or_default()
-            .to_owned(),
+        id: planning_id(row),
         fields: vec![
-            ("name", cell(0)),
-            ("value", cell(1).and_then(some)),
-            ("label", cell(2)),
-            ("color", cell(3).and_then(some)),
-            ("desc", cell(4).and_then(some)),
+            ("name", part("planner-tag-name").or_else(|| label.clone())),
+            ("value", part("planner-tag-value")),
+            ("label", label),
+            ("color", color),
+            ("desc", planning_whole(row)),
         ],
     }
 }
 
-/// A row of the Sprints: name, state, start, end, goal, actions.
+/// A row of the list of members: the name to display, `#id`, the e-mail address, the role.
+fn listed_member(row: &str) -> Record {
+    Record {
+        id: planning_id(row),
+        fields: vec![
+            ("user", user_in(row)),
+            ("email", planning_whole(row)),
+            ("role", planning_badge(row)),
+        ],
+    }
+}
+
+/// A row of the list of Sprints: the name, `#id`, `<startdt> to <enddt>`, the goal, the state.
+fn listed_sprint(row: &str) -> Record {
+    let parts = planning_parts(row);
+    let dates = parts.get(1).and_then(|dates| dates.split_once(" to "));
+    Record {
+        id: first_number(row, "/sprints/").unwrap_or_default(),
+        fields: vec![
+            ("name", planning_name(row)),
+            ("state", planning_badge(row)),
+            ("startdt", dates.map(|(start, _)| start.to_owned())),
+            ("enddt", dates.map(|(_, end)| end.to_owned())),
+            ("goal", planning_text(row)),
+        ],
+    }
+}
+
+/// A row of the list of Releases: the name, `#id`, `Planned <plandt>`, `Released <releaseddt>`, the
+/// description.
+fn listed_release(row: &str) -> Record {
+    let parts = planning_parts(row);
+    let date = |word: &str| {
+        let mut dates = parts.iter().filter_map(|part| part.strip_prefix(word));
+        dates.next().map(str::to_owned)
+    };
+    Record {
+        id: first_number(row, "/releases/").unwrap_or_default(),
+        fields: vec![
+            ("name", planning_name(row)),
+            ("desc", planning_text(row)),
+            ("plandt", date("Planned ")),
+            ("releaseddt", date("Released ")),
+        ],
+    }
+}
+
+/// The row of a Sprint on its item page: name, state, start, end, goal, actions.
 fn sprint_row(cells: &[&str]) -> Record {
     let cell = |at: usize| cells.get(at).map(|cell| text(cell)).and_then(some);
     Record {
@@ -448,7 +550,7 @@ fn sprint_row(cells: &[&str]) -> Record {
     }
 }
 
-/// A row of the Releases: name, description, planned, released, actions.
+/// The row of a Release on its item page: name, description, planned, released, actions.
 fn release_row(cells: &[&str]) -> Record {
     let cell = |at: usize| cells.get(at).map(|cell| text(cell)).and_then(some);
     Record {
@@ -461,29 +563,6 @@ fn release_row(cells: &[&str]) -> Record {
             ("desc", cell(1)),
             ("plandt", cell(2)),
             ("releaseddt", cell(3).filter(|date| date != "unreleased")),
-        ],
-    }
-}
-
-/// A row of the members: user, e-mail address, role, actions. The owner has a form for the role,
-/// with the id of the user in its address; any other caller sees the role, and no id.
-fn member_row(cells: &[&str], with_id: bool) -> Record {
-    let user = cells.first().and_then(|cell| user_in(cell));
-    let role = cells.get(2).copied().unwrap_or_default();
-    let (id, role) = if with_id {
-        (
-            first_number(role, "/members/"),
-            between(role, "\" selected>", "<").map(str::to_owned),
-        )
-    } else {
-        (user.clone(), some(text(role)))
-    };
-    Record {
-        id: id.unwrap_or_default(),
-        fields: vec![
-            ("user", user),
-            ("email", cells.get(1).map(|cell| text(cell)).and_then(some)),
-            ("role", role),
         ],
     }
 }
@@ -675,11 +754,14 @@ impl Shown {
                     .collect(),
             ),
             Self::WorkItem => work_item(html),
-            Self::Tags => list(of_rows(tag_row)),
-            Self::Tag => told(&of_rows(tag_row), None),
-            Self::Sprints => list(of_rows(sprint_row)),
+            Self::Tags => list(planning_rows(html).map(listed_tag).collect()),
+            Self::Tag => told(
+                &planning_rows(html).map(listed_tag).collect::<Vec<_>>(),
+                None,
+            ),
+            Self::Sprints => list(planning_rows(html).map(listed_sprint).collect()),
             Self::Sprint => told(&of_rows(sprint_row), None),
-            Self::Releases => list(of_rows(release_row)),
+            Self::Releases => list(planning_rows(html).map(listed_release).collect()),
             Self::Release => told(&of_rows(release_row), None),
             Self::Boards => {
                 let boards = pieces(html, "<a href=\"/projects/p/boards/", "</a>");
@@ -695,8 +777,7 @@ impl Shown {
                         .collect(),
                 )
             }
-            Self::Members => list(of_rows(|cells| member_row(cells, true))),
-            Self::MembersWithoutId => list(of_rows(|cells| member_row(cells, false))),
+            Self::Members => list(planning_rows(html).map(listed_member).collect()),
             Self::Comments => list(comments(html)),
             Self::Comment => told(&comments(html), None),
             Self::Audit => list(of_rows(audit_row)),
@@ -884,7 +965,7 @@ fn work_item_of(json: &Value) -> String {
     with_details(&plain(&json["title"]), &[line("fields", &fields)])
 }
 
-/// As [`tag_row`], of the WEB API.
+/// As [`listed_tag`], of the WEB API.
 fn tag_of(json: &Value) -> Record {
     let mut tag = record(json, ["name", "value"]);
     tag.fields.push(("label", Some(label(json))));
@@ -902,17 +983,14 @@ fn release_of(json: &Value) -> Record {
     record(json, ["name", "desc", "plandt", "releaseddt"])
 }
 
-/// As [`member_row`], of the WEB API.
-fn member_of(json: &Value, with_id: bool) -> Record {
-    let name = user(&json["user"]);
-    let id = if with_id {
-        plain(&json["user"]["id"])
-    } else {
-        name.clone().unwrap_or_default()
-    };
-    let mut fields = vec![("user", name)];
+/// As [`listed_member`], of the WEB API.
+fn member_of(json: &Value) -> Record {
+    let mut fields = vec![("user", user(&json["user"]))];
     fields.extend(members(json, ["email", "role"]));
-    Record { id, fields }
+    Record {
+        id: plain(&json["user"]["id"]),
+        fields,
+    }
 }
 
 /// As [`comments`], of one comment of the WEB API.
@@ -1097,8 +1175,7 @@ impl Shown {
             Self::Releases => list(release_of),
             Self::Release => told(&[release_of(json)], None),
             Self::Boards => list(|board| record(board, ["name"])),
-            Self::Members => list(|member| member_of(member, true)),
-            Self::MembersWithoutId => list(|member| member_of(member, false)),
+            Self::Members => list(member_of),
             Self::Comments => list(comment_of),
             Self::Comment => told(&[comment_of(json)], None),
             Self::Audit => list(audit_of),

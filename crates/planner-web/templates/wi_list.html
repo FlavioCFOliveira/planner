@@ -10,20 +10,14 @@
     writer, the checkboxes of the bulk edit, which the stylesheet shows WHILE it is on, and its
     panel, whose fields `planner.js` loads (FR-VIEW-090 to FR-VIEW-103). -#}
 <h1 class="visually-hidden">Work Items</h1>
+{%- let selector = "State" %}
+{%- let (ascending, descending) = ("oldest first", "newest first") +%}
 <div class="board-topbar wi-list-topbar">
-<nav class="wi-list-states" aria-label="State" data-wi-states>
-{%- for s in self.states() %}
-<a class="btn{% if s.current +%} active{% endif %}" href="{{ s.href }}"{% if s.current +%} aria-current="page"{% endif %}>{{ s.label +}} <span class="badge">{{ s.count }}</span></a>
-{%- endfor %}
-</nav>
+{%+ include "fragments/list_states.html" %}
 {%- let bar = self.bar() %}
 {% include "fragments/filter_bar.html" %}
 <div class="btn-list">
-{%- if self.newest_first() %}
-<a class="btn" data-wi-order="desc" href="{{ self.other_order() }}" aria-label="Order: newest first. Show oldest first">{% call m::icon("chevron-down", "") %}{% endcall %}Newest first</a>
-{%- else %}
-<a class="btn" data-wi-order="asc" href="{{ self.other_order() }}" aria-label="Order: oldest first. Show newest first">{% call m::icon("chevron-down", "") %}{% endcall %}Oldest first</a>
-{%- endif %}
+{%- include "fragments/list_order.html" %}
 {%- if project.can_write %}
 <button type="button" class="btn" data-bulk-open{% if rows.page.items.is_empty() +%} hidden{% endif %}>{% call m::icon("pencil", "") %}{% endcall %}Bulk edit</button>
 <button type="button" class="btn btn-primary" hx-get="/projects/{{ project.name.as_str() }}/workitems/new" hx-target="#wi-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New Work Item</button>

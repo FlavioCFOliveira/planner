@@ -7,13 +7,12 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use planner_api_types::dto::{Tag, TagCreateRequest, TagListResponse, TagPatchRequest};
-use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{NewTagInput, TagPatch};
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::tags::ITagService;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
+use super::extract::{Api, ApiFilterQuery, ApiJson, ApiPath, ApiResult, Created, NO_CONTENT};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -30,20 +29,21 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/tags` (`limit`, `offset`, `order`) (FR-TAG-001).
+/// `GET /projects/{p}/tags` (`type`, `search`, `limit`, `offset`, `order`) (FR-TAG-001,
+/// FR-TAG-022).
 async fn list_tags<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
-    ApiQuery(query): ApiQuery<PageQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<TagListResponse>> {
-    let page = page_input(query);
+    let input = api.planning_list(query)?;
     let tags = api
         .services
         .tags()
-        .list_tags(&api.caller, &project, &page)
+        .list_tags(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(tags, |tag| convert::tag(&tag))))
+    Ok(Json(convert::page(tags.page, |tag| convert::tag(&tag))))
 }
 
 /// `POST /projects/{p}/tags` (FR-TAG-002).

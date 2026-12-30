@@ -1,0 +1,26 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT CAST(COUNT(*) AS UNSIGNED) AS `total!: u64` FROM `planner`.`project_roles` AS t JOIN `planner`.`users` AS u ON u.`id` = t.`user_id` WHERE t.`project_id` = ? AND (? IS NULL OR t.`role` = ?) AND (? IS NULL OR t.`user_id` = ?) AND (? IS NULL OR COALESCE(u.`displayname`, u.`name`) COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR u.`email` COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') AND NOT ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "75a2be9fc69b45c03d82a9426fe5a03a267e02324dc94665651fc2fa112e66d5"
+}

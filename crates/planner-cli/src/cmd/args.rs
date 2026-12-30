@@ -100,6 +100,23 @@ impl PageArgs {
     }
 }
 
+/// Adds the filter of a list with one field and a free text to `request`, each value as given: the
+/// `values` of `field`, then those of `search` (FR-CLI-027, FR-CLI-028).
+#[must_use]
+pub fn list_filter(
+    request: ApiRequest,
+    field: &'static str,
+    values: &[Choice],
+    search: &[String],
+) -> ApiRequest {
+    let request = values
+        .iter()
+        .fold(request, |request, value| request.query(field, &value.0));
+    search
+        .iter()
+        .fold(request, |request, text| request.query("search", text))
+}
+
 /// The Sprint and Release filters of the Gantt chart (FR-VIEW-006): ids only.
 #[derive(Debug, Args)]
 pub struct FilterArgs {

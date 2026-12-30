@@ -42,12 +42,13 @@ macro_rules! every_template {
             project_page, true => |w| t::projects::ProjectPage { caller: &w.caller, project: &w.project, settings: &w.settings, overview: &w.overview };
             project_desc, true => |w| t::projects::ProjectDesc { project: &w.project, settings: &w.settings };
             project_desc_form, true => |w| t::projects::ProjectDescForm { project: &w.project, settings: &w.settings, csrf_token: $crate::common::CSRF };
-            members, true => |w| t::projects::Members { caller: &w.caller, project: &w.project, page: &w.members, at: $crate::common::at(&w.members, w.order) };
-            member_row, false => |w| t::projects::MemberRow { project: &w.project, member: &w.member, csrf_token: $crate::common::CSRF };
+            members, true => |w| t::projects::Members { caller: &w.caller, project: &w.project, list: &w.members, at: $crate::common::at(&w.members.page, w.order) };
+            member_add_dialog, false => |w| t::projects::MemberAddDialog { project: &w.project, csrf_token: $crate::common::CSRF };
+            member_dialog, false => |w| t::projects::MemberDialog { project: &w.project, member: &w.member, csrf_token: $crate::common::CSRF };
             user_search, true => |w| t::projects::UserSearch {
                 result: &w.search,
                 field: if w.search_multiple { t::admin::OWNER_FIELD } else { "user" },
-                form: if w.search_multiple { t::admin::PROJECT_ADD_FORM } else { "member-add" },
+                form: if w.search_multiple { t::admin::PROJECT_ADD_FORM } else { t::projects::MEMBER_ADD_FORM },
                 multiple: w.search_multiple,
             };
             wi_list, true => |w| t::work_items::WorkItemList {
@@ -191,14 +192,16 @@ macro_rules! every_template {
                 options: &w.options,
                 filters: w.gantt_filters,
             };
-            sprints, true => |w| t::planning::SprintsPage { caller: &w.caller, project: &w.project, page: &w.sprints, at: $crate::common::at(&w.sprints, w.order) };
+            sprints, true => |w| t::planning::SprintsPage { caller: &w.caller, project: &w.project, list: &w.sprints, at: $crate::common::at(&w.sprints.page, w.order) };
             sprint_page, true => |w| t::planning::SprintPage { caller: &w.caller, project: &w.project, view: &w.sprint_view, section: $crate::common::planning_section(&w.project, planner_business_contracts::dto::PlanningTarget::Sprint(w.sprint_view.sprint.id), &w.planning_items) };
             sprint, true => |w| t::planning::SprintFragment { project: &w.project, view: &w.sprint_view, csrf_token: $crate::common::CSRF };
-            sprint_form, true => |w| t::planning::SprintForm { project: &w.project, sprint: w.edited_sprint.as_ref(), csrf_token: $crate::common::CSRF };
-            releases, true => |w| t::planning::ReleasesPage { caller: &w.caller, project: &w.project, page: &w.releases, at: $crate::common::at(&w.releases, w.order) };
+            sprint_form, true => |w| t::planning::SprintForm { project: &w.project, sprint: &w.sprint_view.sprint, csrf_token: $crate::common::CSRF };
+            sprint_dialog, true => |w| t::planning::SprintDialog { project: &w.project, sprint: w.edited_sprint.as_ref(), csrf_token: $crate::common::CSRF };
+            releases, true => |w| t::planning::ReleasesPage { caller: &w.caller, project: &w.project, list: &w.releases, at: $crate::common::at(&w.releases.page, w.order) };
             release_page, true => |w| t::planning::ReleasePage { caller: &w.caller, project: &w.project, view: &w.release_view, section: $crate::common::planning_section(&w.project, planner_business_contracts::dto::PlanningTarget::Release(w.release_view.release.id), &w.planning_items) };
             release, true => |w| t::planning::ReleaseFragment { project: &w.project, view: &w.release_view, csrf_token: $crate::common::CSRF };
-            release_form, true => |w| t::planning::ReleaseForm { project: &w.project, release: w.edited_release.as_ref(), csrf_token: $crate::common::CSRF };
+            release_form, true => |w| t::planning::ReleaseForm { project: &w.project, release: &w.release_view.release, csrf_token: $crate::common::CSRF };
+            release_dialog, true => |w| t::planning::ReleaseDialog { project: &w.project, release: w.edited_release.as_ref(), csrf_token: $crate::common::CSRF };
             project_audit, true => |w| t::audit::ProjectAuditPage {
                 caller: &w.caller,
                 project: Some(&w.project),
@@ -209,10 +212,10 @@ macro_rules! every_template {
                 project: None,
                 page: &w.platform_audit, at: $crate::common::at(&w.platform_audit, w.order),
             };
-            tags, true => |w| t::tags::TagsPage { caller: &w.caller, project: &w.project, page: &w.tags, at: $crate::common::at(&w.tags, w.order) };
+            tags, true => |w| t::tags::TagsPage { caller: &w.caller, project: &w.project, list: &w.tags, at: $crate::common::at(&w.tags.page, w.order) };
             tag_row, true => |w| t::tags::TagRow { project: &w.project, tag: &w.tag };
             tag_matches, false => |w| t::tags::TagMatches { tags: &w.tag_options.tags };
-            tag_form, true => |w| t::tags::TagForm { project: &w.project, tag: w.edited_tag.as_ref(), csrf_token: $crate::common::CSRF };
+            tag_dialog, true => |w| t::tags::TagDialog { project: &w.project, tag: w.edited_tag.as_ref(), csrf_token: $crate::common::CSRF };
             admin_projects, true => |w| t::admin::AdminProjectsPage { caller: &w.caller, page: &w.projects, at: $crate::common::at(&w.projects, w.order) };
             admin_users, true => |w| t::admin::AdminUsersPage { caller: &w.caller, page: &w.admin_users, at: $crate::common::at(&w.admin_users, w.order) };
             admin_user_row, false => |w| t::admin::AdminUserRow { view: &w.admin_user, csrf_token: $crate::common::CSRF };

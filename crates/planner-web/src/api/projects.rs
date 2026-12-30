@@ -23,7 +23,9 @@ use planner_business_contracts::services::projects::IProjectService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::convert;
-use super::extract::{Api, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input};
+use super::extract::{
+    Api, ApiFilterQuery, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input,
+};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -114,20 +116,21 @@ async fn update_project<S: IServices>(
     Ok(Json(project_response(&settings)))
 }
 
-/// `GET /projects/{p}/members` (FR-ACC-001).
+/// `GET /projects/{p}/members` (`role`, `search`, `limit`, `offset`, `order`) (FR-ACC-001,
+/// FR-ACC-028).
 async fn list_members<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
-    ApiQuery(query): ApiQuery<PageQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<MemberListResponse>> {
-    let page = page_input(query);
+    let input = api.planning_list(query)?;
     let members = api
         .services
         .access()
-        .list_members(&api.caller, &project, &page)
+        .list_members(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(members, member)))
+    Ok(Json(convert::page(members.page, member)))
 }
 
 /// The path segment `{user}` of a membership operation (W17): only the digits `0`–`9` are a

@@ -9,13 +9,19 @@ use crate::cmd::Context;
 use crate::cmd::args::{self, PageArgs, ProjectArg};
 use crate::cmd::designators::{Id16, Id32};
 use crate::exit::Exit;
+use crate::limits::{Choice, SPRINT_STATE};
 use crate::output::CliError;
 use crate::schema::{Meta, Sends};
 
 /// `planner sprint <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum SprintCommand {
-    /// List the project's Sprints by id (a page).
+    /// List the project's Sprints by id (a page), optionally filtered.
+    ///
+    /// --state and --search filter the list and combine with AND; without them every Sprint is
+    /// listed. The page's total counts the Sprints that pass the filter.
+    ///
+    /// Example: `planner sprint list --project <p> --state active --search checkout`.
     List(ListArgs),
     /// Show a Sprint.
     Show(IdArgs),
@@ -75,6 +81,16 @@ pub enum SprintCommand {
 pub struct ListArgs {
     #[command(flatten)]
     project: ProjectArg,
+    /// Only Sprints in this state: planned, active or closed, in lower case as written; any other
+    /// value is refused (`MALFORMED`, FR-SPR-039), and so are two different ones (`SINGLE_VALUE`).
+    #[arg(long, value_name = "STATE", value_parser = SPRINT_STATE)]
+    state: Vec<Choice>,
+    /// Only Sprints whose name contains this text, ignoring letter case but not accents;
+    /// `#<id>` selects only the Sprint with that id (quote it in a shell: '#3'); the server trims
+    /// the text, and an empty one applies no filter (BR-SPR-004); two different texts are
+    /// refused (`SINGLE_VALUE`).
+    #[arg(long, value_name = "TEXT")]
+    search: Vec<String>,
     #[command(flatten)]
     page: PageArgs,
 }
@@ -151,8 +167,9 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<Sprint>",
         sends: Sends::Get,
-        codes: &[],
-        field_codes: &[],
+        // A --state outside its list, or two different values of an option (FR-SPR-039).
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["MALFORMED", "SINGLE_VALUE"],
     },
     Meta {
         verb: "show",
@@ -241,11 +258,11 @@ pub fn run(command: SprintCommand, ctx: &Context) -> Result<Exit, CliError> {
 /// The request of a `sprint` command.
 pub(super) fn request(command: SprintCommand) -> Result<ApiRequest, CliError> {
     Ok(match command {
-        SprintCommand::List(a) => a.page.apply(ApiRequest::get(&[
-            "projects",
-            &a.project.project,
-            "sprints",
-        ])),
+        SprintCommand::List(a) => {
+            let list = ApiRequest::get(&["projects", &a.project.project, "sprints"]);
+            a.page
+                .apply(args::list_filter(list, "state", &a.state, &a.search))
+        }
         SprintCommand::Show(a) => ApiRequest::get(&sprint(&a.project, &a.id, None)),
         SprintCommand::Create(a) => {
             let body = SprintCreateRequest {
@@ -305,6 +322,37 @@ mod tests {
         match parse(args) {
             Ok(Command::Sprint(verb)) => request(verb).expect("request"),
             other => panic!("not a sprint command: {other:?}"),
+        }
+    }
+
+    /// FR-CLI-027, FR-PLT-034: `--state` and `--search` are sent as given, before the page
+    /// parameters, one that the server refuses and a repeated one included.
+    #[test]
+    fn list_sends_the_filter_as_given() {
+        for (options, query) in [
+            (&[][..], ""),
+            (&["--state", "active"], "?state=active"),
+            (&["--search", " Pay & go "], "?search=+Pay+%26+go+"),
+            (&["--search", "#3"], "?search=%233"),
+            (&["--search", ""], "?search="),
+            (&["--state", "Closed"], "?state=Closed"),
+            (&["--state", "a", "--state", "b"], "?state=a&state=b"),
+            (
+                &[
+                    "--order", "desc", "--limit", "10", "--search", "pay", "--state", "closed",
+                ],
+                "?state=closed&search=pay&limit=10&order=desc",
+            ),
+        ] {
+            let mut args = vec!["sprint", "list", "--project", "p1"];
+            args.extend(options);
+            let request = sprint_request(&args);
+            assert_eq!(request.method(), Method::GET, "{options:?}");
+            assert_eq!(
+                target(&request),
+                format!("/api/v1/projects/p1/sprints{query}"),
+                "{options:?}"
+            );
         }
     }
 

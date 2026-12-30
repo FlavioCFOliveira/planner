@@ -51,6 +51,13 @@ Carry out the planned development in iterations of three phases, **PLANNING → 
 - **IMPLEMENTATION** — always write **all** the code needed to deliver what was asked, tests included, based on the previous phase, in **one single moment of writing code**. Do not run tests during this phase. Goal: produce the code that achieves the work objective.
 - **TESTS** — run the tests **only at the end**, once all the code is written, and run **only the tests of what was done**, never the whole codebase. Check that what is delivered matches what was asked. When a test fails, write all the corrections first, then run the affected tests again. Goal: confirm the quality of the delivered work.
 
+Tests and checks of the running application may use the planner instance that already runs on this machine. There is no need to set up another one.
+
+- To update it, run `cargo build --release -p planner-server`, then `systemctl --user restart planner-dev.service`. It is a transient user unit which runs `target/release/planner-server` with `dev/planner.env`, on `127.0.0.1:8080`, behind the address of `PLANNER_PUBLIC_URL`.
+- Whenever the application is built, update the instance too, with those two commands, so that it always runs the latest code. When several agents work at the same time, only the main conversation updates it.
+- It is a debug instance, temporary on purpose. It does not survive a reboot of the machine and must not be made permanent. After a reboot, create it again from the repository root: `systemd-run --user --unit=planner-dev --working-directory="$PWD" /bin/bash -c 'set -a; . dev/planner.env; set +a; exec target/release/planner-server'`.
+- Write test data only in a project created for the test, never in the existing ones. Sign in normally.
+
 ## Subagents
 
 - **All work happens inside a subagent, never in the main conversation**: code, tests, fixes and spec edits — even small ones — are delegated to an agent. The main conversation only coordinates: planning, questions and decisions with the user, roadmap (rmp) state, and reviewing reports and verifying results.

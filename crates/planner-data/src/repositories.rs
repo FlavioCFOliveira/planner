@@ -16,7 +16,10 @@ use planner_domain::entities::{
     NewWorkItem, Project, ProjectRole, ProjectSettings, RefreshCredential, Release, Session,
     Sprint, Tag, Token, User, WorkItem, WorkItemTag, WorkItemTagKey,
 };
-use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity, ProjectState, WorkItemKind};
+use planner_domain::enums::{
+    PlatformAuditEntity, ProjectAuditEntity, ProjectState, ReleaseState, Role, SprintState,
+    TagType, WorkItemKind,
+};
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
     ReleaseId, SprintId, TagId, TokenId, UserId, WorkItemId,
@@ -34,7 +37,7 @@ use crate::capabilities::{
 };
 use crate::error::DataError;
 use crate::page::{LockMode, Page, PageRequest};
-use crate::query::WorkItemQuery;
+use crate::query::{NameSearch, WorkItemQuery};
 
 // =============================================================================================
 // Central database `planner`
@@ -181,6 +184,29 @@ pub struct ProjectRoleFilter {
     pub user: Option<UserId>,
 }
 
+/// The members of one project that a list wants, its conditions combined by AND (BR-ACC-004).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberFilter {
+    /// The project.
+    pub project: ProjectId,
+    /// Only members with this role.
+    pub role: Option<Role>,
+    /// Only the members that this free text finds.
+    pub search: Option<NameSearch<UserId>>,
+}
+
+/// How many members have each role, as [`IProjectRoleRepository::count_members`] counts them: a fact
+/// row (R4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemberCounts {
+    /// `owner`.
+    pub owner: u32,
+    /// `member`.
+    pub member: u32,
+    /// `viewer`.
+    pub viewer: u32,
+}
+
 /// Repository of `planner`.`project_roles` (R C U D).
 pub trait IProjectRoleRepository<B: IDataBackend>:
     IRepository<
@@ -218,6 +244,26 @@ pub trait IProjectRoleRepository<B: IDataBackend>:
         tx: Option<&mut B::Tx<'_>>,
         project: ProjectId,
     ) -> impl Future<Output = Result<Vec<UserId>, DataError>> + Send;
+
+    /// A page of the roles of the members matching `filter`, with the exact total (R1). The order is
+    /// that of [`IUserRepository::search_by_display_name`]: `displayname`, `name` in its absence,
+    /// else `nameless_prefix` followed by the user id, without letter case and accents, then the user
+    /// id; `desc` is its exact reverse (FR-ACC-028). The free text is compared with `displayname`,
+    /// with `name` in its absence, and with `email`. Plain read.
+    fn list_members(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        filter: &MemberFilter,
+        nameless_prefix: &str,
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<Page<ProjectRole>, DataError>> + Send;
+
+    /// The members matching `filter` counted by role, in one statement. Plain read.
+    fn count_members(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        filter: &MemberFilter,
+    ) -> impl Future<Output = Result<MemberCounts, DataError>> + Send;
 
     /// The projects where `user` has role `owner`, in ascending project id (FR-IDN-018).
     fn list_owned_projects(
@@ -464,9 +510,26 @@ pub trait IProjectSettingsRepository<B: IDataBackend>:
 
 // --- sprints ---------------------------------------------------------------------------------
 
-/// Conditions of a `sprints` list. No condition is defined yet (R2).
+/// Conditions of a `sprints` list, combined by AND (R2); the default has none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SprintFilter {}
+pub struct SprintFilter {
+    /// Only Sprints in this state.
+    pub state: Option<SprintState>,
+    /// Only the Sprints that this free text finds.
+    pub search: Option<NameSearch<SprintId>>,
+}
+
+/// How many Sprints are in each state, as [`ISprintRepository::count_by_state`] counts them: a fact
+/// row (R4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SprintCounts {
+    /// `planned`.
+    pub planned: u32,
+    /// `active`.
+    pub active: u32,
+    /// `closed`.
+    pub closed: u32,
+}
 
 /// Repository of `planner_<project>`.`sprints` (R C U D).
 pub trait ISprintRepository<B: IDataBackend>:
@@ -493,13 +556,36 @@ pub trait ISprintRepository<B: IDataBackend>:
         project: &ProjectName,
         mode: LockMode,
     ) -> impl Future<Output = Result<Option<SprintId>, DataError>> + Send;
+
+    /// The Sprints matching `filter` counted by state, in one statement. Plain read.
+    fn count_by_state(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        filter: &SprintFilter,
+    ) -> impl Future<Output = Result<SprintCounts, DataError>> + Send;
 }
 
 // --- releases --------------------------------------------------------------------------------
 
-/// Conditions of a `releases` list. No condition is defined yet (R2).
+/// Conditions of a `releases` list, combined by AND (R2); the default has none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReleaseFilter {}
+pub struct ReleaseFilter {
+    /// Only Releases in this state.
+    pub state: Option<ReleaseState>,
+    /// Only the Releases that this free text finds.
+    pub search: Option<NameSearch<ReleaseId>>,
+}
+
+/// How many Releases are in each state, as [`IReleaseRepository::count_by_state`] counts them: a fact
+/// row (R4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReleaseCounts {
+    /// Without a `releaseddt`.
+    pub unreleased: u32,
+    /// With a `releaseddt`.
+    pub released: u32,
+}
 
 /// Repository of `planner_<project>`.`releases` (R C U D).
 pub trait IReleaseRepository<B: IDataBackend>:
@@ -509,6 +595,13 @@ pub trait IReleaseRepository<B: IDataBackend>:
     + IUpdateRepository<B>
     + IDeleteRepository<B>
 {
+    /// The Releases matching `filter` counted by state, in one statement. Plain read.
+    fn count_by_state(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        filter: &ReleaseFilter,
+    ) -> impl Future<Output = Result<ReleaseCounts, DataError>> + Send;
 }
 
 // --- work_items ------------------------------------------------------------------------------
@@ -835,9 +928,24 @@ pub trait IBlockingRepository<B: IDataBackend>:
 
 // --- tags ------------------------------------------------------------------------------------
 
-/// Conditions of a `tags` list. No condition is defined yet (R2).
+/// Conditions of a `tags` list, combined by AND (R2); the default has none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TagFilter {}
+pub struct TagFilter {
+    /// Only tags of this type (BR-TAG-004).
+    pub tag_type: Option<TagType>,
+    /// Only the tags that this free text finds, over the written form.
+    pub search: Option<NameSearch<TagId>>,
+}
+
+/// How many tags are of each type, as [`ITagRepository::count_by_type`] counts them: a fact row
+/// (R4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TagCounts {
+    /// Without a `value`.
+    pub simple: u32,
+    /// With a `value`.
+    pub scoped: u32,
+}
 
 /// Repository of `planner_<project>`.`tags` (R C U D).
 pub trait ITagRepository<B: IDataBackend>:
@@ -868,6 +976,25 @@ pub trait ITagRepository<B: IDataBackend>:
         project: &ProjectName,
         name: &TagName,
     ) -> impl Future<Output = Result<Vec<TagId>, DataError>> + Send;
+
+    /// A page of the tags matching `filter`, with the exact total (R1), by `name` and then by
+    /// `value`, each compared by code point, the tag without a `value` first; `desc` is the exact
+    /// reverse (FR-TAG-022). Plain read.
+    fn list_by_name(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        filter: &TagFilter,
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<Page<Tag>, DataError>> + Send;
+
+    /// The tags matching `filter` counted by type, in one statement. Plain read.
+    fn count_by_type(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        project: &ProjectName,
+        filter: &TagFilter,
+    ) -> impl Future<Output = Result<TagCounts, DataError>> + Send;
 }
 
 // --- work_item_tags --------------------------------------------------------------------------

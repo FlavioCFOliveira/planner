@@ -175,7 +175,7 @@ fn refusal_text(
 }
 
 /// The refusal of a problem document.
-fn web_api_refusal(response: &Resp) -> String {
+pub fn web_api_refusal(response: &Resp) -> String {
     let problem = response.problem();
     let fields: Vec<String> = problem["errors"]
         .as_array()
@@ -200,7 +200,7 @@ fn web_api_refusal(response: &Resp) -> String {
 }
 
 /// The refusal that `fragments/error.html` carries in its `data-` attributes.
-fn website_refusal(response: &Resp) -> String {
+pub fn website_refusal(response: &Resp) -> String {
     let tags: Vec<&str> = response.text().split('<').collect();
     let attribute = |tag: &str, name: &str| {
         tag.split_once(&format!(" {name}=\""))

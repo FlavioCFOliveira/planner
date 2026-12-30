@@ -9,13 +9,19 @@ use crate::cmd::Context;
 use crate::cmd::args::{self, PageArgs, ProjectArg};
 use crate::cmd::designators::{Id16, Id32};
 use crate::exit::Exit;
+use crate::limits::{Choice, RELEASE_STATE};
 use crate::output::CliError;
 use crate::schema::{Meta, Sends};
 
 /// `planner release <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum ReleaseCommand {
-    /// List the project's Releases by id (a page).
+    /// List the project's Releases by id (a page), optionally filtered.
+    ///
+    /// --state and --search filter the list and combine with AND; without them every Release is
+    /// listed. The page's total counts the Releases that pass the filter.
+    ///
+    /// Example: `planner release list --project <p> --state unreleased --search 1.4`.
     List(ListArgs),
     /// Show a Release.
     Show(IdArgs),
@@ -70,6 +76,17 @@ pub enum ReleaseCommand {
 pub struct ListArgs {
     #[command(flatten)]
     project: ProjectArg,
+    /// Only Releases in this state: unreleased (releaseddt null) or released (releaseddt set), in
+    /// lower case as written; any other value is refused (`MALFORMED`, FR-REL-031), and so are
+    /// two different ones (`SINGLE_VALUE`).
+    #[arg(long, value_name = "STATE", value_parser = RELEASE_STATE)]
+    state: Vec<Choice>,
+    /// Only Releases whose name contains this text, ignoring letter case but not accents;
+    /// `#<id>` selects only the Release with that id (quote it in a shell: '#3'); the server trims
+    /// the text, and an empty one applies no filter (BR-REL-003); two different texts are
+    /// refused (`SINGLE_VALUE`).
+    #[arg(long, value_name = "TEXT")]
+    search: Vec<String>,
     #[command(flatten)]
     page: PageArgs,
 }
@@ -155,8 +172,9 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<Release>",
         sends: Sends::Get,
-        codes: &[],
-        field_codes: &[],
+        // A --state outside its list, or two different values of an option (FR-REL-031).
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["MALFORMED", "SINGLE_VALUE"],
     },
     Meta {
         verb: "show",
@@ -231,11 +249,11 @@ pub fn run(command: ReleaseCommand, ctx: &Context) -> Result<Exit, CliError> {
 /// The request of a `release` command.
 pub(super) fn request(command: ReleaseCommand) -> Result<ApiRequest, CliError> {
     Ok(match command {
-        ReleaseCommand::List(a) => a.page.apply(ApiRequest::get(&[
-            "projects",
-            &a.project.project,
-            "releases",
-        ])),
+        ReleaseCommand::List(a) => {
+            let list = ApiRequest::get(&["projects", &a.project.project, "releases"]);
+            a.page
+                .apply(args::list_filter(list, "state", &a.state, &a.search))
+        }
         ReleaseCommand::Show(a) => ApiRequest::get(&release(&a.project, &a.id, None)),
         ReleaseCommand::Create(a) => {
             let body = ReleaseCreateRequest {
@@ -297,6 +315,37 @@ mod tests {
         match parse(args) {
             Ok(Command::Release(verb)) => request(verb).expect("request"),
             other => panic!("not a release command: {other:?}"),
+        }
+    }
+
+    /// FR-CLI-027, FR-PLT-034: `--state` and `--search` are sent as given, before the page
+    /// parameters, one that the server refuses and a repeated one included.
+    #[test]
+    fn list_sends_the_filter_as_given() {
+        for (options, query) in [
+            (&[][..], ""),
+            (&["--state", "unreleased"], "?state=unreleased"),
+            (&["--search", " Pay & go "], "?search=+Pay+%26+go+"),
+            (&["--search", "#3"], "?search=%233"),
+            (&["--search", ""], "?search="),
+            (&["--state", "Closed"], "?state=Closed"),
+            (&["--state", "a", "--state", "b"], "?state=a&state=b"),
+            (
+                &[
+                    "--order", "desc", "--limit", "10", "--search", "pay", "--state", "closed",
+                ],
+                "?state=closed&search=pay&limit=10&order=desc",
+            ),
+        ] {
+            let mut args = vec!["release", "list", "--project", "p1"];
+            args.extend(options);
+            let request = release_request(&args);
+            assert_eq!(request.method(), Method::GET, "{options:?}");
+            assert_eq!(
+                target(&request),
+                format!("/api/v1/projects/p1/releases{query}"),
+                "{options:?}"
+            );
         }
     }
 

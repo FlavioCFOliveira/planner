@@ -217,7 +217,11 @@
  // The Work Item list (FR-VIEW-058 to FR-VIEW-061) has the same drawer: its rows, li[data-wiid] of ul.wi-rows in
  // section[data-wi-list][data-project], are cards here, in the one group that the list is; "board"
  // and "card" below stand for the list and its rows too, unless a comment says otherwise. host():
- // the board or the list of the page; groupOf(): the column of a card, or the list
+ // the board or the list of the page; groupOf(): the column of a card, or the list.
+ // The lists of Sprints, Releases, tags and members (FR-SPR-047, FR-REL-032, FR-TAG-025, FR-ACC-031),
+ // section[data-plan-list], have the same rows without a drawer: PLAN, li[data-plan-row], each opening
+ // its item page, or what its button [data-row-edit] opens when it has no page. LISTS: all the lists
+ var PLAN = "[data-plan-list] > .wi-rows > [data-plan-row]", LISTS = "[data-wi-list], [data-plan-list]";
  var CARD = ":is(.board-cards, .wi-rows) > [data-wiid]", FOCUS = "planner.board.focus", drag = null, dropAt = 0,
   mem = {}, act = null, closing = false;
  // Card moves. moves: the last one sent of each Work Item, a number of rev; late: what to do once no
@@ -229,8 +233,8 @@
  var sent = new WeakMap(), live = new Set(), dirty = new Set(), rev = 0, moving = 0;
  // Storage failures: localStorage may throw (SecurityError) or refuse a write
  // (QuotaExceededError); the state is then kept for the page only (FR-KBN-045, FR-KBN-046)
- function host() { return d.querySelector(".board, [data-wi-list]"); }
- function groupOf(c) { return c.closest(".board-column, [data-wi-list]"); }
+ function host() { return d.querySelector(".board, " + LISTS); }
+ function groupOf(c) { return c.closest(".board-column, " + LISTS); }
  function sget(k) {
   if (k in mem) return mem[k];
   try { return localStorage.getItem(k); } catch (x) { return null; }
@@ -719,10 +723,13 @@
   c = l.find(function (x) { return where(x).col === o.col; }) || l[0];
   if (c) return c;
   k = b.matches("[data-wi-list]") ? b : b.querySelector(':scope > [data-column-id="' + CSS.escape(o.col) + '"]');
-  l = k ? shownCards(k) : [];
-  if (l.length) return l[Math.min(o.i, l.length - 1)];
-  b.tabIndex = -1;
-  return b;
+  return nth(k ? shownCards(k) : [], o.i);
+ }
+ // The entry of l at the place i, else the last one; without any, the board or the list
+ function nth(l, i) {
+  if (l.length) return l[Math.min(i, l.length - 1)];
+  host().tabIndex = -1;
+  return host();
  }
  function sit(t) { t.focus({ preventScroll: true }); t.scrollIntoView({ block: "nearest", inline: "nearest" }); }
  // Below 576 px the drawer covers the page, which then takes no focus. A dialog of the page itself,
@@ -818,11 +825,11 @@
  // The end of a selection of text in a row of the list, which unlike a card is not dragged
  function selecting(c) {
   var s = window.getSelection();
-  return !!c.closest("[data-wi-list]") && !!s && !s.isCollapsed && s.containsNode(c, true);
+  return !!c.closest(LISTS) && !!s && !s.isCollapsed && s.containsNode(c, true);
  }
- // The card that the pointer event e chooses: none on its links, buttons, forms and menus
+ // The card or the row that the pointer event e chooses: none on its links, buttons, forms and menus
  function chosenBy(e) {
-  var c = e.target.closest ? e.target.closest(CARD) : null, x;
+  var c = e.target.closest ? e.target.closest(CARD + ", " + PLAN) : null, x;
   if (!c) return null;
   x = e.target.closest("a, button, input, select, textarea, label, summary, form, .dropdown-menu, [data-no-panel]");
   return x && c.contains(x) ? null : c;
@@ -831,18 +838,27 @@
  // in a new tab and the drawer stays as it is (FR-VIEW-058). A card of a board has no such gesture
  function apart(e) {
   var c = e.button === 1 || (e.button === 0 && (e.ctrlKey || e.metaKey || e.shiftKey)) ? chosenBy(e) : null;
-  return c && c.closest("[data-wi-list]") ? c : null;
+  return c && c.closest(LISTS) ? c : null;
  }
+ function titleOf(c) { return c.querySelector("[data-card-title] a[href]"); }
  function openTab(c) {
-  var a = c.querySelector("[data-card-title] a[href]");
+  var a = titleOf(c);
   if (a) window.open(a.href, "_blank", "noopener");
  }
- // A click on the card outside its links, buttons, forms and menus opens or closes the drawer
+ // A click on the card outside its links, buttons, forms and menus, or Enter: it opens or closes the
+ // drawer; a row without a drawer opens its item page, else the dialog that edits it. For who may not
+ // edit, a row without an item page has nothing to open
+ function choose(c) {
+  var b = c.querySelector("[data-row-edit]");
+  if (!c.matches(PLAN)) { if (!bulk()) togglePanel(c); }
+  else if (titleOf(c)) location.href = titleOf(c).href;
+  else if (b) b.click();
+ }
  d.addEventListener("click", function (e) {
   var c = chosenBy(e);
   if (!c || Date.now() - dropAt < 250) return;
   if (apart(e)) openTab(c);
-  else if (!selecting(c) && !bulk()) togglePanel(c);
+  else if (!selecting(c)) choose(c);
  });
  // The middle button gives no click
  d.addEventListener("auxclick", function (e) {
@@ -1401,12 +1417,79 @@
   var b = e.persisted && host();
   if (e.persisted) faceShow();
   if (e.persisted && page()) { stale = true; update(); }
+  // The rows of the other lists, and their counts, are those of now (FR-SPR-050)
+  if (b && b.matches("[data-plan-list]")) { location.reload(); return; }
   if (!b || !b.matches("[data-wi-list]")) return;
   if (bulk()) bulkOff(); // FR-VIEW-094: nothing is selected
   dirty.add(""); // no Work Item in particular: the list is taken whole
   if (act && !closing && !lost.size) loadPanel(act);
   refresh();
  });
+ // These lists are loaded again after a change, and by Back and Forward: the place in the rows and in
+ // the window, and the row that had the focus, are kept across it, as renewList() does for the Work
+ // Items. sessionStorage, by address: planner.list.<address> = {top, page, row, i}, row the name of
+ // the row in the page and i its place, which another row has when that one is gone
+ function placeKey() { return "planner.list." + location.pathname + location.search; }
+ // The row with the focus, or the one whose button opened the dialog m, which has it meanwhile
+ function rowNow() {
+  var m = d.querySelector(".modal.show"), a = m ? (slotOf(m) ? by : d.querySelector('[data-bs-target="#' + CSS.escape(m.id) + '"]')) : d.activeElement;
+  return a && a.closest(PLAN);
+ }
+ function rowName(c) { return c.getAttribute("aria-labelledby"); }
+ // The control that creates or adds, of who may do it
+ function adder() { return d.querySelector('.wi-list-topbar [hx-get][hx-target$="-dialog-slot"]'); }
+ // The row at the place i of l; without any, that control, else the list
+ function rowAt(l, i) { return (!l.length && adder()) || nth(l, i); }
+ // A write answered with HX-Refresh leaves planner.list.changed for the page that follows, which reads
+ // it once: {at, path} is the address of the list, which changes when its last page is gone; u or t
+ // is what a dialog created, the user added or the texts of the title of the row, one on each line
+ var CHANGED = "planner.list.changed", change = null;
+ d.addEventListener("htmx:after:request", function (e) {
+  var c = e.detail && e.detail.ctx, f = c && c.sourceElement, l;
+  if (!c || !c.hx || !c.hx.refresh || !d.querySelector("[data-plan-list]")) return;
+  change = { at: placeKey(), path: location.pathname };
+  if (c.request.method.toUpperCase() !== "POST" || !slotOf(modalOf(f))) return;
+  l = f.elements;
+  if (l.user) change.u = l.user.value;
+  else change.t = [l.name, l.value].map(function (i) { return i ? i.value.trim() : ""; }).filter(Boolean).join("\n");
+ });
+ // The title of the row c; that of a tag has its name and its value apart
+ function titled(c) {
+  var t = c.querySelector("[data-card-title]"), p = t.querySelectorAll(".planner-tag-name, .planner-tag-value");
+  return [].map.call(p.length ? p : [t], function (n) { return n.textContent.trim(); }).join("\n");
+ }
+ function created(l, x) {
+  return l.find(function (c) {
+   return x.u ? rowName(c) === "member-row-" + x.u + "-title" : titled(c) === x.t;
+  });
+ }
+ window.addEventListener("pagehide", function () {
+  var b = d.querySelector("[data-plan-list]"), c = b && rowNow(), x = b && b.querySelector(".wi-rows");
+  if (!b) return;
+  try {
+   sessionStorage.setItem(placeKey(), JSON.stringify({ top: x.scrollTop, page: window.scrollY, row: c && rowName(c), i: c ? shownCards(b).indexOf(c) : null }));
+   if (change) sessionStorage.setItem(CHANGED, JSON.stringify(change));
+  } catch (y) { /* the list starts at its first row */ }
+ });
+ // A link to the list opens it at its first row. The focus goes to what was created, when the page has
+ // it, else to the control that creates; after another write to the same row, else to the one at its
+ // place, or to the last one of the page that took the place of the last page
+ function placeBack() {
+  var b = d.querySelector("[data-plan-list]"), n = performance.getEntriesByType("navigation")[0], v = null, x = null, l;
+  try {
+   x = JSON.parse(sessionStorage.getItem(CHANGED));
+   sessionStorage.removeItem(CHANGED);
+   v = JSON.parse(sessionStorage.getItem(placeKey()));
+  } catch (y) { /* as above */ }
+  if (!b) return;
+  l = shownCards(b);
+  if (x && x.path === location.pathname && x.at !== placeKey()) { sit(rowAt(l, l.length)); return; }
+  if (!v || !n || n.type === "navigate") return;
+  b.querySelector(".wi-rows").scrollTop = v.top;
+  window.scrollTo({ top: v.page, behavior: "instant" });
+  if (x && (x.u || x.t)) { sit(created(l, x) || adder() || rowAt(l, 0)); return; }
+  if (v.row) sit(l.find(function (c) { return rowName(c) === v.row; }) || rowAt(l, v.i));
+ }
  // Board refresh (FR-KBN-079; architecture.md, Board refresh): with the drawer closed and no write
  // or drag in progress, the page's own address, filter included, is read again, and the columns
  // that the Work Items of dirty entered or left, or whose cards are others or in another order, take
@@ -1930,12 +2013,12 @@
  }
  // Keyboard (FR-KBN-052): Up/Down in the column; Left/Right to the nearest column showing cards,
  // same index or its last card; Enter does what a click on the card does. Only while a card itself
- // has the focus. In the list Left and Right do nothing (FR-VIEW-061)
- function shownCards(c) { return c.classList.contains("is-collapsed") ? [] : [].slice.call(c.querySelectorAll(CARD)); }
+ // has the focus. In the lists Left and Right do nothing (FR-VIEW-061, FR-SPR-047)
+ function shownCards(c) { return c.classList.contains("is-collapsed") ? [] : [].slice.call(c.querySelectorAll(CARD + ", " + PLAN)); }
  d.addEventListener("keydown", function (e) {
   var c = e.target, k = e.key, l, i, cs, j, s, n, t;
-  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !c.matches || !c.matches(CARD)) return;
-  if (k === "Enter") { e.preventDefault(); if (!bulk()) togglePanel(c); return; }
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !c.matches || !c.matches(CARD + ", " + PLAN)) return;
+  if (k === "Enter") { e.preventDefault(); choose(c); return; }
   l = shownCards(groupOf(c)); i = l.indexOf(c);
   if (k === "ArrowUp") t = l[i - 1];
   else if (k === "ArrowDown") t = l[i + 1];
@@ -1999,7 +2082,9 @@
  // operators of the chosen field, then its values (q = the typed text). A chosen value adds the
  // token its suggestion carries in template[data-filter-token], rendered by the server. Text
  // typed while the fields are listed is the free text: it is put aside while a token is built
- // and comes back once the token is chosen or abandoned
+ // and comes back once the token is chosen or abandoned.
+ // The bar of the lists of Sprints, Releases, tags and members has no address of suggestions: its three steps are in the
+ // page, template[data-filter-step] (FR-SPR-043)
  var fst = new WeakMap();
  function fel(f, a) { return f.querySelector("[data-filter-" + a + "]"); }
  function fs(f) {
@@ -2039,23 +2124,33 @@
   });
   fhi(f, q ? 0 : -1);
  }
+ // The suggestions h, rendered by the server, take the place of those in the menu
+ function fput(f, h) {
+  var s = fs(f), m = fel(f, "menu");
+  m.innerHTML = h;
+  [].forEach.call(m.querySelectorAll("[data-filter-field], [data-filter-op], [data-filter-value]"), function (o, k) {
+   o.id = m.id + "-opt-" + k;
+   o.setAttribute("role", "option");
+   o.tabIndex = -1;
+  });
+  s.hi = -1;
+  fnarrow(f);
+  fopen(f, d.activeElement === fel(f, "input"));
+ }
  function fload(f) {
-  var s = fs(f), m = fel(f, "menu"), i = fel(f, "input"), u = new URL(f.dataset.filterValuesUrl, location.href), n = ++s.n;
+  var s = fs(f), i = fel(f, "input"), a = f.dataset.filterValuesUrl, n = ++s.n, u;
+  if (!a) {
+   u = d.querySelector('template[data-filter-step="' + (s.op ? "value" : s.field ? "op" : "field") + '"]');
+   if (u) fput(f, u.innerHTML);
+   return;
+  }
+  u = new URL(a, location.href);
   if (s.field) u.searchParams.set("field", s.field);
   if (s.op) { u.searchParams.set("op", s.op); u.searchParams.set("q", i.value); }
   fetch(u, { headers: { "HX-Request": "true" }, credentials: "same-origin" }).then(function (r) {
    return r.ok ? r.text() : null;
   }).then(function (h) {
-   if (n !== s.n || h === null) return;
-   m.innerHTML = h;
-   [].forEach.call(m.querySelectorAll("[data-filter-field], [data-filter-op], [data-filter-value]"), function (o, k) {
-    o.id = m.id + "-opt-" + k;
-    o.setAttribute("role", "option");
-    o.tabIndex = -1;
-   });
-   s.hi = -1;
-   fnarrow(f);
-   fopen(f, d.activeElement === i);
+   if (n === s.n && h !== null) fput(f, h);
   }, function () { /* no suggestions */ });
  }
  function fpend(f) {
@@ -2181,7 +2276,7 @@
   t.innerHTML = s.snap;
   fel(f, "tokens").replaceChildren(t.content);
  });
- d.addEventListener("DOMContentLoaded", function () { bind(d); faceKeep(); boardInit(); itemInit(); bulkInit(); });
+ d.addEventListener("DOMContentLoaded", function () { bind(d); faceKeep(); boardInit(); placeBack(); itemInit(); bulkInit(); });
  d.addEventListener("htmx:after:process", function (e) { bind(e.target); });
  // Tag picker (FR-KBN-072; architecture.md, Board page, Tag picker; macro tag_picker): a select-only
  // combobox (WAI-ARIA APG). The button [data-tag-picker] keeps the focus and holds the value; its
@@ -2411,7 +2506,8 @@
   t = typeof c.target === "string" ? d.querySelector(c.target) : c.target;
   m = t && t.matches && t.matches("[data-dialog-slot]") && t.querySelector(":scope > .modal");
   if (!m) return;
-  by = opener(c.sourceElement);
+  // A row chosen as a whole keeps the focus for itself (FR-TAG-025, FR-ACC-031)
+  by = d.activeElement && d.activeElement.matches(PLAN) ? d.activeElement : opener(c.sourceElement);
   M.getOrCreateInstance(m).show();
  });
  d.addEventListener("shown.bs.modal", function (e) {
@@ -2454,9 +2550,11 @@
   pend = null; cs = false; ret = null; went = null;
   if (!s || s >= 400) return;
   src = c.sourceElement;
-  hide(modalOf(src)); // a confirm dialog closes as the response replaces its content
   k = main(e);
   t = k && (typeof k.target === "string" ? d.querySelector(k.target) : k.target);
+  // A dialog closes as the response replaces what is around it; an answer into a part of the dialog, as
+  // that of its user search (FR-ACC-032), leaves it open
+  if (!t || (k.swapSpec && k.swapSpec.style === "none") || !modalOf(src) || !modalOf(src).contains(t)) hide(modalOf(src));
   cs = !!t && t.id === "comments" && src !== t;
   if (t && page() && page().contains(t)) went = { id: t.id, k: trace(d.activeElement, t), p: src.matches(".page-link, [data-page-size]") };
   if (t && sent.has(c) && t !== area() && area().contains(t)) {

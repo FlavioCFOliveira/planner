@@ -8,23 +8,33 @@ use planner_api_types::dto::{MemberCreateRequest, MemberPatchRequest};
 
 use crate::client::ApiRequest;
 use crate::cmd::Context;
-use crate::cmd::args::{self, PageArgs, ProjectArg};
+use crate::cmd::args::{self, IntervalArgs, ProjectArg};
 use crate::cmd::designators::UserArg;
 use crate::exit::Exit;
-use crate::limits::{Choice, ROLE};
+use crate::limits::{Choice, ORDER, ROLE};
 use crate::output::{CliError, DetailRewrite, DetailText};
 use crate::schema::{Meta, Sends};
 
 /// `planner member <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum MemberCommand {
-    /// List the project's members with their e-mail addresses and roles (a page; every role).
+    /// List the project's members with their e-mail addresses and roles (a page; every role), in
+    /// the order of their names to display, optionally filtered.
+    ///
+    /// --role and --search filter the list and combine with AND; without them every member is
+    /// listed. The page's total counts the members that pass the filter. A user who is not a
+    /// member is never in it: `member search` finds those.
+    ///
+    /// Example: `planner member list --project <p> --role owner --search jose`.
     ///
     /// Each item is {user: {id, display}, email, role}, email null when the user has none
     /// (FR-ACC-027). The user ids are what `wi assign --user` and the --assignee arguments take
     /// (an e-mail address works too); only owner and member can be assigned (FR-WI-030).
     List(ListArgs),
     /// Search active users (members included), by name, display name or e-mail (role owner).
+    ///
+    /// It searches every active user of the platform, to find whom to add; to search only the
+    /// project's members, with their roles and in any role, use `member list --search`.
     ///
     /// Prints the first {user-search-results} matches, each {id, display}, and `more`: true when there are more
     /// (refine --q); users who already hold a role in the project are listed too. The id is
@@ -50,8 +60,25 @@ pub enum MemberCommand {
 pub struct ListArgs {
     #[command(flatten)]
     project: ProjectArg,
+    /// Only members with this role: owner, member or viewer, in lower case as written; any other
+    /// value is refused (`MALFORMED`, FR-ACC-028), and so are two different ones
+    /// (`SINGLE_VALUE`).
+    #[arg(long, value_name = "ROLE", value_parser = ROLE)]
+    role: Vec<Choice>,
+    /// Only members whose name to display (`display`) or `email` contains this text, ignoring
+    /// letter case and accents (`jose` finds `José`), unlike the --search of the other lists,
+    /// which do not ignore accents. `#<id>` selects only the member with that user id (quote it
+    /// in a shell: '#3'); the server trims the text, which has no minimum length, and an empty
+    /// one applies no filter (BR-ACC-004); two different texts are refused (`SINGLE_VALUE`).
+    #[arg(long, value_name = "TEXT")]
+    search: Vec<String>,
     #[command(flatten)]
-    page: PageArgs,
+    interval: IntervalArgs,
+    /// Order by name to display, ignoring letter case and accents, then by user id; a member
+    /// without a name is ordered as `User #<id>`: asc, from A to Z, or desc, the exact reverse
+    /// (default asc).
+    #[arg(long, value_name = "ORDER", value_parser = ORDER)]
+    order: Option<Choice>,
 }
 
 /// `member search`.
@@ -109,8 +136,9 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<Member>",
         sends: Sends::Get,
-        codes: &[],
-        field_codes: &[],
+        // A --role outside its list, or two different values of an option (FR-ACC-028).
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["MALFORMED", "SINGLE_VALUE"],
     },
     Meta {
         verb: "search",
@@ -201,11 +229,12 @@ fn no_user_rewrite(project: &str, value: &str) -> DetailRewrite {
 /// RFC 3986 unreserved set (C18).
 pub(super) fn request(command: MemberCommand) -> Result<ApiRequest, CliError> {
     Ok(match command {
-        MemberCommand::List(a) => a.page.apply(ApiRequest::get(&[
-            "projects",
-            &a.project.project,
-            "members",
-        ])),
+        MemberCommand::List(a) => {
+            let list = ApiRequest::get(&["projects", &a.project.project, "members"]);
+            a.interval
+                .apply(args::list_filter(list, "role", &a.role, &a.search))
+                .query_opt("order", a.order.as_ref().map(|order| &order.0))
+        }
         MemberCommand::Search(a) => {
             ApiRequest::get(&["projects", &a.project.project, "user-search"]).query("q", a.q)
         }
@@ -242,6 +271,37 @@ mod tests {
         match parse(args) {
             Ok(Command::Member(verb)) => request(verb).expect("request"),
             other => panic!("not a member command: {other:?}"),
+        }
+    }
+
+    /// FR-CLI-028, FR-PLT-034: `--role` and `--search` are sent as given, before the page
+    /// parameters, one that the server refuses and a repeated one included.
+    #[test]
+    fn list_sends_the_filter_as_given() {
+        for (options, query) in [
+            (&[][..], ""),
+            (&["--role", "owner"], "?role=owner"),
+            (&["--search", " José "], "?search=+Jos%C3%A9+"),
+            (&["--search", "#3"], "?search=%233"),
+            (&["--search", ""], "?search="),
+            (&["--role", "Owner"], "?role=Owner"),
+            (&["--role", "a", "--role", "b"], "?role=a&role=b"),
+            (
+                &[
+                    "--order", "desc", "--limit", "10", "--search", "ana", "--role", "viewer",
+                ],
+                "?role=viewer&search=ana&limit=10&order=desc",
+            ),
+        ] {
+            let mut args = vec!["member", "list", "--project", "p1"];
+            args.extend(options);
+            let request = member_request(&args);
+            assert_eq!(request.method(), Method::GET, "{options:?}");
+            assert_eq!(
+                target(&request),
+                format!("/api/v1/projects/p1/members{query}"),
+                "{options:?}"
+            );
         }
     }
 
