@@ -9,14 +9,13 @@ use std::sync::Arc;
 use axum::routing::get;
 use axum::{Json, Router};
 use planner_api_types::dto::{AuditListResponse, FilterQuery, GanttResponse};
-use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::GanttFilterInput;
 use planner_business_contracts::services::audit::IAuditService;
 use planner_business_contracts::services::registry::IServices;
 use planner_business_contracts::services::views::IViewService;
 
 use super::convert;
-use super::extract::{Api, ApiPath, ApiQuery, ApiResult, page_input};
+use super::extract::{Api, ApiFilterQuery, ApiPath, ApiQuery, ApiResult};
 
 /// The routes of this module, relative to `/api/v1`.
 pub fn routes<S: IServices>() -> Router<Arc<S>> {
@@ -45,18 +44,19 @@ async fn gantt<S: IServices>(
     Ok(Json(convert::gantt(&view)))
 }
 
-/// `GET /projects/{p}/audit` (`limit`, `offset`, `order`) (FR-AUD-010, FR-AUD-012).
+/// `GET /projects/{p}/audit` (`action`, `search`, `from`, `to`, `limit`, `offset`, `order`)
+/// (FR-AUD-010, FR-AUD-012, FR-AUD-024).
 async fn project_audit<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
-    ApiQuery(query): ApiQuery<PageQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<AuditListResponse>> {
-    let page = page_input(query);
-    let entries = api
+    let input = api.planning_list(query)?;
+    let list = api
         .services
         .audit()
-        .project_audit(&api.caller, &project, &page)
+        .project_audit(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(entries, convert::audit_entry)))
+    Ok(Json(convert::page(list.page, convert::audit_entry)))
 }

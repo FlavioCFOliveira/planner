@@ -12,6 +12,9 @@ use planner_business_contracts::dto::{
     AppliedFilter, FilterField, FilterInput, FilterOp, FilterValue, WorkItemState,
 };
 use planner_domain::entities::Tag;
+use planner_domain::time::UtcDate;
+
+use crate::templates::filters::DateText;
 
 /// The page parameters of the Work Item list on `/api/v1`: every other key of a filtered read is
 /// a filter element (web-api.md Work Item filter, Keys).
@@ -20,8 +23,7 @@ pub const API_LIST_KEYS: &[&str] = &["limit", "offset", "order"];
 /// The page parameters of a column's cards on `/api/v1`, which have one order.
 pub const API_CARD_KEYS: &[&str] = &["limit", "offset"];
 
-/// The page parameters of the lists of the WEBSITE that have a filter: the Work Items, the Sprints,
-/// the Releases, the tags and the members.
+/// The page parameters of the lists of the WEBSITE that have a filter.
 pub const WEB_LIST_KEYS: &[&str] = &["page", "limit", "order"];
 
 /// The page parameters of a column's cards on the WEBSITE.
@@ -216,10 +218,16 @@ pub enum ListField {
     Type,
     /// `role`, of the members (BR-ACC-004).
     Role,
+    /// `action`, of the audit logs (BR-AUD-003).
+    Action,
+    /// `from`, the first day of an audit log (BR-AUD-003).
+    From,
+    /// `to`, the last day of an audit log (BR-AUD-003).
+    To,
 }
 
 impl ListField {
-    /// The state of a Sprint or of a Release (BR-SPR-004, BR-REL-003).
+    /// The state of a Sprint, of a Release or of a user (BR-SPR-004, BR-REL-003, BR-IDN-002).
     pub const STATE: Self = Self::WorkItem(FilterField::State);
 
     /// The name of the field in an address.
@@ -229,6 +237,9 @@ impl ListField {
             Self::WorkItem(field) => field.as_str(),
             Self::Type => "type",
             Self::Role => "role",
+            Self::Action => "action",
+            Self::From => "from",
+            Self::To => "to",
         }
     }
 }
@@ -532,39 +543,100 @@ impl QueryText for &str {
     }
 }
 
-/// The canonical query of a list whose filter is one field and a free text, without `?`: the
-/// Sprints, the Releases, the tags and the members (FR-SPR-044, FR-REL-032, FR-TAG-023, FR-ACC-029;
-/// web-api.md Sprint and Release filter, Tag and member filter): the field, then `search`, each when
-/// the filter has it, written as [`Canonical`] writes them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FieldQuery<'a> {
-    /// The one field of the filter.
-    pub field: ListField,
-    /// The literal of the domain that the field is given.
-    pub value: Option<&'static str>,
+/// The pair that every address of the list of boards carries: an address without a query opens the
+/// remembered board (FR-KBN-061).
+pub const ALL_BOARDS: (&str, &str) = ("all", "1");
+
+/// The canonical query of a list other than that of the Work Items, without `?` (FR-SPR-044,
+/// FR-REL-032, FR-TAG-023, FR-ACC-029, FR-PRJ-026, FR-IDN-036, FR-AUD-024, FR-PRJ-033, FR-KBN-086;
+/// web-api.md, the filter of each list): the pair of every address of the list, the field, `from`,
+/// `to`, then `search`, each when the list or its filter has it, written as [`Canonical`] writes them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ListQuery<'a> {
+    /// The pair that every address of the list carries, whatever the filter ([`ALL_BOARDS`]).
+    pub always: Option<(&'static str, &'static str)>,
+    /// The field applied and the literal of the domain that it is given.
+    pub value: Option<(ListField, &'static str)>,
+    /// The first day applied.
+    pub from: Option<UtcDate>,
+    /// The last day applied.
+    pub to: Option<UtcDate>,
     /// The free text applied.
     pub search: Option<&'a str>,
 }
 
-impl fmt::Display for FieldQuery<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(value) = self.value {
-            let key = key(&self.field, &FilterOp::Is);
-            write!(f, "{key}={}", Encoded(value))?;
+impl<'a> ListQuery<'a> {
+    /// The query of a list whose filter is the field `field`, given `value`, and the free text
+    /// `search`.
+    #[must_use]
+    pub const fn of(
+        field: ListField,
+        value: Option<&'static str>,
+        search: Option<&'a str>,
+    ) -> Self {
+        Self {
+            value: match value {
+                Some(value) => Some((field, value)),
+                None => None,
+            },
+            ..Self::text(search)
         }
-        if let Some(search) = self.search {
-            if self.value.is_some() {
+    }
+
+    /// The query of a list whose filter is the free text `search` alone.
+    #[must_use]
+    pub const fn text(search: Option<&'a str>) -> Self {
+        Self {
+            always: None,
+            value: None,
+            from: None,
+            to: None,
+            search,
+        }
+    }
+
+    /// The query without filter.
+    #[must_use]
+    pub const fn cleared(self) -> Self {
+        Self {
+            always: self.always,
+            ..Self::text(None)
+        }
+    }
+}
+
+impl fmt::Display for ListQuery<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+        let mut pair = |f: &mut fmt::Formatter<'_>, name: &str, value: &dyn fmt::Display| {
+            if !first {
                 f.write_char('&')?;
             }
-            write!(f, "{SEARCH_KEY}={}", Encoded(search))?;
+            first = false;
+            write!(f, "{name}={value}")
+        };
+        if let Some((name, value)) = self.always {
+            pair(f, name, &value)?;
+        }
+        if let Some((field, value)) = self.value {
+            pair(f, field.as_str(), &Encoded(value))?;
+        }
+        if let Some(from) = self.from {
+            pair(f, ListField::From.as_str(), &DateText::of(from))?;
+        }
+        if let Some(to) = self.to {
+            pair(f, ListField::To.as_str(), &DateText::of(to))?;
+        }
+        if let Some(search) = self.search {
+            pair(f, SEARCH_KEY, &Encoded(search))?;
         }
         Ok(())
     }
 }
 
-impl QueryText for FieldQuery<'_> {
+impl QueryText for ListQuery<'_> {
     fn is_empty(&self) -> bool {
-        self.value.is_none() && self.search.is_none()
+        *self == Self::default()
     }
 }
 
@@ -817,15 +889,13 @@ mod tests {
         );
     }
 
-    /// FR-SPR-044, FR-REL-032, FR-TAG-023, FR-ACC-029: the field under its own name before `search`,
+    /// FR-SPR-044, FR-REL-032, FR-TAG-023, FR-ACC-029, FR-PRJ-026, FR-IDN-036, FR-AUD-024,
+    /// FR-KBN-086: the pair of every address, the field under its own name, the days, then `search`,
     /// the text percent-encoded, nothing for no filter.
     #[test]
-    fn the_query_of_a_field_and_a_free_text() {
-        let of = |field, value, search| FieldQuery {
-            field,
-            value,
-            search,
-        };
+    fn the_query_of_a_list() {
+        let day = |text| UtcDate::parse(text).expect("a date");
+        let of = ListQuery::of;
         let query = |value, search| of(ListField::STATE, value, search);
         for (query, text) in [
             (query(None, None), ""),
@@ -840,9 +910,37 @@ mod tests {
                 "type=scoped&search=p::1",
             ),
             (of(ListField::Role, Some("viewer"), None), "role=viewer"),
+            (ListQuery::text(Some("web")), "search=web"),
+            (
+                ListQuery {
+                    from: Some(day("2026-12-01")),
+                    to: Some(day("2026-12-31")),
+                    ..of(ListField::Action, Some("modify"), Some("ana"))
+                },
+                "action=modify&from=2026-12-01&to=2026-12-31&search=ana",
+            ),
+            (
+                ListQuery {
+                    to: Some(day("1000-01-01")),
+                    ..ListQuery::default()
+                },
+                "to=1000-01-01",
+            ),
+            (
+                ListQuery {
+                    always: Some(ALL_BOARDS),
+                    ..ListQuery::text(Some("a b"))
+                },
+                "all=1&search=a%20b",
+            ),
         ] {
             assert_eq!(query.to_string(), text);
             assert_eq!(QueryText::is_empty(&query), text.is_empty(), "{text}");
         }
+        let boards = ListQuery {
+            always: Some(ALL_BOARDS),
+            ..ListQuery::text(Some("a"))
+        };
+        assert_eq!(boards.cleared().to_string(), "all=1");
     }
 }

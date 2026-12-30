@@ -11,10 +11,14 @@ use planner_data::capabilities::{
     CentralScope, ICreateRepository, IReadRepository, IUpdateRepository,
 };
 use planner_data::page::{LockMode, Order, PageRequest};
-use planner_data::repositories::{IUserRepository, UserFilter, UserFound, UserSearch};
+use planner_data::query::NameSearch;
+use planner_data::repositories::{
+    IUserRepository, UserCounts, UserFilter, UserFound, UserListFilter, UserSearch,
+};
 use planner_data_mariadb::repositories::central::UserRepository;
 use planner_data_mariadb::validation::{RULE_LIMIT, RULE_MAX_LENGTH};
 use planner_domain::entities::{NewUser, User};
+use planner_domain::enums::UserState;
 use planner_domain::ids::UserId;
 use planner_domain::values::{IdpSubject, Name200, PhotoKey};
 use support_repo::{Env, assert_invalid, assert_other, assert_unique};
@@ -629,4 +633,104 @@ async fn list_by_ids_reads_each_user_once() {
     );
     let closed = UserRepository::new(env.closed_pool().await);
     assert_eq!(closed.list_by_ids(None, &[]).await.expect("nobody"), []);
+}
+
+/// BR-IDN-002, FR-IDN-035, BR-AUD-003: the users by name to display as MariaDB compares it, both
+/// ways and in pages, filtered by state, by text in the name or in the `email` and by id; the
+/// counts by state; and the ids of the users found by the name alone, for the audit logs.
+#[tokio::test]
+async fn br_idn_002_users_are_listed_filtered_and_counted() {
+    const PREFIX: &str = "User #";
+    let env = Env::central().await;
+    let repo = UserRepository::new(env.pool.clone());
+    let mut ids = Vec::new();
+    for (at, name, display, email, deactivated) in [
+        (0, Some("bruno"), None, Some("b@example.com"), false),
+        (1, Some("Maria"), Some("José Ribeiro"), None, true),
+        (2, None, None, Some("jose@example.com"), false),
+        (3, Some("Ána"), None, None, false),
+        (4, Some("ana"), None, None, true),
+        (5, Some("50%_x"), None, None, false),
+    ] {
+        let new = new_user(&format!("u{at}"), name, email, false);
+        let id = repo.create(None, &S, &new).await.expect("create");
+        let mut row = repo.get(None, &S, &id).await.expect("get").expect("exists");
+        row.displayname = display.map(|text| Name200::new(text).expect("valid"));
+        if deactivated {
+            row.deactivate().expect("deactivate");
+        }
+        if display.is_some() || deactivated {
+            assert!(repo.update(None, &S, &row).await.expect("update"));
+        }
+        ids.push(id);
+    }
+    let text = |text: &str| Some(NameSearch::Name(text.to_owned()));
+    let (active, deactivated) = (Some(UserState::Active), Some(UserState::Deactivated));
+    // 50%_x; Ána and ana by id; bruno; José Ribeiro; User #<id>.
+    for (state, search, found, counts) in [
+        (None, None, &[5, 3, 4, 0, 1, 2][..], (4, 2)),
+        (active, None, &[5, 3, 0, 2], (4, 0)),
+        (deactivated, None, &[4, 1], (0, 2)),
+        // The name shown and the `email`, letter case and accents ignored.
+        (None, text("JOSE"), &[1, 2], (1, 1)),
+        (deactivated, text("jose"), &[1], (0, 1)),
+        (None, text("ANA"), &[3, 4], (1, 1)),
+        // The name behind the `displayname` is not shown.
+        (None, text("maria"), &[], (0, 0)),
+        (None, text("%"), &[5], (1, 0)),
+        (None, text("_"), &[5], (1, 0)),
+        (None, Some(NameSearch::Id(ids[4])), &[4], (0, 1)),
+        (active, Some(NameSearch::Id(ids[4])), &[], (0, 0)),
+        (None, Some(NameSearch::Nothing), &[], (0, 0)),
+    ] {
+        let filter = UserListFilter { state, search };
+        let mut expected: Vec<UserId> = found.iter().map(|at| ids[*at]).collect();
+        for order in [Order::Asc, Order::Desc] {
+            let mut seen = Vec::new();
+            for offset in [0, 4, 8] {
+                let part = repo
+                    .list_by_display_name(None, &filter, PREFIX, &page(offset, 4, order))
+                    .await
+                    .expect("page");
+                assert_eq!(part.total as usize, expected.len(), "{filter:?}");
+                seen.extend(part.items.iter().map(|user| user.id));
+            }
+            assert_eq!(seen, expected, "{filter:?} {order:?}");
+            expected.reverse();
+        }
+        let (active, deactivated) = counts;
+        assert_eq!(
+            repo.count_by_state(None, &filter).await.expect("counts"),
+            UserCounts {
+                active,
+                deactivated
+            },
+            "{filter:?}"
+        );
+    }
+    for (text, found) in [
+        ("JOSE", &[1][..]),
+        ("an", &[3, 4]),
+        ("example", &[]),
+        ("maria", &[]),
+        ("User", &[]),
+        ("%", &[5]),
+    ] {
+        let mut named = repo.ids_by_display_name(None, text).await.expect("ids");
+        named.sort_unstable();
+        let expected: Vec<UserId> = found.iter().map(|at| ids[*at]).collect();
+        assert_eq!(named, expected, "{text}");
+    }
+    assert_invalid(
+        repo.list_by_display_name(
+            None,
+            &UserListFilter::default(),
+            PREFIX,
+            &page(0, 0, Order::Asc),
+        )
+        .await,
+        "users",
+        "limit",
+        RULE_LIMIT,
+    );
 }

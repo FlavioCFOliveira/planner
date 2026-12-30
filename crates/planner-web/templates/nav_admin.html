@@ -1,0 +1,13 @@
+{%- import "macros.html" as m -%}
+{#- The navigation of the administrator pages, in the layout menu as `nav_project.html`; the including
+    page sets `section`, the item marked active. Each item opens its list without filter and without
+    order (FR-PLT-041). -#}
+<li class="nav-item{% if section == "projects" +%} active{% endif %}">
+<a class="nav-link" href="/admin/projects"{% if section == "projects" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("folders", "") %}{% endcall %}</span><span class="nav-link-title">Projects</span></a>
+</li>
+<li class="nav-item{% if section == "users" +%} active{% endif %}">
+<a class="nav-link" href="/admin/users"{% if section == "users" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("users", "") %}{% endcall %}</span><span class="nav-link-title">Users</span></a>
+</li>
+<li class="nav-item{% if section == "audit" +%} active{% endif %}">
+<a class="nav-link" href="/admin/audit"{% if section == "audit" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("history", "") %}{% endcall %}</span><span class="nav-link-title">Audit log</span></a>
+</li>

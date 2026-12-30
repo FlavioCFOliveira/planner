@@ -49,6 +49,37 @@
   min-width: 0;
 }
 
+/* Project switcher of the header: a name has up to 50 characters, wider than a telephone, so the
+   toggle cuts it to the window, and its menu shows it whole, on more than one line. */
+.navbar > div > .navbar-nav.order-md-last {
+  max-width: 100%;
+}
+
+.navbar-nav.order-md-last > .dropdown {
+  flex: none;
+}
+
+.navbar-nav.order-md-last > .dropdown:has(> .dropdown-toggle) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.navbar-nav.order-md-last > .dropdown > .dropdown-toggle > .nav-link-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.navbar-nav.order-md-last > .dropdown > .dropdown-menu {
+  max-width: calc(100vw - 1rem);
+}
+
+.navbar-nav.order-md-last > .dropdown > .dropdown-menu > .dropdown-item {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Board switcher: the toggle shows the board name; the search stays on top while the menu
    scrolls (.dropdown-menu-scrollable). */
 .board-switcher-toggle {
@@ -150,6 +181,26 @@
 
 .filter-token-pending {
   border-style: dashed;
+}
+
+/* The day of a token in progress (FR-AUD-030), as high as the token. */
+.filter-day {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.filter-day > .form-control {
+  width: auto;
+  min-height: 0;
+  padding: 0 0.25rem;
+  font-size: 0.8125rem;
+}
+
+.filter-day > .btn {
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  padding: 0;
 }
 
 /* Its cross is 16 px with thin strokes: at Tabler's opacity of 0.4 it is hardly seen (WCAG 2.2, 1.4.11). */
@@ -722,6 +773,12 @@ body.is-drag-cancelled .sortable-fallback {
    It shares the top bar, the drawer and --board-top with the board. The layout of a row follows the
    width of the list, not of the window, since the open drawer narrows the list. */
 
+/* As high with a text alone, as on the page of the tokens (FR-AUTH-072), as with its controls. */
+.wi-list-topbar {
+  align-items: center;
+  min-height: 2.5rem;
+}
+
 /* The filter bar keeps room for its text: with less, the group of buttons after it goes to the
    next line; when it is narrow itself, its own buttons go below its box. Some browsers make a
    stacking context of a container: its menu stays above the list. */
@@ -945,6 +1002,10 @@ body.is-drag-cancelled .sortable-fallback {
   color: var(--tblr-secondary);
 }
 
+.wi-row-title > .avatar {
+  flex: none;
+}
+
 .wi-row-title > a {
   min-width: 1.5rem;
   color: inherit;
@@ -998,7 +1059,8 @@ body.is-drag-cancelled .sortable-fallback {
   display: contents;
 }
 
-.wi-row-tags > a {
+.wi-row-tags > a,
+.wi-row-tags > .wi-row-tag {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1007,7 +1069,7 @@ body.is-drag-cancelled .sortable-fallback {
   min-height: 1.5rem;
 }
 
-.wi-row-tags > a:not(:last-child) {
+.wi-row-tags > :is(a, .wi-row-tag):not(:last-child) {
   margin-inline-end: -0.5rem;
 }
 
@@ -1102,6 +1164,48 @@ body.is-drag-cancelled .sortable-fallback {
   align-items: flex-start;
 }
 
+/* The changes of an entry of an audit log (FR-AUD-026), one line each, on the whole width of the row;
+   the name of a field and the arrow stand back from the values. */
+.audit-user {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.audit-long {
+  width: 100%;
+}
+
+.audit-long > .desc {
+  white-space: normal;
+}
+
+.audit-changes {
+  padding: 0;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+  color: var(--tblr-secondary);
+  overflow-wrap: anywhere;
+  list-style: none;
+}
+
+.audit-changes > li > .audit-value {
+  color: var(--tblr-body-color);
+}
+
+/* The owners chosen for a new project (project_dialog.html): Tabler floats a legend and clears only
+   the element after it, the text that is hidden while an owner is chosen. Without this the list
+   takes its place beside the legend, outside the dialog. */
+[data-owners-chosen] {
+  clear: inline-start;
+}
+
+/* One long word of a name breaks too, so that a user found or chosen stays in a narrow dialog. */
+.user-search-results .user {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .plan-row-body > .wi-row-meta > .plan-row-actions {
   margin-inline-start: auto;
 }
@@ -1124,6 +1228,22 @@ body.is-drag-cancelled .sortable-fallback {
 
 .modal-body > .confirm-item:not(:last-child) {
   margin-bottom: 0.5rem;
+}
+
+/* The administration page of a project (FR-PRJ-037): the name, and at its right the actions, which go
+   below it in a narrow window. */
+.admin-project-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.admin-project-header > :first-child {
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Without actions the badge stays beside the other items. */
@@ -1156,6 +1276,11 @@ body.is-drag-cancelled .sortable-fallback {
 @media screen and (min-width: 768px) and (min-height: 500px) {
   .wi-list {
     height: max(9rem, calc(100vh - var(--board-top, 14rem) - 1.5rem));
+  }
+
+  /* FR-PRJ-039: below the header and the description, the rows keep enough height to be read. */
+  .admin-project .wi-list {
+    height: max(20rem, calc(100vh - var(--board-top, 14rem) - 1.5rem));
   }
 
   .wi-rows {

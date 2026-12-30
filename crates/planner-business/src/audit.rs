@@ -2,33 +2,40 @@
 //! (layered-architecture.md, Business units; audit-log.md; business-outputs.md, Audit entries).
 //!
 //! Entries are written by the operations themselves through the audit writer (L5); this unit
-//! only reads them, in pages in either order (web-api.md W3). Each entry carries its
+//! only reads them, in pages in either order (web-api.md W3), under one filter with the same meaning
+//! for both logs (BR-AUD-003). Each entry carries its
 //! actor as a [`UserRef`]; the readable description is presentation (LA30).
+//!
+//! [`UserRef`]: planner_business_contracts::dto::UserRef
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use planner_business_contracts::caller::Caller;
-use planner_business_contracts::dto::{AuditEntryView, PageInput, ResultPage};
+use planner_business_contracts::dto::{
+    AuditEntryView, AuditListView, FilterInput, ListOrder, PageInput, PlanningListInput,
+};
 use planner_business_contracts::error::BusinessError;
 use planner_business_contracts::services::audit::IAuditService;
 use planner_data::backend::IDataBackend;
-use planner_data::repositories::{AuditPage, CentralAuditLogFilter};
+use planner_data::page::{Order, Page};
+use planner_data::query::{AuditQuery, AuditSearch, NameSearch};
+use planner_data::repositories::{ActionCounts, AuditPage};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{AuditEntry, Project};
-use planner_domain::enums::{PlatformAuditEntity, ProjectAuditEntity};
+use planner_domain::enums::{AuditAction, PlatformAuditEntity, ProjectAuditEntity};
 use planner_domain::ids::UserId;
 
 use crate::internal::actor;
 use crate::internal::calls;
 use crate::internal::clock::IClock;
-use crate::internal::input::page_request;
+use crate::internal::filter::PlanningFilter;
+use crate::internal::input::{PageAsked, page_request};
 use crate::internal::outputs::user_ref;
 use crate::internal::permission::Need;
-use crate::internal::plumbing::central;
 use crate::internal::refusal::{from_op, internal};
 use crate::internal::repositories::{ICentralRepositories, IProjectRepositories};
-use crate::internal::unit::ProjectDeps;
+use crate::internal::unit::{ProjectDeps, result_page};
 
 /// The `Audit` unit (LA2 naming: `IAuditService` / `AuditService`), over the data source `D`,
 /// the clock `C`, the central repositories `R` (permission check, actors, central log) and the
@@ -79,6 +86,68 @@ where
             .collect()
     }
 
+    /// The query of the data layer for `asked` (BR-AUD-003): `#<digits>` selects the entries of the
+    /// objects of that id, whatever their type, and any other text those of the users whose name to
+    /// display contains it, deactivated users and users without a role included. The names are in
+    /// the central database, so the ids of those users are read here first; none gives no entry.
+    async fn query(
+        &self,
+        asked: &PlanningFilter<AuditAction>,
+    ) -> Result<AuditQuery, BusinessError> {
+        let search = match asked.name_search(|id: u32| Some(id)) {
+            None => None,
+            Some(NameSearch::Id(id)) => Some(AuditSearch::Object(id)),
+            Some(NameSearch::Nothing) => Some(AuditSearch::Nothing),
+            Some(NameSearch::Name(text)) => {
+                let users = calls::users_named::<B, R::Users>(self.deps.central.users(), &text)
+                    .await
+                    .map_err(from_op)?;
+                Some(AuditSearch::Users(users))
+            }
+        };
+        Ok(AuditQuery {
+            action: asked.value,
+            search,
+            from: asked.from,
+            to: asked.to,
+        })
+    }
+
+    /// The output of the page that `asked` and `request` gave, its actors read in one statement.
+    async fn list_view<E: Copy>(
+        &self,
+        asked: PlanningFilter<AuditAction>,
+        request: &PageAsked,
+        page: Page<AuditEntry<E>>,
+        counts: ActionCounts,
+    ) -> Result<AuditListView<E>, BusinessError> {
+        let all = counts
+            .create
+            .saturating_add(counts.modify)
+            .saturating_add(counts.delete);
+        let empty = page.items.is_empty().then(|| asked.why_empty(all));
+        let page = Page {
+            items: self.views(page.items).await?,
+            total: page.total,
+        };
+        Ok(AuditListView {
+            page: result_page(page, request, |entry| entry),
+            action: asked.value,
+            search: asked.search,
+            from: asked.from,
+            to: asked.to,
+            order: match request.order {
+                Order::Asc => ListOrder::Asc,
+                Order::Desc => ListOrder::Desc,
+            },
+            create: counts.create,
+            modify: counts.modify,
+            delete: counts.delete,
+            all,
+            empty,
+        })
+    }
+
     /// Stores the count of the entries that the log of `project` has now, so that the next totals
     /// count only those written later (data-integrity-and-concurrency.md, Total of the audit log).
     /// X on the project row, which every write holds S until its commit, says that none is in
@@ -123,6 +192,22 @@ where
     }
 }
 
+/// The filter of an audit log (FR-AUD-023, FR-AUD-024).
+fn asked(input: &FilterInput) -> Result<PlanningFilter<AuditAction>, BusinessError> {
+    PlanningFilter::parse_dated(input, "action", "FR-AUD-024")
+}
+
+/// The page request of an audit log for `caller` ([`page_request`]). When none is given, the order is
+/// the newest first for a session, which is a person on the WEBSITE, and the oldest first for a token,
+/// which is a program on the WEB API: the exception that FR-AUD-023 and FR-PLT-035 state.
+fn audit_page_request(caller: &Caller, page: &PageInput) -> Result<PageAsked, BusinessError> {
+    let mut asked = page_request(page)?;
+    if asked.given.is_none() && caller.is_session() {
+        asked.request.order = Order::Desc;
+    }
+    Ok(asked)
+}
+
 /// The entries that a total may count one by one before the page that read it stores a new count. A
 /// few milliseconds of reading; the lock of `AuditService::store_count` is then taken once in so many
 /// entries.
@@ -140,15 +225,22 @@ where
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput,
-    ) -> Result<ResultPage<AuditEntryView<ProjectAuditEntity>>, BusinessError> {
-        let request = page_request(page)?;
+        input: &PlanningListInput,
+    ) -> Result<AuditListView<ProjectAuditEntity>, BusinessError> {
+        let request = audit_page_request(caller, &input.page)?;
         // Any role in the project or an administrator, through the WEBSITE or a token with
         // `read` (FR-AUD-010, FR-AUD-012).
         let grant = self.deps.check_read(caller, project, Need::Read).await?;
-        let AuditPage { page, counted } = calls::audit_page::<B, P::AuditLog>(
+        let asked = asked(&input.filter)?;
+        let query = self.query(&asked).await?;
+        let AuditPage {
+            page,
+            counts,
+            counted,
+        } = calls::audit_page::<B, P::AuditLog>(
             self.deps.project.audit_log(),
             grant.project.name(),
+            &query,
             &request,
         )
         .await
@@ -163,38 +255,27 @@ where
                 "the count of the audit log could not be stored"
             );
         }
-        Ok(ResultPage {
-            items: self.views(page.items).await?,
-            total: page.total,
-            limit: request.limit,
-            offset: request.offset,
-            order: request.given,
-        })
+        self.list_view(asked, &request, page, counts).await
     }
 
     async fn platform_audit(
         &self,
         caller: &Caller,
-        page: &PageInput,
-    ) -> Result<ResultPage<AuditEntryView<PlatformAuditEntity>>, BusinessError> {
+        input: &PlanningListInput,
+    ) -> Result<AuditListView<PlatformAuditEntity>, BusinessError> {
         // Administrator session only; a token caller is refused (FR-AUD-011, FR-AUD-012,
         // FR-AUTH-024, FR-AUTH-047).
         actor::admin_session::<B, R::Users>(self.deps.central.users(), caller).await?;
-        let request = page_request(page)?;
-        let page = central::audit_log::list::<B, R::AuditLog>(
+        let request = audit_page_request(caller, &input.page)?;
+        let asked = asked(&input.filter)?;
+        let query = self.query(&asked).await?;
+        let AuditPage { page, counts, .. } = calls::central_audit_page::<B, R::AuditLog>(
             self.deps.central.audit_log(),
-            None,
-            &CentralAuditLogFilter {},
+            &query,
             &request,
         )
         .await
         .map_err(from_op)?;
-        Ok(ResultPage {
-            items: self.views(page.items).await?,
-            total: page.total,
-            limit: request.limit,
-            offset: request.offset,
-            order: request.given,
-        })
+        self.list_view(asked, &request, page, counts).await
     }
 }

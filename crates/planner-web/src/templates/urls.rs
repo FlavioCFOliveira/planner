@@ -8,9 +8,11 @@ use std::fmt;
 
 use planner_domain::values::ProjectName;
 
-/// `/projects/{p}{suffix}`: a project route of the WEBSITE route map (W7).
+/// `/projects/{p}{suffix}`: a project route of the WEBSITE route map (W7); or the address of the
+/// administration page of the project ([`admin_project_url`]).
 #[derive(Debug, Clone, Copy)]
 pub struct ProjectUrl<'a> {
+    base: &'static str,
     project: &'a ProjectName,
     suffix: &'static str,
 }
@@ -18,11 +20,25 @@ pub struct ProjectUrl<'a> {
 /// The project route `/projects/{p}{suffix}`; `suffix` is empty or starts with `/`.
 #[must_use]
 pub const fn project_url<'a>(project: &'a ProjectName, suffix: &'static str) -> ProjectUrl<'a> {
-    ProjectUrl { project, suffix }
+    ProjectUrl {
+        base: "/projects",
+        project,
+        suffix,
+    }
+}
+
+/// `/admin/projects/{p}`: the administration page of the project (FR-PRJ-036).
+#[must_use]
+pub const fn admin_project_url(project: &ProjectName) -> ProjectUrl<'_> {
+    ProjectUrl {
+        base: "/admin/projects",
+        project,
+        suffix: "",
+    }
 }
 
 impl fmt::Display for ProjectUrl<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "/projects/{}{}", self.project.as_str(), self.suffix)
+        write!(f, "{}/{}{}", self.base, self.project.as_str(), self.suffix)
     }
 }

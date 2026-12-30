@@ -17,9 +17,10 @@ pub mod every_template;
 pub mod volume;
 
 use planner_business_contracts::dto::{
-    ActiveSprint, ActivityItem, ActivityNames, AdminUserView, AppliedFilter, AppliedToken,
-    AssigneeOptions, AuditEntryView, AuthorizeRequest, BoardCardView, BoardColumnSummary,
-    BoardColumnView, BoardRef, BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions,
+    ActiveSprint, ActivityItem, ActivityNames, AdminUserView, AdministeredProject,
+    AdministeredProjectListView, AppliedFilter, AppliedToken, AssigneeOptions, AuditEntryView,
+    AuditListView, AuthorizeRequest, BoardCardView, BoardColumnSummary, BoardColumnView,
+    BoardListView, BoardRef, BoardSummary, BoardSwitcher, BoardTagOption, BoardTagOptions,
     BoardView, BulkEditChange, BulkEditFailure, BulkEditFields, BulkEditItem, BulkEditOptions,
     BulkEditParents, BulkEditRefusal, BulkEditResult, CallerContext, CardColumnView, CardPlace,
     CardPlacesView, ColumnName, CommentListView, CommentView, ConsentView, CreationOptions,
@@ -27,12 +28,12 @@ use planner_business_contracts::dto::{
     FilterValue, GanttAxis, GanttHistory, GanttLabel, GanttRelease, GanttRow, GanttSpan,
     GanttSprint, GanttView, KindCount, KindCounts, MemberListView, MyWork, OpenIssues,
     OverviewSprint, ParentTitle, PhotoVersion, PlanningItem, PlanningItems, PlanningTarget,
-    ProfileView, Progress, ProjectContext, ProjectMember, ProjectOverview, ProjectSettingsView,
-    ProjectSwitcher, ReadableProject, ReleaseListView, ReleaseOption, ReleaseView, ResultPage,
-    SpecialValue, SprintListView, SprintOption, SprintTime, SprintView, TagListView, TagOptions,
-    TokenView, UserCard, UserRef, UserSearchResult, Velocity, WorkItemActivityView,
-    WorkItemCandidates, WorkItemDetail, WorkItemPageView, WorkItemPanelView, WorkItemRowView,
-    WorkItemRowsView, WorkItemTotals, WorkItemView,
+    ProfileView, Progress, ProjectContext, ProjectListView, ProjectMember, ProjectOverview,
+    ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseListView, ReleaseOption,
+    ReleaseView, ResultPage, SpecialValue, SprintListView, SprintOption, SprintTime, SprintView,
+    TagListView, TagOptions, TokenView, UserCard, UserListView, UserRef, UserSearchResult,
+    Velocity, WorkItemActivityView, WorkItemCandidates, WorkItemDetail, WorkItemPageView,
+    WorkItemPanelView, WorkItemRowView, WorkItemRowsView, WorkItemTotals, WorkItemView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, ErrorKind};
 use planner_domain::entities::{
@@ -43,8 +44,8 @@ use planner_domain::enums::{
     SprintState, TagType, TokenKind, WorkItemKind,
 };
 use planner_domain::ids::{
-    AuditEntryId, BoardColumnId, BoardId, CommentId, ReleaseId, SprintId, TagId, TokenId, UserId,
-    WorkItemId,
+    AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ReleaseId, SprintId, TagId,
+    TokenId, UserId, WorkItemId,
 };
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
@@ -750,7 +751,9 @@ pub struct World {
     pub caller: PageCaller,
     pub project: ProjectContext,
     pub settings: ProjectSettingsView,
-    pub projects: ResultPage<ReadableProject>,
+    pub projects: ProjectListView,
+    /// The projects as an administrator manages them, set by [`World::new`] from `projects`.
+    pub administered: AdministeredProjectListView,
     pub project_item: ReadableProject,
     pub members: MemberListView,
     pub member: ProjectMember,
@@ -808,7 +811,7 @@ pub struct World {
     pub new_board_tags: BoardTagOptions,
     pub tag: Tag,
     pub edited_tag: Option<Tag>,
-    pub boards: ResultPage<BoardSummary>,
+    pub boards: BoardListView,
     pub board: BoardSummary,
     pub board_view: BoardView,
     pub card: BoardCardView,
@@ -823,14 +826,14 @@ pub struct World {
     pub releases: ReleaseListView,
     pub release_view: ReleaseView,
     pub edited_release: Option<Release>,
-    pub project_audit: ResultPage<AuditEntryView<ProjectAuditEntity>>,
-    pub platform_audit: ResultPage<AuditEntryView<PlatformAuditEntity>>,
+    pub project_audit: AuditListView<ProjectAuditEntity>,
+    pub platform_audit: AuditListView<PlatformAuditEntity>,
     /// The order of every list page, as its address carries it.
     pub order: Option<ListOrder>,
     pub tokens: ResultPage<TokenView>,
     pub token: TokenView,
     pub consent: ConsentView,
-    pub admin_users: ResultPage<AdminUserView>,
+    pub admin_users: UserListView,
     pub admin_user: AdminUserView,
     pub profile: ProfileView,
     pub profile_path: ProfilePath,
@@ -855,6 +858,7 @@ impl World {
             Variant::Maximal => maximal(),
         };
         w.caller.switcher = Some(switcher(&w));
+        w.administered = administered_list(&w.projects, &w.caller.user);
         w.board_query = planner_web::filter::canonical_query(&w.board_view.filter);
         w.wi_rows = work_item_rows(&w);
         if let Some(first) = w.wi_rows.page.items.first() {
@@ -1553,7 +1557,7 @@ fn no_activity() -> WorkItemActivityView {
 /// (typical, `demo` a non-navigating button); on a page outside any project with the first
 /// project current (maximal, every entry a link).
 fn switcher(w: &World) -> SwitcherView {
-    let projects = w.projects.items.clone();
+    let projects = w.projects.page.items.clone();
     match w.variant {
         Variant::Empty => SwitcherView {
             list: ProjectSwitcher {
@@ -1780,6 +1784,108 @@ pub fn member_list(page: ResultPage<ProjectMember>) -> MemberListView {
     }
 }
 
+/// The list of readable projects `page` without a filter.
+#[must_use]
+pub fn project_list(page: ResultPage<ReadableProject>) -> ProjectListView {
+    ProjectListView {
+        search: None,
+        empty: (page.total == 0).then_some(EmptyPlanningList::Project),
+        page,
+    }
+}
+
+/// The administration list that a [`World`] holds until [`World::new`] builds it.
+fn no_administered() -> AdministeredProjectListView {
+    AdministeredProjectListView {
+        page: whole(Vec::new()),
+        search: None,
+        empty: Some(EmptyPlanningList::Project),
+    }
+}
+
+/// `projects` as an administrator manages them: the first with one member, its owner `owner`, each
+/// other with one more member and one more owner, the last of them without a name.
+#[must_use]
+pub fn administered_list(
+    projects: &ProjectListView,
+    owner: &UserRef,
+) -> AdministeredProjectListView {
+    let items = projects
+        .page
+        .items
+        .iter()
+        .zip(1_u32..)
+        .map(|(project, i)| AdministeredProject {
+            id: ProjectId::new(u16::try_from(i).expect("project id")),
+            name: project.name.clone(),
+            role: project.role,
+            members: i,
+            owners: std::iter::once(owner.clone())
+                .chain((2..=i).map(|n| user(40 + n, None)))
+                .collect(),
+        })
+        .collect();
+    AdministeredProjectListView {
+        search: None,
+        empty: projects.empty,
+        page: ResultPage {
+            items,
+            total: projects.page.total,
+            limit: projects.page.limit,
+            offset: projects.page.offset,
+            order: projects.page.order,
+        },
+    }
+}
+
+/// The board list `page` without a filter.
+#[must_use]
+pub fn board_list(page: ResultPage<BoardSummary>) -> BoardListView {
+    BoardListView {
+        search: None,
+        empty: (page.total == 0).then_some(EmptyPlanningList::Project),
+        page,
+    }
+}
+
+/// The user list `page` without a filter. The users of the other pages are active.
+#[must_use]
+pub fn user_list(page: ResultPage<AdminUserView>) -> UserListView {
+    let deactivated = count(&page.items, |view| view.is_deactivated);
+    let all = page.total;
+    UserListView {
+        state: None,
+        search: None,
+        active: all - deactivated,
+        deactivated,
+        all,
+        empty: (all == 0).then_some(EmptyPlanningList::Project),
+        page,
+    }
+}
+
+/// The audit log `page` without a filter, newest first when the page has no order of its own. The
+/// entries of the other pages are modifications.
+#[must_use]
+pub fn audit_list<E: Copy>(page: ResultPage<AuditEntryView<E>>) -> AuditListView<E> {
+    let of = |action| count(&page.items, |view| view.entry.action() == action);
+    let (create, delete) = (of(AuditAction::Create), of(AuditAction::Delete));
+    let all = page.total;
+    AuditListView {
+        action: None,
+        search: None,
+        from: None,
+        to: None,
+        order: page.order.unwrap_or(ListOrder::Desc),
+        create,
+        modify: all - create - delete,
+        delete,
+        all,
+        empty: (all == 0).then_some(EmptyPlanningList::Project),
+        page,
+    }
+}
+
 /// The list of comments `page`, of the Work Item of its first comment.
 #[must_use]
 pub fn comment_list(page: ResultPage<CommentView>) -> CommentListView {
@@ -1869,7 +1975,8 @@ fn empty() -> World {
             name: project_name("demo"),
             desc: None,
         },
-        projects: whole(Vec::new()),
+        projects: project_list(whole(Vec::new())),
+        administered: no_administered(),
         project_item: ReadableProject {
             name: project_name("demo"),
             role: None,
@@ -1941,7 +2048,7 @@ fn empty() -> World {
         places: no_places(),
         tag: tag0,
         edited_tag: None,
-        boards: whole(Vec::new()),
+        boards: board_list(whole(Vec::new())),
         board_view: board_view(&board0, &[], &cards, false),
         board: board_summary(&board0, &[]),
         card: BoardCardView {
@@ -1963,8 +2070,8 @@ fn empty() -> World {
         releases: release_list(whole(Vec::new())),
         release_view: release_view(released, false),
         edited_release: None,
-        project_audit: whole(Vec::new()),
-        platform_audit: whole(Vec::new()),
+        project_audit: audit_list(whole(Vec::new())),
+        platform_audit: audit_list(whole(Vec::new())),
         order: None,
         tokens: whole(Vec::new()),
         token: TokenView {
@@ -1978,7 +2085,7 @@ fn empty() -> World {
             can_revoke: false,
         },
         consent: consent(user(2, None), TokenKind::SetupToken),
-        admin_users: whole(Vec::new()),
+        admin_users: user_list(whole(Vec::new())),
         admin_user: AdminUserView {
             user: user(2, None),
             is_admin: false,
@@ -1987,6 +2094,8 @@ fn empty() -> World {
             can_reactivate: false,
             can_grant_admin: false,
             can_remove_admin: false,
+            email: None,
+            has_photo: false,
         },
         profile: profile(1, None, None, None, false),
         profile_path: ProfilePath::Own,
@@ -2200,7 +2309,7 @@ fn typical() -> World {
             name: project_name("demo"),
             desc: Some(long("The planner project.\nScrum and Kanban.")),
         },
-        projects: paged(
+        projects: project_list(paged(
             vec![
                 ReadableProject {
                     name: project_name("demo"),
@@ -2217,7 +2326,8 @@ fn typical() -> World {
             ],
             120,
             1,
-        ),
+        )),
+        administered: no_administered(),
         project_item: ReadableProject {
             name: project_name("website"),
             role: Some(Role::Owner),
@@ -2355,10 +2465,10 @@ fn typical() -> World {
         ),
         tag: tags[1].clone(),
         edited_tag: Some(tags[0].clone()),
-        boards: whole(vec![
+        boards: board_list(whole(vec![
             board_summary(&board0, &tags),
             board_summary(&board(2, "Support", &tags[2..], 10), &tags),
-        ]),
+        ])),
         board_view: {
             let mut view = board_view(&board0, &tags, &card_page, true);
             view.filter = AppliedFilter {
@@ -2411,7 +2521,7 @@ fn typical() -> World {
                 .map(|r| release_view(r, true))
                 .collect(),
         )),
-        project_audit: paged(
+        project_audit: audit_list(paged(
             vec![
                 AuditEntryView {
                     entry: audit_entry(
@@ -2438,8 +2548,8 @@ fn typical() -> World {
             ],
             120,
             1,
-        ),
-        platform_audit: whole(vec![AuditEntryView {
+        )),
+        platform_audit: audit_list(whole(vec![AuditEntryView {
             entry: audit_entry(
                 1,
                 1,
@@ -2449,7 +2559,7 @@ fn typical() -> World {
                 1,
             ),
             user: user(1, Some("Admin")),
-        }]),
+        }])),
         order: None,
         tokens: paged(
             vec![TokenView {
@@ -2476,7 +2586,7 @@ fn typical() -> World {
             can_revoke: true,
         },
         consent: consent(user(1, Some("Admin")), TokenKind::Login),
-        admin_users: paged(
+        admin_users: user_list(paged(
             vec![
                 AdminUserView {
                     user: user(1, Some("Admin")),
@@ -2486,6 +2596,8 @@ fn typical() -> World {
                     can_reactivate: false,
                     can_grant_admin: false,
                     can_remove_admin: true,
+                    email: Some("admin@example.com".to_owned()),
+                    has_photo: true,
                 },
                 AdminUserView {
                     user: user(3, Some("Rui Costa")),
@@ -2495,11 +2607,13 @@ fn typical() -> World {
                     can_reactivate: false,
                     can_grant_admin: true,
                     can_remove_admin: false,
+                    email: None,
+                    has_photo: false,
                 },
             ],
             120,
             1,
-        ),
+        )),
         admin_user: AdminUserView {
             user: user(3, Some("Rui Costa")),
             is_admin: false,
@@ -2508,6 +2622,8 @@ fn typical() -> World {
             can_reactivate: false,
             can_grant_admin: true,
             can_remove_admin: false,
+            email: None,
+            has_photo: false,
         },
         profile: profile(
             2,
@@ -2729,6 +2845,8 @@ fn maximal() -> World {
         can_reactivate: true,
         can_grant_admin: true,
         can_remove_admin: true,
+        email: Some(XSS.to_owned()),
+        has_photo: true,
     };
     let detail = WorkItemDetail {
         item: work_items[9].clone(),
@@ -2777,7 +2895,7 @@ fn maximal() -> World {
             name: name.clone(),
             desc: Some(long(&text)),
         },
-        projects: paged(
+        projects: project_list(paged(
             vec![
                 ReadableProject {
                     name: name.clone(),
@@ -2790,7 +2908,8 @@ fn maximal() -> World {
             ],
             1_000,
             10,
-        ),
+        )),
+        administered: no_administered(),
         project_item: ReadableProject {
             name: name.clone(),
             role: None,
@@ -2961,7 +3080,7 @@ fn maximal() -> World {
         ),
         tag: tags[0].clone(),
         edited_tag: Some(tags[0].clone()),
-        boards: paged(vec![board_summary(&board0, &tags)], 1_000, 10),
+        boards: board_list(paged(vec![board_summary(&board0, &tags)], 1_000, 10)),
         board_view: {
             let mut view = board_view(&board0, &tags, &cards, true);
             view.filter = AppliedFilter {
@@ -3036,7 +3155,7 @@ fn maximal() -> World {
             1_000,
             10,
         )),
-        project_audit: paged(
+        project_audit: audit_list(paged(
             [
                 ProjectAuditEntity::WorkItem,
                 ProjectAuditEntity::Comment,
@@ -3070,8 +3189,8 @@ fn maximal() -> World {
             .collect(),
             1_000,
             10,
-        ),
-        platform_audit: paged(
+        )),
+        platform_audit: audit_list(paged(
             [
                 PlatformAuditEntity::Project,
                 PlatformAuditEntity::User,
@@ -3087,7 +3206,7 @@ fn maximal() -> World {
             .collect(),
             1_000,
             10,
-        ),
+        )),
         order: Some(ListOrder::Desc),
         tokens: paged(
             vec![
@@ -3126,7 +3245,7 @@ fn maximal() -> World {
             can_revoke: true,
         },
         consent: consent(user(9, Some(XSS)), TokenKind::SetupToken),
-        admin_users: paged(
+        admin_users: user_list(paged(
             vec![
                 nameless_admin.clone(),
                 AdminUserView {
@@ -3136,7 +3255,7 @@ fn maximal() -> World {
             ],
             1_000,
             10,
-        ),
+        )),
         admin_user: nameless_admin,
         profile: profile(9, Some(XSS), Some(XSS), Some(&t200), true),
         profile_path: ProfilePath::Admin(uid(16_777_215)),

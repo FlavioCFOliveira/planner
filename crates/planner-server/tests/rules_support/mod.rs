@@ -18,7 +18,7 @@ use std::num::NonZeroU32;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    NewMemberInput, NewWorkItemInput, PageInput, UserInput, WorkItemDetail, WorkItemPatch,
+    NewMemberInput, NewWorkItemInput, PlanningListInput, UserInput, WorkItemDetail, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, FieldCode};
 use planner_business_contracts::services::access::IAccessService;
@@ -202,17 +202,17 @@ impl Env {
     /// Every entry of the project audit log, read by the administrator, in id order.
     pub async fn audit(&self) -> Vec<Entry> {
         let mut entries = Vec::new();
-        let mut page = PageInput {
-            limit: Some("200".to_owned()),
-            ..PageInput::default()
-        };
+        let mut input = PlanningListInput::default();
+        input.page.limit = Some("200".to_owned());
+        input.page.order = Some("asc".to_owned());
         loop {
             let result = self
                 .services()
                 .audit()
-                .project_audit(&self.admin.caller, PROJECT, &page)
+                .project_audit(&self.admin.caller, PROJECT, &input)
                 .await
-                .unwrap_or_else(|e| panic!("read the project audit log: {e}"));
+                .unwrap_or_else(|e| panic!("read the project audit log: {e}"))
+                .page;
             entries.extend(result.items.iter().map(|view| Entry {
                 action: view.entry.action().as_str(),
                 entity: view.entry.entity().as_str(),
@@ -227,7 +227,7 @@ impl Env {
                 !result.items.is_empty(),
                 "a page before the total has items"
             );
-            page.offset = Some(entries.len().to_string());
+            input.page.offset = Some(entries.len().to_string());
         }
         entries
     }
@@ -235,17 +235,17 @@ impl Env {
     /// Every entry of the central audit log, read by the administrator, in id order.
     pub async fn platform_audit(&self) -> Vec<Entry> {
         let mut entries = Vec::new();
-        let mut page = PageInput {
-            limit: Some("200".to_owned()),
-            ..PageInput::default()
-        };
+        let mut input = PlanningListInput::default();
+        input.page.limit = Some("200".to_owned());
+        input.page.order = Some("asc".to_owned());
         loop {
             let result = self
                 .services()
                 .audit()
-                .platform_audit(&self.admin.caller, &page)
+                .platform_audit(&self.admin.caller, &input)
                 .await
-                .unwrap_or_else(|e| panic!("read the central audit log: {e}"));
+                .unwrap_or_else(|e| panic!("read the central audit log: {e}"))
+                .page;
             entries.extend(result.items.iter().map(|view| Entry {
                 action: view.entry.action().as_str(),
                 entity: view.entry.entity().as_str(),
@@ -260,7 +260,7 @@ impl Env {
                 !result.items.is_empty(),
                 "a page before the total has items"
             );
-            page.offset = Some(entries.len().to_string());
+            input.page.offset = Some(entries.len().to_string());
         }
         entries
     }

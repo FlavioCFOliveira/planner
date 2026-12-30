@@ -81,8 +81,8 @@
 //! | `/tokens` | GET | [`identity`] |
 //! | `/tokens/{id}/revoke` | POST | [`identity`] |
 //! | `/admin/projects` | GET, POST | [`admin`] |
-//! | `/admin/projects/new` | GET | [`admin`] |
-//! | `/admin/projects/{p}` | DELETE | [`admin`] |
+//! | `/admin/new-project` | GET | [`admin`] |
+//! | `/admin/projects/{p}` | GET, DELETE | [`admin`] |
 //! | `/admin/user-search` | GET | [`admin`] |
 //! | `/admin/users` | GET | [`admin`] |
 //! | `/admin/users/{id}` | GET, PATCH | [`admin`] |

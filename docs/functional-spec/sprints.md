@@ -1,8 +1,8 @@
 ---
 title: Sprints
 status: draft
-last-reviewed: 2026-12-29
-related: [work-items.md, releases.md, closing-rules.md, project-views.md, actors-and-roles.md, audit-log.md, overview.md, multi-project.md, kanban-boards.md, cli.md]
+last-reviewed: 2026-12-30
+related: [work-items.md, releases.md, closing-rules.md, project-views.md, actors-and-roles.md, audit-log.md, overview.md, multi-project.md, kanban-boards.md, cli.md, tags.md, users-and-identity.md]
 ---
 
 # Sprints
@@ -77,7 +77,7 @@ The user directed on 2026-12-27 that the page of a Sprint and the page of a Rele
 
 ### Sprint list
 
-On 2026-12-29 the user directed that the lists of Sprints and of Releases take the style of the Work Item list, its search features included, and the whole content area (OQ-270). Every other point of this subsection, of [Sprint list on the WEBSITE](#sprint-list-on-the-website) and of BR-SPR-004 is a coordinator default, for the user to confirm (OQ-271 to OQ-278). The list of Releases follows the same requirements ([releases.md](releases.md#release-list)), and so, with their differences, do the lists of tags ([tags.md](tags.md#tag-list)) and of members ([actors-and-roles.md](actors-and-roles.md#member-list)).
+On 2026-12-29 the user directed that the lists of Sprints and of Releases take the style of the Work Item list, its search features included, and the whole content area (OQ-270). Every other point of this subsection, of [Sprint list on the WEBSITE](#sprint-list-on-the-website) and of BR-SPR-004 is a coordinator default, for the user to confirm (OQ-271 to OQ-278). The list of Releases follows the same requirements ([releases.md](releases.md#release-list)), and so, with their differences, do the lists of tags ([tags.md](tags.md#tag-list)) and of members ([actors-and-roles.md](actors-and-roles.md#member-list)). Since 2026-12-30 (OQ-293, OQ-303) so do, with their differences, the administration lists of projects ([multi-project.md](multi-project.md#administration-list-of-projects)) and of users ([users-and-identity.md](users-and-identity.md#administration-list-of-users)), the lists of the audit logs ([audit-log.md](audit-log.md#audit-log-list)), the project list page ([multi-project.md](multi-project.md#project-list-filter-and-page)), the board list page ([kanban-boards.md](kanban-boards.md#board-list)) and the page of the user's own tokens ([cli-authentication.md](cli-authentication.md#revocation-logout-and-the-token-list)).
 
 - FR-SPR-038: The WEBSITE, the WEB API and the CLI SHALL each offer the list of the Sprints of a project, filterable by the filter of BR-SPR-004, to every user who can consult the project (FR-ACC-005, FR-ACC-006). The list SHALL be a paged list (FR-PLT-023) ordered by `id`, ascending (`asc`), which is the order WHERE none is given, or descending (`desc`). Its total SHALL count the Sprints that satisfy the filter (FR-PLT-025). In the WEB API and in the address of the WEBSITE, the filter SHALL be carried by the parameters `state` and `search`, in the [address form](project-views.md#address-form) of the Work Item list.
 - FR-SPR-039: IF a request gives the list a `state` that is not one of the values of BR-SPR-004, one written in another letter case or an empty one included, THEN the system SHALL refuse the request, and the refusal SHALL name the field `state` and the value refused and state the values accepted (FR-PLT-010). IF a request gives more than one `state` or more than one free text, another field, or an operator other than `=`, THEN the system SHALL refuse the request, as the Work Item list does (FR-VIEW-036, FR-VIEW-041, FR-VIEW-042), and the refusal SHALL name the field, the operator or the free text concerned (FR-PLT-010). The refusal SHALL be the same on the WEBSITE, in the WEB API and in the CLI (FR-PLT-034).

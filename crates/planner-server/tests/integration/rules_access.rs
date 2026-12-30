@@ -370,16 +370,19 @@ async fn fr_acc_007_011_013_016_fr_idn_020_administrators() {
         .audit()
         .platform_audit(
             &env.owner.caller,
-            &PageInput {
-                limit: Some("200".to_owned()),
-                offset: None,
-                page: None,
-                order: Some("desc".to_owned()),
+            &PlanningListInput {
+                page: PageInput {
+                    limit: Some("200".to_owned()),
+                    offset: None,
+                    page: None,
+                    order: Some("desc".to_owned()),
+                },
+                ..PlanningListInput::default()
             },
         )
         .await
         .expect("the new administrator reads the central log");
-    let last = &central.items[0].entry;
+    let last = &central.page.items[0].entry;
     assert_eq!(
         (
             last.action().as_str(),
@@ -392,7 +395,7 @@ async fn fr_acc_007_011_013_016_fr_idn_020_administrators() {
     assert_code(
         env.services()
             .audit()
-            .platform_audit(admin, &PageInput::default())
+            .platform_audit(admin, &PlanningListInput::default())
             .await,
         Code::Forbidden,
     );
@@ -1451,8 +1454,8 @@ async fn fr_auth_004_005_011_028_041_044_revocation_device_and_expiry() {
         .collect();
     assert_eq!(
         listed,
-        [second.id, stale.id],
-        "FR-AUTH-044: active tokens only"
+        [stale.id, second.id],
+        "FR-AUTH-044: active tokens only; FR-AUTH-072: the newest first"
     );
 
     env.stop().await;
@@ -2231,11 +2234,12 @@ async fn fr_aud_001_002_004_006_010_to_012_br_aud_001_audit_reads_and_append_onl
     let page = env
         .services()
         .audit()
-        .project_audit(&env.viewer.caller, PROJECT, &PageInput::default())
+        .project_audit(&env.viewer.caller, PROJECT, &PlanningListInput::default())
         .await
         .expect("viewer reads");
     assert!(
-        page.items
+        page.page
+            .items
             .iter()
             .any(|v| v.entry.entityid() == wi && v.user.id.get() == env.member.id)
     );
@@ -2293,7 +2297,7 @@ async fn fr_aud_001_002_004_006_010_to_012_br_aud_001_audit_reads_and_append_onl
     assert_code(
         env.services()
             .audit()
-            .platform_audit(&env.owner.caller, &PageInput::default())
+            .platform_audit(&env.owner.caller, &PlanningListInput::default())
             .await,
         Code::Forbidden,
     );
@@ -2302,7 +2306,7 @@ async fn fr_aud_001_002_004_006_010_to_012_br_aud_001_audit_reads_and_append_onl
     assert_code(
         env.services()
             .audit()
-            .platform_audit(&token_caller, &PageInput::default())
+            .platform_audit(&token_caller, &PlanningListInput::default())
             .await,
         Code::Forbidden,
     );

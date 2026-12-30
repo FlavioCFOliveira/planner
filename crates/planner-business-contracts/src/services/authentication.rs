@@ -72,7 +72,8 @@ pub trait IAuthenticationService: Send + Sync {
     fn logout(&self, caller: &Caller) -> impl Future<Output = Result<(), BusinessError>> + Send;
 
     /// The caller's active tokens, without credential or hash; session only (FR-AUTH-005,
-    /// FR-AUTH-041, FR-AUTH-044). `GET /tokens`.
+    /// FR-AUTH-041, FR-AUTH-044), by id, the newest first when `page` gives no order
+    /// (FR-AUTH-072). `GET /tokens`.
     fn list_tokens(
         &self,
         caller: &Caller,

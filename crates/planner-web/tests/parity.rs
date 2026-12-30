@@ -355,6 +355,129 @@ async fn a_filtered_planning_list_is_the_same_in_both_applications() {
     }
 }
 
+/// What `html` shows after each `start`, up to `end`, without its tags.
+fn shown(html: &str, start: &str, end: &str) -> Vec<String> {
+    html.split(start)
+        .skip(1)
+        .map(|part| {
+            let (part, _) = part.split_once(end).expect("the end");
+            part.split('<')
+                .map(|text| text.split_once('>').map_or(text, |(_, text)| text))
+                .collect()
+        })
+        .collect()
+}
+
+/// FR-PRJ-032, FR-KBN-085, FR-AUD-024: under the same filter the WEBSITE and the WEB API ask the business
+/// layer for the same thing, show the same projects, boards and audit entries, in the same order, and
+/// answer the same refusal.
+#[tokio::test]
+async fn the_lists_of_projects_boards_and_entries_are_the_same_in_both_applications() {
+    let world = World::new(Variant::Typical);
+    for (list, member, filter, refused_filter, refusal) in [
+        (
+            "/projects",
+            "name",
+            "search=e",
+            "state=active",
+            ("state", FieldCode::UnknownField, "FR-PRJ-032"),
+        ),
+        (
+            "/projects/demo/boards",
+            "name",
+            "search=e",
+            "tag=5",
+            ("tag", FieldCode::UnknownField, "FR-KBN-085"),
+        ),
+        (
+            "/projects/demo/audit",
+            "id",
+            "action=create&from=2026-11-01&to=2026-11-30&search=%23123",
+            "from=2026-12-07&to=2026-12-01",
+            ("to", FieldCode::EndBeforeStart, "FR-AUD-024"),
+        ),
+    ] {
+        // The list of boards of the WEBSITE is at `all=1` (FR-KBN-061).
+        let of_website = match list {
+            "/projects/demo/boards" => format!("{list}?all=1&"),
+            _ => format!("{list}?"),
+        };
+        let app = App::bare();
+        harness::script_all(&app.services, &world);
+        let mut projects = world.projects.clone();
+        projects.search = Some("e".to_owned());
+        let mut boards = world.boards.clone();
+        boards.search = Some("e".to_owned());
+        let mut entries = world.project_audit.clone();
+        entries.action = Some(planner_domain::enums::AuditAction::Create);
+        entries.from = Some(common::date(2026, 11, 1));
+        entries.to = Some(common::date(2026, 11, 30));
+        entries.search = Some("#123".to_owned());
+        app.services
+            .projects()
+            .list_projects
+            .set_default(Ok(projects));
+        app.services.boards().list_boards.set_default(Ok(boards));
+        app.services.audit().project_audit.set_default(Ok(entries));
+
+        let address = format!("{of_website}{filter}");
+        let website = app.send(Req::get(&address).session()).await;
+        assert_eq!(website.status, 200, "{address}: {}", website.text());
+        let web_api = app
+            .send(Req::get(&format!("/api/v1{list}?{filter}")).bearer())
+            .await;
+        assert_eq!(web_api.status, 200, "{address}: {}", web_api.text());
+        let given: Vec<String> = web_api.json()["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| match &item[member] {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            })
+            .collect();
+        assert!(!given.is_empty(), "{address}");
+        let rows = match member {
+            "id" => shown(website.text(), "aria-labelledby=\"audit-row-", "-title"),
+            _ => shown(website.text(), "data-card-title>", "</h2>"),
+        };
+        assert_eq!(rows, given, "{address}");
+
+        let refusal = move || {
+            let (field, code, requirement) = refusal;
+            BusinessError::validation(
+                "The filter is invalid.",
+                vec![FieldError::new(field, code, requirement)],
+            )
+        };
+        app.services
+            .projects()
+            .list_projects
+            .set_default_with(move || Err(refusal()));
+        app.services
+            .boards()
+            .list_boards
+            .set_default_with(move || Err(refusal()));
+        app.services
+            .audit()
+            .project_audit
+            .set_default_with(move || Err(refusal()));
+        let address = format!("{of_website}{refused_filter}");
+        let website = app.send(Req::get(&address).session()).await;
+        let asked = app.send(Req::get(&address).session().htmx()).await;
+        let web_api = app
+            .send(Req::get(&format!("/api/v1{list}?{refused_filter}")).bearer())
+            .await;
+        let refused = outcome::web_api_refusal(&web_api);
+        assert!(
+            refused.starts_with("refused 400 VALIDATION_FAILED ["),
+            "{refused}"
+        );
+        assert_eq!(outcome::website_refusal(&website), refused, "{address}");
+        assert_eq!(outcome::website_refusal(&asked), refused, "{address}, htmx");
+    }
+}
+
 /// The case that sends every field fills every member of the business input, so that a member
 /// added to it later cannot stay without cases.
 #[tokio::test]

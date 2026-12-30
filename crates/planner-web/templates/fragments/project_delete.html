@@ -1,0 +1,5 @@
+{%- import "macros.html" as m -%}
+{#- The confirmation of the deletion of the project `name`, of the id `id`, in its row of the
+    administration list and on its administration page (FR-PRJ-030, FR-PRJ-040). -#}
+{% call m::dialog("project-delete", id, "Delete this project?", "Its Work Items, boards, comments and audit log are deleted, and its members lose their roles in it. This cannot be undone.", "Delete", "btn-danger") %}<p class="confirm-item">{{ name +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-project-delete-{{ id }}-form" hx-delete="/admin/projects/{{ name }}" hx-swap="none"></form>{% endcall %}

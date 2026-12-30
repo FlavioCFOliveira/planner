@@ -96,8 +96,7 @@ expression: "html::normalise(&out)"
 <div class="form-control filter-bar-box"><span class="icon ti ti-search" aria-hidden="true"></span><span class="filter-tokens" data-filter-tokens></span>
 <span class="tag filter-token filter-token-pending" data-filter-pending hidden><span class="filter-token-field" data-filter-pending-field></span><span class="filter-token-op" data-filter-pending-op></span></span>
 <input type="text" class="filter-bar-input" name="search" value="" data-filter-input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="filter-menu" aria-label="Search or filter results" autocomplete="off" placeholder="Search or filter results">
-<div class="dropdown-menu filter-bar-menu" id="filter-menu" role="listbox" data-filter-menu></div>
-</div>
+<div class="dropdown-menu filter-bar-menu" id="filter-menu" role="listbox" data-filter-menu></div></div>
 <a class="btn btn-icon" href="/projects/demo/boards/1" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
 <button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
 <button type="reset" class="btn">Cancel</button>

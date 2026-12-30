@@ -97,6 +97,7 @@ impl Difference {
 
 /// The lists that show one page at a time on the WEBSITE.
 const LISTS: &[&str] = &[
+    "List projects",
     "List members",
     "List Work Items",
     "List comments",
@@ -115,16 +116,6 @@ const UNREADABLE: &str = "never asks business; refused 400 INVALID_REQUEST";
 /// FR-AUTH-046 (an administrator without a role in the project: the WEBSITE allows, the WEB API
 /// refuses) is a rule of the business layer, which sees who asks: no case here can show it.
 pub const ALLOWED: &[Difference] = &[
-    Difference {
-        id: "FR-PRJ-012",
-        why: "the project list page shows the whole list, in name order; the WEB API pages it",
-        aspect: Aspect::Operation,
-        operations: &["List projects"],
-        fields: &["(nothing)", "(refusal)"],
-        variants: &[],
-        website: "asks business (None)",
-        web_api: "asks business (PageInput {",
-    },
     Difference {
         id: "FR-PLT-027",
         why: "the pages of the WEBSITE have numbers: it reads its own parameter `page` (P6)",
@@ -172,6 +163,7 @@ pub const ALLOWED: &[Difference] = &[
         why: "a page beyond the last: the WEBSITE shows the last one, the WEB API an empty one",
         aspect: Aspect::Answer,
         operations: &[
+            "List projects",
             "List members",
             "List Work Items",
             "List tags",

@@ -38,11 +38,11 @@ use crate::migrator::PROJECT_DATABASE_PREFIX;
 
 /// The central schema version this binary expects (D23): the number of the last migration of
 /// [`CENTRAL_CATALOGUE`].
-pub const CENTRAL_SCHEMA_VERSION: u16 = 3;
+pub const CENTRAL_SCHEMA_VERSION: u16 = 4;
 
 /// The project schema version this binary expects (D23): the number of the last migration of
 /// [`PROJECT_CATALOGUE`].
-pub const PROJECT_SCHEMA_VERSION: u16 = 5;
+pub const PROJECT_SCHEMA_VERSION: u16 = 6;
 
 /// Placeholder of the project name in project-catalogue templates.
 pub const PROJECT_PLACEHOLDER: &str = "{project}";
@@ -362,6 +362,12 @@ pub static CENTRAL_CATALOGUE: &[CatalogueMigration] = &[
         app_version: "0.1.0",
         steps: CENTRAL_MIGRATION_3,
     },
+    CatalogueMigration {
+        number: 4,
+        name: "audit_filter",
+        app_version: "0.3.0",
+        steps: CENTRAL_MIGRATION_4,
+    },
 ];
 
 /// Migration 1 of the central catalogue: the initial schema (database-schema.md Central database
@@ -545,6 +551,15 @@ const CENTRAL_MIGRATION_2: &[Step] = &[
     grant(SELECT_INSERT_UPDATE_DELETE, "`planner`.`auth_codes`"),
 ];
 
+/// Migration 4 of the central catalogue, `audit_filter` (database-schema.md Central migration 4,
+/// D36): the indexes of the filter of the audit log, by action, by user and by date, the last
+/// in place of `ix_audit_log_createddt`, its prefix. One atomic `ALTER TABLE` whose clauses carry
+/// `IF NOT EXISTS` or `IF EXISTS`, so a re-run is a no-op (D20). An index needs
+/// no GRANT.
+const CENTRAL_MIGRATION_4: &[Step] = &[ddl(
+    r"ALTER TABLE `planner`.`audit_log` ADD INDEX IF NOT EXISTS ix_audit_log_action (action), ADD INDEX IF NOT EXISTS ix_audit_log_user (user_id, action, createddt), ADD INDEX IF NOT EXISTS ix_audit_log_date (createddt, action), DROP INDEX IF EXISTS ix_audit_log_createddt",
+)];
+
 /// Migration 3 of the central catalogue, `ms_dates_audit_changes` (database-schema.md Central
 /// migration 3, D30, D31): `audit_log.createddt` gains milliseconds and the entry its
 /// `changes`. Every step is one atomic `ALTER TABLE`; no GRANT step, the runtime account's
@@ -594,6 +609,42 @@ pub static PROJECT_CATALOGUE: &[CatalogueMigration] = &[
         name: "list_totals",
         app_version: "0.2.1",
         steps: PROJECT_MIGRATION_5,
+    },
+    CatalogueMigration {
+        number: 6,
+        name: "audit_filter",
+        app_version: "0.3.0",
+        steps: PROJECT_MIGRATION_6,
+    },
+];
+
+/// Migration 6 of the project catalogue, `audit_filter` (database-schema.md Project migration 6,
+/// D36, D37): the indexes of the filter of the audit log, by action, by user and by date, the last in
+/// place of `ix_audit_log_createddt`, its prefix, and the stored
+/// count of its oldest entries by action. Step 3 counts the entries up to the stored `upto_id`,
+/// which may be before the end of the log, and is idempotent: a second run counts the same entries.
+/// The columns default to 0 because provisioning repeats every migration over a database that it
+/// left half made, and the `INSERT` of migration 5 names none of them. No GRANT step: the runtime
+/// account's table-level grant on `audit_checkpoint` covers the new columns. Provisioning replays it
+/// after migration 5, over an empty log.
+const PROJECT_MIGRATION_6: &[Step] = &[
+    ddl(
+        r"ALTER TABLE `planner_{project}`.`audit_log` ADD INDEX IF NOT EXISTS ix_audit_log_action (action), ADD INDEX IF NOT EXISTS ix_audit_log_user (user_id, action, createddt), ADD INDEX IF NOT EXISTS ix_audit_log_date (createddt, action), DROP INDEX IF EXISTS ix_audit_log_createddt",
+    ),
+    ddl(
+        r"ALTER TABLE `planner_{project}`.`audit_checkpoint` ADD COLUMN IF NOT EXISTS create_entries INT UNSIGNED NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS modify_entries INT UNSIGNED NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS delete_entries INT UNSIGNED NOT NULL DEFAULT 0",
+    ),
+    Step::Dml {
+        statements: &[
+            r"UPDATE `planner_{project}`.`audit_checkpoint` AS c JOIN (SELECT COUNT(IF(a.action = 'create', 1, NULL)) AS create_entries, COUNT(IF(a.action = 'modify', 1, NULL)) AS modify_entries, COUNT(IF(a.action = 'delete', 1, NULL)) AS delete_entries FROM `planner_{project}`.`audit_log` AS a WHERE a.id <= (SELECT p.upto_id FROM `planner_{project}`.`audit_checkpoint` AS p WHERE p.id = 1)) AS n SET c.create_entries = n.create_entries, c.modify_entries = n.modify_entries, c.delete_entries = n.delete_entries WHERE c.id = 1",
+        ],
+    },
+    Step::Ddl {
+        statement: r"ALTER TABLE `planner_{project}`.`audit_checkpoint` ADD CONSTRAINT ck_audit_checkpoint_actions CHECK (create_entries + modify_entries + delete_entries = entries)",
+        guard: Some(DdlGuard::ConstraintAbsent {
+            table: "audit_checkpoint",
+            constraint: "ck_audit_checkpoint_actions",
+        }),
     },
 ];
 

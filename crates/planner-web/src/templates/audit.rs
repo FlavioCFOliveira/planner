@@ -1,24 +1,27 @@
 //! The project audit log of `/projects/{p}/audit` and the central audit log of `/admin/audit`
-//! (FR-AUD-008, FR-AUD-010…012; web-api.md Pagination, W7).
+//! (FR-AUD-008, FR-AUD-010…012, FR-AUD-023…031; web-api.md Pagination, W7).
 //!
-//! Both pages are one template over `ResultPage<AuditEntryView<E>>`, with `E` the
+//! Both pages are one template over `AuditListView<E>`, with `E` the
 //! project or the platform entity. The readable description of an entry is display text built
 //! here from its structured fields (LA30): [`AuditDescription`] writes
 //! `<created|modified|deleted> <label> #<entityid>` straight into the template's output
-//! (FR-AUD-008, example `created work item #123`). The page links keep the order
-//! (web-api.md List pages).
+//! (FR-AUD-008, example `created work item #123`). The links keep the filter, the page size and
+//! the order that the address states; an address without an order has none in its links, and the
+//! business layer gives the same one to each (web-api.md List pages).
 
 use std::fmt;
 
 use askama::Template;
-use planner_business_contracts::dto::{AuditEntryView, ProjectContext, ResultPage};
+use planner_business_contracts::dto::{AuditListView, EmptyPlanningList, ProjectContext};
 use planner_domain::entities::{AuditEntry, AuditValue, ChangeDetail};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity, ProjectAuditEntity};
 use planner_domain::values::Color;
 
+use super::filter_bar::{BarField, FieldBar, FieldListUrl, StateLink};
 use super::filters::{self, DateTimeText};
 use super::layout::PageCaller;
-use super::pagination::{ListAddress, ListAt, ListOrder, PageBlock};
+use super::pagination::{ListAt, PageBlock};
+use crate::filter::{ListField, ListQuery};
 
 /// The entity kind of an audit entry, with the label of its readable description (LA30).
 pub trait AuditEntityLabel: Copy {
@@ -52,6 +55,16 @@ impl AuditEntityLabel for PlatformAuditEntity {
     }
 }
 
+/// What an entry with the action `action` says that was done (FR-AUD-008), also the label of the action
+/// in the selector (FR-AUD-025).
+const fn action_verb(action: AuditAction) -> &'static str {
+    match action {
+        AuditAction::Create => "created",
+        AuditAction::Modify => "modified",
+        AuditAction::Delete => "deleted",
+    }
+}
+
 /// The readable description of an audit entry: `<created|modified|deleted> <label>
 /// #<entityid>`, for example `created work item #123` (FR-AUD-008, LA30).
 #[derive(Debug, Clone, Copy)]
@@ -59,18 +72,24 @@ pub struct AuditDescription<'a, E>(pub &'a AuditEntry<E>);
 
 impl<E: AuditEntityLabel> fmt::Display for AuditDescription<'_, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let verb = match self.0.action() {
-            AuditAction::Create => "created",
-            AuditAction::Modify => "modified",
-            AuditAction::Delete => "deleted",
-        };
-        write!(
-            f,
-            "{verb} {} #{}",
-            self.0.entity().label(),
-            self.0.entityid()
-        )
+        write!(f, "{} {}", action_verb(self.0.action()), object(self.0))
     }
+}
+
+/// The object of an audit entry: `<label> #<entityid>`, for example `work item #123`.
+#[derive(Debug, Clone, Copy)]
+pub struct AuditObject<'a, E>(&'a AuditEntry<E>);
+
+impl<E: AuditEntityLabel> fmt::Display for AuditObject<'_, E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} #{}", self.0.entity().label(), self.0.entityid())
+    }
+}
+
+/// The object of `entry`, which the control that shows all its changes names (FR-AUD-026).
+#[must_use]
+pub const fn object<E>(entry: &AuditEntry<E>) -> AuditObject<'_, E> {
+    AuditObject(entry)
 }
 
 /// The readable description of `entry` (FR-AUD-008, LA30).
@@ -207,11 +226,41 @@ impl fmt::Display for AuditUrl<'_> {
     }
 }
 
-/// `audit.html`: an audit log page: the date-time (LA31), the user (LA32), the device and the
-/// readable description of each entry (LA30); links
-/// to restart oldest or newest first (web-api.md Pagination). `project` is `Some` for
-/// `/projects/{p}/audit`, with the project navigation (FR-AUD-010), and `None` for
-/// `/admin/audit`, under the administrator navigation of the layout (FR-AUD-011).
+/// The fields that the filter bar of an audit log suggests (BR-AUD-003).
+const FIELDS: &[BarField] = &[
+    BarField::literals(ListField::Action, AuditAction::LITERALS),
+    BarField::day(ListField::From),
+    BarField::day(ListField::To),
+];
+
+/// The canonical query of the filter applied to an audit log (FR-AUD-024).
+#[must_use]
+pub fn audit_query<E>(list: &AuditListView<E>) -> ListQuery<'_> {
+    ListQuery {
+        from: list.from,
+        to: list.to,
+        ..ListQuery::of(
+            ListField::Action,
+            list.action.map(AuditAction::as_str),
+            list.search.as_deref(),
+        )
+    }
+}
+
+/// The icon of `action` and its class, before the description that says it.
+#[must_use]
+pub const fn action_icon(action: AuditAction) -> (&'static str, &'static str) {
+    match action {
+        AuditAction::Create => ("plus", "text-green"),
+        AuditAction::Modify => ("pencil", ""),
+        AuditAction::Delete => ("x", "text-red"),
+    }
+}
+
+/// `audit.html`: an audit log page, as the Sprint list ([`super::planning::SprintsPage`]): the readable
+/// description of each entry (LA30), its date-time (LA31), the user (LA32), the device and the
+/// changes. `project` is `Some` for `/projects/{p}/audit`, with the project navigation (FR-AUD-010),
+/// and `None` for `/admin/audit`, with that of the administrator pages (FR-AUD-011, FR-AUD-023…031).
 #[derive(Debug, Template)]
 #[template(path = "audit.html")]
 pub struct AuditPage<'a, E: AuditEntityLabel> {
@@ -219,35 +268,78 @@ pub struct AuditPage<'a, E: AuditEntityLabel> {
     pub caller: &'a PageCaller,
     /// The project of a project log; `None` for the central log.
     pub project: Option<&'a ProjectContext>,
-    /// The page of entries shown.
-    pub page: &'a ResultPage<AuditEntryView<E>>,
-    /// The page shown, its order and its size.
+    /// The page of entries, the filter as applied, the counts of the action selector and the order
+    /// that the business layer gave.
+    pub list: &'a AuditListView<E>,
+    /// The page shown and what the address states: its order, if any, and its size.
     pub at: ListAt,
 }
 
 impl<E: AuditEntityLabel> AuditPage<'_, E> {
-    /// The path of this log, `/projects/{p}/audit` or `/admin/audit`.
+    /// The heading, also the name of the list (FR-AUD-025).
     #[must_use]
-    pub const fn url(&self) -> AuditUrl<'_> {
-        AuditUrl(self.project)
-    }
-
-    /// The first page of the log in the order `order`, with the page size of the address
-    /// (FR-PLT-040).
-    #[must_use]
-    pub const fn in_order(&self, order: ListOrder) -> ListAddress<AuditUrl<'_>, &'static str> {
-        ListAddress {
-            path: self.url(),
-            query: "",
-            order: Some(order),
-            limit: self.at.limit,
+    pub const fn heading(&self) -> &'static str {
+        if self.project.is_some() {
+            "Audit log"
+        } else {
+            "Central audit log"
         }
     }
 
-    /// The pagination block of the log, whose links keep the order (FR-PLT-027).
+    /// The filter bar, whose links keep the order and the page size of the address (FR-AUD-024,
+    /// FR-AUD-027, FR-AUD-031).
     #[must_use]
-    pub const fn block(&self) -> PageBlock<ListAddress<AuditUrl<'_>, &'static str>> {
-        PageBlock::list(self.url(), "", self.at, self.page)
+    pub fn bar(&self) -> FieldBar<'_, AuditUrl<'_>> {
+        FieldBar::new(
+            AuditUrl(self.project),
+            FIELDS,
+            audit_query(self.list),
+            self.at,
+        )
+        .asking()
+    }
+
+    /// The action selector: `Created`, `Modified`, `Deleted` and `All` (FR-AUD-024).
+    #[must_use]
+    pub fn states(&self) -> [StateLink<FieldListUrl<'_, AuditUrl<'_>>>; 4] {
+        let bar = self.bar();
+        let of = |action: AuditAction, count| {
+            bar.link_as(action_verb(action), Some(action.as_str()), count)
+        };
+        [
+            of(AuditAction::Create, self.list.create),
+            of(AuditAction::Modify, self.list.modify),
+            of(AuditAction::Delete, self.list.delete),
+            bar.link(None, self.list.all),
+        ]
+    }
+
+    /// The place shown, with the order that the business layer gave: an address without an order has
+    /// one too (FR-AUD-025).
+    #[must_use]
+    pub const fn shown(&self) -> ListAt {
+        ListAt {
+            order: Some(self.list.order),
+            ..self.at
+        }
+    }
+
+    /// The log in the other order (FR-AUD-025).
+    #[must_use]
+    pub fn other_order(&self) -> FieldListUrl<'_, AuditUrl<'_>> {
+        self.bar().in_order(self.shown().other_order())
+    }
+
+    /// Why the page has no row, as the business layer says; `None` when it has rows (FR-AUD-030).
+    #[must_use]
+    pub const fn empty(&self) -> Option<EmptyPlanningList> {
+        self.list.empty
+    }
+
+    /// The pagination block of the log, whose links keep the filter and the order (FR-PLT-027).
+    #[must_use]
+    pub fn block(&self) -> PageBlock<FieldListUrl<'_, AuditUrl<'_>>> {
+        self.bar().block(&self.list.page)
     }
 }
 

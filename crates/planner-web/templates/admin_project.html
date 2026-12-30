@@ -1,0 +1,35 @@
+{%- extends "layout.html" -%}
+{%- import "macros.html" as m -%}
+{%- block title %}{{+ project.name.as_str() +}} (administration) - planner{% endblock -%}
+{%- block nav %}{% let section = "projects" %}{% include "nav_admin.html" %}{% endblock -%}
+{%- block container %}container-fluid{% endblock -%}
+{%- block content %}
+{#- The administration page of a project: its header, its description and its members, in one column
+    (FR-PRJ-036 to FR-PRJ-041; architecture.md, Administration page of a project). -#}
+{%- let id = id.get() %}
+{%- let name = project.name.as_str() %}
+<div class="admin-project">
+<div class="admin-project-header">
+<div>
+<div class="page-pretitle">Project</div>
+<h1 class="page-title">{{ name }}</h1>
+<div class="text-secondary">#{{ id +}} · The name and the id of a project cannot be changed.</div>
+</div>
+<div class="btn-list">
+<a class="btn" href="/projects/{{ name }}">{% call m::icon("home", "") %}{% endcall %}Open project</a>
+<button type="button" class="btn btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-project-delete-{{ id }}">Delete</button>
+</div>
+</div>
+<div class="mb-3">
+{%- let place = crate::templates::projects::DescPlace::Administration %}
+{%- let focus = false %}
+{% include "fragments/project_desc.html" %}
+</div>
+<div id="project-dialog-slot" data-dialog-slot></div>
+<h2 class="h3 mb-2">Members</h2>
+{% include "fragments/member_list.html" %}
+</div>
+{% include "fragments/project_delete.html" %}
+{%- endblock %}
+{#- No drawer of a Work Item on this page. -#}
+{%- block drawer %}{% endblock %}

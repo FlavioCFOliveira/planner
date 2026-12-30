@@ -53,6 +53,8 @@ Decider key: [README.md](README.md#conventions). **[S22]** = local test on Maria
 
 | D34 | The number of the oldest entries of a project's `audit_log` is stored in `audit_checkpoint`, one row: `entries` is the number of entries with an id up to `upto_id`. The total of the list is `entries` plus the count of the entries after `upto_id`. Runtime privileges: `SELECT, UPDATE`; the row is written by the migration. Rejected: a counter that every write updates, one or several rows ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#total-of-the-audit-log)); two columns of `project_settings`, whose row is the lock of the relations (L12). | FR-PLT-025 requires the exact total, and `COUNT(*)` reads one index entry per row of a log that only grows. The entries before the point never change (FR-AUD-006). | P, rmp #304 |
 | D35 | `ix_work_items_state (closeddt, kind)` on `work_items`. | It gives the open Work Items (`closeddt IS NULL`) and the closed ones as a range, with their `kind`, so the counts of the list and of the `closed` column of a board read only the entries they count. Without it the server read an entry, or a whole row, of every Work Item. Cost: one more entry for a creation, and one moved for a close or a reopen, which already move one in each index that contains `closeddt`; measured with 16,628 Work Items, 4,160 of them open, creations, closes and reopens take the same time with it and without it, the list of the open ones takes 1.5 ms instead of 2.1 ms, and that of the closed ones gains almost nothing. | P, rmp #304 |
+| D36 | Both audit logs have three indexes for their filter ([web-api.md](web-api.md#audit-filter)): `ix_audit_log_action (action)`, `ix_audit_log_user (user_id, action, createddt)` and `ix_audit_log_date (createddt, action)`, which replaces `ix_audit_log_createddt (createddt)`, its prefix. A search by object uses `ix_audit_log_entity`. Rejected: an index on the text of `changes`, which is not searched (BR-AUD-003); `ix_audit_log_user` without `createddt`, which would read a row for each entry of the user under dates. | FR-AUD-023, BR-AUD-003. Each index holds every column of its conditions and, as every InnoDB secondary index, the `id`, so the counts by action read the index alone and a page finds its ids there. Measured on a project log of 500,000 entries (NFR-PERF-005), in memory: the counts of one old month take 8 ms, and 60 ms with the index replaced; those of one user among many 7.5 ms, and 58 ms without the index; the page of `delete` 0.3 ms, and 14 ms. Sizes: 6.5, 11.5 and 10.5 MB. ([Reading the audit logs](layered-architecture.md#audit-logs)) | P (the filter: U, 2026-12-30) |
+| D37 | The row of `audit_checkpoint` holds its number of entries by action too: `create_entries`, `modify_entries` and `delete_entries`, whose sum is `entries` (`ck_audit_checkpoint_actions`). Rejected: a row for each action, three rows that one store must move together. The names are not `create`, `modify` and `delete`, two of which are reserved words [S8]. | FR-AUD-023 gives the numbers of each action with every page. Counting the whole log for them takes 84 ms at 500,000 entries without an index, 38 ms with one; the stored counts and the at most about 5,000 entries after them, 1 ms (D34). | P |
 
 ### Required server settings
 
@@ -217,7 +219,9 @@ CREATE TABLE audit_log (
   changes   MEDIUMTEXT NULL,                            -- D31
   PRIMARY KEY (id),
   KEY ix_audit_log_entity (entity, entityid),
-  KEY ix_audit_log_createddt (createddt),
+  KEY ix_audit_log_action (action),                     -- D36
+  KEY ix_audit_log_user (user_id, action, createddt),   -- D36
+  KEY ix_audit_log_date (createddt, action),            -- D36
   CONSTRAINT ck_audit_log_deviceid
     CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'),
   CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))
@@ -261,12 +265,17 @@ CREATE TABLE schema_version (       -- identical to the central table
 
 -- schema_migrations: identical to the central table
 
-CREATE TABLE audit_checkpoint (                          -- D34
-  id      TINYINT UNSIGNED NOT NULL PRIMARY KEY,
-  upto_id INT UNSIGNED NOT NULL,
-  entries INT UNSIGNED NOT NULL,
+CREATE TABLE audit_checkpoint (                          -- D34, D37
+  id             TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+  upto_id        INT UNSIGNED NOT NULL,
+  entries        INT UNSIGNED NOT NULL,
+  create_entries INT UNSIGNED NOT NULL DEFAULT 0,
+  modify_entries INT UNSIGNED NOT NULL DEFAULT 0,
+  delete_entries INT UNSIGNED NOT NULL DEFAULT 0,
   CONSTRAINT ck_audit_checkpoint_single CHECK (id = 1),
-  CONSTRAINT ck_audit_checkpoint_entries CHECK (entries <= upto_id)
+  CONSTRAINT ck_audit_checkpoint_entries CHECK (entries <= upto_id),
+  CONSTRAINT ck_audit_checkpoint_actions
+    CHECK (create_entries + modify_entries + delete_entries = entries)
 ) ENGINE=InnoDB;
 
 CREATE TABLE project_settings (
@@ -446,7 +455,9 @@ CREATE TABLE audit_log (
   changes   MEDIUMTEXT NULL,                            -- D31
   PRIMARY KEY (id),
   KEY ix_audit_log_entity (entity, entityid),
-  KEY ix_audit_log_createddt (createddt),
+  KEY ix_audit_log_action (action),                     -- D36
+  KEY ix_audit_log_user (user_id, action, createddt),   -- D36
+  KEY ix_audit_log_date (createddt, action),            -- D36
   CONSTRAINT ck_audit_log_deviceid
     CHECK (deviceid = 'GUI' OR deviceid REGEXP '(?-i)(?s)^[A-Za-z0-9]{24}(?!.)'),
   CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))
@@ -469,7 +480,7 @@ Column notes (project):
 | `board_columns.wip_limit` | D33. Set, changed and cleared only through `Board::set_wip_limit` ([domain-model.md](domain-model.md#board-aggregate-with-columns)), under the X lock of a board configuration change ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#rule-enforcement)). A `PATCH` of the board's `tags` keeps the row, and so the limit, of every tag it lists ([web-api.md](web-api.md#resource-map), Board configuration). Read with the columns; the count it is compared with is computed per read ([web-api.md](web-api.md#board-column-pages)), never stored. |
 | `board_cards` | Persisted manual card order (FR-KBN-015). `position` is not unique: InnoDB checks uniqueness per row, which would make swaps fail. Ties are ordered by `work_item_id`. Maintenance: [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance). |
 | `board_cards.position` growth | An entering card takes `MAX(position) + 1`. Positions are never compacted, except that a manual reorder renumbers its column `1…n` in the column's order, every card not named keeping its place in that order (FR-KBN-025; U, 2026-12-02), and a move that names a position renumbers its target column `1…n` (FR-KBN-026, [data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)). A column's maximum therefore grows by at most 1 per card entry since its last renumbering. `INT UNSIGNED` (max 4,294,967,295) allows over 429,000 entries per Work Item into one column at the NFR-PERF-005 volume of 10,000 Work Items, without any reorder. If the bound were reached, the business layer refuses the operation with `KBN_POSITION_EXHAUSTED` before writing ([data-integrity-and-concurrency.md](data-integrity-and-concurrency.md#board-card-maintenance)); behind it, the data layer's range check and strict mode (error 1264) [S11, S22, S26] keep any out-of-range value from being written, so no position is corrupted. A manual reorder of the column, or a move into it that names a position, restores the headroom. |
-| `audit_checkpoint` | One row (`id = 1`), from the migration. Read with every page of the project audit log whose total the page itself does not give; moved by `IProjectAuditLogRepository::store_count`. D34. |
+| `audit_checkpoint` | One row (`id = 1`), from the migration. Read with every page of the project audit log that has neither a search nor a date, for the total and the counts by action; moved by `IProjectAuditLogRepository::store_count`. D34, D37. |
 | `project_settings` | One row (`id = 1`) holding the project `desc` (FR-PRJ-004, FR-PRJ-010; decision U). Its edits are audited as `modify` `project`, with `entityid` = central `projects.id` (FR-AUD-015). |
 | `audit_log` | Append-only (FR-AUD-006, BR-AUD-001): see [Privileges](#privileges). `'GUI'` cannot match the 24-character pattern, so the two `deviceid` forms are disjoint (FR-AUTH-016, FR-AUTH-023). Card reorder is `modify` `board`. Tag (un)assignment and blocking-link changes are `modify` `workitem` for each Work Item affected (FR-AUD-014). `createddt` holds milliseconds (D30). `changes` (D31): the JSON array of [web-api.md](web-api.md#audit-entries), written by the data layer from the domain `AuditChange` values ([domain-model.md](domain-model.md#auditentry)) in the same `INSERT` as its entry; NULL for `create` and `delete`, and for the `modify` entries written before the migration, which keep it (U, 2026-12-07, TOQ-051). The data layer refuses a value that is not valid JSON (LA19, the hand-written check of CG9) before the CHECK can. |
 
@@ -607,6 +618,22 @@ D30, D31. `CENTRAL_SCHEMA_VERSION` becomes 3 (D23). (P, rmp #206)
 | 1 | DDL | `ALTER TABLE audit_log MODIFY createddt DATETIME(3) NOT NULL, ADD COLUMN IF NOT EXISTS changes MEDIUMTEXT NULL AFTER entityid` [S24] |
 | 2 | DDL, guard `constraint_absent` (`audit_log`, `ck_audit_log_changes`) | `ALTER TABLE audit_log ADD CONSTRAINT ck_audit_log_changes CHECK (changes IS NULL OR JSON_VALID(changes))` |
 
+### Central migration 4 `audit_filter`
+
+D36. `CENTRAL_SCHEMA_VERSION` becomes 4 (D23). FR-AUD-023, BR-AUD-003, FR-AUD-011.
+
+| Step | Kind | Statement |
+|------|------|-----------|
+| 1 | DDL | `ALTER TABLE planner.audit_log ADD INDEX IF NOT EXISTS ix_audit_log_action (action), ADD INDEX IF NOT EXISTS ix_audit_log_user (user_id, action, createddt), ADD INDEX IF NOT EXISTS ix_audit_log_date (createddt, action), DROP INDEX IF EXISTS ix_audit_log_createddt` [S24] |
+
+| Aspect | Rule |
+|--------|------|
+| Existing data | No row changes. |
+| Idempotency | One atomic `ALTER TABLE` whose clauses state what they expect: a re-run changes nothing (D20). The index by date has a new name, and is not `ix_audit_log_createddt` with one more column, because `IF NOT EXISTS` compares the name only: a re-run could not tell the old index from the new one. |
+| Privileges | Unchanged: an index needs no grant, and the migration account adds it with `ALTER`. |
+| `app_version` | `0.3.0`. |
+| Proof | Migration test ([testing.md](testing.md#integration-tests)). |
+
 ### Project migration 2 `ms_dates_audit_changes`
 
 D30, D31. `PROJECT_SCHEMA_VERSION` becomes 2 (D23). Run on every project database at startup; provisioning replays it after migration 1 ([Project creation](#project-creation)); the DDL of [Project database](#project-database-planner_project) is the schema after this migration and migrations [3](#project-migration-3-work_item_assignee), [4](#project-migration-4-board_wip_limit) and [5](#project-migration-5-list_totals). (P, rmp #206)
@@ -704,6 +731,28 @@ D34, D35. `PROJECT_SCHEMA_VERSION` becomes 5 (D23); provisioning replays it afte
 | Proof | Migration test ([testing.md](testing.md#integration-tests)). |
 
 Regeneration, in the commit that adds the migration (CG3, CG4): `make tpl-context` for `.tpl/context/project.json`; the two CHECKs of `audit_checkpoint` have hand-written checks in `validation.rs` (CG9), as those of the other one-row tables. `_model.jinja` names no repository for the table: that of `audit_log` reads and writes its row by hand. `.sqlx` gains the statement of `IUserRepository::list_by_ids`, which is no part of the migration.
+
+### Project migration 6 `audit_filter`
+
+D36, D37. `PROJECT_SCHEMA_VERSION` becomes 6 (D23); provisioning replays it after migration 5 ([Project creation](#project-creation)). FR-AUD-023, BR-AUD-003.
+
+| Step | Kind | Statement |
+|------|------|-----------|
+| 1 | DDL | The `ALTER TABLE` of [central migration 4](#central-migration-4-audit_filter), on `planner_{project}.audit_log` |
+| 2 | DDL | `ALTER TABLE planner_{project}.audit_checkpoint ADD COLUMN IF NOT EXISTS create_entries INT UNSIGNED NOT NULL DEFAULT 0`, and the same for `modify_entries` and `delete_entries` [S24] |
+| 3 | DML | `UPDATE` of the row of `audit_checkpoint` with the number of entries of each action among those with an id up to `upto_id` |
+| 4 | DDL | `ADD CONSTRAINT ck_audit_checkpoint_actions CHECK (create_entries + modify_entries + delete_entries = entries)`, guarded by its absence |
+
+| Aspect | Rule |
+|--------|------|
+| Existing data | No entry changes. Step 3 divides the stored count at the point where it is, which can be before the end of the log; it reads the log once. |
+| Idempotency | No step changes anything when it runs again: step 3 counts the same entries, which never change (FR-AUD-006). The `DEFAULT 0` is for provisioning, which repeats migration 5 over a database that it left half made: its `INSERT` names none of the new columns. |
+| Privileges | Unchanged: the table-level `SELECT, UPDATE` on `audit_checkpoint` covers the new columns. |
+| `app_version` | `0.3.0`. |
+| Cost | Three indexes over the log and one read of it, for each project, at the startup that applies it (D16). **Not measured**. |
+| Proof | Migration test ([testing.md](testing.md#integration-tests)). |
+
+Regeneration, in the commit that adds both migrations (CG3, CG4): `make tpl-context` and `make sqlx-prepare`; `ck_audit_checkpoint_actions` has its hand-written check in `validation.rs` (CG9).
 
 ## Deviations from the brief
 

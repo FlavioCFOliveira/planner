@@ -1,51 +1,71 @@
 {%- extends "layout.html" -%}
 {%- import "macros.html" as m -%}
 {%- block title %}Audit log{% if let Some(project) = project +%} - {{+ project.name.as_str() }}{% endif +%} - planner{% endblock -%}
-{%- block nav %}{% if let Some(project) = project %}{% let section = "audit" %}{% include "nav_project.html" %}{% endif %}{% endblock -%}
-{%- block header %}
-<div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">{% if let Some(project) = project %}{{ project.name.as_str() }}{% else %}Administration{% endif %}</div>
-<h1 class="page-title">{% if let Some(project) = project %}Audit log of {{+ project.name.as_str() }}{% else %}Central audit log{% endif %}</h1>
-</div>
-<div class="col-auto ms-auto d-print-none">
-<div class="btn-group" role="group" aria-label="Order">
-<a class="btn" href="{{ self.in_order(crate::templates::pagination::ListOrder::Asc) }}">Oldest first</a>
-<a class="btn" href="{{ self.in_order(crate::templates::pagination::ListOrder::Desc) }}">Newest first</a>
-</div>
-</div>
-</div>
-</div>
-</div>
-{%- endblock -%}
+{%- block nav %}{% let section = "audit" %}{% if let Some(project) = project %}{% include "nav_project.html" %}{% else %}{% include "nav_admin.html" %}{% endif %}{% endblock -%}
+{%- block container %}container-fluid{% endblock -%}
 {%- block content %}
-<div class="card">
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Date (UTC)</th><th>User</th><th>Device</th><th>Description</th></tr></thead>
-<tbody id="audit-rows">
-{%- for view in page.items %}
-<tr>
-<td class="text-secondary text-nowrap">{{ view.entry.createddt()|utc_datetime }}</td>
-<td>{% call m::user(view.user) %}{% endcall %}</td>
-<td class="text-secondary">{{ view.entry.deviceid().as_str() }}</td>
-<td>{{ crate::templates::audit::describe(view.entry) }}
+{#- An audit log, as the Sprint list (FR-AUD-025 to FR-AUD-031; architecture.md, Administration
+    lists). An entry has no page, no link and no action. Its object is named by type and `id` only,
+    which it may outlive. -#}
+{%- let heading = self.heading() %}
+<h1 class="visually-hidden">{{ heading }}</h1>
+{%- let selector = "Action" %}
+{%- let (ascending, descending) = ("oldest first", "newest first") +%}
+<div class="board-topbar wi-list-topbar">
+{%+ include "fragments/list_states.html" %}
+{%- let bar = self.bar() %}
+{% include "fragments/filter_bar.html" %}
+<div class="btn-list">
+{#- The order shown is the one that the business layer gave, also for an address without an order. -#}
+{%- let at = self.shown() %}
+{%- include "fragments/list_order.html" %}
+</div>
+</div>
+{% include "fragments/field_values.html" %}
+<section class="card wi-list" data-plan-list aria-label="{{ heading }}">
+<ul class="wi-rows" id="audit-rows">
+{%- for view in list.page.items %}
+{%- let id = view.entry.id.get() %}
+{%- let (icon, colour) = crate::templates::audit::action_icon(view.entry.action()) %}
+<li class="wi-row" data-plan-row tabindex="0" aria-labelledby="audit-row-{{ id }}-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="audit-row-{{ id }}-title" data-card-title>{% call m::icon(icon, colour) %}{% endcall %}<span>{{ crate::templates::audit::describe(view.entry) }}</span></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">{{ view.entry.createddt()|utc_datetime }}</span>
+<span class="audit-user">{% call m::user(view.user) %}{% endcall %}</span>
+<span class="wi-row-item">Device {{+ view.entry.deviceid().as_str() }}</span>
+</div>
 {%- let lines = crate::templates::audit::change_lines(view.entry) %}
 {%- if !lines.is_empty() %}
-<ul class="list-unstyled mb-0 small text-secondary audit-changes">
+<div class="planner-long planner-long-6 audit-long">
+<div class="desc"><ul class="audit-changes">
 {%- for line in lines %}
-<li>{{ line.label }}{% if let Some((before, after)) = line.values +%} {%+ if let Some(c) = before.color() %}{% call m::swatch(c) %}{% endcall +%} {%+ endif %}{{ before.text() +}} → {%+ if let Some(c) = after.color() %}{% call m::swatch(c) %}{% endcall +%} {%+ endif %}{{ after.text() }}{% endif %}{{ line.tail }}</li>
+<li>{{ line.label }}{% if let Some((before, after)) = line.values +%} <span class="audit-value">{% if let Some(c) = before.color() %}{% call m::swatch(c) %}{% endcall +%} {%+ endif %}{{ before.text() }}</span> <span aria-hidden="true">→</span> <span class="visually-hidden">to</span> <span class="audit-value">{% if let Some(c) = after.color() %}{% call m::swatch(c) %}{% endcall +%} {%+ endif %}{{ after.text() }}</span>{% endif %}{{ line.tail }}</li>
+{%- endfor %}
+</ul></div>
+<details><summary>Full changes<span class="visually-hidden"> of {{+ crate::templates::audit::object(view.entry) }}</span></summary></details>
+</div>
+{%- endif %}
+</div>
+</div>
+</li>
 {%- endfor %}
 </ul>
-{%- endif %}</td>
-</tr>
-{%- endfor %}
-</tbody>
-</table>
+{%- if let Some(why) = self.empty() %}
+<div class="empty" data-wi-empty>
+{%- match why %}
+{%- when planner_business_contracts::dto::EmptyPlanningList::Project %}
+<p class="empty-title">No entries yet</p>
+{%- when planner_business_contracts::dto::EmptyPlanningList::Filter %}
+<p class="empty-title">No entries match this filter</p>
+<div class="empty-action"><a class="btn" href="{{ bar.clear() }}">Clear filter</a></div>
+{%- endmatch %}
 </div>
+{%- endif %}
 {%- let block = self.block() %}
 {% call m::pagination(block) %}{% endcall %}
-</div>
+</section>
 {%- endblock %}
+{#- No drawer of a Work Item on this page. -#}
+{%- block drawer %}{% endblock %}

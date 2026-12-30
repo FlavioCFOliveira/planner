@@ -8,7 +8,7 @@
       "collation": "utf8mb4_nopad_bin",
       "provider": "mariadb",
       "server": {
-        "version": "11.8.9-MariaDB-ubu2404",
+        "version": "11.8.6-MariaDB-ubu2404",
         "series": "11.8",
         "standing": "supported"
       },
@@ -216,11 +216,30 @@
               "ignored": false
             },
             {
-              "name": "ix_audit_log_createddt",
+              "name": "ix_audit_log_action",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "action",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_audit_log_date",
               "unique": false,
               "columns": [
                 {
                   "name": "createddt",
+                  "direction": "A",
+                  "prefix_length": null
+                },
+                {
+                  "name": "action",
                   "direction": "A",
                   "prefix_length": null
                 }
@@ -240,6 +259,30 @@
                 },
                 {
                   "name": "entityid",
+                  "direction": "A",
+                  "prefix_length": null
+                }
+              ],
+              "type": "BTREE",
+              "comment": "",
+              "ignored": false
+            },
+            {
+              "name": "ix_audit_log_user",
+              "unique": false,
+              "columns": [
+                {
+                  "name": "user_id",
+                  "direction": "A",
+                  "prefix_length": null
+                },
+                {
+                  "name": "action",
+                  "direction": "A",
+                  "prefix_length": null
+                },
+                {
+                  "name": "createddt",
                   "direction": "A",
                   "prefix_length": null
                 }

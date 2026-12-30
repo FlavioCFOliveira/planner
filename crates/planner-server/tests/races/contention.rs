@@ -16,7 +16,8 @@ use std::time::Duration;
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BoardPatch, BoardReadInput, BoardSummary, CardMoveInput, ColumnOrderInput, FilterInput,
-    NewBoardInput, NewTagInput, NewWorkItemInput, PageInput, TagPatch, WorkItemPatch,
+    NewBoardInput, NewTagInput, NewWorkItemInput, PageInput, PlanningListInput, TagPatch,
+    WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code};
 use planner_business_contracts::services::audit::IAuditService;
@@ -26,6 +27,7 @@ use planner_business_contracts::services::tags::ITagService;
 use planner_business_contracts::services::work_items::IWorkItemService;
 use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepository};
 use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::query::AuditQuery;
 use planner_data::repositories::{
     BlockingFilter, BoardCardFilter, IProjectAuditLogRepository, IProjectRepository,
     IWorkItemTagRepository, ProjectAuditLogFilter, WorkItemFilter,
@@ -660,9 +662,12 @@ impl World {
 
     /// The total that a page of the audit log gives.
     async fn total(&self) -> u32 {
-        let input = PageInput {
-            limit: text(1),
-            ..PageInput::default()
+        let input = PlanningListInput {
+            page: PageInput {
+                limit: text(1),
+                ..PageInput::default()
+            },
+            ..PlanningListInput::default()
         };
         self.server
             .services()
@@ -670,6 +675,7 @@ impl World {
             .project_audit(&self.owner, P, &input)
             .await
             .expect("read the audit log")
+            .page
             .total
     }
 
@@ -686,7 +692,10 @@ impl World {
             limit: 1,
             order: Order::Desc,
         };
-        let page = log.page(None, &project(), &request).await.expect("a page");
+        let page = log
+            .page(None, &project(), &AuditQuery::default(), &request)
+            .await
+            .expect("a page");
         (u32::try_from(all).expect("few"), page.counted)
     }
 }

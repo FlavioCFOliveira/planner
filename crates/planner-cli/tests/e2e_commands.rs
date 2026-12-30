@@ -122,6 +122,18 @@ mod e2e {
                 "total": 1, "limit": 100, "offset": 0
             })
         );
+        // FR-CLI-030, BR-PRJ-003: the name contains the text; `#<id>` is a text as any other.
+        let shorter = PROJECT[1..].to_uppercase();
+        for (search, total) in [
+            (PROJECT, 1),
+            (shorter.as_str(), 1),
+            (" ", 1),
+            ("no-such-name", 0),
+            ("#1", 0),
+        ] {
+            let page = agent.ok(&["project", "list", "--search", search, "--order", "desc"]);
+            assert_eq!(page["total"], total, "{search:?}: {page}");
+        }
         let project = agent.ok_p(&["project", "show"]);
         assert_eq!(project["name"], PROJECT);
         let project = agent.ok_p(&["project", "update", "--desc", "Driven by the CLI"]);
@@ -317,6 +329,9 @@ mod e2e {
             ("tag", "--search", ["area", "doing"]),
             ("member", "--role", ["owner", "viewer"]),
             ("member", "--search", ["ana", "bob"]),
+            ("audit", "--action", ["create", "delete"]),
+            ("audit", "--from", ["2026-01-01", "2026-01-02"]),
+            ("board", "--search", ["a", "b"]),
         ] {
             let problem = sandbox
                 .run(&[
@@ -625,6 +640,23 @@ mod e2e {
         assert_eq!(kinds, ["open", "tag", "closed"], "{board}");
         let (open_col, tag_col) = (id(&columns[0]), id(&columns[1]));
         assert_eq!(page_ids(&agent.ok_p(&["board", "list"])).len(), 1);
+        // FR-CLI-030, BR-KBN-008, FR-KBN-085: by name, not by id, and the filter of the list.
+        let second = id(&agent.ok_p(&["board", "create", "--name", "archive"]));
+        for (options, found) in [
+            (&[][..], &[&second, &board_id][..]),
+            (&["--order", "desc"], &[&board_id, &second]),
+            (&["--search", " FLO "], &[&board_id]),
+            (&["--search", &format!("#{second}")], &[&second]),
+            // The tags of the columns are not searched.
+            (&["--search", "doing"], &[]),
+        ] {
+            let page = agent.ok_p(&[&["board", "list"], options].concat());
+            let ids: Vec<String> = page_ids(&page).iter().map(u64::to_string).collect();
+            let found: Vec<&str> = found.iter().map(|id| id.as_str()).collect();
+            assert_eq!(ids, found, "{options:?}");
+            assert_eq!(page["total"], found.len(), "{options:?}: {page}");
+        }
+        agent.ok_p(&["board", "delete", &second]);
         let view = agent.ok_p(&["board", "show", &board_id]);
         assert_eq!(view["columns"].as_array().expect("columns").len(), 3);
         let cards = agent.ok_p(&["board", "cards", &board_id, "--column", &open_col]);
@@ -825,6 +857,66 @@ mod e2e {
             .map(|e| e["entity"].as_str().expect("entity"))
             .collect();
         assert!(entities.len() >= 5, "{entities:?}");
+        // FR-CLI-029, BR-AUD-003: the filter; without an order the oldest first.
+        let all = page_ids(&audit);
+        assert!(all.is_sorted(), "{all:?}");
+        let by_tag = format!("#{tag_id}");
+        let of = |keep: &dyn Fn(&Value) -> bool| -> Vec<u64> {
+            let kept = entries.iter().filter(|entry| keep(entry));
+            kept.map(|entry| entry["id"].as_u64().expect("id"))
+                .collect()
+        };
+        let mut reversed = all.clone();
+        reversed.reverse();
+        for (options, found) in [
+            (&["--order", "desc"][..], reversed),
+            (&["--action", "delete"], of(&|e| e["action"] == "delete")),
+            (&["--search", &by_tag], of(&|e| e["entityid"] == tag["id"])),
+            (
+                &["--search", &by_tag, "--action", "create"],
+                of(&|e| e["entityid"] == tag["id"] && e["action"] == "create"),
+            ),
+            (&["--from", "2000-01-01", "--to", "9999-12-31"], all.clone()),
+            (&["--to", "2000-01-01"], vec![]),
+            (&["--search", "no such user"], vec![]),
+        ] {
+            let page = agent.ok_p(&[&["audit", "list", "--limit", "200"], options].concat());
+            assert_eq!(page_ids(&page), found, "{options:?}");
+            assert_eq!(page["total"], found.len(), "{options:?}: {page}");
+        }
+        // The server refuses, naming each field and its value (FR-AUD-024).
+        for (options, errors) in [
+            (
+                &["--action", "Create"][..],
+                &[("action", "Create", "MALFORMED")][..],
+            ),
+            (&["--from", ""], &[("from", "", "MALFORMED")]),
+            (
+                &["--to", "2026-02-30"],
+                &[("to", "2026-02-30", "MALFORMED")],
+            ),
+            (
+                &["--from", "2026-12-30", "--to", "2026-12-29"],
+                &[
+                    ("from", "2026-12-30", "END_BEFORE_START"),
+                    ("to", "2026-12-29", "END_BEFORE_START"),
+                ],
+            ),
+        ] {
+            let args = [&["audit", "list", "--project", PROJECT], options].concat();
+            let problem = sandbox.run(&args).api_refused(2, 400, "VALIDATION_FAILED");
+            let given: Vec<_> = problem["errors"]
+                .as_array()
+                .expect("errors")
+                .iter()
+                .map(|e| (e["field"].clone(), e["value"].clone(), e["code"].clone()))
+                .collect();
+            let expected: Vec<_> = errors
+                .iter()
+                .map(|(field, value, code)| (json!(field), json!(value), json!(code)))
+                .collect();
+            assert_eq!(given, expected, "{problem}");
+        }
 
         // auth setup-token: a token for automation on a DEVICE-ID of its own, shown once.
         let (outcome, _, _) =

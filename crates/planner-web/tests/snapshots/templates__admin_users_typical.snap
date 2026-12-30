@@ -45,7 +45,15 @@ expression: "html::normalise(&out)"
 <div class="row flex-column flex-md-row flex-fill align-items-center">
 <div class="col">
 <nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
-<ul class="navbar-nav"></ul>
+<ul class="navbar-nav"><li class="nav-item">
+<a class="nav-link" href="/admin/projects"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">Projects</span></a>
+</li>
+<li class="nav-item active">
+<a class="nav-link" href="/admin/users" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-users" aria-hidden="true"></span></span><span class="nav-link-title">Users</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/admin/audit"><span class="nav-link-icon"><span class="icon ti ti-history" aria-hidden="true"></span></span><span class="nav-link-title">Audit log</span></a>
+</li></ul>
 </nav>
 </div></div>
 </div>
@@ -53,104 +61,94 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 <div class="page-wrapper">
-<main id="content" class="d-flex flex-column flex-fill"><div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">Administration</div>
-<h1 class="page-title">Users</h1>
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-body">
+<div class="container-fluid">
+<div id="errors" tabindex="-1"></div><h1 class="visually-hidden">Users</h1>
+<div class="board-topbar wi-list-topbar">
+<nav class="wi-list-states" aria-label="State" data-wi-states><a class="btn" href="/admin/users?state=active">Active <span class="badge">120</span></a><a class="btn" href="/admin/users?state=deactivated">Deactivated <span class="badge">0</span></a><a class="btn active" href="/admin/users" aria-current="page">All <span class="badge">120</span></a></nav><form novalidate class="filter-bar" method="get" action="/admin/users" data-filter-bar>
+<div class="form-control filter-bar-box"><span class="icon ti ti-search" aria-hidden="true"></span><span class="filter-tokens" data-filter-tokens></span>
+<span class="tag filter-token filter-token-pending" data-filter-pending hidden><span class="filter-token-field" data-filter-pending-field></span><span class="filter-token-op" data-filter-pending-op></span></span>
+<input type="text" class="filter-bar-input" name="search" value="" data-filter-input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="filter-menu" aria-label="Search or filter results" autocomplete="off" placeholder="Search or filter results">
+<div class="dropdown-menu filter-bar-menu" id="filter-menu" role="listbox" data-filter-menu></div></div>
+<a class="btn btn-icon" href="/admin/users" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
+<button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
+<button type="reset" class="btn">Cancel</button>
+</form><div class="btn-list"><a class="btn" data-wi-order="asc" href="/admin/users?order=desc" aria-label="Order: name A to Z. Show name Z to A"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Name A to Z</a></div>
+</div><template data-filter-step="field"><h6 class="dropdown-header">Filter by</h6><button type="button" class="dropdown-item" data-filter-field="state" data-filter-label="State"><span class="icon ti ti-check me-2" aria-hidden="true"></span>State</button></template><template data-filter-step="op" data-filter-for="state"><h6 class="dropdown-header">State</h6><button type="button" class="dropdown-item" data-filter-op="eq" data-filter-label="="><span class="filter-token-op me-2">=</span>is</button></template><template data-filter-step="value" data-filter-for="state"><button type="button" class="dropdown-item" data-filter-value="active" data-filter-key="state" data-filter-single><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">State</span><span class="filter-token-op">=</span><span class="filter-token-value">active</span><input type="hidden" name="state" value="active"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter State = active"></button></span></template>active</button><button type="button" class="dropdown-item" data-filter-value="deactivated" data-filter-key="state" data-filter-single><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">State</span><span class="filter-token-op">=</span><span class="filter-token-value">deactivated</span><input type="hidden" name="state" value="deactivated"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter State = deactivated"></button></span></template>deactivated</button></template><section class="card wi-list" data-plan-list aria-label="Users">
+<ul class="wi-rows" id="user-rows"><li class="wi-row" data-plan-row tabindex="0" aria-labelledby="user-row-1-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="user-row-1-title" data-card-title><span class="avatar avatar-xs" style="background-image:url(/users/1/photo)"></span><a href="/admin/users/1"><span class="user">Admin</span></a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#1</span><span class="plan-row-whole">admin@example.com</span></div>
+</div>
+<div class="wi-row-meta">
+<span class="wi-row-item"><span class="badge bg-purple-lt">administrator</span><span class="badge bg-green-lt">active</span></span>
+<div class="btn-list plan-row-actions"><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-admin-remove-1" aria-label="Remove administrator: Admin">Remove administrator</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-user-deactivate-1" aria-label="Deactivate Admin">Deactivate</button></div>
 </div>
 </div>
+</li><li class="wi-row" data-plan-row tabindex="0" aria-labelledby="user-row-3-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="user-row-3-title" data-card-title><span class="avatar avatar-xs"><span class="icon ti ti-user" aria-hidden="true"></span></span><a href="/admin/users/3"><span class="user">Rui Costa</span></a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#3</span></div>
 </div>
-</div><div class="page-body">
-<div class="container-xl">
-<div id="errors" tabindex="-1"></div><div class="card">
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>User</th><th>Administrator</th><th>State</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
-<tbody><tr>
-<td><a href="/admin/users/1"><span class="user">Admin</span></a></td>
-<td><span class="badge bg-purple-lt">administrator</span></td>
-<td><span class="badge bg-green-lt">active</span></td>
-<td>
-<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-deactivate-1">Deactivate</button>
-<div class="modal modal-blur fade" id="delete-deactivate-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-deactivate-1-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-deactivate-1-title">Deactivate this user?</h3>
-<div class="text-secondary">The user can no longer sign in or use a CLI token.</div>
-</div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><form novalidate hx-post="/admin/users/1/deactivate" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" data-bs-dismiss="modal" class="btn btn-danger w-100">Deactivate this user</button>
-</form></div>
+<div class="wi-row-meta">
+<span class="wi-row-item"><span class="badge bg-green-lt">active</span></span>
+<div class="btn-list plan-row-actions"><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-admin-grant-3" aria-label="Make administrator: Rui Costa">Make administrator</button><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-user-deactivate-3" aria-label="Deactivate Rui Costa">Deactivate</button></div>
 </div>
 </div>
+</li></ul><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
+<p class="m-0 me-auto text-secondary">120 records, 3 pages</p>
+<nav aria-label="Pagination">
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item active"><a class="page-link" href="/admin/users" aria-label="Page 1" aria-current="page">1</a></li><li class="page-item"><a class="page-link" href="/admin/users?page=2" aria-label="Page 2">2</a></li><li class="page-item"><a class="page-link" href="/admin/users?page=3" aria-label="Page 3">3</a></li><li class="page-item"><a class="page-link" href="/admin/users?page=2" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+<div class="dropup">
+<button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="50 per page, Pagination">50 per page</button>
+<div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/admin/users?limit=50" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/admin/users?limit=100">100</a><a class="dropdown-item" data-page-size href="/admin/users?limit=500">500</a><a class="dropdown-item" data-page-size href="/admin/users?limit=1000">1000</a></div>
 </div>
-</div>
-</div>
-</div><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-admin-1">Remove administrator</button>
-<div class="modal modal-blur fade" id="delete-admin-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-admin-1-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-admin-1-title">Remove administrator status?</h3>
-<div class="text-secondary">The user keeps their project roles.</div>
-</div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/users/1/admin" hx-target="closest tr" hx-swap="outerHTML">Remove administrator status</button></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div></div>
-</td>
-</tr><tr>
-<td><a href="/admin/users/3"><span class="user">Rui Costa</span></a></td>
-<td><span class="text-secondary">no</span></td>
-<td><span class="badge bg-green-lt">active</span></td>
-<td>
-<div class="btn-list flex-nowrap"><button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#delete-deactivate-3">Deactivate</button>
-<div class="modal modal-blur fade" id="delete-deactivate-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="delete-deactivate-3-title" aria-hidden="true">
-<div class="modal-dialog modal-sm modal-dialog-centered">
-<div class="modal-content">
-<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-<div class="modal-status bg-danger"></div>
-<div class="modal-body text-center py-4"><span class="icon ti ti-alert-triangle mb-2 text-danger icon-lg" aria-hidden="true"></span><h3 id="delete-deactivate-3-title">Deactivate this user?</h3>
-<div class="text-secondary">The user can no longer sign in or use a CLI token.</div>
-</div>
-<div class="modal-footer">
-<div class="w-100">
-<div class="row">
-<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
-<div class="col"><form novalidate hx-post="/admin/users/3/deactivate" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-<button type="submit" data-bs-dismiss="modal" class="btn btn-danger w-100">Deactivate this user</button>
-</form></div>
-</div>
-</div>
-</div>
-</div>
-</div>
-</div><button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-admin-grant-3">Make administrator</button><div class="modal modal-blur fade" id="confirm-admin-grant-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-admin-grant-3-title" aria-hidden="true">
+</div></section><div class="modal modal-blur fade" id="confirm-admin-remove-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-admin-remove-1-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
 <div class="modal-body text-center py-4">
-<h3 id="confirm-admin-grant-3-title">Make this user an administrator?</h3><div class="text-secondary">The user gets platform administrator status.</div><form novalidate id="confirm-admin-grant-3-form" hx-put="/admin/users/3/admin" hx-target="closest tr" hx-swap="outerHTML">
-<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
-</form></div>
+<h3 id="confirm-admin-remove-1-title">Remove administrator status?</h3><div class="text-secondary">The user keeps their project roles.</div><p class="confirm-item">Admin <span class="text-secondary">#1</span></p>
+<form novalidate id="confirm-admin-remove-1-form" hx-delete="/admin/users/1/admin" hx-swap="none"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-admin-remove-1-form" class="btn btn-danger w-100">Remove</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="modal modal-blur fade" id="confirm-user-deactivate-1" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-user-deactivate-1-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-user-deactivate-1-title">Deactivate this user?</h3><div class="text-secondary">The user can no longer sign in. Their CLI tokens are revoked and their project roles are removed. Reactivating the user does not restore them.</div><p class="confirm-item">Admin <span class="text-secondary">#1</span></p>
+<form novalidate id="confirm-user-deactivate-1-form" hx-post="/admin/users/1/deactivate" hx-swap="none"><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-user-deactivate-1-form" class="btn btn-danger w-100">Deactivate</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="modal modal-blur fade" id="confirm-admin-grant-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-admin-grant-3-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-admin-grant-3-title">Make this user an administrator?</h3><div class="text-secondary">The user can manage every project and every user.</div><p class="confirm-item">Rui Costa <span class="text-secondary">#3</span></p>
+<form novalidate id="confirm-admin-grant-3-form" hx-put="/admin/users/3/admin" hx-swap="none"><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"></form></div>
 <div class="modal-footer">
 <div class="w-100">
 <div class="row">
@@ -161,20 +159,24 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div></div>
-</td>
-</tr></tbody>
-</table>
-</div><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
-<p class="m-0 me-auto text-secondary">120 records, 3 pages</p>
-<nav aria-label="Pagination">
-<ul class="pagination flex-wrap justify-content-end"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item active"><a class="page-link" href="/admin/users" aria-label="Page 1" aria-current="page">1</a></li><li class="page-item"><a class="page-link" href="/admin/users?page=2" aria-label="Page 2">2</a></li><li class="page-item"><a class="page-link" href="/admin/users?page=3" aria-label="Page 3">3</a></li><li class="page-item"><a class="page-link" href="/admin/users?page=2" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
-</nav>
-<div class="dropup">
-<button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="50 per page, Pagination">50 per page</button>
-<div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/admin/users?limit=50" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/admin/users?limit=100">100</a><a class="dropdown-item" data-page-size href="/admin/users?limit=500">500</a><a class="dropdown-item" data-page-size href="/admin/users?limit=1000">1000</a></div>
+</div><div class="modal modal-blur fade" id="confirm-user-deactivate-3" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-user-deactivate-3-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-user-deactivate-3-title">Deactivate this user?</h3><div class="text-secondary">The user can no longer sign in. Their CLI tokens are revoked and their project roles are removed. Reactivating the user does not restore them.</div><p class="confirm-item">Rui Costa <span class="text-secondary">#3</span></p>
+<form novalidate id="confirm-user-deactivate-3-form" hx-post="/admin/users/3/deactivate" hx-swap="none"><input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-user-deactivate-3-form" class="btn btn-danger w-100">Deactivate</button></div>
 </div>
-</div></div></div>
+</div>
+</div>
+</div>
+</div>
+</div></div>
 </div>
 </main>
 </div>
@@ -199,15 +201,7 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-label="Work Item" data-bs-scroll="true" data-bs-backdrop="false">
-<div class="offcanvas-header">
-<div class="d-flex flex-fill align-items-center gap-2 me-2" id="wi-panel-head" data-panel-head><h2 class="offcanvas-title">Work Item</h2></div>
-<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
-</div>
-<div class="mx-3" data-error-box tabindex="-1"></div>
-<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
-<template data-panel-loading><div class="wi-panel-skeleton placeholder-glow" role="status"><span class="visually-hidden">Loading the Work Item…</span><span class="placeholder col-9"></span><span class="placeholder col-4"></span><span class="placeholder col-12"></span><span class="placeholder col-12"></span><span class="placeholder col-7"></span></div></template>
-<template data-panel-failed><div class="alert alert-danger" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">Could not show this Work Item</h3><div class="alert-description" data-panel-failed-text>No answer from the server. Check your connection and try again.</div><button type="button" class="btn btn-sm mt-2" data-panel-retry>Try again</button></div></div></template><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
+</div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>

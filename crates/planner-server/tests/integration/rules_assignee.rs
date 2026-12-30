@@ -55,17 +55,17 @@ struct Logged {
 /// Every project audit entry, in id order.
 async fn log(env: &Env) -> Vec<Logged> {
     let mut entries = Vec::new();
-    let mut page = PageInput {
-        limit: Some("200".to_owned()),
-        ..PageInput::default()
-    };
+    let mut input = PlanningListInput::default();
+    input.page.limit = Some("200".to_owned());
+    input.page.order = Some("asc".to_owned());
     loop {
         let result = env
             .services()
             .audit()
-            .project_audit(&env.admin.caller, PROJECT, &page)
+            .project_audit(&env.admin.caller, PROJECT, &input)
             .await
-            .expect("project audit");
+            .expect("project audit")
+            .page;
         entries.extend(result.items.iter().map(|v| Logged {
             action: v.entry.action(),
             entity: v.entry.entity(),
@@ -79,7 +79,7 @@ async fn log(env: &Env) -> Vec<Logged> {
             !result.items.is_empty(),
             "a page before the total has items"
         );
-        page.offset = Some(entries.len().to_string());
+        input.page.offset = Some(entries.len().to_string());
     }
 }
 

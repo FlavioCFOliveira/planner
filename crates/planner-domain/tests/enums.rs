@@ -4,7 +4,7 @@
 use planner_domain::enums::{
     AuditAction, BoardColumnKind, CommentKind, ILiteralEnum, PlatformAuditEntity,
     ProjectAuditEntity, ProjectState, ReleaseState, Role, SprintState, TagType, TokenKind,
-    WorkItemKind,
+    UserState, WorkItemKind,
 };
 use planner_domain::ids::TagId;
 
@@ -115,6 +115,21 @@ fn br_tag_004_tag_type_literals_round_trip() {
     );
 }
 
+/// The state of a user is that of its `is_deactivated`.
+#[test]
+fn user_state_literals_round_trip() {
+    round_trip(
+        &[
+            (UserState::Active, "active"),
+            (UserState::Deactivated, "deactivated"),
+        ],
+        UserState::as_str,
+        UserState::from_literal,
+    );
+    assert!(UserState::Deactivated.is_deactivated());
+    assert!(!UserState::Active.is_deactivated());
+}
+
 /// The trait gives the literals and the reading of the enumeration itself.
 #[test]
 fn a_literal_enum_is_read_generically() {
@@ -129,6 +144,8 @@ fn a_literal_enum_is_read_generically() {
     check(&SprintState::ALL);
     check(&ReleaseState::ALL);
     check(&TagType::ALL);
+    check(&UserState::ALL);
+    check(&AuditAction::ALL);
     check(&Role::ALL);
 }
 

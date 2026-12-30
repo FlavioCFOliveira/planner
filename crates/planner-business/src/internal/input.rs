@@ -246,12 +246,17 @@ impl Fields {
         value: Option<&str>,
         requirement: &'static str,
     ) -> Option<UtcDate> {
-        let parse = |text: &str| UtcDate::parse(text).ok_or(requirement);
-        self.accepted(field, accepted_date(trimmed(value)?, parse, |date| *date))
+        match one_date(field, value?, requirement) {
+            Ok(date) => date,
+            Err(error) => {
+                self.push(*error);
+                None
+            }
+        }
     }
 
-    /// The value of `result`, or `None` after recording why the date was refused: outside those
-    /// accepted, or not of its form, citing the requirement given.
+    /// The value of `result`, or `None` after recording why the date was refused
+    /// ([`date_error`]).
     fn accepted<T>(
         &mut self,
         field: &'static str,
@@ -259,24 +264,11 @@ impl Fields {
     ) -> Option<T> {
         match result {
             Ok(value) => Some(value),
-            Err(DateRefusal::NotAccepted) => {
-                self.refuse_date(field);
-                None
-            }
-            Err(DateRefusal::Form(requirement)) => {
-                self.refuse(field, FieldCode::Malformed, requirement);
+            Err(refusal) => {
+                self.push(date_error(field, &refusal));
                 None
             }
         }
-    }
-
-    /// Records that `field` accepts only the dates of [`DateRange::ACCEPTED`], which the refusal
-    /// states (FR-PLT-037).
-    fn refuse_date(&mut self, field: &'static str) {
-        self.push(
-            FieldError::new(field, FieldCode::OutOfRange, "FR-PLT-037")
-                .with_accepted(DateRange::ACCEPTED),
-        );
     }
 
     /// A required date member: `REQUIRED` citing `required` when absent (FR-PLT-006 when empty
@@ -459,6 +451,35 @@ fn accepted_date<T, E>(
             })
         }
     }
+}
+
+/// The entry of a refused date of `field`: outside those accepted, which it states (FR-PLT-037), or
+/// not of its form, citing the requirement given.
+fn date_error(field: &'static str, refusal: &DateRefusal<&'static str>) -> FieldError {
+    match *refusal {
+        DateRefusal::NotAccepted => FieldError::new(field, FieldCode::OutOfRange, "FR-PLT-037")
+            .with_accepted(DateRange::ACCEPTED),
+        DateRefusal::Form(requirement) => FieldError::new(field, FieldCode::Malformed, requirement),
+    }
+}
+
+/// The date `value` of `field`, read as [`Fields::date`] states.
+///
+/// # Errors
+///
+/// The entry of its refusal (`date_error`).
+pub fn one_date(
+    field: &'static str,
+    value: &str,
+    requirement: &'static str,
+) -> Result<Option<UtcDate>, Box<FieldError>> {
+    let Some(text) = trimmed(Some(value)) else {
+        return Ok(None);
+    };
+    let parse = |text: &str| UtcDate::parse(text).ok_or(requirement);
+    accepted_date(text, parse, |date| *date)
+        .map(Some)
+        .map_err(|refusal| Box::new(date_error(field, &refusal)))
 }
 
 /// A one-field `VALIDATION_FAILED` refusal.

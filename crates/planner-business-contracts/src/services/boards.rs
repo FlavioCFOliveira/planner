@@ -7,10 +7,10 @@ use planner_domain::ids::WorkItemId;
 
 use crate::caller::Caller;
 use crate::dto::{
-    BoardConfiguration, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher, BoardTagOptions,
-    BoardView, CardMoveInput, CardPageInput, CardPlacesView, ColumnCardsView, ColumnOrderInput,
-    ColumnPatch, ColumnPlaceInput, CreationColumn, FilterInput, NewBoardInput, NewColumnInput,
-    PageInput, RememberedBoard, ResultPage, WorkItemDetail,
+    BoardConfiguration, BoardListView, BoardPatch, BoardReadInput, BoardSummary, BoardSwitcher,
+    BoardTagOptions, BoardView, CardMoveInput, CardPageInput, CardPlacesView, ColumnCardsView,
+    ColumnOrderInput, ColumnPatch, ColumnPlaceInput, CreationColumn, FilterInput, NewBoardInput,
+    NewColumnInput, PlanningListInput, RememberedBoard, WorkItemDetail,
 };
 use crate::error::BusinessError;
 
@@ -21,13 +21,15 @@ use crate::error::BusinessError;
 /// (FR-KBN-015, UC-KBN-001).
 pub trait IBoardService: Send + Sync {
     /// The boards of the project, each with its columns and the whole tag of each tag column
-    /// (FR-KBN-001, FR-KBN-027). `GET /projects/{p}/boards`.
+    /// (FR-KBN-001, FR-KBN-027), in the order of the board switcher. The free text `search` of `input`
+    /// keeps those whose name contains it, ignoring letter case, and `#<id>` the board of that id
+    /// (FR-KBN-085). `GET /projects/{p}/boards`.
     fn list_boards(
         &self,
         caller: &Caller,
         project: &str,
-        page: &PageInput,
-    ) -> impl Future<Output = Result<ResultPage<BoardSummary>, BusinessError>> + Send;
+        input: &PlanningListInput,
+    ) -> impl Future<Output = Result<BoardListView, BusinessError>> + Send;
 
     /// Creates a board with its ordered tag columns (FR-KBN-001…003, FR-KBN-016, FR-KBN-020,
     /// FR-KBN-022, FR-KBN-024). `POST /projects/{p}/boards`.

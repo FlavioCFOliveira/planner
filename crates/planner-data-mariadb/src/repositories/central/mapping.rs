@@ -2,7 +2,7 @@
 //! pages of rows to pages of entities (R1).
 
 use std::error::Error;
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use planner_data::error::DataError;
 use planner_data::page::Page;
@@ -73,6 +73,21 @@ pub(super) fn known<T>(
     value: Option<T>,
 ) -> Result<T, DataError> {
     value.ok_or_else(|| refused(table, column))
+}
+
+/// `ids` in one parameter, a JSON array that `JSON_TABLE` reads, because the text of central SQL is
+/// a literal and cannot hold a list of any length (DA3).
+pub(super) fn ids_json(ids: impl Iterator<Item = u32>) -> String {
+    let mut list = String::from("[");
+    for (i, id) in ids.enumerate() {
+        if i > 0 {
+            list.push(',');
+        }
+        // Writing to a `String` cannot fail.
+        let _ = write!(list, "{id}");
+    }
+    list.push(']');
+    list
 }
 
 /// A stored `DATETIME` of `table.column` as a UTC date-time. The connection runs with

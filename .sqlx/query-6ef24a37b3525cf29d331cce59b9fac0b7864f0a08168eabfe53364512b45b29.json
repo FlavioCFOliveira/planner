@@ -1,0 +1,38 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT CAST(COUNT(IF(t.`is_deactivated` = 0, 1, NULL)) AS UNSIGNED) AS `active!: u64`, CAST(COUNT(IF(t.`is_deactivated` = 1, 1, NULL)) AS UNSIGNED) AS `deactivated!: u64` FROM `planner`.`users` AS t WHERE (? IS NULL OR t.`is_deactivated` = ?) AND (? IS NULL OR t.`id` = ?) AND (? IS NULL OR COALESCE(t.`displayname`, t.`name`) COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR t.`email` COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') AND NOT ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "active!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "deactivated!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "6ef24a37b3525cf29d331cce59b9fac0b7864f0a08168eabfe53364512b45b29"
+}

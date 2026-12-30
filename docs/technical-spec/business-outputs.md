@@ -49,6 +49,8 @@ pub struct CallerContext   { pub user: UserRef, pub photo: Option<PhotoVersion>,
 pub struct ProjectContext  { pub name: ProjectName, pub role: Option<Role>,
                              pub can_write: bool, pub can_manage_settings: bool }
 pub struct ReadableProject { pub name: ProjectName, pub role: Option<Role> }
+pub struct ProjectListView { pub page: ResultPage<ReadableProject>, pub search: Option<String>,
+                             pub empty: Option<EmptyPlanningList> }
 pub struct ProjectSwitcher { pub projects: Vec<ReadableProject>, pub current: Option<ProjectName> }
 pub struct ProjectMember   { pub user: UserRef, pub email: Option<String>, pub role: Role, pub has_photo: bool }
 pub struct MemberListView  { pub page: ResultPage<ProjectMember>, pub role: Option<Role>, pub search: Option<String>,
@@ -65,7 +67,8 @@ pub struct MemberListView  { pub page: ResultPage<ProjectMember>, pub role: Opti
 | | `csrf_token` | The session's synchronizer token, base64url, for the forms and the `hx-headers:inherited` attribute. Returned by the Authentication unit with the session `Caller`. | [security.md](security.md#csrf) step 2 |
 | `ProjectContext` | `name`, `role` | The project of the page, by name, and the caller's role; `None` for an administrator without a role. | FR-ACC-002, FR-ACC-006; [web-api.md](web-api.md#decisions) W6 |
 | | `can_write`, `can_manage_settings` | Flags ([below](#rights-and-state-flags)). | LA29 |
-| `ReadableProject` | `name`, `role` | A project the caller can read ([security.md](security.md#authorisation)); for an administrator, every project. Paged by `list_projects` as `ResultPage<ReadableProject>`, by name, for `/api/v1/projects` and the administrator project page ([web-api.md](web-api.md#project-listing)); listed by `ProjectSwitcher`. Both take the readable projects from one business function, which sorts them by name. (U, 2026-12-03; administrator page: B, coordinator, 2026-12-03) | FR-PRJ-001, FR-ACC-006, FR-ACC-007 |
+| `ReadableProject` | `name`, `role` | A project the caller can read ([security.md](security.md#authorisation)); for an administrator, every project. Paged by `IProjectService::list_projects(caller, PlanningListInput)` as `ProjectListView`, by name ([web-api.md](web-api.md#project-listing)); listed by `ProjectSwitcher`. Both take the readable projects from one business function, which sorts them by name. (U, 2026-12-03) | FR-PRJ-001, FR-ACC-006, FR-PRJ-032 |
+| `ProjectListView` | `search`, `empty` | The text applied, trimmed, and why the page is empty, as in the [Sprint list](#sprints-and-releases). `search` looks in the name, letter case ignored; `#<id>` is a text as any other. | FR-PRJ-032, BR-PRJ-003 |
 | `ProjectSwitcher` | `projects` | The caller's project list, unpaged, ordered by name: sorted by the business layer as `str`, which Rust orders lexicographically by byte values, that is by code point [S130]; names are ASCII (FR-PRJ-005) and unique (FR-PRJ-006), so this is FR-PRJ-011's order with no tie. Feeds the switcher and the project list page. | FR-PRJ-011, FR-PRJ-012, FR-PRJ-018 |
 | | `current` | `remembered` when it parses as a `ProjectName` and names an item of `projects`; otherwise the first item's name; `None` when `projects` is empty. | FR-PRJ-016 |
 | | (operation) | `IProjectService::project_switcher(caller, remembered: Option<&str>)`, called once per full WEBSITE page. `remembered`: the page's project on a project page, otherwise the raw [remembered-project cookie](security.md#remembered-project-cookie). Session callers only; a token `Caller` is refused with 403 `FORBIDDEN` (FR-PRJ-023, FR-AUTH-024). Reads what `list_projects` reads: the caller's role rows and the active projects. | FR-PRJ-015…018, FR-PRJ-023; B (coordinator, 2026-12-03) |
@@ -268,7 +271,7 @@ pub struct ReleaseOption { pub id: ReleaseId, pub name: Name200 }
 
 `CreationOptions`, of `IViewService::creation_options(caller, project, parent)`, level **W**, is all that the create dialog reads: `kinds`, those that `parent` (text) admits, or every kind without one; the Sprints and Releases as `FilterOptions`; `assignees` as `AssigneeOptions::members`. Refusals: a `parent` that is no number (`VALIDATION_FAILED`), that does not exist (`NOT_FOUND`), whose kind admits no child (`WI_PARENT_NOT_ALLOWED`, with every kind that admits one, FR-WI-016). (P, rmp #295; FR-VIEW-063, FR-VIEW-076)
 
-`TagOptions` holds every tag of the project, unpaged, for the tag list of the board drawer and of the Work Item page, the tag lists of the bulk edit, and the `tag` suggestions of the filter bar (FR-TAG-005, FR-KBN-076, FR-VIEW-047, FR-VIEW-095). The board forms take `BoardTagOptions` ([Board read](#board-read)). The tag and board list pages are paged (`TagListView::page`, `ResultPage<BoardSummary>`). (U, 2026-12-01)
+`TagOptions` holds every tag of the project, unpaged, for the tag list of the board drawer and of the Work Item page, the tag lists of the bulk edit, and the `tag` suggestions of the filter bar (FR-TAG-005, FR-KBN-076, FR-VIEW-047, FR-VIEW-095). The board forms take `BoardTagOptions` ([Board read](#board-read)). The tag and board list pages are paged (`TagListView::page`, `BoardListView::page`). (U, 2026-12-01)
 
 `IViewService::search_tags(caller, project, q: Option<&str>)`, level **R**, WEBSITE only, gives as `TagOptions` the tags whose written form contains `q`, for the search of those tag lists: all of them, in the order of `TagOptions`, every tag when `q` is absent or only spaces. It compares with the same code as the `tag` suggestions of `filter_suggestions` ([Work Item filter](#work-item-filter)): letter case and the spaces around `q` do not count. (P, rmp #300; FR-KBN-076, FR-VIEW-073, FR-VIEW-095)
 
@@ -344,6 +347,8 @@ pub struct RememberedBoard { pub board: BoardId, pub filter: AppliedFilter }
 
 ```rust
 pub struct BoardSummary       { pub id: BoardId, pub name: Name200, pub columns: Vec<BoardColumnSummary> }
+pub struct BoardListView      { pub page: ResultPage<BoardSummary>, pub search: Option<String>,
+                                pub empty: Option<EmptyPlanningList> }
 pub struct BoardColumnSummary { pub id: BoardColumnId, pub kind: BoardColumnKind, pub tag: Option<Tag>,
                                 pub wip_limit: Option<WipLimit>, pub wip_exceeded: bool }
 pub struct BoardBase          { pub name: Option<String>, pub tags: Option<Vec<String>> }
@@ -352,7 +357,9 @@ pub struct BoardTagOptions    { pub tags: Vec<BoardTagOption>, pub any_offered: 
 pub struct BoardTagOption     { pub tag: Tag, pub offered: bool }
 ```
 
-`BoardSummary` replaces the domain `Board` as the output of the board list (`ResultPage<BoardSummary>`), of board creation and of board configuration, the changes of one column included: columns in board order, each tag column with its `Tag`, `open` and `closed` with `None` (FR-KBN-027, W13). `wip_limit` and `wip_exceeded` are those of the board read, the count unfiltered, read for the tag columns with a limit only (`count_by_column` without a query; FR-KBN-037, W22; P, rmp #223). The business layer reads the tags of a page's tag columns by id, with plain reads after the read permission check. The WEBSITE board list page renders the names, as before. (P, rmp #206) `IBoardService::creation_column(caller, project, id, column_id)`, level **W**, returns the `CreationColumn { column: BoardColumnSummary, kinds: Vec<WorkItemKind> }` of a column that takes new Work Items, for its create form, `kinds` being every kind, since the Work Item gets no parent (P, rmp #300); `closed`, or a column not on the board, is `NOT_FOUND` (FR-KBN-042). (P, rmp #295)
+`IBoardService::list_boards(caller, project, PlanningListInput)`, level **R**, gives `BoardListView`: the boards by name, letter case ignored, ties by `id`, as the switcher; `search` over the name, or `#<id>`, and `empty` as in the [Sprint list](#sprints-and-releases) (FR-KBN-085, BR-KBN-008). The tags of the page's columns come from one read of the project's tags, whatever the number of boards.
+
+`BoardSummary` replaces the domain `Board` as the output of the board list (`BoardListView::page`), of board creation and of board configuration, the changes of one column included: columns in board order, each tag column with its `Tag`, `open` and `closed` with `None` (FR-KBN-027, W13). `wip_limit` and `wip_exceeded` are those of the board read, the count unfiltered, read for the tag columns with a limit only (`count_by_column` without a query; FR-KBN-037, W22; P, rmp #223). The business layer reads the tags of a page's tag columns by id, with plain reads after the read permission check. The WEBSITE board list page renders the names, as before. (P, rmp #206) `IBoardService::creation_column(caller, project, id, column_id)`, level **W**, returns the `CreationColumn { column: BoardColumnSummary, kinds: Vec<WorkItemKind> }` of a column that takes new Work Items, for its create form, `kinds` being every kind, since the Work Item gets no parent (P, rmp #300); `closed`, or a column not on the board, is `NOT_FOUND` (FR-KBN-042). (P, rmp #295)
 
 `BoardSummary::base()` and `BoardView::base()` give the `BoardBase` of the board: its name and the ids of the tags of its tag columns, in order. The WEB API writes it as `base`; `BoardPatch::base` takes it back, and is required with `name` or `tags` (FR-KBN-083; [web-api.md](web-api.md#board-column-writes); P, rmp #299).
 
@@ -600,9 +607,23 @@ Rejected: one operation per block. Each repeats the permission check and reads a
 
 ```rust
 pub struct AuditEntryView<E> { pub entry: AuditEntry<E>, pub user: UserRef }
+pub struct AuditListView<E>  { pub page: ResultPage<AuditEntryView<E>>, pub action: Option<AuditAction>,
+                               pub search: Option<String>, pub from: Option<UtcDate>, pub to: Option<UtcDate>,
+                               pub order: ListOrder, pub create: u32, pub modify: u32, pub delete: u32,
+                               pub all: u32, pub empty: Option<EmptyPlanningList> }
 ```
 
-Lists: `ResultPage<AuditEntryView<ProjectAuditEntity>>` (FR-AUD-010) and `ResultPage<AuditEntryView<PlatformAuditEntity>>` (FR-AUD-011). Structured fields only; the readable description is presentation (LA30). `user` designates the actor (FR-IDN-026). `entry` carries `createddt` with milliseconds and `changes` (`Vec<AuditChange>`, [domain-model.md](domain-model.md#auditentry)); the WEB API returns them as [web-api.md](web-api.md#audit-entries) states, the WEBSITE renders them ([architecture.md](architecture.md#date-times-and-audit-changes)). (`changes`: P, rmp #206; FR-AUD-017…021)
+Lists: `IAuditService::project_audit(caller, project, PlanningListInput)` gives `AuditListView<ProjectAuditEntity>` (FR-AUD-010), level **R**, and `platform_audit(caller, PlanningListInput)` `AuditListView<PlatformAuditEntity>` (FR-AUD-011), administrator session only. They follow the table of [Sprints and Releases](#sprints-and-releases), read by the same code, with these differences:
+
+| Aspect | Rule | Source |
+|--------|------|--------|
+| Filter | `action`, one literal of `AuditAction`; `from` and `to`, UTC dates, both included; `search`: `#<digits>` is an `entityid`, any other text is looked for in the names to display of the users, whose ids are read from the central database first. | BR-AUD-003 |
+| `order` | The order applied. Without one in the request: newest first for a session, oldest first for a token (`Caller::is_session`). It is the business layer that decides, from the kind of the caller, which the application states anyway; an application passes the absent order on. `ResultPage::order` stays the order *given*, `None` without one. | FR-AUD-023, FR-PLT-035 |
+| Counts | `create`, `modify`, `delete`, under the filter without its `action`, dates included; `all` is their sum. | FR-AUD-023 |
+| Statements | The users that the text names, when there is a text; the page and the counts on one snapshot; the users of the page. | R1 |
+| Refusals cite | FR-AUD-024 | |
+
+Structured fields only; the readable description is presentation (LA30). `user` designates the actor (FR-IDN-026). `entry` carries `createddt` with milliseconds and `changes` (`Vec<AuditChange>`, [domain-model.md](domain-model.md#auditentry)); the WEB API returns them as [web-api.md](web-api.md#audit-entries) states, the WEBSITE renders them ([architecture.md](architecture.md#date-times-and-audit-changes)). (`changes`: P, rmp #206; FR-AUD-017…021)
 
 ## Tokens
 
@@ -619,7 +640,7 @@ pub enum ConsentOutcome { HandBack { location: String },            // redirect_
 
 | Field | Content | Source |
 |-------|---------|--------|
-| Token list | `ResultPage<TokenView>` of the caller's active tokens only: not revoked, `expiresdt` after the current UTC date-time from the business clock. No credential or hash. | FR-AUTH-005, FR-AUTH-041, FR-AUTH-044 |
+| Token list | `ResultPage<TokenView>`, by `id`, the newest first when no order is given (FR-AUTH-072), of the caller's active tokens only: not revoked, `expiresdt` after the current UTC date-time from the business clock. No credential or hash. | FR-AUTH-005, FR-AUTH-041, FR-AUTH-044 |
 | `last_use` | `refresheddt` for a `login` token; `None` for a setup token, which shows no last use (U, 2026-12-04). | FR-AUTH-044, FR-AUTH-049 |
 | `revoked` | The token is revoked: the badge of the row that a revocation answers. | FR-AUTH-004 |
 | `can_revoke` | Flag ([below](#rights-and-state-flags)). | LA29 |
@@ -631,10 +652,31 @@ pub enum ConsentOutcome { HandBack { location: String },            // redirect_
 ```rust
 pub struct AdminUserView { pub user: UserRef, pub is_admin: bool, pub is_deactivated: bool,
                            pub can_deactivate: bool, pub can_reactivate: bool,
-                           pub can_grant_admin: bool, pub can_remove_admin: bool }
+                           pub can_grant_admin: bool, pub can_remove_admin: bool,
+                           pub email: Option<String>, pub has_photo: bool }
+pub struct UserListView  { pub page: ResultPage<AdminUserView>, pub state: Option<UserState>, pub search: Option<String>,
+                           pub active: u32, pub deactivated: u32, pub all: u32, pub empty: Option<EmptyPlanningList> }
+pub struct AdministeredProject { pub id: ProjectId, pub name: ProjectName, pub role: Option<Role>,
+                                 pub members: u32, pub owners: Vec<UserRef> }
+pub struct AdministeredProjectListView { pub page: ResultPage<AdministeredProject>, pub search: Option<String>,
+                                         pub empty: Option<EmptyPlanningList> }
+pub struct ProjectAdministration { pub id: ProjectId, pub settings: ProjectSettingsView }
 ```
 
-User list: `ResultPage<AdminUserView>` (FR-ACC-007, FR-ACC-013, FR-IDN-010, FR-IDN-015). Administrator project page: `ResultPage<ReadableProject>` ([above](#caller-and-projects)). The initial `owner` of a new project is picked from a `UserSearchResult` (FR-ACC-015, FR-ACC-021). A profile, the caller's own or another user's, is a `ProfileView` ([below](#users-and-profiles)).
+Both lists are for an administrator session only: any other caller is refused with 403 `FORBIDDEN` (FR-ACC-007, FR-AUTH-047). They take `PlanningListInput` and follow the table of [Sprints and Releases](#sprints-and-releases), read by the same code, with these differences:
+
+| Aspect | `IIdentityService::list_users` | `IProjectService::administered_projects` | Source |
+|--------|------|---------|--------|
+| Content | Every user, deactivated ones included | Every `active` project, whatever the roles of the caller; `role` is the caller's, `members` counts every role, `owners` are by name to display | FR-IDN-035, FR-PRJ-024 |
+| Filter | `state`, one literal of `UserState`, and `search`, as that of the [members](#tag-and-member-lists) | `search`: the name, letter case ignored, or `#<id>`, the project `id`, by which the central audit log names it | BR-IDN-002, BR-PRJ-002 |
+| Order | The name to display, as the members | The name, by code point | FR-IDN-035, FR-PRJ-025 |
+| Counts | `active`, `deactivated`, under the filter without its `state` | None but the total | FR-IDN-035 |
+| Statements | The page and one count | The page, the caller's roles, one count of members, one read of owners and one of their users, whatever the page | R1 |
+| Refusals cite | FR-IDN-035 | FR-PRJ-025 | |
+
+`ProjectAdministration` is the output of `IProjectService::administered_project(caller, project)`, the page on which one `active` project is administered: its `id`, its name and its `desc` (FR-PRJ-036…038). The session of an administrator is checked before the project is looked up, so that any other caller gets 403 `FORBIDDEN` whether or not it exists; to an administrator, one that does not exist is `NOT_FOUND`. The edits made there are the operations of the project's own pages, with their own rules (FR-PRJ-041).
+
+The initial `owner` of a new project is picked from a `UserSearchResult` (FR-ACC-015, FR-ACC-021). A profile, the caller's own or another user's, is a `ProfileView` ([below](#users-and-profiles)).
 
 ## Users and profiles
 

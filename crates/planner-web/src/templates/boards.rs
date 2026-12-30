@@ -16,22 +16,22 @@ use std::fmt;
 
 use askama::Template;
 use planner_business_contracts::dto::{
-    AppliedFilter, BoardCardView, BoardColumnSummary, BoardColumnView, BoardSummary, BoardSwitcher,
-    BoardTagOptions, BoardView, CardColumnView, CardPlacesView, FilterView, ProjectContext,
-    ResultPage,
+    AppliedFilter, BoardCardView, BoardColumnSummary, BoardColumnView, BoardListView, BoardSummary,
+    BoardSwitcher, BoardTagOptions, BoardView, CardColumnView, CardPlacesView, EmptyPlanningList,
+    FilterView, ProjectContext, ResultPage,
 };
 use planner_domain::entities::Tag;
 use planner_domain::enums::WorkItemKind;
 use planner_domain::ids::TagId;
 use planner_domain::values::ProjectName;
 
-use super::filter_bar::{BarPath, FilterBar};
+use super::filter_bar::{BarPath, FieldBar, FieldListUrl, FilterBar};
 use super::filters;
 use super::layout::PageCaller;
-use super::pagination::{ListAddress, ListAt, PageBlock};
-use super::urls::{ProjectUrl, project_url};
+use super::pagination::{ListAt, PageBlock};
+use super::urls::project_url;
 use crate::filter;
-use crate::filter::QueryText;
+use crate::filter::{ALL_BOARDS, ListQuery, QueryText};
 
 /// The icon of a Work Item kind on a card (architecture.md, Board page, kind icons).
 #[must_use]
@@ -186,8 +186,25 @@ pub fn next_offset(page: &ResultPage<BoardCardView>) -> Option<u64> {
     (shown > 0 && next < u64::from(page.total)).then_some(next)
 }
 
-/// `boards.html`: the boards of `/projects/{p}/boards`, with the pagination block; "New board"
-/// loading `…/boards/new` when `can_manage_settings` (FR-KBN-001, FR-KBN-016; web-api.md W3).
+/// True when `board` has a tag column, whose tags its row in the list shows (FR-KBN-087).
+#[must_use]
+pub fn has_tag_column(board: &BoardSummary) -> bool {
+    board.columns.iter().any(|column| column.tag.is_some())
+}
+
+/// The canonical query of the filter applied to the list of boards, with the pair that keeps an address
+/// of the list from opening the remembered board (FR-KBN-061, FR-KBN-086).
+#[must_use]
+pub fn board_query(list: &BoardListView) -> ListQuery<'_> {
+    ListQuery {
+        always: Some(ALL_BOARDS),
+        ..ListQuery::text(list.search.as_deref())
+    }
+}
+
+/// `boards.html`: the boards of `/projects/{p}/boards`, as the Sprint list
+/// ([`super::planning::SprintsPage`]), with a free text alone as filter; "New board" loads the dialog
+/// of `…/boards/new` when `can_manage_settings` (FR-KBN-001, FR-KBN-016, FR-KBN-085…089).
 #[derive(Debug, Template)]
 #[template(path = "boards.html")]
 pub struct BoardsPage<'a> {
@@ -195,23 +212,41 @@ pub struct BoardsPage<'a> {
     pub caller: &'a PageCaller,
     /// The project and the caller's rights on it.
     pub project: &'a ProjectContext,
-    /// The page shown of the project's boards.
-    pub page: &'a ResultPage<BoardSummary>,
+    /// The page of the project's boards and the filter as applied.
+    pub list: &'a BoardListView,
     /// The page shown, its order and its size.
     pub at: ListAt,
 }
 
 impl BoardsPage<'_> {
-    /// The pagination block of the list (FR-PLT-027). Every link carries `all=1`: an empty query
-    /// opens the remembered board (FR-KBN-061).
+    /// The filter bar, a free text alone, whose links keep the order, the page size and `all=1`
+    /// (FR-KBN-086).
     #[must_use]
-    pub const fn block(&self) -> PageBlock<ListAddress<ProjectUrl<'_>, &'static str>> {
-        PageBlock::list(
+    pub fn bar(&self) -> FieldBar<'_> {
+        FieldBar::search_only(
             project_url(&self.project.name, "/boards"),
-            "all=1",
+            "Search boards",
+            board_query(self.list),
             self.at,
-            self.page,
         )
+    }
+
+    /// The list in the other order (FR-KBN-086).
+    #[must_use]
+    pub fn other_order(&self) -> FieldListUrl<'_> {
+        self.bar().other_order()
+    }
+
+    /// Why the page has no row, as the business layer says; `None` when it has rows (FR-KBN-089).
+    #[must_use]
+    pub const fn empty(&self) -> Option<EmptyPlanningList> {
+        self.list.empty
+    }
+
+    /// The pagination block of the list, whose links keep the filter and the order (FR-PLT-027).
+    #[must_use]
+    pub fn block(&self) -> PageBlock<FieldListUrl<'_>> {
+        self.bar().block(&self.list.page)
     }
 }
 

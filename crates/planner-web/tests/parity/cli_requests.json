@@ -1,5 +1,6 @@
 [
   {"operation": "List projects", "command": ["project", "list"], "method": "GET", "address": "/api/v1/projects"},
+  {"operation": "List projects", "command": ["project", "list", "--search", "pay", "--limit", "10", "--order", "desc"], "method": "GET", "address": "/api/v1/projects?search=pay&limit=10&order=desc"},
   {"operation": "Read a project", "command": ["project", "show", "--project", "demo"], "method": "GET", "address": "/api/v1/projects/demo"},
   {"operation": "Edit a project", "command": ["project", "update", "--project", "demo", "--desc", "A project."], "method": "PATCH", "address": "/api/v1/projects/demo", "body": {"desc": "A project."}},
   {"operation": "Edit a project", "command": ["project", "update", "--project", "demo", "--clear-desc"], "method": "PATCH", "address": "/api/v1/projects/demo", "body": {"desc": null}},
@@ -81,6 +82,7 @@
   {"operation": null, "command": ["release", "assign", "--project", "demo", "1", "--wi", "12", "--wi", "10"], "method": "POST", "address": "/api/v1/projects/demo/releases/1/assign", "body": {"wiids": [12, 10]}},
   {"operation": null, "command": ["release", "unassign", "--project", "demo", "1", "--wi", "12", "--wi", "10"], "method": "POST", "address": "/api/v1/projects/demo/releases/1/unassign", "body": {"wiids": [12, 10]}},
   {"operation": "List boards", "command": ["board", "list", "--project", "demo", "--limit", "10", "--offset", "10"], "method": "GET", "address": "/api/v1/projects/demo/boards?limit=10&offset=10"},
+  {"operation": "List boards", "command": ["board", "list", "--project", "demo", "--search", "pay", "--limit", "10", "--order", "desc"], "method": "GET", "address": "/api/v1/projects/demo/boards?search=pay&limit=10&order=desc"},
   {"operation": "Create a board", "command": ["board", "create", "--project", "demo", "--name", "Delivery", "--column-tag", "3"], "method": "POST", "address": "/api/v1/projects/demo/boards", "body": {"name": "Delivery", "tags": [3]}},
   {"operation": "Create a board", "command": ["board", "create", "--project", "demo", "--name", "Delivery", "--column-tag", "3", "--column-tag", "p::high"], "method": "POST", "address": "/api/v1/projects/demo/boards", "body": {"name": "Delivery", "tags": [3, "p::high"]}},
   {"operation": "Read a board", "command": ["board", "show", "--project", "demo", "1"], "method": "GET", "address": "/api/v1/projects/demo/boards/1"},
@@ -104,5 +106,7 @@
   {"operation": "Reorder a column", "command": ["board", "reorder", "--project", "demo", "1", "--column", "2", "--wi", "10", "--place", "end"], "method": "PUT", "address": "/api/v1/projects/demo/boards/1/columns/2/order", "body": {"wiid": 10, "place": "end"}},
   {"operation": "Reorder a column", "command": ["board", "reorder", "--project", "demo", "1", "--column", "2", "--wi", "10", "--wi", "12", "--place", "start"], "method": "PUT", "address": "/api/v1/projects/demo/boards/1/columns/2/order", "body": {"wiids": [10, 12], "place": "start"}},
   {"operation": "Read the Gantt chart", "command": ["gantt", "show", "--project", "demo", "--sprint", "2", "--release", "1"], "method": "GET", "address": "/api/v1/projects/demo/gantt?sprint=2&release=1"},
-  {"operation": "Read the audit log", "command": ["audit", "list", "--project", "demo", "--limit", "10", "--offset", "10"], "method": "GET", "address": "/api/v1/projects/demo/audit?limit=10&offset=10"}
+  {"operation": "Read the audit log", "command": ["audit", "list", "--project", "demo", "--limit", "10", "--offset", "10"], "method": "GET", "address": "/api/v1/projects/demo/audit?limit=10&offset=10"},
+  {"operation": "Read the audit log", "command": ["audit", "list", "--project", "demo", "--action", "modify", "--from", "2026-12-01", "--to", "2026-12-07", "--search", "ana", "--limit", "10", "--order", "asc"], "method": "GET", "address": "/api/v1/projects/demo/audit?action=modify&from=2026-12-01&to=2026-12-07&search=ana&limit=10&order=asc"},
+  {"operation": "Read the audit log", "command": ["audit", "list", "--project", "demo", "--search", "#10"], "method": "GET", "address": "/api/v1/projects/demo/audit?search=%2310"}
 ]

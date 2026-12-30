@@ -1,8 +1,8 @@
 ---
 title: Users and identity
 status: draft
-last-reviewed: 2026-12-29
-related: [actors-and-roles.md, cli-authentication.md, multi-project.md, cli.md, overview.md, work-items.md]
+last-reviewed: 2026-12-30
+related: [actors-and-roles.md, cli-authentication.md, multi-project.md, cli.md, overview.md, work-items.md, sprints.md]
 ---
 
 # Users and identity
@@ -56,9 +56,33 @@ planner delegates registration and login to an external Identity Provider and ke
 - FR-IDN-029: IF a request would reactivate a user who is active (not deactivated), THEN the system SHALL refuse it.
 - FR-IDN-016: WHEN a user is reactivated, the system SHALL NOT restore the user's previous project roles or tokens.
 
+### Administration list of users
+
+Directed by the user on 2026-12-30 with the lists of projects and of the audit log (OQ-293). Every point of this subsection and of BR-IDN-002 beyond that directive is a coordinator default: the order by name (OQ-296), the rows and the actions (OQ-297, OQ-298) were confirmed by the user on 2026-12-30; the others are for the user to confirm (OQ-294 to OQ-296, OQ-302). The rules on the operations do not change: FR-ACC-013, FR-ACC-016, FR-IDN-010 to FR-IDN-020, FR-IDN-028 and FR-IDN-029 apply as before.
+
+- FR-IDN-035: The WEBSITE SHALL offer platform administrators the administration list of users, which holds every user profile, deactivated users included, filterable by the filter of BR-IDN-002. Only platform administrators SHALL be able to read it; IF any other user requests it, THEN the system SHALL refuse the request. It SHALL be a paged list (FR-PLT-023) ordered by the name to display, with the order, the ties, the place of a user with no name, `asc`, `desc` and the order WHERE none is given that FR-ACC-028 states for the members of a project. Its total SHALL count the users who satisfy the filter (FR-PLT-025). The address of the page SHALL carry the filter in the parameters `state` and `search`, in the [address form](project-views.md#address-form) of the Work Item list. FR-SPR-039 SHALL apply to the refusals: that of a `state` names the value refused and states the values `active` and `deactivated`. The list SHALL be offered by the WEBSITE only, managing users being a platform-level operation (FR-ACC-007, FR-AUTH-047, FR-CLI-006).
+- FR-IDN-036: FR-SPR-040 to FR-SPR-044 and FR-SPR-048 SHALL apply to the page of the administration list of users, with the user in the place of the Sprint, and with these differences:
+  - the heading is `Users`, and the page has no control that creates, because a profile is created by the first login of its user (FR-IDN-017);
+  - the selector offers `Active`, `Deactivated` and `All`, in this order, for the `state` `active`, the `state` `deactivated` and no `state`; the number of `All` is the sum of the other two; and the filter bar offers `state` as its only field, with the values `active` and `deactivated`;
+  - the order control shows `Name A to Z` (`order=asc`) or `Name Z to A` (`order=desc`), the order of FR-IDN-035;
+  - the list opens at an address that carries no filter and no order (FR-PLT-041), that is, with every user, from A to Z;
+  - the message of a list that a filter leaves empty is `No users match this filter`, with the control `Clear filter`. There is always at least one user, the administrator who reads the list, so the list has no message for the case with no filter.
+- FR-IDN-037: Each row SHALL show its user on two lines:
+  - on the first line, the user's `photo`, or a placeholder icon WHERE the user has none, hidden from assistive technology, and the name to display (FR-IDN-021, FR-IDN-030), as a link to the page on which administrators edit the profile of that user (FR-IDN-007);
+  - on the second line, the user `id`, written `#<id>`, and the whole `email`, WHERE the user has one;
+  - on the right, the badge `administrator`, only WHERE the user has platform administrator status, the badge `active` or `deactivated`, each holding its meaning in text, so that colour is never the only information, and the actions of FR-IDN-039.
+- FR-IDN-038: FR-SPR-047 SHALL apply to the rows, with the page on which administrators edit the profile of the user in the place of the item page of the Sprint. That page SHALL show the administration navigation, with `Users` marked as the current entry (FR-PLT-041), for coherence with the other administration pages (FR-PLT-043); coordinator default (OQ-312). Nothing else of that page SHALL change.
+- FR-IDN-039: Each row SHALL offer, in this order, the actions that the state of its user allows, the row of the administrator who reads the list included:
+  1. `Make administrator` WHERE the user has no platform administrator status, or `Remove administrator` WHERE the user has it (FR-ACC-013);
+  2. `Deactivate` WHERE the user is active (FR-IDN-010), or `Reactivate` WHERE the user is deactivated (FR-IDN-015).
+
+  `Make administrator` and `Reactivate` SHALL keep their confirm step (FR-PLT-018), and `Remove administrator` and `Deactivate` their confirmation dialog (FR-PLT-019). Each dialog SHALL name the user, with the user `id`, and SHALL state the effect: for `Make administrator`, that the user can manage every project and every user; for `Remove administrator`, that the user keeps their project roles; for `Deactivate`, that the user can no longer sign in, that their tokens are revoked and their project roles removed, and that reactivating the user does not restore them (FR-IDN-012, FR-IDN-016); for `Reactivate`, that the user can sign in again and that their previous project roles and tokens are not restored. Every rule on the operation, such as FR-ACC-016, FR-IDN-018 and FR-IDN-020, SHALL still be checked when it is requested.
+- FR-IDN-040: FR-SPR-050 SHALL apply to the list after each operation of FR-IDN-039, and to a refused one, with the user in the place of the Sprint. WHERE administrators remove their own platform administrator status, the request for the list SHALL then be refused, as it is to any user who is not an administrator (FR-IDN-035); WHERE they deactivate themselves, the WEBSITE SHALL ask them to sign in, which FR-IDN-014 refuses.
+
 ## Business Rules
 
 - BR-IDN-001: The only link between a planner profile and the Identity Provider is the user's IdP id.
+- BR-IDN-002: The administration list of users has one filter with two criteria, both optional: `state`, which is `active` (the user is not deactivated) or `deactivated`, in exactly this letter case; and one free text, `search`, which selects the users by the name to display, by the `email` or by `#` followed by the user `id`, under the rules that BR-ACC-004 states for the members of a project. Thus letter case and accents are ignored and there is no minimum length. WHERE both criteria are given, a user is in the list only when they satisfy both. WHERE none is given, the list holds every user. Coordinator default (OQ-295).
 
 ## Inputs / Outputs
 
@@ -104,6 +128,18 @@ User profile:
 - Given a signed-in user with a `photo`, when they remove it, in their profile or, as a platform administrator, in the user administration, then the header shows the placeholder icon at once, without a reload (FR-IDN-034).
 - Given a signed-in user with a page open, when another administrator changes the user's `photo`, then the header shows the change on the next page that the user loads (FR-IDN-034).
 
+Administration list of users:
+
+- Given user `id` 7 `José Ribeiro`, deactivated and with no `email`, user `id` 3 `ana`, active, an administrator and with the `email` `ana@example.com`, and user `id` 9, active, with neither a `displayname` nor a `name` and with the `email` `x@example.com`, when an administrator opens the administration list of users from the administration navigation, then the address carries neither a filter nor an order, 3, 7 and 9 are shown in this order, the order control reads `Name A to Z`, and the selector shows `Active` 2, `Deactivated` 1 and `All` 3, marked as current; when the administrator chooses `Active`, then 3 and 9 are shown and the numbers are the same (FR-IDN-035, FR-IDN-036).
+- Given the same users, when the administrator filters the list with the free text `JOSE`, then user `id` 7 is shown and the selector shows `Active` 0, `Deactivated` 1 and `All` 1; with `example`, then 3 and 9; with `#9`, then 9 only; with `jose` and the `state` `active`, then the list shows `No users match this filter` and `Clear filter` (BR-IDN-002, FR-IDN-036).
+- Given an address of the list that carries the `state` `Active`, `closed` or an empty one, when an administrator opens it, then the request is refused, and the refusal names `state` and the value given and states `active` and `deactivated` (FR-IDN-035).
+- Given a user who is not a platform administrator, when they request the administration list of users, then the request is refused (FR-IDN-035).
+- Given the same users, when an administrator opens the list, then the row of user `id` 3 shows the photo or the placeholder icon, `ana`, `#3`, `ana@example.com`, the badges `administrator` and `active`, and the actions `Remove administrator` and `Deactivate`; and the row of user `id` 7 shows `José Ribeiro`, `#7`, no `email`, the badge `deactivated` only, and the actions `Make administrator` and `Reactivate` (FR-IDN-037, FR-IDN-039).
+- Given the list, when the administrator chooses the row of user `id` 3 outside its links and controls, or presses Enter while it has the focus, then the page on which the profile of user `id` 3 is edited opens, with the administration navigation and `Users` marked as current; with Ctrl held, then it opens in a new browser tab (FR-IDN-038).
+- Given the list filtered with the `state` `active`, when the administrator chooses `Deactivate` on the row of user `id` 9, then a dialog names `User #9` and states the effect; when they choose Cancel, then nothing changes; when they confirm, then user `id` 9 leaves the list, the number of `Active` falls by 1 and that of `Deactivated` rises by 1, and the filter, the order and the page size are kept (FR-IDN-039, FR-IDN-040).
+- Given a user who is the last `owner` of a project, when the administrator confirms `Deactivate` on the user's row, then the refusal of FR-IDN-018 is shown and the list and its numbers are unchanged; given one active administrator, when they confirm `Remove administrator` on their own row, then the refusal of FR-ACC-016 is shown in the same way (FR-IDN-040).
+- Given two active administrators, when one of them confirms `Remove administrator` on their own row, then their status is removed and the list is refused to them (FR-IDN-040).
+
 ## Glossary References
 
-[Identity Provider](glossary.md#identity-provider-idp), [User profile](glossary.md#user-profile), [Deactivated user](glossary.md#deactivated-user), [Assignee](glossary.md#assignee).
+[Identity Provider](glossary.md#identity-provider-idp), [User profile](glossary.md#user-profile), [Deactivated user](glossary.md#deactivated-user), [Assignee](glossary.md#assignee), [Administration pages](glossary.md#administration-pages).

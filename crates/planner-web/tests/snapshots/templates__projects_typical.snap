@@ -45,7 +45,9 @@ expression: "html::normalise(&out)"
 <div class="row flex-column flex-md-row flex-fill align-items-center">
 <div class="col">
 <nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
-<ul class="navbar-nav"></ul>
+<ul class="navbar-nav"><li class="nav-item active">
+<a class="nav-link" href="/projects" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">Projects</span></a>
+</li></ul>
 </nav>
 </div></div>
 </div>
@@ -53,31 +55,48 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 <div class="page-wrapper">
-<main id="content" class="d-flex flex-column flex-fill"><div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<h1 class="page-title">Projects</h1>
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-body">
+<div class="container-fluid">
+<div id="errors" tabindex="-1"></div><h1 class="visually-hidden">Projects</h1>
+<div class="board-topbar wi-list-topbar"><form novalidate class="filter-bar" method="get" action="/projects">
+<div class="form-control filter-bar-box"><span class="icon ti ti-search" aria-hidden="true"></span><input type="text" class="filter-bar-input" name="search" value="" aria-label="Search projects" autocomplete="off" placeholder="Search projects"></div>
+<a class="btn btn-icon" href="/projects" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
+<button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
+<button type="reset" class="btn">Cancel</button>
+</form><div class="btn-list"><a class="btn" data-wi-order="asc" href="/projects?order=desc" aria-label="Order: name A to Z. Show name Z to A"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Name A to Z</a></div>
 </div>
+<section class="card wi-list" data-plan-list aria-label="Projects">
+<ul class="wi-rows" id="project-rows"><li class="wi-row" data-plan-row tabindex="0" aria-labelledby="project-row-demo-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="project-row-demo-title" data-card-title><span class="icon ti ti-folders" aria-hidden="true"></span><a href="/projects/demo">demo</a></h2>
+</div><div class="wi-row-meta">
+<span class="wi-row-item">Your role <span class="badge bg-blue-lt">member</span></span>
+</div></div>
+</li><li class="wi-row" data-plan-row tabindex="0" aria-labelledby="project-row-ops-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="project-row-ops-title" data-card-title><span class="icon ti ti-folders" aria-hidden="true"></span><a href="/projects/ops">ops</a></h2>
+</div><div class="wi-row-meta">
+<span class="wi-row-item">Your role <span class="badge bg-secondary-lt">viewer</span></span>
+</div></div>
+</li><li class="wi-row" data-plan-row tabindex="0" aria-labelledby="project-row-website-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="project-row-website-title" data-card-title><span class="icon ti ti-folders" aria-hidden="true"></span><a href="/projects/website">website</a></h2>
+</div><div class="wi-row-meta">
+<span class="wi-row-item">Your role <span class="badge bg-purple-lt">owner</span></span>
+</div></div>
+</li></ul><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
+<p class="m-0 me-auto text-secondary">120 records, 3 pages</p>
+<nav aria-label="Pagination">
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item active"><a class="page-link" href="/projects" aria-label="Page 1" aria-current="page">1</a></li><li class="page-item"><a class="page-link" href="/projects?page=2" aria-label="Page 2">2</a></li><li class="page-item"><a class="page-link" href="/projects?page=3" aria-label="Page 3">3</a></li><li class="page-item"><a class="page-link" href="/projects?page=2" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+<div class="dropup">
+<button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="50 per page, Pagination">50 per page</button>
+<div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/projects?limit=50" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/projects?limit=100">100</a><a class="dropdown-item" data-page-size href="/projects?limit=500">500</a><a class="dropdown-item" data-page-size href="/projects?limit=1000">1000</a></div>
 </div>
-</div>
-</div><div class="page-body">
-<div class="container-xl">
-<div id="errors" tabindex="-1"></div><div class="card"><div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Project</th><th>Role</th></tr></thead>
-<tbody><tr>
-<td><a href="/projects/demo">demo</a></td>
-<td class="text-secondary">member</td>
-</tr><tr>
-<td><a href="/projects/ops">ops</a></td>
-<td class="text-secondary">viewer</td>
-</tr><tr>
-<td><a href="/projects/website">website</a></td>
-<td class="text-secondary">owner</td>
-</tr></tbody>
-</table>
-</div></div></div>
+</div></section></div>
 </div>
 </main>
 </div>
@@ -102,15 +121,7 @@ expression: "html::normalise(&out)"
 </div>
 </div>
 </div>
-</div><div class="offcanvas offcanvas-end wi-panel" tabindex="-1" id="wi-panel" aria-label="Work Item" data-bs-scroll="true" data-bs-backdrop="false">
-<div class="offcanvas-header">
-<div class="d-flex flex-fill align-items-center gap-2 me-2" id="wi-panel-head" data-panel-head><h2 class="offcanvas-title">Work Item</h2></div>
-<button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
-</div>
-<div class="mx-3" data-error-box tabindex="-1"></div>
-<div class="offcanvas-body" id="wi-panel-body" data-panel-body></div>
-<template data-panel-loading><div class="wi-panel-skeleton placeholder-glow" role="status"><span class="visually-hidden">Loading the Work Item…</span><span class="placeholder col-9"></span><span class="placeholder col-4"></span><span class="placeholder col-12"></span><span class="placeholder col-12"></span><span class="placeholder col-7"></span></div></template>
-<template data-panel-failed><div class="alert alert-danger" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">Could not show this Work Item</h3><div class="alert-description" data-panel-failed-text>No answer from the server. Check your connection and try again.</div><button type="button" class="btn btn-sm mt-2" data-panel-retry>Try again</button></div></div></template><template data-no-answer><div class="alert alert-danger alert-dismissible" role="alert"><div class="alert-icon"><span class="icon ti ti-alert-circle alert-icon" aria-hidden="true"></span></div><div><h3 class="alert-heading">No answer from the server</h3><div class="alert-description">The change may not have been saved. Check your connection and try again.</div></div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="close"></button></div></template></div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
+</div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
 <div class="modal-dialog modal-sm modal-dialog-centered">
 <div class="modal-content">
 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>

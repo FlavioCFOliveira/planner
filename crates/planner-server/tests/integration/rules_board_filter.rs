@@ -18,8 +18,8 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     BoardPatch, BoardReadInput, BoardView, CardMoveInput, CardPageInput, ColumnOrderInput,
     ColumnPatch, FilterInput, FilterMode, FilterView, NewBoardInput, NewReleaseInput,
-    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, UserInput, WorkItemListInput,
-    WorkItemPatch,
+    NewSprintInput, NewTagInput, NewWorkItemInput, PageInput, PlanningListInput, UserInput,
+    WorkItemListInput, WorkItemPatch,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorExtension, FieldCode};
 use planner_business_contracts::services::authentication::IAuthenticationService;
@@ -280,19 +280,25 @@ fn assert_no_value<T: std::fmt::Debug>(result: Result<T, BusinessError>, field: 
 
 /// The `changes` of the last project audit entry.
 async fn last_changes(env: &Env) -> Option<Vec<AuditChange>> {
-    let page = PageInput {
-        limit: Some("1".to_owned()),
-        offset: None,
-        page: None,
-        order: Some("desc".to_owned()),
+    let input = PlanningListInput {
+        page: PageInput {
+            limit: Some("1".to_owned()),
+            offset: None,
+            page: None,
+            order: Some("desc".to_owned()),
+        },
+        ..PlanningListInput::default()
     };
     let result = env
         .services()
         .audit()
-        .project_audit(&env.admin.caller, PROJECT, &page)
+        .project_audit(&env.admin.caller, PROJECT, &input)
         .await
         .expect("audit");
-    result.items[0].entry.changes().map(<[AuditChange]>::to_vec)
+    result.page.items[0]
+        .entry
+        .changes()
+        .map(<[AuditChange]>::to_vec)
 }
 
 use planner_business_contracts::services::audit::IAuditService;
@@ -880,10 +886,10 @@ async fn fr_kbn_035_039_br_kbn_005_wip_limits() {
     let list = env
         .services()
         .boards()
-        .list_boards(&env.member.caller, PROJECT, &PageInput::default())
+        .list_boards(&env.member.caller, PROJECT, &PlanningListInput::default())
         .await
         .expect("list");
-    let col = list.items[0]
+    let col = list.page.items[0]
         .columns
         .iter()
         .find(|c| c.id.get() == doing_col)
@@ -902,7 +908,7 @@ async fn fr_kbn_035_039_br_kbn_005_wip_limits() {
             &BoardPatch {
                 name: None,
                 tags: Some(vec![frontend.to_string(), doing.to_string()]),
-                base: Some(Some(list.items[0].base())),
+                base: Some(Some(list.page.items[0].base())),
             },
         )
         .await

@@ -286,11 +286,12 @@ pub const SCRIPT: &[Reviewed] = &[
     },
     Reviewed {
         why: "A text of the server, or one that the page already shows, put in another place, with the id of the \
-     Work Item or the place of a row beside it.",
+     Work Item or the place of a row beside it; and the day that the user gave, in its token.",
         places: &[
             r#"bulkSync: id(y + "-why").textContent = why ? why.textContent: """#,
             r#"failed: n.querySelector("[data-panel-failed-text]").textContent = m ? m.textContent: "The server could not show it. Try again.""#,
             "fput: m.innerHTML = h",
+            r#"fdayadd: t.querySelector("input").value = t.querySelector(".filter-token-value").textContent = b.value"#,
             r#"fpend: a.textContent = s.field ? s.fieldLabel: """#,
             r#"fpend: b.textContent = s.op ? s.opLabel: """#,
             r#"loadPanel: " " + t.textContent.trim()"#,
@@ -300,6 +301,7 @@ pub const SCRIPT: &[Reviewed] = &[
             r##"on htmx:after:swap: "#" + act.dataset.wiid + " " + t.textContent.trim()"##,
             r#"on htmx:after:swap: n.textContent += " " + i.getAttribute("aria-label")"#,
             r#"on keydown: h.form.querySelector("[data-col-status]").textContent = i.dataset.tagName + ", position " + ([].indexOf.call(l.children, i) + 1) + " of " + l.children.length"#,
+            r#"on change: s.textContent = r.textContent.trim() + " " + (i.checked ? s.dataset.added: s.dataset.removed)"#,
             "on reset: t.innerHTML = s.snap",
             "refused: x.innerHTML = h",
             "say: s.textContent = t",
@@ -340,7 +342,7 @@ pub const SCRIPT: &[Reviewed] = &[
         why: "The choice that the user made, by its value: the option of the picker, the pill that is already in \
      the filter bar, the result that is ticked.",
         places: &[
-            r#"fpick: ![].some.call(l.querySelectorAll("input"), function(n) { return same(n) && n.value === v; })"#,
+            r#"fpick: ![].some.call(l.querySelectorAll("input"), function(n) { return n.name === k && n.value === v; })"#,
             "fpick: o.textContent.trim() [2 times]",
             r#"on keydown: i.value === """#,
             "on submit: [].find.call(f.elements, function(n) { return n.dataset.blockUrl && n.checked; })",
@@ -357,6 +359,15 @@ pub const SCRIPT: &[Reviewed] = &[
             r#"on keydown: (sought.get(i) || "") === i.value"#,
         ],
     },
+    Reviewed {
+        why: "The owners that the user chose for a new project (FR-PRJ-029): a user found who is already among \
+     them is not offered twice, and the search is asked again when it has a text. The choice exists only on \
+     the page, as the boxes ticked of a bulk edit: the server gives the users found and judges the owners.",
+        places: &[
+            "on change: q.value.trim()",
+            "owners: l.indexOf(i.value) >= 0",
+        ],
+    },
 ];
 
 /// The templates: the file and the expression. `a INSIDE b`: the condition `a` in a part that `b` shows,
@@ -369,6 +380,17 @@ pub const TEMPLATES: &[Reviewed] = &[
             "gantt.html: loop.index0 % 2 == 1",
             "gantt.html: view.rows.len()",
             "macros.html: *n == block.page [2 times]",
+        ],
+    },
+    Reviewed {
+        why: "The entry of the navigation that is the page shown, as in `nav_project.html`: `section` is a name \
+     that the page itself gives, no value of the domain.",
+        places: &[
+            r#"nav_account.html: section == "profile" [2 times]"#,
+            r#"nav_account.html: section == "tokens" [2 times]"#,
+            r#"nav_admin.html: section == "audit" [2 times]"#,
+            r#"nav_admin.html: section == "projects" [2 times]"#,
+            r#"nav_admin.html: section == "users" [2 times]"#,
         ],
     },
     Reviewed {
@@ -405,6 +427,7 @@ pub const TEMPLATES: &[Reviewed] = &[
     Reviewed {
         why: "The plural of a noun after its count.",
         places: &[
+            "admin_projects.html: project.members == 1",
             "fragments/overview_sprint.html: *n != 1 [2 times]",
             "fragments/overview_totals.html: velocity.sprints != 1",
             "fragments/wi_bulk_result.html: n != 1 [2 times]",
@@ -419,6 +442,16 @@ pub const TEMPLATES: &[Reviewed] = &[
         places: &[
             "fragments/planning_items.html: group.items.len()",
             "fragments/wi_bulk_result.html: result.refused.len()",
+        ],
+    },
+    Reviewed {
+        why: "How the button that edits the description opens its form, a dialog on the administration page and \
+     the place of the block on the Overview page, and whether it takes the focus after a save: both are \
+     given by the page or the answer that shows the block (FR-PRJ-038, FR-VIEW-115). The right to the \
+     button is `can_manage_settings` of the business layer.",
+        places: &[
+            "fragments/project_desc.html: focus INSIDE project.can_manage_settings",
+            "fragments/project_desc.html: place.in_dialog() INSIDE project.can_manage_settings",
         ],
     },
     Reviewed {
@@ -459,6 +492,8 @@ pub const TEMPLATES: &[Reviewed] = &[
         why: "A button that `can_write` or `can_manage_settings` alone gives, inside or around a part that says \
      that a list is empty or which list is shown.",
         places: &[
+            "boards.html: project.can_manage_settings INSIDE let Some(why) = self.empty()",
+            "boards.html: project.can_manage_settings INSIDE why",
             "fragments/wi_activity_new.html: activity.is_history() INSIDE project.can_write",
             "releases.html: project.can_write INSIDE let Some(why) = self.empty()",
             "releases.html: project.can_write INSIDE why",
@@ -531,7 +566,7 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
             "templates/activity.rs is_history: matches!(self.at.show, ActivityShow::History)",
             "templates/activity.rs newest_first: matches!(self.order, Some(ListOrder::Desc))",
             "templates/activity.rs shows: self.at.show == show",
-            "templates/filter_bar.rs link: self.filter.value == value",
+            "templates/filter_bar.rs link_as: self.filter.value == value",
             "templates/pagination.rs newest_first: matches!(self.order, Some(ListOrder::Desc))",
             "templates/work_items.rs filter_state: filter.tokens.iter().filter(|token|token.field == FilterField::State).flat_map(|token|&token.values).find_map(|value|match value { FilterValue::State(state) => Some(*state), _ => None, })",
             "templates/work_items.rs states: shown == state",
@@ -631,6 +666,14 @@ pub const BEHIND_THE_TEMPLATES: &[Reviewed] = &[
         places: &[
             "templates/boards.rs hides_all: tags.iter().all(|tag|self.is(tag))",
             "templates/boards.rs is: self.0 == Some(tag.id)",
+        ],
+    },
+    Reviewed {
+        why: "Whether a part of the page has something to show: the tags of the columns of a board, which the \
+     business layer gives, and the input of a day, for a filter bar with a field that takes one.",
+        places: &[
+            "templates/boards.rs has_tag_column: board.columns.iter().any(|column|column.tag.is_some())",
+            "templates/filter_bar.rs has_day: self.fields.iter().any(|field|field.literals.is_none())",
         ],
     },
     Reviewed {

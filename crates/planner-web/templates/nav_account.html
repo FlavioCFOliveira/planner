@@ -1,0 +1,9 @@
+{%- import "macros.html" as m -%}
+{#- The navigation of the user's own pages, in the layout menu as `nav_project.html`; the including page
+    sets `section`, the item marked active (FR-PLT-044). -#}
+<li class="nav-item{% if section == "profile" +%} active{% endif %}">
+<a class="nav-link" href="/profile"{% if section == "profile" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("user", "") %}{% endcall %}</span><span class="nav-link-title">Profile</span></a>
+</li>
+<li class="nav-item{% if section == "tokens" +%} active{% endif %}">
+<a class="nav-link" href="/tokens"{% if section == "tokens" +%} aria-current="page"{% endif %}><span class="nav-link-icon">{% call m::icon("key", "") %}{% endcall %}</span><span class="nav-link-title">CLI tokens</span></a>
+</li>

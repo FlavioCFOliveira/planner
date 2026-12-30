@@ -18,14 +18,19 @@ use std::time::Duration;
 use planner_data::error::{DataError, ForeignKeyKind};
 use planner_data::migrator::{CatalogueKind, ISchemaMigrator, SchemaState, SchemaTarget};
 use planner_data::provisioner::IProjectProvisioner;
+use planner_data::query::{AuditQuery, AuditSearch};
+use planner_data::repositories::ActionCounts;
 use planner_data::source::IDataSource;
 use planner_data_mariadb::backend::{DataSource, MariaDb};
 use planner_data_mariadb::config::MariaDbConfig;
 use planner_data_mariadb::migrator::SchemaMigrator;
 use planner_data_mariadb::pool::{RuntimePool, open_pool};
 use planner_data_mariadb::provisioner::ProjectProvisioner;
+use planner_domain::entities::{AuditChange, AuditEntry, NewAuditEntry};
+use planner_domain::enums::AuditAction;
+use planner_domain::ids::{AuditEntryId, UserId};
 use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
-use planner_domain::values::ProjectName;
+use planner_domain::values::{DeviceId, ProjectName};
 use planner_testkit::mariadb::Conn;
 use planner_testkit::{DbSet, TestMariaDb};
 use time::{Date, Month, PrimitiveDateTime, Time};
@@ -501,4 +506,124 @@ pub fn database(project: &ProjectName) -> String {
 #[track_caller]
 pub fn assert_empty<T: Debug>(items: &[T]) {
     assert_eq!(items.len(), 0, "expected no item, got {items:?}");
+}
+
+/// The queries of an audit log that a test compares with [`wanted`]: every action, search and
+/// interval of dates of the entries of [`audit_entries`], alone and together.
+pub fn audit_queries() -> Vec<AuditQuery> {
+    let user = |id| UserId::new(id).expect("in range");
+    let day = |day| Some(date(2026, 12, day));
+    let mut queries = Vec::new();
+    for action in [
+        None,
+        Some(AuditAction::Create),
+        Some(AuditAction::Modify),
+        Some(AuditAction::Delete),
+    ] {
+        for search in [
+            None,
+            Some(AuditSearch::Object(2)),
+            Some(AuditSearch::Object(9_999)),
+            Some(AuditSearch::Users(vec![user(7)])),
+            Some(AuditSearch::Users(vec![user(7), user(300), user(9)])),
+            Some(AuditSearch::Users(vec![user(9)])),
+            Some(AuditSearch::Users(Vec::new())),
+            Some(AuditSearch::Nothing),
+        ] {
+            for (from, to) in [
+                (None, None),
+                (day(29), day(30)),
+                (day(29), None),
+                (None, day(28)),
+                (day(30), day(30)),
+                (Some(date(1000, 1, 1)), Some(date(9999, 12, 31))),
+                (Some(date(9999, 12, 31)), None),
+            ] {
+                queries.push(AuditQuery {
+                    action,
+                    search: search.clone(),
+                    from,
+                    to,
+                });
+            }
+        }
+    }
+    queries
+}
+
+/// Sixty entries for [`audit_queries`]: three actions, users 7, 8 and 300, objects 1 to 5 of the
+/// `entities`, at the first and the last millisecond of 28 to 31 December 2026. `changes` gives what a
+/// `modify` entry on an entity records; an entity without any has a `create` entry in its place.
+pub fn audit_entries<E: Copy>(
+    entities: &[E],
+    changes: impl Fn(E) -> Option<Vec<AuditChange>>,
+) -> Vec<NewAuditEntry<E>> {
+    let actions = [
+        AuditAction::Create,
+        AuditAction::Modify,
+        AuditAction::Delete,
+    ];
+    (0..60_u8)
+        .map(|n| {
+            let at = usize::from(n);
+            let entity = entities[at / 5 % entities.len()];
+            let (action, changes) = match actions[at % 3] {
+                AuditAction::Modify => match changes(entity) {
+                    None => (AuditAction::Create, None),
+                    recorded => (AuditAction::Modify, recorded),
+                },
+                action => (action, None),
+            };
+            let day = 28 + n / 2 % 4;
+            let createddt = if n % 2 == 0 {
+                dt_ms(2026, 12, day, (0, 0, 0), 0)
+            } else {
+                dt_ms(2026, 12, day, (23, 59, 59), 999)
+            };
+            NewAuditEntry::new(
+                createddt,
+                UserId::new([7, 8, 300, 7][at / 3 % 4]).expect("in range"),
+                DeviceId::new("GUI").expect("valid device"),
+                action,
+                entity,
+                u32::from(n % 5 + 1),
+                changes,
+            )
+            .expect("changes fit the action")
+        })
+        .collect()
+}
+
+/// The entries of `log`, in ascending id, that `query` selects, and the number of each action under
+/// the query without its action (BR-AUD-003, FR-AUD-025): what a page must agree with.
+pub fn wanted<E: Copy>(
+    log: &[AuditEntry<E>],
+    query: &AuditQuery,
+) -> (Vec<AuditEntryId>, ActionCounts) {
+    let mut counts = ActionCounts::default();
+    let mut ids = Vec::new();
+    for entry in log {
+        let found = match &query.search {
+            None => true,
+            Some(AuditSearch::Object(id)) => entry.entityid() == *id,
+            Some(AuditSearch::Users(users)) => users.contains(&entry.user()),
+            Some(AuditSearch::Nothing) => false,
+        };
+        let day = entry.createddt().date();
+        if !found
+            || query.from.is_some_and(|from| day < from)
+            || query.to.is_some_and(|to| to < day)
+        {
+            continue;
+        }
+        match entry.action() {
+            AuditAction::Create => counts.create += 1,
+            AuditAction::Modify => counts.modify += 1,
+            AuditAction::Delete => counts.delete += 1,
+        }
+        if query.action.is_none_or(|action| action == entry.action()) {
+            ids.push(entry.id);
+        }
+    }
+    (ids, counts)
 }

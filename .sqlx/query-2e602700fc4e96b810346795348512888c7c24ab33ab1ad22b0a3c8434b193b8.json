@@ -1,0 +1,26 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT CAST(COUNT(*) AS UNSIGNED) AS `total!: u64` FROM `planner`.`users` AS t WHERE (? IS NULL OR t.`is_deactivated` = ?) AND (? IS NULL OR t.`id` = ?) AND (? IS NULL OR COALESCE(t.`displayname`, t.`name`) COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!' OR t.`email` COLLATE utf8mb4_uca1400_ai_ci LIKE ? ESCAPE '!') AND NOT ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2e602700fc4e96b810346795348512888c7c24ab33ab1ad22b0a3c8434b193b8"
+}

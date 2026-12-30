@@ -1,0 +1,26 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT CAST(COUNT(*) AS UNSIGNED) AS `total!: u64` FROM `planner`.`projects` AS t WHERE (? IS NULL OR t.`state` = ?) AND (? IS NULL OR t.`id` = ?) AND (? IS NULL OR CONVERT(t.`name` USING utf8mb4) COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!') AND NOT ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "42099f6984674e3f5f231a4ba4da0d1156b81a7e0877c46f906f2b20edd340b5"
+}

@@ -28,6 +28,15 @@ pub enum ProfilePath {
     Admin(UserId),
 }
 
+impl ProfilePath {
+    /// True for the profile that the session user edits as their own, whose page has the navigation of
+    /// the user's own pages (FR-PLT-044).
+    #[must_use]
+    pub const fn is_own(&self) -> bool {
+        matches!(self, Self::Own)
+    }
+}
+
 impl fmt::Display for ProfilePath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

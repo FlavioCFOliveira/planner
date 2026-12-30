@@ -10,6 +10,7 @@ use crate::support_repo;
 use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepository};
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, PageRequest};
+use planner_data::query::{AuditQuery, AuditSearch};
 use planner_data::repositories::{CentralAuditLogFilter, ICentralAuditLogRepository};
 use planner_data_mariadb::repositories::central::CentralAuditLogRepository;
 use planner_data_mariadb::validation::{RULE_DATE_RANGE, RULE_LIMIT, RULE_RANGE};
@@ -18,7 +19,9 @@ use planner_domain::enums::{AuditAction, PlatformAuditEntity};
 use planner_domain::ids::{AuditEntryId, UserId};
 use planner_domain::time::UtcDateTimeMs;
 use planner_domain::values::DeviceId;
-use support_repo::{Env, assert_invalid, assert_other, dt_ms};
+use support_repo::{
+    Env, assert_invalid, assert_other, audit_entries, audit_queries, dt_ms, wanted,
+};
 
 const S: CentralScope = CentralScope;
 const MEDIUMINT_MAX: u32 = 16_777_215;
@@ -370,5 +373,68 @@ async fn exhausted_id_space_names_the_table() {
             Err(DataError::IdSpaceExhausted { table: "audit_log" })
         ),
         "{result:?}"
+    );
+}
+
+/// BR-AUD-003, FR-AUD-023, FR-AUD-025: as `br_aud_003_the_pages_and_counts_of_every_filter` of a
+/// project's log. An object is found by its id whatever its type, each type of the log included.
+#[tokio::test]
+async fn br_aud_003_the_pages_and_counts_of_every_filter_of_the_central_log() {
+    let env = Env::central().await;
+    let repo = CentralAuditLogRepository::new(env.pool.clone());
+    // A central `project` entry is never a `modify` (FR-AUD-007).
+    let new = audit_entries(&PlatformAuditEntity::ALL, |entity| {
+        (entity != PlatformAuditEntity::Project).then(|| changes(entity))
+    });
+    let mut tx = env.begin().await;
+    repo.create_many(Some(&mut tx), &new).await.expect("create");
+    env.commit(tx).await;
+    let log = repo
+        .list_all(None, &S, &CentralAuditLogFilter::default())
+        .await
+        .expect("every entry");
+    assert_eq!(log.len(), 60);
+    for query in audit_queries() {
+        let (mut expected, counts) = wanted(&log, &query);
+        for order in [Order::Asc, Order::Desc] {
+            for offset in [0, 4] {
+                let found = repo
+                    .page(None, &query, &page(offset, 7, order))
+                    .await
+                    .expect("page");
+                let at = usize::try_from(offset).expect("small");
+                let part: Vec<AuditEntryId> = expected.iter().copied().skip(at).take(7).collect();
+                assert_eq!(ids(&found.page.items), part, "{query:?} {order:?} {offset}");
+                assert_eq!(found.page.total as usize, expected.len(), "{query:?}");
+                assert_eq!(found.counts, counts, "{query:?}");
+            }
+            expected.reverse();
+        }
+    }
+    let at = dt_ms(2026, 12, 31, (12, 0, 0), 0);
+    let query = AuditQuery {
+        search: Some(AuditSearch::Object(5_000)),
+        ..AuditQuery::default()
+    };
+    for (n, entity) in (1..).zip(PlatformAuditEntity::ALL) {
+        repo.create(
+            None,
+            &S,
+            &entry(at, "GUI", AuditAction::Create, entity, 5_000),
+        )
+        .await
+        .expect("create");
+        let found = repo
+            .page(None, &query, &page(0, 10, Order::Asc))
+            .await
+            .expect("page");
+        assert_eq!(found.page.total, n, "{entity:?}");
+    }
+    assert_invalid(
+        repo.page(None, &AuditQuery::default(), &page(0, 0, Order::Asc))
+            .await,
+        "audit_log",
+        "limit",
+        RULE_LIMIT,
     );
 }

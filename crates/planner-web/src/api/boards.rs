@@ -21,7 +21,6 @@ use planner_api_types::dto::{
     CardPage, ColumnCreateRequest, ColumnOrderRequest, ColumnPatchRequest, ColumnPlaceRequest,
     WorkItemDetail,
 };
-use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{
     BoardBase, BoardPatch, BoardReadInput, CardMoveInput, CardPageInput, ColumnOrderInput,
     ColumnPatch, ColumnPlaceInput, FilterInput, NewBoardInput, NewColumnInput,
@@ -30,9 +29,7 @@ use planner_business_contracts::services::boards::IBoardService;
 use planner_business_contracts::services::registry::IServices;
 
 use super::convert;
-use super::extract::{
-    Api, ApiFilterQuery, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input,
-};
+use super::extract::{Api, ApiFilterQuery, ApiJson, ApiPath, ApiResult, Created, NO_CONTENT};
 use crate::filter::API_CARD_KEYS;
 
 /// The routes of this module, relative to `/api/v1`.
@@ -68,20 +65,22 @@ pub fn routes<S: IServices>() -> Router<Arc<S>> {
         )
 }
 
-/// `GET /projects/{p}/boards` (`limit`, `offset`, `order`) (FR-KBN-001).
+/// `GET /projects/{p}/boards` (`search`, `limit`, `offset`, `order`) (FR-KBN-001, FR-KBN-085).
 async fn list_boards<S: IServices>(
     api: Api<S>,
     ApiPath(project): ApiPath<String>,
-    ApiQuery(query): ApiQuery<PageQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<BoardListResponse>> {
-    let page = page_input(query);
-    let boards = api
+    let input = api.planning_list(query)?;
+    let list = api
         .services
         .boards()
-        .list_boards(&api.caller, &project, &page)
+        .list_boards(&api.caller, &project, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(boards, |board| convert::board(&board))))
+    Ok(Json(convert::page(list.page, |board| {
+        convert::board(&board)
+    })))
 }
 
 /// `POST /projects/{p}/boards` (`name`, ordered column `tags`) (FR-KBN-016, FR-KBN-022).

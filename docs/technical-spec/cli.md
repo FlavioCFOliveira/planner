@@ -47,6 +47,8 @@ The `planner` binary is a client of [`/api/v1`](web-api.md) whose primary user i
 | C30 | The start of a command that connects over TLS costs no more than about the CPU of `curl`: AWS-LC is built without CPU jitter entropy ([security.md](security.md#random-source-of-tls) SE18). The system's root certificates are still read and parsed at each start. | Every command is a new process, so an agent pays the start each time. The jitter measurement was 86 % of the CPU samples of a command on macOS; without it, a command fell from 62.5 ms to 4.8 ms of CPU on a Raspberry Pi 5 (`curl`: 13.1 ms), from 28.0 ms to 3.1 ms on an aarch64 Linux virtual machine and from 25.9 ms to 4.2 ms on macOS [S178]. Reading the Linux system store costs 1.3 ms more than one root file, because the bundle and the directory are both read; reading only the bundle would stop trusting a root present only in the directory, so it is rejected. | P, rmp #305 |
 | C31 | `sprint list` and `release list` take `--state <STATE>` and `--search <TEXT>` ([Sprint and Release list options](#sprint-and-release-list-options)). | FR-CLI-027. The names of `wi list`, so an agent that knows one knows the others. | Coordinator default, OQ-271 |
 | C32 | `tag list` takes `--type <TYPE>` and `--search <TEXT>`, and `member list` `--role <ROLE>` and `--search <TEXT>` ([Tag and member list options](#tag-and-member-list-options)). | FR-CLI-028. As C31. `member search` stays apart: it finds whom to add, among every active user. | Coordinator default, OQ-281 |
+| C33 | `audit list` takes `--action <ACTION>`, `--from <DATE>`, `--to <DATE>` and `--search <TEXT>` ([Audit list options](#audit-list-options)). | FR-CLI-029. As C31; `--from` and `--to` are the keys of the filter. No other command had a range of dates whose names it could follow. | P (the dates: U, 2026-12-30) |
+| C34 | `project list` and `board list` take `--search <TEXT>` ([Project and board list options](#project-and-board-list-options)). | FR-CLI-030. As C31. | P |
 
 ## Command map
 
@@ -377,6 +379,28 @@ C32. FR-CLI-028, FR-TAG-022, FR-ACC-028. `tag list` and `member list` take the [
 - The values are sent, judged and refused as those of the [Sprint and Release list options](#sprint-and-release-list-options), with the same declared codes.
 - The help states what tells these lists from the others: `--search` of `member list` ignores accents; its `--order` is that of the names to display, as `member search` orders them, and that of `tag list` is `name`, then `value`, neither by id; `member list --search` looks among the members of the project, for every role, and `member search` among every active user of the platform, for the `owner`.
 - The values listed in the help come from `planner_api_types::limits` (`TAG_TYPES`, `ROLES`; LA36). In `planner schema` the two fields have the types `TYPE` and `ROLE`, with `allowed_values`; the `--role` of `member add` and `member set-role` stays an `enum`.
+
+### Audit list options
+
+C33. FR-CLI-029, FR-AUD-023, FR-AUD-024. `audit list` takes the [Audit filter](web-api.md#audit-filter), before the page parameters, in this order:
+
+| Option | Key sent | Value |
+|--------|----------|-------|
+| `--action <ACTION>` | `action` | `create`, `modify` or `delete`; exact letter case |
+| `--from <DATE>` | `from` | UTC date `YYYY-MM-DD`, included |
+| `--to <DATE>` | `to` | UTC date `YYYY-MM-DD`, included in full |
+| `--search <TEXT>` | `search` | Text in the name to display of the user who performed the operation, letter case and accents ignored; `#<id>` selects the entries of the objects with that `id` |
+
+- The values are sent, judged and refused as those of the [Sprint and Release list options](#sprint-and-release-list-options). The command declares `VALIDATION_FAILED` with `MALFORMED`, `OUT_OF_RANGE`, `END_BEFORE_START` and `SINGLE_VALUE`.
+- Without `--order` the CLI sends none, and the server gives the oldest first to a token. The help states it.
+- The actions listed in the help come from `planner_api_types::limits` (`AUDIT_ACTIONS`; LA36). In `planner schema` the field has the type `ACTION`, with `allowed_values`, and the dates the type `DATE`.
+
+### Project and board list options
+
+C34. FR-CLI-030, FR-PRJ-032, FR-KBN-085. `project list` and `board list` take `--search <TEXT>`, the [Project and board search](web-api.md#project-and-board-search), before the page parameters.
+
+- The value is sent, judged and refused as above; both commands declare `VALIDATION_FAILED` with `SINGLE_VALUE`.
+- The help states what differs: `project list` gives `#<id>` no special meaning, because the CLI shows no project `id`; `board list` is ordered by name, not by id.
 
 ## Help content
 

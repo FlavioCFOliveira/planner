@@ -9,12 +9,12 @@
 //! rows of My work, an active Sprint and 5 open Issues.
 
 use planner_business_contracts::dto::{
-    ActiveSprint, ActivityItem, ActivityNames, AssigneeOptions, AuditEntryView, BoardCardView,
-    BoardView, CallerContext, CommentView, FilterOptions, GanttRow, GanttView, MyWork, OpenIssues,
-    OverviewSprint, PlanningItem, ProjectContext, ProjectOverview, ProjectSettingsView,
-    ProjectSwitcher, ReadableProject, ReleaseOption, ResultPage, SprintOption, SprintTime,
-    TagOptions, WorkItemActivityView, WorkItemDetail, WorkItemPageView, WorkItemPanelView,
-    WorkItemRowView, WorkItemRowsView,
+    ActiveSprint, ActivityItem, ActivityNames, AssigneeOptions, AuditEntryView, AuditListView,
+    BoardCardView, BoardView, CallerContext, CommentView, FilterOptions, GanttRow, GanttView,
+    MyWork, OpenIssues, OverviewSprint, PlanningItem, ProjectContext, ProjectListView,
+    ProjectOverview, ProjectSettingsView, ProjectSwitcher, ReadableProject, ReleaseOption,
+    ResultPage, SprintOption, SprintTime, TagOptions, WorkItemActivityView, WorkItemDetail,
+    WorkItemPageView, WorkItemPanelView, WorkItemRowView, WorkItemRowsView,
 };
 use planner_domain::entities::{Board, Tag, WorkItem};
 use planner_domain::enums::{AuditAction, ProjectAuditEntity, Role, SprintState, WorkItemKind};
@@ -24,9 +24,9 @@ use planner_web::templates::gantt::GanttFilters;
 use planner_web::templates::layout::{PageCaller, SwitcherView};
 
 use super::{
-    CSRF, Wi, audit_entry, axis, board, board_view, comment, date, datetime, datetime_ms, device,
-    gantt_release, gantt_row, gantt_sprint, history, name200, paged, photo_version, progress,
-    project_name, span, sprint, tag, user, whole, wid,
+    CSRF, Wi, audit_entry, audit_list, axis, board, board_view, comment, date, datetime,
+    datetime_ms, device, gantt_release, gantt_row, gantt_sprint, history, name200, paged,
+    photo_version, progress, project_list, project_name, span, sprint, tag, user, whole, wid,
 };
 
 /// Days of the Gantt axis: two years.
@@ -52,9 +52,9 @@ pub struct Volume {
     pub gantt: GanttView,
     pub gantt_filters: GanttFilters,
     /// 200 entries.
-    pub audit: ResultPage<AuditEntryView<ProjectAuditEntity>>,
+    pub audit: AuditListView<ProjectAuditEntity>,
     /// 500 projects.
-    pub projects: ResultPage<ReadableProject>,
+    pub projects: ProjectListView,
     /// The Overview description.
     pub settings: ProjectSettingsView,
     /// 10,000 open Work Items.
@@ -94,7 +94,7 @@ impl Volume {
         // every page renders the whole project list in its switcher (architecture.md A19).
         v.caller.switcher = Some(SwitcherView {
             list: ProjectSwitcher {
-                projects: v.projects.items.clone(),
+                projects: v.projects.page.items.clone(),
                 current: Some(v.project.name.clone()),
             },
             target: "/workitems",
@@ -248,7 +248,7 @@ impl Volume {
             tags: TagOptions { tags },
             gantt: gantt(),
             gantt_filters: GanttFilters::default(),
-            audit: paged(
+            audit: audit_list(paged(
                 (1..=200_u32)
                     .map(|i| AuditEntryView {
                         entry: audit_entry(
@@ -272,15 +272,15 @@ impl Volume {
                     .collect(),
                 1_000,
                 1,
-            ),
-            projects: whole(
+            )),
+            projects: project_list(whole(
                 (0..500)
                     .map(|i| ReadableProject {
                         name: project_name(&format!("project_{i:03}")),
                         role: Some([Role::Owner, Role::Member, Role::Viewer][i % 3]),
                     })
                     .collect(),
-            ),
+            )),
         }
     }
 }
@@ -446,7 +446,7 @@ macro_rules! for_each_page {
             &planner_web::templates::audit::ProjectAuditPage {
                 caller: &v.caller,
                 project: Some(&v.project),
-                page: &v.audit,
+                list: &v.audit,
                 at: planner_web::templates::pagination::ListAt::FIRST,
             }
         );
@@ -454,7 +454,8 @@ macro_rules! for_each_page {
             "projects_500",
             &planner_web::templates::projects::Projects {
                 caller: &v.caller,
-                projects: &v.projects.items,
+                list: &v.projects,
+                at: planner_web::templates::pagination::ListAt::FIRST,
             }
         );
         $visit!(

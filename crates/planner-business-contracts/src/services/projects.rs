@@ -7,8 +7,9 @@ use planner_domain::values::ProjectName;
 
 use crate::caller::Caller;
 use crate::dto::{
-    NewProjectInput, PageInput, ProjectContext, ProjectSettingsPatch, ProjectSettingsView,
-    ProjectSwitcher, ReadableProject, ResultPage,
+    AdministeredProjectListView, NewProjectInput, PlanningListInput, ProjectAdministration,
+    ProjectContext, ProjectListView, ProjectSettingsPatch, ProjectSettingsView, ProjectSwitcher,
+    ReadableProject,
 };
 use crate::error::BusinessError;
 
@@ -21,12 +22,36 @@ pub trait IProjectService: Send + Sync {
     /// where the caller holds a role; for a token, further limited to its grants (FR-PRJ-001,
     /// FR-ACC-006, FR-ACC-007; security.md, Authorisation). Ordered by project name, ascending
     /// (`order=desc` reverses it); `total` counts the projects of that list only (FR-PRJ-011,
-    /// FR-PLT-025; web-api.md Project listing). Serves `/api/v1/projects` and `/admin/projects`.
+    /// FR-PLT-025; web-api.md Project listing). The free text `search` of `input` keeps those whose
+    /// name contains it, ignoring letter case; the list shows no id, so `#<id>` is a text as any
+    /// other (FR-PRJ-032).
     fn list_projects(
         &self,
         caller: &Caller,
-        page: &PageInput,
-    ) -> impl Future<Output = Result<ResultPage<ReadableProject>, BusinessError>> + Send;
+        input: &PlanningListInput,
+    ) -> impl Future<Output = Result<ProjectListView, BusinessError>> + Send;
+
+    /// Every active project of the platform with its members and owners, by name, under the free
+    /// text `search` of `input`; administrator session only, whatever the caller's project roles
+    /// (FR-PRJ-024, FR-PRJ-025, BR-PRJ-002, FR-AUTH-047). Another operation than
+    /// [`IProjectService::list_projects`]. For `GET /admin/projects`.
+    fn administered_projects(
+        &self,
+        caller: &Caller,
+        input: &PlanningListInput,
+    ) -> impl Future<Output = Result<AdministeredProjectListView, BusinessError>> + Send;
+
+    /// The active project that `project` names, with its id, its name and its description, for the page
+    /// on which it is administered; administrator session only, whatever the caller's role in the
+    /// project. Any other caller is refused with `FORBIDDEN` before the project is looked up, so
+    /// that the refusal does not say whether it exists; to an administrator, a project that does not
+    /// exist is `NOT_FOUND` (FR-PRJ-036, FR-PRJ-037, FR-PRJ-038, FR-PRJ-041).
+    /// `GET /admin/projects/{p}`.
+    fn administered_project(
+        &self,
+        caller: &Caller,
+        project: &str,
+    ) -> impl Future<Output = Result<ProjectAdministration, BusinessError>> + Send;
 
     /// The WEBSITE project switcher: the caller's project list, unpaged, in the order of
     /// [`IProjectService::list_projects`], and the current project: `remembered` when it parses
@@ -92,7 +117,7 @@ pub trait IProjectService: Send + Sync {
     ) -> impl Future<Output = Result<ProjectSettingsView, BusinessError>> + Send;
 
     /// Refused unless the caller is an administrator with a session (FR-PRJ-008, FR-ACC-010,
-    /// FR-AUTH-047). Serves the project create form, `GET /admin/projects/new`.
+    /// FR-AUTH-047). Serves the project create form, `GET /admin/new-project`.
     fn new_project_form(
         &self,
         caller: &Caller,

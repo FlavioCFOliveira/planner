@@ -12,6 +12,7 @@ use crate::schema_support;
 
 use planner_data::migrator::{ISchemaMigrator, SchemaTarget};
 use planner_data::page::{Order, PageRequest};
+use planner_data::query::AuditQuery;
 use planner_data::repositories::IProjectAuditLogRepository;
 use planner_data_mariadb::catalogue::{PROJECT_CATALOGUE, PROJECT_SCHEMA_VERSION};
 use planner_data_mariadb::pool::open_pool;
@@ -63,7 +64,7 @@ async fn project_migration_5_counts_the_log_and_indexes_the_state() {
         .find(|m| m.number == 5)
         .expect("project migration 5");
     assert_eq!(migration_5.name, "list_totals");
-    assert_eq!(PROJECT_SCHEMA_VERSION, 5);
+    assert_eq!(PROJECT_SCHEMA_VERSION, 6);
     let steps = u16::try_from(migration_5.steps.len()).expect("few steps");
     assert_eq!(steps, 4, "the table, its grant, its row, the index");
 
@@ -87,6 +88,8 @@ async fn project_migration_5_counts_the_log_and_indexes_the_state() {
     second.close().await.expect("close");
     let third = schema_support::migrator(&config(&set));
     finish_migration(&third, &target, 5, steps - 1).await;
+    // The repository reads the columns of migration 6 (`migration_audit_filter.rs`).
+    finish_migration(&third, &target, 6, 0).await;
     third.close().await.expect("close");
 
     for (sql, expected) in [
@@ -121,7 +124,10 @@ async fn project_migration_5_counts_the_log_and_indexes_the_state() {
             limit: 10,
             order: Order::Desc,
         };
-        let page = log.page(None, &name, &request).await.expect("page");
+        let page = log
+            .page(None, &name, &AuditQuery::default(), &request)
+            .await
+            .expect("page");
         (i64::from(page.page.total), page.counted)
     };
     assert_eq!(total().await, (ENTRIES, 0));

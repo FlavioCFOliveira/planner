@@ -5,20 +5,27 @@ use std::fmt::Write as _;
 
 use planner_data::capabilities::{CentralScope, ICreateRepository, IReadRepository, IRepository};
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{CentralAuditLogFilter, ICentralAuditLogRepository};
+use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::query::{AuditQuery, AuditSearch};
+use planner_data::repositories::{
+    ActionCounts, AuditPage, CentralAuditLogFilter, ICentralAuditLogRepository,
+};
 use planner_domain::entities::{AuditEntry, NewAuditEntry};
 use planner_domain::enums::{AuditAction, PlatformAuditEntity};
 use planner_domain::ids::{AuditEntryId, UserId};
+use planner_domain::time::UtcDate;
 use planner_domain::values::DeviceId;
-use sqlx::types::time::PrimitiveDateTime;
+use sqlx::types::time::{PrimitiveDateTime, Time};
 
 use super::Tx;
 use super::mapping::{self, datetime_ms, known, stored};
 use crate::backend::MariaDb;
+use crate::error_map::map_error;
 use crate::pool::RuntimePool;
 use crate::repositories::audit_changes;
+use crate::repositories::audit_counts;
 use crate::repositories::base::central::audit_log::{self as base, Key, NewRef, Row};
+use crate::repositories::base::in_snapshot;
 use crate::validation::{self, Value, central::AUDIT_LOG};
 
 /// The MariaDB repository of `planner`.`audit_log`.
@@ -146,6 +153,168 @@ fn rows_json(rows: &[NewRef<'_>]) -> String {
     }
     json.push(']');
     json
+}
+
+/// The first and the last instant of the dates of `query`, both included: an end that it leaves open is
+/// the first or the last date that a column stores.
+fn interval_of(query: &AuditQuery) -> (PrimitiveDateTime, PrimitiveDateTime) {
+    let from = query.from.unwrap_or(UtcDate::MIN).get();
+    let to = query.to.unwrap_or(UtcDate::MAX).get();
+    (
+        PrimitiveDateTime::new(from, Time::MIDNIGHT),
+        PrimitiveDateTime::new(to, Time::MAX.truncate_to_millisecond()),
+    )
+}
+
+/// The rows of an interval of the log: `$condition`, whose values are `$bind`, in `$order`.
+macro_rules! interval {
+    ($tx:expr, $page:expr, $condition:tt, $order:tt $(, $bind:expr)*) => {
+        sqlx::query_as!(
+            Row,
+            "SELECT t.`id` AS `id: u32`, t.`createddt`, t.`user_id` AS `user_id: u32`, t.`deviceid`, \
+             t.`action`, t.`entity`, t.`entityid` AS `entityid: u32`, t.`changes` \
+             FROM `planner`.`audit_log` AS t "
+                + $condition
+                + $order,
+            $($bind,)*
+            $page.limit,
+            $page.offset
+        )
+        .fetch_all(&mut **$tx)
+        .await
+        .map_err(map_error)?
+    };
+}
+
+/// [`interval`] in the order that the page asks for.
+macro_rules! ordered {
+    ($tx:expr, $page:expr, $condition:tt $(, $bind:expr)*) => {
+        match $page.order {
+            Order::Asc => {
+                interval!($tx, $page, $condition, " ORDER BY t.`id` ASC LIMIT ? OFFSET ?" $(, $bind)*)
+            }
+            Order::Desc => {
+                interval!($tx, $page, $condition, " ORDER BY t.`id` DESC LIMIT ? OFFSET ?" $(, $bind)*)
+            }
+        }
+    };
+}
+
+/// The number of entries of each action under `$condition`, whose values are `$bind`.
+macro_rules! counted {
+    ($tx:expr, $condition:tt $(, $bind:expr)*) => {
+        sqlx::query!(
+            "SELECT t.`action`, CAST(COUNT(*) AS UNSIGNED) AS `entries!: u64` \
+             FROM `planner`.`audit_log` AS t "
+                + $condition
+                + " GROUP BY t.`action`",
+            $($bind),*
+        )
+        .fetch_all(&mut **$tx)
+        .await
+        .map_err(map_error)?
+        .into_iter()
+        .map(|row| (row.action, row.entries))
+        .collect::<Vec<_>>()
+    };
+}
+
+/// The statements of `page` (R1): the interval, then the counts by action, which give its total.
+/// Each kind of condition has its own text, which names the columns of the index that serves it:
+/// the primary key without one, `ix_audit_log_action`, `ix_audit_log_entity` with every entity
+/// named, `ix_audit_log_user` and `ix_audit_log_date` (D36).
+async fn queried(
+    tx: &mut Tx<'_>,
+    query: &AuditQuery,
+    page: &PageRequest,
+) -> Result<AuditPage<PlatformAuditEntity>, DataError> {
+    let action = query.action.map(AuditAction::as_str);
+    let (from, to) = interval_of(query);
+    let (rows, counts) = match (&query.search, action) {
+        (Some(AuditSearch::Nothing), _) => (Vec::new(), Vec::new()),
+        (Some(AuditSearch::Users(users)), _) if users.is_empty() => (Vec::new(), Vec::new()),
+        (Some(AuditSearch::Object(id)), action) => (
+            ordered!(
+                tx,
+                page,
+                "WHERE t.`entity` IN ('project', 'user', 'role', 'token') AND t.`entityid` = ? \
+                 AND t.`createddt` BETWEEN ? AND ? AND (? IS NULL OR t.`action` = ?)",
+                id,
+                from,
+                to,
+                action,
+                action
+            ),
+            counted!(
+                tx,
+                "WHERE t.`entity` IN ('project', 'user', 'role', 'token') AND t.`entityid` = ? \
+                 AND t.`createddt` BETWEEN ? AND ?",
+                id,
+                from,
+                to
+            ),
+        ),
+        (Some(AuditSearch::Users(users)), action) => {
+            let list = mapping::ids_json(users.iter().map(|id| id.get()));
+            (
+                ordered!(
+                    tx,
+                    page,
+                    "WHERE t.`user_id` IN \
+                     (SELECT l.`id` FROM JSON_TABLE(?, '$[*]' COLUMNS (`id` INT UNSIGNED PATH '$')) AS l) \
+                     AND t.`createddt` BETWEEN ? AND ? AND (? IS NULL OR t.`action` = ?)",
+                    list,
+                    from,
+                    to,
+                    action,
+                    action
+                ),
+                counted!(
+                    tx,
+                    "WHERE t.`user_id` IN \
+                     (SELECT l.`id` FROM JSON_TABLE(?, '$[*]' COLUMNS (`id` INT UNSIGNED PATH '$')) AS l) \
+                     AND t.`createddt` BETWEEN ? AND ?",
+                    list,
+                    from,
+                    to
+                ),
+            )
+        }
+        (None, action) if query.from.or(query.to).is_some() => (
+            ordered!(
+                tx,
+                page,
+                "WHERE t.`createddt` BETWEEN ? AND ? AND (? IS NULL OR t.`action` = ?)",
+                from,
+                to,
+                action,
+                action
+            ),
+            counted!(tx, "WHERE t.`createddt` BETWEEN ? AND ?", from, to),
+        ),
+        (None, Some(action)) => (
+            ordered!(tx, page, "WHERE t.`action` = ?", action),
+            counted!(tx, ""),
+        ),
+        (None, None) => (ordered!(tx, page, ""), counted!(tx, "")),
+    };
+    let mut by_action = ActionCounts::default();
+    for (literal, entries) in counts {
+        let action = known(
+            AUDIT_LOG.table,
+            "action",
+            AuditAction::from_literal(&literal),
+        )?;
+        audit_counts::add(&mut by_action, action, entries)?;
+    }
+    Ok(AuditPage {
+        page: Page {
+            items: rows.iter().map(entity).collect::<Result<_, _>>()?,
+            total: audit_counts::under(by_action, query.action)?,
+        },
+        counts: by_action,
+        counted: 0,
+    })
 }
 
 impl IRepository for CentralAuditLogRepository {
@@ -289,6 +458,16 @@ impl ICentralAuditLogRepository<MariaDb> for CentralAuditLogRepository {
         );
         run!(query, tx, self.pool, execute, insert "audit_log")?;
         Ok(())
+    }
+
+    async fn page(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        query: &AuditQuery,
+        page: &PageRequest,
+    ) -> Result<AuditPage<PlatformAuditEntity>, DataError> {
+        validation::check_limit(&AUDIT_LOG, page.limit)?;
+        in_snapshot!(tx, self.pool, |tx| queried(tx, query, page).await)
     }
 }
 

@@ -5,6 +5,7 @@
 //! schema those queries are checked against (build.rs).
 
 pub(crate) mod audit_changes;
+pub(crate) mod audit_counts;
 pub(crate) mod base;
 #[cfg(not(planner_no_central_sql))]
 pub mod central;

@@ -67,6 +67,7 @@ Each variant maps one-to-one to the ENUM literal in the schema. `as_str` gives t
 | `SprintState` | `Planned`, `Active`, `Closed` | FR-SPR-005 |
 | `ReleaseState` | `Unreleased`, `Released`. Not stored: `Release::state` derives it from `releaseddt`, and `has_releaseddt` tells the storage which rows are in it. | FR-REL-004, BR-REL-003 |
 | `TagType` | `Simple`, `Scoped`. Not stored: `Tag::tag_type` derives it from `value`, and `has_value` tells the storage which rows are of it. | BR-TAG-004 |
+| `UserState` | `Active`, `Deactivated`. Not stored: `User::state` derives it from `is_deactivated`, and `UserState::is_deactivated` tells the storage which rows are in it. | FR-IDN-010, BR-IDN-002 |
 | `Role` | `Owner`, `Member`, `Viewer` | FR-ACC-002, BR-ACC-001 |
 | `TokenKind` | `Login` `login`, `SetupToken` `setup-token` | FR-AUTH-062 |
 | `AuditAction` | `Create`, `Modify`, `Delete` | audit-log.md Inputs / Outputs |

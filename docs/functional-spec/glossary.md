@@ -1,7 +1,7 @@
 ---
 title: Glossary
 status: draft
-last-reviewed: 2026-12-29
+last-reviewed: 2026-12-30
 related: [README.md]
 ---
 
@@ -16,6 +16,10 @@ The part of a token that the CLI presents with every request to the WEB API: val
 ### Activity
 
 On the item page of a Work Item, the list that holds its comments and the history of its changes, taken from the project audit log, in the order of their date-times. See [project-views.md](project-views.md#activity).
+
+### Administration pages
+
+The WEBSITE pages on which platform administrators manage the platform and that belong to no project, among them the administration list of projects, the administration page of each project, the administration list of users and the central audit log. See [overview.md](overview.md#administration-pages-and-audit-logs).
 
 ### AI agent
 
@@ -139,7 +143,7 @@ A Work Item type: a software component that delivers clear value to the end user
 
 ### Filter token
 
-One condition of the filter shared by the Work Item list and Kanban boards: a field (such as `assignee` or `tag`), an operator (`=` is, `!=` is not one of, `||` is one of) and one or more values, which may be special values such as `None`, `Any`, `Me` or `Current`. A filter combines its tokens and an optional free text with AND. On the WEBSITE, the filter bars of the Sprint list and of the Release list also show their `state` as a token, and those of the tag list and of the member list their `type` and their `role`; each is part of the filter of its own list, with its own values. See [project-views.md](project-views.md#work-item-filter), [sprints.md](sprints.md#sprint-list), [releases.md](releases.md#release-list), [tags.md](tags.md#tag-list) and [actors-and-roles.md](actors-and-roles.md#member-list).
+One condition of the filter shared by the Work Item list and Kanban boards: a field (such as `assignee` or `tag`), an operator (`=` is, `!=` is not one of, `||` is one of) and one or more values, which may be special values such as `None`, `Any`, `Me` or `Current`. A filter combines its tokens and an optional free text with AND. On the WEBSITE, the filter bars of the Sprint list and of the Release list also show their `state` as a token, and those of the tag list and of the member list their `type` and their `role`, that of the administration list of users its `state`, and those of the audit logs their `action` and the dates `from` and `to`; each is part of the filter of its own list, with its own values. See [project-views.md](project-views.md#work-item-filter), [sprints.md](sprints.md#sprint-list), [releases.md](releases.md#release-list), [tags.md](tags.md#tag-list), [actors-and-roles.md](actors-and-roles.md#member-list), [users-and-identity.md](users-and-identity.md#administration-list-of-users) and [audit-log.md](audit-log.md#audit-log-list).
 
 ### Focus mode
 
@@ -219,7 +223,7 @@ An isolated workspace with its own Work Items, tags, comments, boards and audit 
 
 ### Project list
 
-The projects a user can consult: those in which the user holds a role and, for a platform administrator, every project, ordered by project name, ascending. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
+The projects a user can consult: those in which the user holds a role and, for a platform administrator, every project, ordered by project name, ascending. It is not the administration list of projects, which only platform administrators read. See [multi-project.md](multi-project.md#project-list-current-project-and-switcher).
 
 ### Project page
 
@@ -251,7 +255,7 @@ A version of the software that a project delivers, to which Work Items other tha
 
 ### Remembered board
 
-For each browser and each project, the board of that project last shown on that browser, with the filter applied to it, which the WEBSITE shows when the user opens the project's board list page. An address that names a board always prevails over it. See [kanban-boards.md](kanban-boards.md#remembered-board).
+For each browser and each project, the board of that project last shown on that browser, with the filter applied to it, which the WEBSITE shows when the user opens the project's board list page at an address that carries nothing. An address that names a board always prevails over it. See [kanban-boards.md](kanban-boards.md#remembered-board).
 
 ### Remembered project
 

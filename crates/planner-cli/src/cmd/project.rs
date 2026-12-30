@@ -14,7 +14,12 @@ use crate::schema::{Meta, Sends};
 /// `planner project <verb>`.
 #[derive(Debug, Subcommand)]
 pub enum ProjectCommand {
-    /// List the projects the token can read, by name (a page).
+    /// List the projects the token can read, by name (a page), optionally filtered.
+    ///
+    /// --search filters the list; without it every project the token can read is listed. The page's
+    /// total counts the projects that pass the filter.
+    ///
+    /// Example: `planner project list --search api`.
     List(ListArgs),
     /// Show a project and its description.
     Show(ShowArgs),
@@ -25,9 +30,15 @@ pub enum ProjectCommand {
 /// `project list`: ordered by project name, not by id (web-api.md Project listing).
 #[derive(Debug, Args)]
 pub struct ListArgs {
+    /// Only projects whose name contains this text, ignoring letter case. The server trims the text,
+    /// which has no minimum length, and an empty one applies no filter; two different texts are
+    /// refused (`SINGLE_VALUE`, FR-PRJ-032). No project shows an id here, so `#<id>` has no special
+    /// meaning, unlike in the --search of the other lists.
+    #[arg(long, value_name = "TEXT")]
+    search: Vec<String>,
     #[command(flatten)]
     interval: IntervalArgs,
-    /// Order by project name (default asc).
+    /// Order by project name: asc, from A to Z, or desc, the exact reverse (default asc).
     #[arg(long, value_name = "ORDER", value_parser = ORDER)]
     order: Option<Choice>,
 }
@@ -60,8 +71,9 @@ pub const META: &[Meta] = &[
         verb: "list",
         output: "Page<ProjectItem>",
         sends: Sends::Get,
-        codes: &[],
-        field_codes: &[],
+        // Two different texts of --search (FR-PRJ-032, FR-CLI-030).
+        codes: &["VALIDATION_FAILED"],
+        field_codes: &["SINGLE_VALUE"],
     },
     Meta {
         verb: "show",
@@ -89,7 +101,12 @@ pub(super) fn request(command: ProjectCommand) -> Result<ApiRequest, CliError> {
     Ok(match command {
         ProjectCommand::List(a) => a
             .interval
-            .apply(ApiRequest::get(&["projects"]))
+            .apply(args::list_filter(
+                ApiRequest::get(&["projects"]),
+                "",
+                &[],
+                &a.search,
+            ))
             .query_opt("order", a.order.map(|order| order.0)),
         ProjectCommand::Show(a) => ApiRequest::get(&["projects", &a.project.project]),
         ProjectCommand::Update(a) => {

@@ -1,7 +1,7 @@
 ---
 title: Actors and roles
 status: draft
-last-reviewed: 2026-12-29
+last-reviewed: 2026-12-30
 related: [users-and-identity.md, cli-authentication.md, multi-project.md, comments.md, audit-log.md, overview.md, cli.md, work-items.md, sprints.md, tags.md, kanban-boards.md]
 ---
 
@@ -63,14 +63,14 @@ Directed by the user on 2026-12-29 together with the [list of tags](tags.md#tag-
 - FR-ACC-032: WHEN the user chooses `Add member`, the WEBSITE SHALL open in a modal dialog over the page (decided by the user on 2026-12-29, OQ-280) the form that adds a member to the project: the user search of FR-ACC-019, under the rules of FR-ACC-020, from whose result the user chooses one user; the role; and the actions `Save` and Cancel. WHEN the dialog opens, the role `viewer` SHALL be already chosen, and the user can choose another; decided by the user on 2026-12-29 (OQ-245). This is only what the form shows at first (FR-PLT-034): a request to add a member that gives no role SHALL still be refused, on every interface. The page SHALL NOT show this form outside the dialog.
 - FR-ACC-033: WHEN the user chooses `Edit` on a row, or the row as FR-ACC-031 states, the WEBSITE SHALL open in a modal dialog over the page (decided by the user on 2026-12-29, OQ-280) the form that edits that member. The role is the only field of a member that can change. The form SHALL name the member and offer the three roles, with the role last saved already chosen, and the actions `Save` and Cancel (FR-PLT-020).
 - FR-ACC-034: FR-KBN-067 SHALL apply to the dialogs of FR-ACC-032 and FR-ACC-033, reading "list" for "board": in particular, IF the request is refused, for example under FR-ACC-014 or FR-ACC-025, THEN the dialog SHALL stay open, SHALL show the refusal with the data that it names and SHALL keep what the user entered. FR-SPR-050 SHALL apply to the list after an addition, a change of role or a removal, and to a refused removal, with the member in the place of the Sprint. The page SHALL then offer only what the user may still do: WHERE users change their own role so that they may no longer manage the membership, the list SHALL show no action and no `Add member`; WHERE users remove themselves and may no longer consult the project, the request for the list SHALL be refused as any page of that project is refused to them.
-- FR-ACC-035: FR-ACC-029 to FR-ACC-034 SHALL apply to the WEBSITE only; the list itself, its filter and its order (FR-ACC-027, FR-ACC-028, BR-ACC-004) SHALL be the same through the WEB API and the CLI ([cli.md](cli.md), FR-CLI-028).
+- FR-ACC-035: FR-ACC-029 to FR-ACC-034 SHALL apply to the WEBSITE only; they SHALL also apply to the list of members that the administration page of a project shows, with the differences of FR-PRJ-039; the list itself, its filter and its order (FR-ACC-027, FR-ACC-028, BR-ACC-004) SHALL be the same through the WEB API and the CLI ([cli.md](cli.md), FR-CLI-028).
 
 ### Platform administrator
 
 - FR-ACC-006: The platform administrator SHALL have full privileges on the platform, including in every project.
-- FR-ACC-007: The platform administrator SHALL be able to create and delete projects, manage users, assign roles in any project and access every project. Managing users consists of deactivating and reactivating users ([users-and-identity.md](users-and-identity.md#deactivation)) and granting and removing platform administrator status.
+- FR-ACC-007: The platform administrator SHALL be able to create and delete projects, manage users, assign roles in any project and access every project. Managing users consists of deactivating and reactivating users ([users-and-identity.md](users-and-identity.md#deactivation)) and granting and removing platform administrator status. The WEBSITE offers these operations on the [administration list of projects](multi-project.md#administration-list-of-projects) and on the [administration list of users](users-and-identity.md#administration-list-of-users), which only platform administrators can read (FR-PRJ-024, FR-IDN-035). It also offers them the [administration page of each project](multi-project.md#administration-page-of-a-project) (FR-PRJ-036), on which they update its description and its members.
 - FR-ACC-010: Only platform administrators SHALL be able to create projects.
-- FR-ACC-015: WHEN a platform administrator creates a project, the system SHALL require the administrator to name at least one user as `owner` of that project. The administrator SHALL pick the initial `owner` through the administrator user search of FR-ACC-021.
+- FR-ACC-015: WHEN a platform administrator creates a project, the system SHALL require the administrator to name at least one user as `owner` of that project. The administrator SHALL pick the initial `owner` through the administrator user search of FR-ACC-021. The form is that of FR-PRJ-029, in which several users can be chosen.
 - FR-ACC-021: A platform administrator SHALL be able to search the active (not deactivated) users outside any project, so that they can pick the initial `owner` of a project under FR-ACC-015. This search SHALL follow the rules of the project user search for the result and for deactivated users (FR-ACC-019) and for matching, trimming, minimum term length, ordering and the 20-user limit (FR-ACC-020). Only platform administrators SHALL be able to use it; users who are not platform administrators SHALL NOT be able to use it, whatever their project roles. It SHALL be offered on the WEBSITE, where projects are created; it is a platform-level operation, so a token SHALL NOT give access to it (FR-AUTH-047) and the CLI SHALL NOT offer it (FR-CLI-006).
 - FR-ACC-011: The system SHALL allow several users to be platform administrators at the same time.
 - FR-ACC-012: The first platform administrator SHALL be designated by a server configuration value that holds that user's IdP user id.
@@ -100,6 +100,7 @@ Directed by the user on 2026-12-29 together with the [list of tags](tags.md#tag-
 | Log in from the CLI; create setup tokens; list and revoke one's own tokens ([cli-authentication.md](cli-authentication.md)) | Yes | Yes | Yes | Yes |
 | Edit another user's profile (WEBSITE only) | No | No | No | Yes |
 | Create and delete projects | No | No | No | Yes |
+| Read the administration lists of projects and of users and the administration page of a project (FR-PRJ-024, FR-IDN-035, FR-PRJ-036; WEBSITE only) | No | No | No | Yes |
 | Manage users and administrator status; read the central audit log | No | No | No | Yes |
 
 The role columns apply alike on the WEBSITE and through a token (FR-AUTH-008). The Administrator column applies on the WEBSITE only: through a token, a platform administrator holds in each project only the permissions of the role they hold there, and none in a project where they hold no role (FR-AUTH-046).

@@ -604,15 +604,6 @@ impl<S: IServices> Web<S> {
     /// malformed `page`.
     pub fn list(&self, query: &Fields) -> Result<ListRequest, WebError> {
         self.accept(query, &["page", "limit", "order"], &[])?;
-        self.list_at(query)
-    }
-
-    /// The page, its size and the order of [`Web::list`], on a page that takes other parameters too.
-    ///
-    /// # Errors
-    ///
-    /// 400 `INVALID_REQUEST` naming a parameter given more than once or a malformed `page`.
-    pub fn list_at(&self, query: &Fields) -> Result<ListRequest, WebError> {
         Ok(ListRequest::new(
             self.page_of(query, "page")?,
             self.once(query, "limit")?.map(str::to_owned),
@@ -686,6 +677,7 @@ pub const QUERY_ROUTES: &[(&str, &str)] = &[
     ("GET", "/users/{id}/photo"),
     ("GET", "/tokens"),
     ("GET", "/admin/projects"),
+    ("GET", "/admin/projects/{p}"),
     ("GET", "/admin/user-search"),
     ("GET", "/admin/users"),
     ("GET", "/admin/audit"),
@@ -754,18 +746,11 @@ impl ListRequest {
         }
     }
 
-    /// The answer to an address of a filtered list that is not the canonical one, `path` with the
-    /// canonical filter `filter`, the order, the page size and the page: 303 to it, at the last page
-    /// when the one asked for is beyond it. `None` when `uri` is that address (FR-VIEW-048,
-    /// FR-SPR-044, FR-PLT-032).
+    /// The canonical address of the list of which `shown` is a page: `path` with the canonical filter
+    /// `filter`, the order, the page size and the page, the last one when the one asked for is beyond
+    /// it (FR-VIEW-048, FR-PLT-032).
     #[must_use]
-    pub fn canonical<T>(
-        &self,
-        uri: &Uri,
-        path: &str,
-        filter: impl QueryText,
-        shown: &ResultPage<T>,
-    ) -> Option<Response> {
+    pub fn address<T>(&self, path: &str, filter: impl QueryText, shown: &ResultPage<T>) -> String {
         let at = self.at(shown);
         let address = ListAddress {
             path,
@@ -774,7 +759,21 @@ impl ListRequest {
             limit: at.limit,
         };
         let page = pagination::beyond(self.page, shown.total, shown.limit).unwrap_or(self.page);
-        let canonical = pagination::href(address, page).to_string();
+        pagination::href(address, page).to_string()
+    }
+
+    /// The answer to an address of a filtered list that is not the canonical one: 303 to
+    /// [`ListRequest::address`]. `None` when `uri` is that address (FR-VIEW-048, FR-SPR-044,
+    /// FR-PLT-032).
+    #[must_use]
+    pub fn canonical<T>(
+        &self,
+        uri: &Uri,
+        path: &str,
+        filter: impl QueryText,
+        shown: &ResultPage<T>,
+    ) -> Option<Response> {
+        let canonical = self.address(path, filter, shown);
         // A canonical filter carries no `?` of its own.
         let query = canonical.split_once('?').map_or("", |(_, query)| query);
         (uri.query().unwrap_or_default() != query).then(|| render::see_other_to(&canonical))
@@ -826,6 +825,22 @@ pub fn is_from_list(public: &PublicOrigin, headers: &HeaderMap, list: &str) -> b
 pub fn deleted_from(public: &PublicOrigin, headers: &HeaderMap, list: &str) -> Response {
     if sent_from(public, headers, list) == Some(false) {
         render::empty()
+    } else {
+        render::refresh()
+    }
+}
+
+/// The answer to a deletion offered by the list at the path `list` and by the page of what was
+/// deleted: `HX-Refresh` for the list, as [`deleted_from`]; for that page, which is gone, `HX-Redirect`
+/// to the list without a filter (FR-PRJ-031, FR-PRJ-040).
+#[must_use]
+pub fn deleted_with_page(
+    public: &PublicOrigin,
+    headers: &HeaderMap,
+    list: &'static str,
+) -> Response {
+    if sent_from(public, headers, list) == Some(false) {
+        render::redirect(HeaderValue::from_static(list))
     } else {
         render::refresh()
     }
@@ -1289,7 +1304,7 @@ mod tests {
     /// FR-SPR-044, FR-PLT-032: the canonical address is answered, any other sent to it.
     #[test]
     fn a_filtered_list_is_shown_at_its_canonical_address() {
-        use crate::filter::{FieldQuery, ListField};
+        use crate::filter::{ListField, ListQuery};
 
         let shown = ResultPage {
             items: vec![0_u8],
@@ -1298,11 +1313,7 @@ mod tests {
             offset: 0,
             order: None,
         };
-        let filter = FieldQuery {
-            field: ListField::STATE,
-            value: Some("active"),
-            search: Some("a b"),
-        };
+        let filter = ListQuery::of(ListField::STATE, Some("active"), Some("a b"));
         for (page, query, want) in [
             (1, "state=active&search=a%20b", None),
             (2, "state=active&search=a%20b&page=2", None),

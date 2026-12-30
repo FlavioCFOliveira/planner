@@ -75,6 +75,15 @@ pub const ALLOWED: &[Difference] = &[
         website: "[no_assignee UNKNOWN_FIELD FR-VIEW-036]",
         web_api: "of 69",
     },
+    Difference {
+        id: "FR-AUD-023",
+        why: "an audit log without an order: the WEBSITE shows the newest entries first, the WEB API \
+              gives the oldest first",
+        aspect: Aspect::Result,
+        cases: &["audit log: no order"],
+        website: r#"shows ["2"#,
+        web_api: "what=\"created tag #1\"",
+    },
 ];
 
 /// The deviations still to correct.

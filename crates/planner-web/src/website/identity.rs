@@ -1,6 +1,6 @@
 //! WEBSITE pages of users, the own profile, the photo and CLI tokens (FR-IDN-006…008,
 //! FR-IDN-021, FR-IDN-022, FR-IDN-030, FR-AUTH-004, FR-AUTH-005, FR-AUTH-028, FR-AUTH-044,
-//! FR-AUTH-045; web-api.md WEBSITE routes).
+//! FR-AUTH-045, FR-AUTH-072…074; web-api.md WEBSITE routes).
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
@@ -10,7 +10,7 @@
 //! | `/profile/edit` | GET | fragment: profile form |
 //! | `/profile/photo` | PUT (`multipart/form-data`, field `photo`; body limit 2,162,688 bytes, P5), DELETE | fragment: photo, and the avatar of the header out of band |
 //! | `/tokens` | GET | page: the active tokens (paged); no issue form (FR-AUTH-045) |
-//! | `/tokens/{id}/revoke` | POST | fragment: token row |
+//! | `/tokens/{id}/revoke` | POST | `HX-Refresh` |
 //!
 //! A user without a photo
 //! gets a bare 404: the service reports no error, and the presentation layer may not raise the
@@ -31,12 +31,12 @@ use planner_business_contracts::services::registry::IServices;
 use super::extract::{
     Act, Fields, PhotoWrite, Web, WebError, WebPath, WebQuery, WebResult, WebState, Write,
 };
-use super::render::{CONTENT_SECURITY_POLICY, fragment, page};
+use super::render::{CONTENT_SECURITY_POLICY, fragment, page, refresh};
 use crate::http::p5_body_limit::PHOTO_BODY_LIMIT;
 use crate::templates::identity::{
     PhotoFragment, ProfileForm, ProfileFragment, ProfilePage, ProfilePath, UserCardFragment,
 };
-use crate::templates::tokens::{TokenRow, TokensPage};
+use crate::templates::tokens::TokensPage;
 
 /// The media type of a stored photo (architecture.md, User photo storage).
 const IMAGE_WEBP: &str = "image/webp";
@@ -247,16 +247,9 @@ async fn tokens<S: IServices>(mut web: Web<S>, WebQuery(query): WebQuery) -> Web
     ))
 }
 
-/// `POST /tokens/{id}/revoke`: the token row, revoked (FR-AUTH-004).
+/// `POST /tokens/{id}/revoke`: `HX-Refresh` (FR-AUTH-004, FR-AUTH-074).
 async fn revoke_token<S: IServices>(WebPath(id): WebPath<u32>, Act(web): Act<S>) -> WebResult {
-    let token = web
-        .run(web.services.authentication().revoke_token(&web.caller, id))
+    web.run(web.services.authentication().revoke_token(&web.caller, id))
         .await?;
-    Ok(fragment(
-        StatusCode::OK,
-        &TokenRow {
-            token: &token,
-            csrf_token: web.csrf(),
-        },
-    ))
+    Ok(refresh())
 }

@@ -582,3 +582,42 @@ async fn the_members_are_paged_by_name() {
         want.reverse();
     }
 }
+
+/// FR-PRJ-024: the number of members and the owners of the projects given, and of no other.
+#[tokio::test]
+async fn fr_prj_024_members_are_counted_and_owners_listed_by_project() {
+    let env = Env::central().await;
+    let repo = ProjectRoleRepository::new(env.pool.clone());
+    let mut projects = Vec::new();
+    for name in ["a", "b", "c", "d"] {
+        projects.push(project(&env, name).await);
+    }
+    let mut users = Vec::new();
+    for subject in ["u1", "u2", "u3"] {
+        users.push(user(&env, subject).await);
+    }
+    for (project, user, role) in [
+        (0, 2, Role::Owner),
+        (0, 0, Role::Owner),
+        (0, 1, Role::Viewer),
+        (1, 1, Role::Member),
+        (3, 1, Role::Owner),
+    ] {
+        let role = NewProjectRole::new(projects[project], users[user], role);
+        repo.create(None, &S, &role).await.expect("create role");
+    }
+    let mut counts = repo
+        .count_members_of(None, &projects[..3])
+        .await
+        .expect("counts");
+    counts.sort_unstable();
+    assert_eq!(counts, [(projects[0], 3), (projects[1], 1)]);
+    let mut owners = repo
+        .list_owners_of(None, &projects[..3])
+        .await
+        .expect("owners");
+    owners.sort_unstable();
+    assert_eq!(owners, [(projects[0], users[0]), (projects[0], users[2])]);
+    assert_eq!(repo.count_members_of(None, &[]).await.expect("none"), []);
+    assert_eq!(repo.list_owners_of(None, &[]).await.expect("none"), []);
+}

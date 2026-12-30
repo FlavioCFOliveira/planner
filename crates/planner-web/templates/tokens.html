@@ -1,33 +1,62 @@
 {%- extends "layout.html" -%}
 {%- import "macros.html" as m -%}
 {%- block title %}CLI tokens - planner{% endblock -%}
-{%- block header %}
-<div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">Account</div>
-<h1 class="page-title">CLI tokens</h1>
-</div>
-</div>
-</div>
-</div>
-{%- endblock -%}
+{%- block nav %}{% let section = "tokens" %}{% include "nav_account.html" %}{% endblock -%}
+{%- block container %}container-fluid{% endblock -%}
 {%- block content %}
-{%- let csrf_token = caller.csrf_token.as_str() %}
-<p class="text-secondary">Tokens are created by logging in from the CLI: <code>planner auth login</code>, or <code>planner auth setup-token</code> for automation.</p>
-<div class="card">
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Id</th><th>Kind</th><th>DEVICE-ID</th><th>Issued (UTC)</th><th>Last use (UTC)</th><th>Expires (UTC)</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
-<tbody id="token-rows">
-{%- for token in page.items %}
-{% include "fragments/token_row.html" %}
-{%- endfor %}
-</tbody>
-</table>
+{#- The user's own active tokens, with the look of the Sprint list and without its bar (FR-AUTH-072 to
+    FR-AUTH-074; architecture.md, Lists of projects, boards and tokens). A token has no page: choosing
+    its row does nothing. -#}
+<h1 class="visually-hidden">CLI tokens</h1>
+<div class="board-topbar wi-list-topbar">
+<p class="m-0 text-secondary">Tokens are created by logging in from the CLI: <code>planner auth login</code>, or <code>planner auth setup-token</code> for automation.</p>
 </div>
+<section class="card wi-list" data-plan-list aria-label="CLI tokens">
+<ul class="wi-rows" id="token-rows">
+{%- for token in page.items %}
+{%- let id = token.id.get() %}
+<li class="wi-row" data-plan-row tabindex="0" aria-labelledby="token-row-{{ id }}-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="token-row-{{ id }}-title" data-card-title>{% call m::icon("key", "") %}{% endcall %}<span>Device {{+ token.deviceid.as_str() }}</span></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#{{ id }}</span>
+<span class="wi-row-item">Issued {{+ token.issueddt|utc_datetime }}</span>
+{%- if let Some(used) = token.last_use %}
+<span class="wi-row-item">Last use {{+ used|utc_datetime }}</span>
+{%- endif %}
+<span class="wi-row-item">Expires {{+ token.expiresdt|utc_datetime }}</span>
+</div>
+</div>
+<div class="wi-row-meta">
+<span class="wi-row-item"><span class="badge bg-secondary-lt">{{ token.kind.as_str() }}</span></span>
+<div class="btn-list plan-row-actions">
+{%- if token.can_revoke %}
+<button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-token-revoke-{{ id }}" aria-label="Revoke the token of device {{+ token.deviceid.as_str() }}">Revoke</button>
+{%- endif %}
+</div>
+</div>
+</div>
+</li>
+{%- endfor %}
+</ul>
+{%- if page.items.is_empty() %}
+<div class="empty" data-wi-empty>
+<p class="empty-title">No active tokens</p>
+</div>
+{%- endif %}
 {%- let block = self.block() %}
 {% call m::pagination(block) %}{% endcall %}
-</div>
+</section>
+{#- The confirm dialogs of the rows, outside the list, which is a container and would clip them. -#}
+{%- for token in page.items %}
+{%- if token.can_revoke %}
+{%- let id = token.id.get() %}
+{%- let effect = crate::templates::tokens::revoke_effect(token.kind) %}
+{% call m::dialog("token-revoke", id, "Revoke this token?", effect, "Revoke", "btn-danger") %}<p class="confirm-item">Device {{+ token.deviceid.as_str() +}} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-token-revoke-{{ id }}-form" hx-post="/tokens/{{ id }}/revoke" hx-swap="none"><input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}"></form>{% endcall %}
+{%- endif %}
+{%- endfor %}
 {%- endblock %}
+{#- No drawer of a Work Item on this page. -#}
+{%- block drawer %}{% endblock %}

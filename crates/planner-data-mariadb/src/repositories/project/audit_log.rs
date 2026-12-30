@@ -1,11 +1,14 @@
 //! `ProjectAuditLogRepository`: `planner_<project>`.`audit_log` (R C). No update or delete
 //! exists (FR-AUD-006, LA5).
 
+use std::fmt::Write as _;
+
 use planner_data::capabilities::{ICreateRepository, IReadRepository, IRepository};
 use planner_data::error::DataError;
 use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::query::{AuditQuery, AuditSearch};
 use planner_data::repositories::{
-    ActivityFilter, ActivityKey, ActivityPage, AuditPage, IProjectAuditLogRepository,
+    ActionCounts, ActivityFilter, ActivityKey, ActivityPage, AuditPage, IProjectAuditLogRepository,
     ProjectAuditLogFilter, WorkItemEnds,
 };
 use planner_domain::entities::{AuditEntry, NewAuditEntry};
@@ -18,8 +21,9 @@ use super::mapping::{self, Tx, run};
 use crate::backend::MariaDb;
 use crate::pool::RuntimePool;
 use crate::repositories::audit_changes;
+use crate::repositories::audit_counts;
 use crate::repositories::base::project::audit_log as base;
-use crate::repositories::base::{in_snapshot, known_total, project_database, total};
+use crate::repositories::base::{in_snapshot, project_database, total};
 use crate::validation;
 
 const TABLE: &str = "audit_log";
@@ -49,6 +53,110 @@ fn activity_comments(db: &str) -> String {
         "SELECT CAST(1 AS UNSIGNED) AS `part`, c.`id` AS `id`, c.`createddt` AS `second` \
          FROM {db}.`comments` AS c WHERE c.`work_item_id` = ?"
     )
+}
+
+/// The condition of the free text `search` of the log, for the index that serves it (D36):
+/// `ix_audit_log_entity` with every entity named, or `ix_audit_log_user`. The values are numbers,
+/// written in the text; a list of users can be longer than the 65,535 parameters of a statement.
+fn found_by(search: &AuditSearch) -> String {
+    match search {
+        AuditSearch::Object(id) => format!(
+            "a.`entity` IN ('{}') AND a.`entityid` = {}",
+            ProjectAuditEntity::LITERALS.join("', '"),
+            id
+        ),
+        AuditSearch::Users(users) if !users.is_empty() => {
+            let mut condition = String::from("a.`user_id` IN (");
+            for (i, user) in users.iter().enumerate() {
+                if i > 0 {
+                    condition.push(',');
+                }
+                // Writing to a `String` cannot fail.
+                let _ = write!(condition, "{}", user.get());
+            }
+            condition.push(')');
+            condition
+        }
+        AuditSearch::Users(_) | AuditSearch::Nothing => "FALSE".to_owned(),
+    }
+}
+
+/// The condition of the dates of `query`, both included, `None` without any (D36). `createddt` holds
+/// milliseconds, so a day ends at its last one.
+fn dated(query: &AuditQuery) -> Option<String> {
+    let from = query
+        .from
+        .map(|date| format!("a.`createddt` >= '{} 00:00:00'", date.format()));
+    let to = query
+        .to
+        .map(|date| format!("a.`createddt` <= '{} 23:59:59.999'", date.format()));
+    match (from, to) {
+        (Some(from), Some(to)) => Some(format!("{from} AND {to}")),
+        (from, to) => from.or(to),
+    }
+}
+
+/// The index that holds every column of the conditions of a `query` with dates (D36); `None` without
+/// dates, and for the entries of one object, which are few.
+fn dated_index(query: &AuditQuery) -> Option<&'static str> {
+    query.from.or(query.to)?;
+    match query.search {
+        None => Some("ix_audit_log_date"),
+        Some(AuditSearch::Users(_)) => Some("ix_audit_log_user"),
+        Some(AuditSearch::Object(_) | AuditSearch::Nothing) => None,
+    }
+}
+
+/// The number of entries of each action, among those that `condition` selects.
+async fn counts_by_action(
+    tx: &mut Tx<'_>,
+    db: &str,
+    condition: &str,
+) -> Result<ActionCounts, DataError> {
+    let rows: Vec<(String, u64)> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT a.`action`, CAST(COUNT(*) AS UNSIGNED) FROM {db}.`audit_log` AS a \
+         WHERE {condition} GROUP BY a.`action`"
+    )))
+    .persistent(false)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(crate::error_map::map_error)?;
+    let mut counts = ActionCounts::default();
+    for (literal, entries) in rows {
+        let action = AuditAction::from_literal(&literal)
+            .ok_or_else(|| mapping::unknown_literal(TABLE, "action", &literal))?;
+        audit_counts::add(&mut counts, action, entries)?;
+    }
+    Ok(counts)
+}
+
+/// The number of entries of each action of the whole log, and how many of them were read: the
+/// stored counts, and the entries after them, which the primary key gives, on one snapshot. An
+/// entry is never deleted, so the sums are exact (D34, D37).
+async fn counts_of_all(tx: &mut Tx<'_>, db: &str) -> Result<(ActionCounts, u32), DataError> {
+    let (upto, create, modify, delete): (u32, u32, u32, u32) = sqlx::query_as(AssertSqlSafe(
+        format!(
+            "SELECT `upto_id`, `create_entries`, `modify_entries`, `delete_entries` FROM {db}.`audit_checkpoint` \
+             WHERE `id` = 1"
+        ),
+    ))
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(crate::error_map::map_error)?;
+    let after = counts_by_action(tx, db, &format!("a.`id` > {upto}")).await?;
+    let mut counts = ActionCounts {
+        create,
+        modify,
+        delete,
+    };
+    for (action, entries) in [
+        (AuditAction::Create, after.create),
+        (AuditAction::Modify, after.modify),
+        (AuditAction::Delete, after.delete),
+    ] {
+        audit_counts::add(&mut counts, action, entries.into())?;
+    }
+    Ok((counts, audit_counts::under(after, None)?))
 }
 
 /// The MariaDB `IProjectAuditLogRepository` (LA2).
@@ -148,7 +256,10 @@ impl IReadRepository<MariaDb> for ProjectAuditLogRepository {
         _filter: &ProjectAuditLogFilter,
         page: &PageRequest,
     ) -> Result<Page<AuditEntry<ProjectAuditEntity>>, DataError> {
-        Ok(self.page(tx, scope, page).await?.page)
+        Ok(self
+            .page(tx, scope, &AuditQuery::default(), page)
+            .await?
+            .page)
     }
 
     async fn list_all(
@@ -251,44 +362,68 @@ impl IProjectAuditLogRepository<MariaDb> for ProjectAuditLogRepository {
         &self,
         tx: Option<&mut Tx<'_>>,
         project: &ProjectName,
+        query: &AuditQuery,
         page: &PageRequest,
-    ) -> Result<AuditPage, DataError> {
+    ) -> Result<AuditPage<ProjectAuditEntity>, DataError> {
         validation::check_limit(&validation::project::AUDIT_LOG, page.limit)?;
         let db = project_database(project);
         let order = match page.order {
             Order::Asc => "ASC",
             Order::Desc => "DESC",
         };
+        let found: Vec<String> = [query.search.as_ref().map(found_by), dated(query)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let of_action = query
+            .action
+            .map(|action| format!("a.`action` = '{}'", action.as_str()));
+        let conditions: Vec<&str> = found
+            .iter()
+            .chain(of_action.as_ref())
+            .map(String::as_str)
+            .collect();
+        let condition = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {} ", conditions.join(" AND "))
+        };
+        let statement = match dated_index(query) {
+            None => format!(
+                "SELECT {COLUMNS} FROM {db}.`audit_log` AS a {condition}\
+                 ORDER BY `id` {order} LIMIT ? OFFSET ?"
+            ),
+            // The ids come from the index alone, and only then the rows. Without the index named,
+            // the optimiser reads the primary key from one end of the log to the dates asked for.
+            Some(index) => format!(
+                "SELECT {COLUMNS} FROM (SELECT a.`id` AS `k` \
+                 FROM {db}.`audit_log` AS a FORCE INDEX (`{index}`) {condition}\
+                 ORDER BY a.`id` {order} LIMIT ? OFFSET ?) AS p \
+                 JOIN {db}.`audit_log` ON `id` = p.`k` ORDER BY `id` {order}"
+            ),
+        };
         in_snapshot!(tx, self.pool, |tx| {
-            let rows: Vec<base::Row> = sqlx::query_as(AssertSqlSafe(format!(
-                "SELECT {COLUMNS} FROM {db}.`audit_log` ORDER BY `id` {order} LIMIT ? OFFSET ?"
-            )))
-            .bind(page.limit)
-            .bind(page.offset)
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(crate::error_map::map_error)?;
-            let (all, counted) = if let Some(total) = known_total(page, rows.len()) {
-                (total, 0)
-            } else {
-                // The entries stored as counted, and those after them, which the primary key gives,
-                // on the snapshot of the page: an entry is never deleted, so the sum is exact (D34).
-                let (stored, after) = sqlx::query_as::<_, (u32, u64)>(AssertSqlSafe(format!(
-                    "SELECT c.`entries`, (SELECT CAST(COUNT(*) AS UNSIGNED) \
-                     FROM {db}.`audit_log` AS a WHERE a.`id` > c.`upto_id`) \
-                     FROM {db}.`audit_checkpoint` AS c WHERE c.`id` = 1"
-                )))
-                .fetch_one(&mut **tx)
+            // A text with a list of users or dates is prepared each time: it is almost never the
+            // same.
+            let rows: Vec<base::Row> = sqlx::query_as(AssertSqlSafe(statement))
+                .persistent(found.is_empty())
+                .bind(page.limit)
+                .bind(page.offset)
+                .fetch_all(&mut **tx)
                 .await
                 .map_err(crate::error_map::map_error)?;
-                (u64::from(stored).saturating_add(after), after)
+            let (counts, counted) = if found.is_empty() {
+                counts_of_all(tx, &db).await?
+            } else {
+                (counts_by_action(tx, &db, &found.join(" AND ")).await?, 0)
             };
             Ok(AuditPage {
                 page: Page {
                     items: rows.iter().map(entity).collect::<Result<_, _>>()?,
-                    total: total(all)?,
+                    total: audit_counts::under(counts, query.action)?,
                 },
-                counted: total(counted)?,
+                counts,
+                counted,
             })
         })
     }
@@ -329,10 +464,12 @@ impl IProjectAuditLogRepository<MariaDb> for ProjectAuditLogRepository {
             return Ok(false);
         }
         // Counted before the `UPDATE`, which would lock the entries it read.
-        let entries: u64 = run!(
-            sqlx::query_scalar(AssertSqlSafe(format!(
-                "SELECT CAST(COUNT(*) AS UNSIGNED) FROM {db}.`audit_log` \
-                 WHERE `id` > ? AND `id` <= ?"
+        let (create, modify, delete): (u64, u64, u64) = run!(
+            sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT CAST(COUNT(IF(`action` = 'create', 1, NULL)) AS UNSIGNED), \
+                 CAST(COUNT(IF(`action` = 'modify', 1, NULL)) AS UNSIGNED), \
+                 CAST(COUNT(IF(`action` = 'delete', 1, NULL)) AS UNSIGNED) \
+                 FROM {db}.`audit_log` WHERE `id` > ? AND `id` <= ?"
             )))
             .bind(from)
             .bind(upto.get()),
@@ -343,11 +480,15 @@ impl IProjectAuditLogRepository<MariaDb> for ProjectAuditLogRepository {
         // Only from the point the count started at, so that two calls at once do not add twice.
         let done = run!(
             sqlx::query(AssertSqlSafe(format!(
-                "UPDATE {db}.`audit_checkpoint` SET `upto_id` = ?, `entries` = `entries` + ? \
+                "UPDATE {db}.`audit_checkpoint` SET `upto_id` = ?, `entries` = `entries` + ?, \
+                 `create_entries` = `create_entries` + ?, `modify_entries` = `modify_entries` + ?, `delete_entries` = `delete_entries` + ? \
                  WHERE `id` = 1 AND `upto_id` = ?"
             )))
             .bind(upto.get())
-            .bind(entries)
+            .bind(create + modify + delete)
+            .bind(create)
+            .bind(modify)
+            .bind(delete)
             .bind(from),
             execute,
             tx,
@@ -446,7 +587,7 @@ impl IProjectAuditLogRepository<MariaDb> for ProjectAuditLogRepository {
         wiid: WorkItemId,
     ) -> Result<WorkItemEnds, DataError> {
         // `ix_audit_log_entity` (entity, entityid): the entries of one Work Item. Forced, since
-        // for the newest one the optimiser prefers `ix_audit_log_createddt` read backwards,
+        // for the newest one the optimiser prefers `ix_audit_log_date` read backwards,
         // which walks the log of the whole project down to the Work Item's last change. An entry never
         // changes and the `create` entry is the first, so two statements need no snapshot.
         let db = project_database(project);

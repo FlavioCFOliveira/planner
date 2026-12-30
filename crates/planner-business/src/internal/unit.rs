@@ -14,7 +14,7 @@ use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::ResultPage;
 use planner_business_contracts::error::BusinessError;
 use planner_data::backend::IDataBackend;
-use planner_data::page::Page;
+use planner_data::page::{Order, Page};
 use planner_data::source::IDataSource;
 use planner_domain::ids::UserId;
 use planner_domain::values::ProjectName;
@@ -248,6 +248,25 @@ where
             .write_project::<B, P::AuditLog>(tx, repositories.audit_log(), project)
             .await
     }
+}
+
+/// The page `request` of `items`, a whole list already in ascending order: the interval
+/// `[offset, offset + limit)` of the list, reversed with `desc`, and its total (web-api.md
+/// Project listing).
+#[must_use]
+pub fn listing_page<T>(mut items: Vec<T>, request: &PageAsked) -> ResultPage<T> {
+    if request.order == Order::Desc {
+        items.reverse();
+    }
+    let page = Page {
+        total: u32::try_from(items.len()).unwrap_or(u32::MAX),
+        items: items
+            .into_iter()
+            .skip(usize::try_from(request.offset).unwrap_or(usize::MAX))
+            .take(usize::from(request.limit))
+            .collect(),
+    };
+    result_page(page, request, |item| item)
 }
 
 /// The output page of a data-layer page read with `request`, its items mapped by `map`.

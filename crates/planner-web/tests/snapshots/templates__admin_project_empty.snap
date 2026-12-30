@@ -1,0 +1,167 @@
+---
+source: crates/planner-web/tests/templates.rs
+expression: "html::normalise(&out)"
+---
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="csrf-token" content="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+<meta name="htmx-config" content="includeIndicatorCSS:false,defaultSettleDelay:0">
+<title>demo (administration) - planner</title><link rel="stylesheet" href="/static/tabler-1.8.0.min.HASH.css"><link rel="stylesheet" href="/static/planner.HASH.css"><script src="/static/htmx-4.0.2.min.HASH.js" defer></script><script src="/static/Sortable-1.15.7.min.HASH.js" defer></script><script src="/static/tabler-1.8.0.min.HASH.js" defer></script><script src="/static/planner.HASH.js" defer></script></head>
+<body hx-headers:inherited='{"X-CSRF-Token": "dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM"}' data-user="1">
+<a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+<div class="page">
+<header class="navbar navbar-expand-md d-print-none" data-focus-hide>
+<div class="container-xl">
+<button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle primary navigation">
+<span class="navbar-toggler-icon"></span>
+</button>
+<div class="navbar-brand navbar-brand-autodark pe-0 pe-md-3">
+<a href="/">planner</a>
+</div>
+<div class="navbar-nav flex-row order-md-last"><div class="nav-item dropdown me-3">
+<a href="#" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-label="Switch project" aria-expanded="false"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">Projects</span></a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-scrollable"><a class="dropdown-item" href="/projects">All projects</a>
+</div>
+</div><div class="nav-item dropdown"><a href="#" class="nav-link d-flex lh-1 p-0 px-2" data-bs-toggle="dropdown" aria-label="Open user menu"><span class="avatar avatar-sm" id="header-avatar" data-photo="/users/1/photo?v=" data-version=""><span class="icon ti ti-user" aria-hidden="true"></span></span><div class="d-none d-xl-block ps-2">
+<div><span class="user">User #1</span></div></div>
+</a>
+<div class="dropdown-menu dropdown-menu-end dropdown-menu-arrow">
+<a class="dropdown-item" href="/profile"><span class="icon ti ti-user dropdown-item-icon" aria-hidden="true"></span>Profile</a>
+<a class="dropdown-item" href="/tokens"><span class="icon ti ti-key dropdown-item-icon" aria-hidden="true"></span>CLI tokens</a>
+<div class="dropdown-divider"></div>
+<button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#confirm-signout-session"><span class="icon ti ti-logout dropdown-item-icon" aria-hidden="true"></span>Sign out</button>
+</div>
+</div>
+</div>
+</div>
+</header>
+<div class="navbar-expand-md" data-focus-hide>
+<div class="collapse navbar-collapse" id="navbar-menu">
+<div class="navbar">
+<div class="container-xl">
+<div class="row flex-column flex-md-row flex-fill align-items-center">
+<div class="col">
+<nav aria-label="Primary" class="nav-overflow" data-bs-toggle="nav-overflow">
+<ul class="navbar-nav"><li class="nav-item active">
+<a class="nav-link" href="/admin/projects" aria-current="page"><span class="nav-link-icon"><span class="icon ti ti-folders" aria-hidden="true"></span></span><span class="nav-link-title">Projects</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/admin/users"><span class="nav-link-icon"><span class="icon ti ti-users" aria-hidden="true"></span></span><span class="nav-link-title">Users</span></a>
+</li>
+<li class="nav-item">
+<a class="nav-link" href="/admin/audit"><span class="nav-link-icon"><span class="icon ti ti-history" aria-hidden="true"></span></span><span class="nav-link-title">Audit log</span></a>
+</li></ul>
+</nav>
+</div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="page-wrapper">
+<main id="content" class="d-flex flex-column flex-fill"><div class="page-body">
+<div class="container-fluid">
+<div id="errors" tabindex="-1"></div><div class="admin-project">
+<div class="admin-project-header">
+<div>
+<div class="page-pretitle">Project</div>
+<h1 class="page-title">demo</h1>
+<div class="text-secondary">#5 · The name and the id of a project cannot be changed.</div>
+</div>
+<div class="btn-list">
+<a class="btn" href="/projects/demo"><span class="icon ti ti-home" aria-hidden="true"></span>Open project</a>
+<button type="button" class="btn btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-project-delete-5">Delete</button>
+</div>
+</div>
+<div class="mb-3"><div class="card project-desc">
+<div class="card-header">
+<h2 class="card-title">Description</h2></div>
+<div class="card-body"><p class="text-secondary mb-0">No description.</p></div>
+</div></div>
+<div id="project-dialog-slot" data-dialog-slot></div>
+<h2 class="h3 mb-2">Members</h2>
+<div class="board-topbar wi-list-topbar">
+<nav class="wi-list-states" aria-label="Role" data-wi-states><a class="btn" href="/admin/projects/demo?role=owner">Owner <span class="badge">0</span></a><a class="btn" href="/admin/projects/demo?role=member">Member <span class="badge">0</span></a><a class="btn" href="/admin/projects/demo?role=viewer">Viewer <span class="badge">0</span></a><a class="btn active" href="/admin/projects/demo" aria-current="page">All <span class="badge">0</span></a></nav><form novalidate class="filter-bar" method="get" action="/admin/projects/demo" data-filter-bar>
+<div class="form-control filter-bar-box"><span class="icon ti ti-search" aria-hidden="true"></span><span class="filter-tokens" data-filter-tokens></span>
+<span class="tag filter-token filter-token-pending" data-filter-pending hidden><span class="filter-token-field" data-filter-pending-field></span><span class="filter-token-op" data-filter-pending-op></span></span>
+<input type="text" class="filter-bar-input" name="search" value="" data-filter-input role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="filter-menu" aria-label="Search or filter results" autocomplete="off" placeholder="Search or filter results">
+<div class="dropdown-menu filter-bar-menu" id="filter-menu" role="listbox" data-filter-menu></div></div>
+<a class="btn btn-icon" href="/admin/projects/demo" aria-label="Clear filter"><span class="icon ti ti-x" aria-hidden="true"></span></a>
+<button type="submit" class="btn"><span class="icon ti ti-filter" aria-hidden="true"></span>Filter</button>
+<button type="reset" class="btn">Cancel</button>
+</form><div class="btn-list"><a class="btn" data-wi-order="asc" href="/admin/projects/demo?order=desc" aria-label="Order: name A to Z. Show name Z to A"><span class="icon ti ti-chevron-down" aria-hidden="true"></span>Name A to Z</a></div>
+</div><template data-filter-step="field"><h6 class="dropdown-header">Filter by</h6><button type="button" class="dropdown-item" data-filter-field="role" data-filter-label="Role"><span class="icon ti ti-users me-2" aria-hidden="true"></span>Role</button></template><template data-filter-step="op" data-filter-for="role"><h6 class="dropdown-header">Role</h6><button type="button" class="dropdown-item" data-filter-op="eq" data-filter-label="="><span class="filter-token-op me-2">=</span>is</button></template><template data-filter-step="value" data-filter-for="role"><button type="button" class="dropdown-item" data-filter-value="owner" data-filter-key="role" data-filter-single><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">Role</span><span class="filter-token-op">=</span><span class="filter-token-value">owner</span><input type="hidden" name="role" value="owner"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter Role = owner"></button></span></template>owner</button><button type="button" class="dropdown-item" data-filter-value="member" data-filter-key="role" data-filter-single><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">Role</span><span class="filter-token-op">=</span><span class="filter-token-value">member</span><input type="hidden" name="role" value="member"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter Role = member"></button></span></template>member</button><button type="button" class="dropdown-item" data-filter-value="viewer" data-filter-key="role" data-filter-single><template data-filter-token><span class="tag filter-token" data-filter-token><span class="filter-token-field">Role</span><span class="filter-token-op">=</span><span class="filter-token-value">viewer</span><input type="hidden" name="role" value="viewer"><button type="button" class="btn-close" data-filter-remove aria-label="Remove filter Role = viewer"></button></span></template>viewer</button></template><section class="card wi-list" data-plan-list aria-label="Members">
+<ul class="wi-rows" id="member-rows"></ul><div class="card-footer d-flex flex-wrap align-items-center justify-content-end gap-2">
+<p class="m-0 me-auto text-secondary">0 records, 0 pages</p>
+<nav aria-label="Pagination">
+<ul class="pagination flex-wrap justify-content-end"><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Previous page"><span class="icon ti ti-chevron-left" aria-hidden="true"></span></a></li><li class="page-item disabled"><a class="page-link" role="link" tabindex="-1" aria-disabled="true" aria-label="Next page"><span class="icon ti ti-chevron-right" aria-hidden="true"></span></a></li></ul>
+</nav>
+<div class="dropup">
+<button type="button" class="btn dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="50 per page, Pagination">50 per page</button>
+<div class="dropdown-menu dropdown-menu-end"><a class="dropdown-item active" data-page-size href="/admin/projects/demo?limit=50" aria-current="true">50</a><a class="dropdown-item" data-page-size href="/admin/projects/demo?limit=100">100</a><a class="dropdown-item" data-page-size href="/admin/projects/demo?limit=500">500</a><a class="dropdown-item" data-page-size href="/admin/projects/demo?limit=1000">1000</a></div>
+</div>
+</div></section></div><div class="modal modal-blur fade" id="confirm-project-delete-5" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-project-delete-5-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-project-delete-5-title">Delete this project?</h3><div class="text-secondary">Its Work Items, boards, comments and audit log are deleted, and its members lose their roles in it. This cannot be undone.</div><p class="confirm-item">demo <span class="text-secondary">#5</span></p>
+<form novalidate id="confirm-project-delete-5-form" hx-delete="/admin/projects/demo" hx-swap="none"></form></div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-project-delete-5-form" class="btn btn-danger w-100">Delete</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></div>
+</div>
+</main>
+</div>
+</div><div class="modal modal-blur fade" id="confirm-signout-session" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-signout-session-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-signout-session-title">Sign out?</h3>
+<div class="text-secondary">Your session on this browser ends.</div>
+<form novalidate id="confirm-signout-session-form" method="post" action="/auth/logout">
+<input type="hidden" name="csrf_token" value="dGVzdC1jc3JmLXRva2VuLWZvci10ZW1wbGF0ZXM">
+</form>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Cancel</button></div>
+<div class="col"><button type="submit" form="confirm-signout-session-form" class="btn btn-primary w-100">Sign out</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div><div class="modal modal-blur fade" id="confirm-panel-discard" data-panel-discard tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="confirm-panel-discard-title" aria-hidden="true">
+<div class="modal-dialog modal-sm modal-dialog-centered">
+<div class="modal-content">
+<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="modal-body text-center py-4">
+<h3 id="confirm-panel-discard-title">Discard unsaved text?</h3>
+<div class="text-secondary">This browser could not keep a draft. The text you did not save will be lost.</div>
+</div>
+<div class="modal-footer">
+<div class="w-100">
+<div class="row">
+<div class="col"><button type="button" data-bs-dismiss="modal" class="btn w-100">Keep editing</button></div>
+<div class="col"><button type="button" class="btn btn-danger w-100" data-panel-discard-confirm>Discard</button></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>

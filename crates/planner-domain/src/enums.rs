@@ -234,6 +234,24 @@ impl TagType {
 }
 
 literal_enum! {
+    /// State of a user, which its `is_deactivated` gives (FR-IDN-010): [`User::state`].
+    ///
+    /// [`User::state`]: crate::entities::User::state
+    UserState {
+        Active => "active",
+        Deactivated => "deactivated",
+    }
+}
+
+impl UserState {
+    /// Whether a user in this state is deactivated: how the storage tells the states apart.
+    #[must_use]
+    pub const fn is_deactivated(self) -> bool {
+        matches!(self, Self::Deactivated)
+    }
+}
+
+literal_enum! {
     /// Project role of a user (FR-ACC-002, BR-ACC-001).
     Role {
         Owner => "owner",

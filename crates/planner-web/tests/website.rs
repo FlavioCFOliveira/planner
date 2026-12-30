@@ -76,7 +76,7 @@ enum Shape {
 /// Every W7 `GET` route: path, shape, a key text of its rendered fixture, paged (it shows a
 /// pagination block).
 const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
-    ("/projects", Shape::Page, "website", false),
+    ("/projects", Shape::Page, "website", true),
     ("/projects/demo", Shape::Page, "The planner project.", false),
     (
         "/projects/demo/edit",
@@ -235,7 +235,7 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
     (
         "/projects/demo/boards",
         Shape::Page,
-        "id=\"board-list\"",
+        "id=\"board-rows\"",
         true,
     ),
     (
@@ -330,9 +330,22 @@ const GET_ROUTES: &[(&str, Shape, &str, bool)] = &[
         true,
     ),
     (
+        "/admin/projects/demo",
+        Shape::Page,
+        "id=\"member-rows\"",
+        true,
+    ),
+    // A project may have the name `new` (FR-PRJ-036).
+    (
         "/admin/projects/new",
+        Shape::Page,
+        "id=\"member-rows\"",
+        true,
+    ),
+    (
+        "/admin/new-project",
         Shape::Fragment,
-        "id=\"admin-project-name\"",
+        "id=\"project-add-name\"",
         false,
     ),
     (
@@ -562,7 +575,8 @@ async fn a_flag_set_false_hides_its_control() {
 // ---------------------------------------------------------------------------------------------
 
 /// The list pages with a `page` parameter: path, the parameters every page link carries.
-const LIST_PAGES: [(&str, &str); 11] = [
+const LIST_PAGES: [(&str, &str); 13] = [
+    ("/projects", ""),
     ("/projects/demo/workitems", ""),
     ("/projects/demo/tags", ""),
     ("/projects/demo/sprints", ""),
@@ -574,6 +588,7 @@ const LIST_PAGES: [(&str, &str); 11] = [
     ("/tokens", ""),
     ("/admin/users", ""),
     ("/admin/projects", ""),
+    ("/admin/projects/demo", ""),
 ];
 
 /// The order `desc`, as the business layer gives it back with a page asked for in it.
@@ -616,13 +631,18 @@ fn list_of(app: &App, path: &str, total: u32, order: Option<ListOrder>) {
         "/projects/demo/tags" => answer!(s.tags().list_tags, list w.tags),
         "/projects/demo/sprints" => answer!(s.sprints().list_sprints, list w.sprints),
         "/projects/demo/releases" => answer!(s.releases().list_releases, list w.releases),
-        "/projects/demo/members" => answer!(s.access().list_members, list w.members),
-        "/projects/demo/boards" => answer!(s.boards().list_boards, w.boards),
-        "/projects/demo/audit" => answer!(s.audit().project_audit, w.project_audit),
-        "/admin/audit" => answer!(s.audit().platform_audit, w.platform_audit),
+        "/projects/demo/members" | "/admin/projects/demo" => {
+            answer!(s.access().list_members, list w.members);
+        }
+        "/projects/demo/boards" => answer!(s.boards().list_boards, list w.boards),
+        "/projects/demo/audit" => answer!(s.audit().project_audit, list w.project_audit),
+        "/admin/audit" => answer!(s.audit().platform_audit, list w.platform_audit),
         "/tokens" => answer!(s.authentication().list_tokens, w.tokens),
-        "/admin/users" => answer!(s.identity().list_users, w.admin_users),
-        "/admin/projects" => answer!(s.projects().list_projects, w.projects),
+        "/admin/users" => answer!(s.identity().list_users, list w.admin_users),
+        "/admin/projects" => {
+            answer!(s.projects().administered_projects, list w.administered);
+        }
+        "/projects" => answer!(s.projects().list_projects, list w.projects),
         other => panic!("{other} is not a list page"),
     }
 }
@@ -635,13 +655,16 @@ fn list_input(app: &App, path: &str) -> PageInput {
         "/projects/demo/tags" => s.tags().list_tags.calls()[0].2.page.clone(),
         "/projects/demo/sprints" => s.sprints().list_sprints.calls()[0].2.page.clone(),
         "/projects/demo/releases" => s.releases().list_releases.calls()[0].2.page.clone(),
-        "/projects/demo/members" => s.access().list_members.calls()[0].2.page.clone(),
-        "/projects/demo/boards" => s.boards().list_boards.calls()[0].2.clone(),
-        "/projects/demo/audit" => s.audit().project_audit.calls()[0].2.clone(),
-        "/admin/audit" => s.audit().platform_audit.calls()[0].1.clone(),
+        "/projects/demo/members" | "/admin/projects/demo" => {
+            s.access().list_members.calls()[0].2.page.clone()
+        }
+        "/projects/demo/boards" => s.boards().list_boards.calls()[0].2.page.clone(),
+        "/projects/demo/audit" => s.audit().project_audit.calls()[0].2.page.clone(),
+        "/admin/audit" => s.audit().platform_audit.calls()[0].1.page.clone(),
         "/tokens" => s.authentication().list_tokens.calls()[0].1.clone(),
-        "/admin/users" => s.identity().list_users.calls()[0].1.clone(),
-        "/admin/projects" => s.projects().list_projects.calls()[0].1.clone(),
+        "/admin/users" => s.identity().list_users.calls()[0].1.page.clone(),
+        "/admin/projects" => s.projects().administered_projects.calls()[0].1.page.clone(),
+        "/projects" => s.projects().list_projects.calls()[0].1.page.clone(),
         other => panic!("{other} is not a list page"),
     }
 }
@@ -663,11 +686,15 @@ fn attribute(name: &str, address: &str) -> String {
 
 /// FR-PLT-030: page 2 of every list is asked for by its number, in the order of the
 /// address, and its links keep the parameters of the list, page 1 carrying no `page`; an htmx
-/// request gets the same full page.
+/// request gets the same full page, but from an audit log, which it asks for the address to open
+/// (FR-AUD-031).
 #[tokio::test]
 async fn fr_plt_030_page_2_of_every_list() {
     for (path, kept) in LIST_PAGES {
         for (order, htmx) in [("", false), ("order=desc", false), ("order=desc", true)] {
+            if htmx && path.ends_with("/audit") {
+                continue;
+            }
             let app = App::scripted();
             list_of(&app, path, 120, desc_when(!order.is_empty()));
             let uri = with_query(path, &[kept, order, "page=2"]);
@@ -1433,7 +1460,6 @@ async fn a_write_in_a_list_reloads_the_page_shown() {
         ("/projects/demo/sprints/3", "/projects/demo/sprints"),
         ("/projects/demo/releases/1", "/projects/demo/releases"),
         ("/projects/demo/members/3", "/projects/demo/members"),
-        ("/admin/projects/demo", "/admin/projects"),
     ] {
         for (current, refreshed) in [
             (format!("{ORIGIN}{list}?order=desc&page=2"), Some("true")),
@@ -1878,27 +1904,27 @@ async fn fr_plt_033_a_column_loads_by_offset() {
     assert_no_operation(&app.services, uri);
 }
 
-/// FR-AUD-012: both audit logs keep their order switch, which opens page 1.
+/// FR-AUD-028: the order control of both audit logs shows the order that the business layer applied,
+/// which an address without one does not state, and asks for the other one, at page 1.
 #[tokio::test]
-async fn the_audit_pages_keep_the_order_switch() {
+async fn fr_aud_028_the_audit_logs_show_the_order_applied() {
     for (path, first_row) in [
         ("/projects/demo/audit", "created work item #123"),
         ("/admin/audit", "created project #1"),
     ] {
-        let app = App::scripted();
-        list_of(&app, path, 120, None);
-        let response = app
-            .send(Req::get(&format!("{path}?order=desc&page=2")).session())
-            .await;
-        assert_html(&response, StatusCode::OK, path);
-        let text = response.text();
-        for part in [
-            format!("href=\"{path}?order=asc\">Oldest first</a>"),
-            format!("href=\"{path}?order=desc\">Newest first</a>"),
-            "<tbody id=\"audit-rows\">".to_owned(),
-            first_row.to_owned(),
-        ] {
-            assert!(text.contains(&part), "{path}: {part}: {text}");
+        for query in ["", "?order=desc&page=2"] {
+            let app = App::scripted();
+            list_of(&app, path, 120, desc_when(!query.is_empty()));
+            let uri = format!("{path}{query}");
+            let response = app.send(Req::get(&uri).session()).await;
+            assert_html(&response, StatusCode::OK, &uri);
+            let text = response.text();
+            let control = format!(
+                "data-wi-order=\"desc\" {}",
+                attribute("href", &format!("{path}?order=asc"))
+            );
+            assert!(text.contains(&control), "{uri}: {control}: {text}");
+            assert!(text.contains(first_row), "{uri}: {text}");
         }
     }
 }
@@ -2321,15 +2347,9 @@ fn write_routes() -> Vec<Write> {
                 s.authentication().consent.push_err(e);
             },
         ),
-        w(
-            Method::POST,
-            "/tokens/5/revoke",
-            "",
-            Fragment("Ab3dEf6hIj9kLm2nOp5qRs8t"),
-            |s, e| {
-                s.authentication().revoke_token.push_err(e);
-            },
-        ),
+        w(Method::POST, "/tokens/5/revoke", "", Refresh, |s, e| {
+            s.authentication().revoke_token.push_err(e);
+        }),
         w(
             Method::POST,
             "/admin/projects",
@@ -2379,7 +2399,7 @@ fn write_routes() -> Vec<Write> {
             Method::POST,
             "/admin/users/3/deactivate",
             "",
-            Fragment("Rui Costa"),
+            Refresh,
             |s, e| {
                 s.identity().deactivate_user.push_err(e);
             },
@@ -2388,25 +2408,19 @@ fn write_routes() -> Vec<Write> {
             Method::POST,
             "/admin/users/3/reactivate",
             "",
-            Fragment("Rui Costa"),
+            Refresh,
             |s, e| {
                 s.identity().reactivate_user.push_err(e);
             },
         ),
-        w(
-            Method::PUT,
-            "/admin/users/3/admin",
-            "",
-            Fragment("Rui Costa"),
-            |s, e| {
-                s.access().grant_admin.push_err(e);
-            },
-        ),
+        w(Method::PUT, "/admin/users/3/admin", "", Refresh, |s, e| {
+            s.access().grant_admin.push_err(e);
+        }),
         w(
             Method::DELETE,
             "/admin/users/3/admin",
             "",
-            Fragment("Rui Costa"),
+            Refresh,
             |s, e| {
                 s.access().remove_admin.push_err(e);
             },
@@ -3735,21 +3749,21 @@ async fn a_number_field_that_does_not_parse_is_invalid_request() {
         assert!(response.text().contains("INVALID_REQUEST"));
         assert_no_operation(&app.services, "");
     }
-    // A list page takes no name it does not have (D24 of the layer audit), an `offset` included, and
+    // A list page without a filter takes no name it does not have (D24 of the layer audit), an `offset` included, and
     // none twice; without a `limit` it gives none: the default is the business layer's.
     for query in ["offset=10", "bogus=1", "page=1&page=2", "limit=1&limit=2"] {
         let app = App::scripted();
         let response = app
-            .send(Req::get(&format!("/admin/projects?{query}")).session())
+            .send(Req::get(&format!("/tokens?{query}")).session())
             .await;
         assert_html(&response, StatusCode::BAD_REQUEST, query);
         assert!(response.text().contains("INVALID_REQUEST"), "{query}");
         assert_no_operation(&app.services, query);
     }
     let app = App::scripted();
-    app.send(Req::get("/admin/projects").session()).await;
+    app.send(Req::get("/tokens").session()).await;
     assert_eq!(
-        app.services.projects().list_projects.calls()[0].1.limit,
+        app.services.authentication().list_tokens.calls()[0].1.limit,
         None
     );
 }
@@ -4311,7 +4325,7 @@ const NOT_PAGE_ROUTES: &[&str] = &[
     "/profile/edit",
     "/oauth/authorize",
     "/oauth/result",
-    "/admin/projects/new",
+    "/admin/new-project",
     "/admin/user-search",
     "/admin/users/{id}/edit",
 ];
@@ -4470,6 +4484,7 @@ async fn uc_prj_001_each_entry_targets_its_page_in_the_chosen_project() {
         ("/profile", "/projects/{q}", false),
         ("/tokens", "/projects/{q}", false),
         ("/admin/projects", "/projects/{q}", false),
+        ("/admin/projects/demo", "/projects/{q}", false),
         ("/admin/users", "/projects/{q}", false),
         ("/admin/users/3", "/projects/{q}", false),
         ("/admin/audit", "/projects/{q}", false),
@@ -4536,6 +4551,7 @@ async fn the_remembered_project_cookie_is_read_on_outside_pages_only() {
     for (path, expected) in [
         ("/", "ops"),
         ("/profile", "ops"),
+        ("/admin/projects/demo", "ops"),
         ("/projects/demo/tags", "demo"),
     ] {
         let app = App::scripted();
@@ -4600,6 +4616,10 @@ async fn fr_prj_017_home_redirects_to_the_current_project() {
             projects: Vec::new(),
             current: None,
         });
+    app.services
+        .projects()
+        .list_projects
+        .push_ok(common::project_list(common::whole(Vec::new())));
     let response = app.send(Req::get("/").session()).await;
     assert_html(&response, StatusCode::OK, "/ empty");
     let text = response.text();
@@ -4619,23 +4639,50 @@ async fn fr_prj_017_home_redirects_to_the_current_project() {
     assert!(!switcher_menu(text).contains("dropdown-divider"), "{text}");
 }
 
+/// FR-PRJ-012, FR-PRJ-033, FR-PRJ-034: the project list page is the list that the WEB API gives, one page
+/// at a time, a row each; no "Projects" entry in the menu of the page headers (A19).
 #[tokio::test]
-async fn fr_prj_012_the_project_list_page_lists_the_switcher_projects() {
+async fn fr_prj_012_the_project_list_page_lists_the_projects() {
     let app = App::scripted();
     let response = app.send(Req::get("/projects").session()).await;
     assert_html(&response, StatusCode::OK, "/projects");
     let text = response.text();
     for name in ["demo", "ops", "website"] {
         assert!(
-            text.contains(&format!("<td><a href=\"/projects/{name}\">{name}</a></td>")),
+            text.contains(&format!("<a href=\"/projects/{name}\">{name}</a></h2>")),
             "{name}"
         );
     }
-    assert_eq!(block_count(text), 0, "not a paged list (FR-PLT-023)");
-    assert!(!text.contains("No projects"));
-    assert_eq!(app.services.projects().list_projects.call_count(), 0);
-    // No "Projects" entry in the menu row (A19).
-    assert!(!text.contains("<span class=\"nav-link-title\">Projects</span>"));
+    assert_eq!(block_count(text), 1, "a paged list (FR-PLT-023)");
+    assert!(!text.contains("data-wi-empty"));
+    assert_eq!(app.services.projects().list_projects.call_count(), 1);
+}
+
+/// FR-PRJ-033: the home page of a user without a current project is the first page of the same list,
+/// whose links go to `/projects`.
+#[tokio::test]
+async fn fr_prj_033_the_home_page_without_a_project_is_the_project_list() {
+    let app = App::scripted();
+    app.services
+        .projects()
+        .project_switcher
+        .push_ok(ProjectSwitcher {
+            projects: Vec::new(),
+            current: None,
+        });
+    let response = app.send(Req::get("/").session()).await;
+    assert_html(&response, StatusCode::OK, "/");
+    let calls = app.services.projects().list_projects.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].1,
+        planner_business_contracts::dto::PlanningListInput::default()
+    );
+    let text = response.text();
+    for link in ["/projects?order=desc", "/projects?page=2"] {
+        assert!(text.contains(&attribute("href", link)), "{link}: {text}");
+    }
+    assert!(text.contains("action=\"/projects\""), "{text}");
 }
 
 #[tokio::test]
@@ -5622,8 +5669,9 @@ async fn fr_kbn_060_064_the_board_page_writes_the_remembered_board_cookie() {
 /// FR-KBN-057, FR-KBN-061, FR-KBN-063, BR-KBN-007 (security.md SE13, Read for the redirect): a
 /// full-page `GET /projects/{p}/boards` with an empty query string and a remembered board the
 /// business layer accepts answers 303 to that board with the canonical form of the filter it
-/// resolved leniently (stale tokens dropped); `all=1`, `page`, an htmx request, no cookie and
-/// a malformed cookie read nothing and give the list (200); a board the business layer no
+/// resolved leniently (stale tokens dropped); `all=1`, an htmx request, no cookie and a malformed
+/// cookie read nothing and give the list (200), and so does any other parameter, by the address of the
+/// list, which has `all=1`; a board the business layer no
 /// longer gives (deleted, or not openable) gives the list.
 #[tokio::test]
 async fn fr_kbn_061_063_the_board_list_redirects_to_the_remembered_board() {
@@ -5673,7 +5721,6 @@ async fn fr_kbn_061_063_the_board_list_redirects_to_the_remembered_board() {
     // No redirect: the list page.
     for (req, what) in [
         (with_cookie("/projects/demo/boards?all=1", "v1.2."), "all=1"),
-        (with_cookie("/projects/demo/boards?page=1", "v1.2."), "page"),
         (with_cookie("/projects/demo/boards", "v1.2.").htmx(), "htmx"),
         (Req::get("/projects/demo/boards").session(), "no cookie"),
         (with_cookie("/projects/demo/boards", "v2.2."), "v2"),
@@ -5693,6 +5740,27 @@ async fn fr_kbn_061_063_the_board_list_redirects_to_the_remembered_board() {
             app.services.boards().remembered_board.calls().is_empty(),
             "{what}: the cookie is not read"
         );
+    }
+    for (query, canonical) in [("page=1", "?all=1"), ("order=desc", "?all=1&order=desc")] {
+        let app = App::scripted();
+        list_of(
+            &app,
+            "/projects/demo/boards",
+            2,
+            desc_when(query.contains("desc")),
+        );
+        let response = app
+            .send(with_cookie(
+                &format!("/projects/demo/boards?{query}"),
+                "v1.2.",
+            ))
+            .await;
+        assert_eq!(response.status, StatusCode::SEE_OTHER, "{query}");
+        assert_eq!(
+            response.header("location"),
+            Some(format!("/projects/demo/boards{canonical}").as_str())
+        );
+        assert_eq!(app.services.boards().remembered_board.calls().len(), 0);
     }
     // The board no longer exists, or the caller may not open it.
     let app = App::scripted();
@@ -6435,7 +6503,7 @@ async fn a_card_moved_to_an_end_is_the_one_the_business_layer_names() {
 async fn the_links_of_a_list_carry_the_order_the_business_layer_read() {
     let w = common::World::new(common::Variant::Typical);
     let page = |order| {
-        let mut page = common::paged(w.projects.items.clone(), 120, 1);
+        let mut page = common::paged(w.tokens.items.clone(), 120, 1);
         page.order = order;
         page
     };
@@ -6445,26 +6513,32 @@ async fn the_links_of_a_list_carry_the_order_the_business_layer_read() {
         ("", None, ""),
     ] {
         let app = App::scripted();
-        app.services.projects().list_projects.push_ok(page(order));
-        let uri = format!("/admin/projects?{query}");
+        app.services
+            .authentication()
+            .list_tokens
+            .push_ok(page(order));
+        let uri = format!("/tokens?{query}");
         let response = app.send(Req::get(&uri).session()).await;
         assert_html(&response, StatusCode::OK, &uri);
         let separator = if carried.is_empty() { "" } else { "&amp;" };
-        let next = format!("/admin/projects?{carried}{separator}page=2\"");
+        let next = format!("/tokens?{carried}{separator}page=2\"");
         assert!(
             response.text().replace("&#38;", "&amp;").contains(&next),
             "{uri}: no link {next}"
         );
 
         let app = App::scripted();
-        app.services.projects().list_projects.push_ok(page(order));
-        let beyond = format!("/admin/projects?page=9&{query}");
+        app.services
+            .authentication()
+            .list_tokens
+            .push_ok(page(order));
+        let beyond = format!("/tokens?page=9&{query}");
         let response = app.send(Req::get(&beyond).session()).await;
         assert_eq!(response.status, StatusCode::SEE_OTHER, "{beyond}");
         let mark = if carried.is_empty() { "" } else { "&" };
         assert_eq!(
             response.header("location"),
-            Some(format!("/admin/projects?{carried}{mark}page=3").as_str()),
+            Some(format!("/tokens?{carried}{mark}page=3").as_str()),
             "{beyond}"
         );
     }
@@ -6871,7 +6945,14 @@ async fn fr_kbn_043_a_card_sent_to_an_end_answers_its_place() {
 
 /// The routes whose query string is the filter: the business layer reads every name of it, and refuses
 /// one that it does not know. The switcher asks for it leniently (FR-KBN-063).
-const FILTERED: [&str; 8] = [
+const FILTERED: [&str; 15] = [
+    "/admin/projects",
+    "/admin/projects/{}",
+    "/admin/users",
+    "/admin/audit",
+    "/projects",
+    "/projects/{}/audit",
+    "/projects/{}/boards",
     "/projects/{}/members",
     "/projects/{}/tags",
     "/projects/{}/workitems",
@@ -6979,10 +7060,7 @@ async fn every_route_refuses_a_parameter_given_twice() {
     let single = |method: &str, path: &str| -> &'static [&'static str] {
         match (method, path) {
             // None, `kind`, which repeats, and the filter, whose keys do.
-            (
-                "GET",
-                "/projects" | "/projects/{p}/workitems/bulk/fields" | "/projects/{p}/boards/{id}",
-            ) => &[],
+            ("GET", "/projects/{p}/workitems/bulk/fields" | "/projects/{p}/boards/{id}") => &[],
             (
                 "GET",
                 "/projects/{p}/user-search"
@@ -8706,6 +8784,7 @@ async fn fr_tag_023_fr_acc_029_the_lists_have_one_canonical_address() {
     for (list, field) in [
         ("/projects/demo/tags", "type=scoped"),
         ("/projects/demo/members", "role=viewer"),
+        ("/admin/projects/demo", "role=viewer"),
     ] {
         let written = format!("{field}&search=a%20b&order=desc&page=2");
         for (query, moved) in [
@@ -8743,10 +8822,12 @@ async fn fr_tag_023_fr_acc_029_the_lists_have_one_canonical_address() {
     }
 }
 
-/// FR-SPR-038, FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028 (LA10): every parameter that is no page parameter is passed
+/// FR-SPR-038, FR-SPR-039, FR-REL-031, FR-TAG-022, FR-ACC-028, FR-AUD-024, FR-IDN-035 (LA10): every
+/// parameter that is no page parameter is passed
 /// on as given, an unknown one, an empty one and a repeated one included, and the business layer
 /// refuses it; the refusal of a `state`, a `type` or a `role` shows the values accepted.
 #[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one row for each list")]
 async fn fr_spr_039_the_filter_is_the_business_layers_to_refuse() {
     let given = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
         pairs
@@ -8779,6 +8860,30 @@ async fn fr_spr_039_the_filter_is_the_business_layers_to_refuse() {
             "FR-ACC-028",
             "Use one of these values: owner, member, viewer.",
         ),
+        (
+            "/admin/projects/demo",
+            "role",
+            "FR-ACC-028",
+            "Use one of these values: owner, member, viewer.",
+        ),
+        (
+            "/projects/demo/audit",
+            "action",
+            "FR-AUD-024",
+            "Use one of these values: create, modify, delete.",
+        ),
+        (
+            "/admin/audit",
+            "action",
+            "FR-AUD-024",
+            "Use one of these values: create, modify, delete.",
+        ),
+        (
+            "/admin/users",
+            "state",
+            "FR-IDN-035",
+            "Use one of these values: active, deactivated.",
+        ),
     ] {
         for (query, pairs) in [
             (format!("{field}=Active"), given(&[(field, "Active")])),
@@ -8807,6 +8912,9 @@ async fn fr_spr_039_the_filter_is_the_business_layers_to_refuse() {
             app.services.releases().list_releases.push_err(refusal());
             app.services.tags().list_tags.push_err(refusal());
             app.services.access().list_members.push_err(refusal());
+            app.services.audit().project_audit.push_err(refusal());
+            app.services.audit().platform_audit.push_err(refusal());
+            app.services.identity().list_users.push_err(refusal());
             let what = format!("{path}?{query}");
             let response = app.send(Req::get(&what).session()).await;
             assert_html(&response, StatusCode::BAD_REQUEST, &what);
@@ -8824,12 +8932,18 @@ async fn fr_spr_039_the_filter_is_the_business_layers_to_refuse() {
             let releases = app.services.releases().list_releases.calls();
             let tags = app.services.tags().list_tags.calls();
             let members = app.services.access().list_members.calls();
+            let entries = app.services.audit().project_audit.calls();
+            let central = app.services.audit().platform_audit.calls();
+            let users = app.services.identity().list_users.calls();
             let input = sprints
                 .first()
                 .map(|call| &call.2)
                 .or_else(|| releases.first().map(|call| &call.2))
                 .or_else(|| tags.first().map(|call| &call.2))
                 .or_else(|| members.first().map(|call| &call.2))
+                .or_else(|| entries.first().map(|call| &call.2))
+                .or_else(|| central.first().map(|call| &call.1))
+                .or_else(|| users.first().map(|call| &call.1))
                 .expect("one read");
             assert_eq!(input.filter.pairs, pairs, "{what}");
         }
@@ -9005,4 +9119,375 @@ async fn fr_acc_033_the_edit_dialog_reads_the_member() {
     let response = app.send(Req::get(path).session().htmx()).await;
     assert_html(&response, StatusCode::BAD_REQUEST, path);
     assert_eq!(app.services.access().get_member.call_count(), 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Administration lists, and lists of projects, boards and tokens (architecture.md)
+// ---------------------------------------------------------------------------------------------
+
+/// Scripts the lists of the administration, of projects and of boards to answer once each, as read
+/// under every filter that they have, with 120 records and in descending order.
+fn filtered_lists(app: &App) {
+    let w = common::World::new(common::Variant::Typical);
+    let s = &app.services;
+    macro_rules! answer {
+        ($method:expr, $list:expr, {$($field:ident: $value:expr),*}) => {{
+            let mut list = $list;
+            list.page.total = 120;
+            list.page.order = Some(ListOrder::Desc);
+            list.search = Some("a b".to_owned());
+            $(list.$field = $value;)*
+            $method.push_ok(list);
+        }};
+    }
+    let (create, first, last) = (
+        Some(planner_domain::enums::AuditAction::Create),
+        Some(common::date(2026, 12, 1)),
+        Some(common::date(2026, 12, 7)),
+    );
+    answer!(s.projects().list_projects, w.projects, {});
+    answer!(s.projects().administered_projects, w.administered, {});
+    answer!(s.boards().list_boards, w.boards, {});
+    answer!(s.identity().list_users, w.admin_users, {
+        state: Some(planner_domain::enums::UserState::Deactivated)
+    });
+    answer!(s.audit().project_audit, w.project_audit, {action: create, from: first, to: last});
+    answer!(s.audit().platform_audit, w.platform_audit, {action: create, from: first, to: last});
+}
+
+/// The filter of each of these lists as its canonical address writes it.
+const FILTERED_LISTS: [(&str, &str); 6] = [
+    ("/projects", "search=a%20b"),
+    ("/projects/demo/boards", "all=1&search=a%20b"),
+    ("/admin/projects", "search=a%20b"),
+    ("/admin/users", "state=deactivated&search=a%20b"),
+    (
+        "/projects/demo/audit",
+        "action=create&from=2026-12-01&to=2026-12-07&search=a%20b",
+    ),
+    (
+        "/admin/audit",
+        "action=create&from=2026-12-01&to=2026-12-07&search=a%20b",
+    ),
+];
+
+/// FR-PRJ-027, FR-PRJ-033, FR-IDN-037, FR-AUD-026, FR-KBN-086: each of these lists has one address for
+/// its filter, its order, its size and its page; any other is answered with 303 to it. Every address of
+/// the list of boards has `all=1` (FR-KBN-061).
+#[tokio::test]
+async fn the_other_lists_have_one_canonical_address() {
+    for (list, filter) in FILTERED_LISTS {
+        let written = format!("{filter}&order=desc&page=2");
+        let mut backwards: Vec<&str> = written.split('&').collect();
+        backwards.reverse();
+        for (query, moved) in [
+            (written.clone(), false),
+            (backwards.join("&"), true),
+            (written.replace("a%20b", "+a+b"), true),
+            (written.replace("page=2", "page=02"), true),
+        ] {
+            let app = App::scripted();
+            filtered_lists(&app);
+            let uri = format!("{list}?{query}");
+            let response = app.send(Req::get(&uri).session()).await;
+            if moved {
+                assert_eq!(response.status, StatusCode::SEE_OTHER, "{uri}");
+                assert_eq!(
+                    response.header("location"),
+                    Some(format!("{list}?{written}").as_str()),
+                    "{uri}"
+                );
+                continue;
+            }
+            assert_html(&response, StatusCode::OK, &uri);
+            for (label, page) in [("Page 1", ""), ("Page 3", "page=3")] {
+                let link = format!(
+                    "{} aria-label=\"{label}\"",
+                    attribute("href", &with_query(list, &[filter, "order=desc", page]))
+                );
+                assert!(response.text().contains(&link), "{uri}: {link}");
+            }
+        }
+    }
+}
+
+/// FR-KBN-061: `all` says which page is meant and is no key of the filter: the business layer does not
+/// get it.
+#[tokio::test]
+async fn fr_kbn_061_all_is_no_key_of_the_filter() {
+    let app = App::scripted();
+    let uri = "/projects/demo/boards?all=1&search=x&bogus=2";
+    app.send(Req::get(uri).session()).await;
+    assert_eq!(
+        app.services.boards().list_boards.calls()[0].2.filter.pairs,
+        [
+            ("search".to_owned(), "x".to_owned()),
+            ("bogus".to_owned(), "2".to_owned())
+        ]
+    );
+}
+
+/// FR-AUD-031: the filter bar of an audit log asks before it leaves the page. An accepted filter is
+/// answered with the canonical address to open, a refused one with the refusal alone, whose status and
+/// fields are those of the same request without htmx.
+#[tokio::test]
+async fn fr_aud_031_the_audit_filter_is_asked_before_the_page_is_left() {
+    for (list, filter) in &FILTERED_LISTS[4..] {
+        let app = App::scripted();
+        filtered_lists(&app);
+        let uri =
+            format!("{list}?search=+a+b&to=2026-12-07&from=2026-12-01&action=create&order=desc");
+        let response = app.send(Req::get(&uri).session().htmx()).await;
+        assert_eq!(response.status, StatusCode::OK, "{uri}");
+        assert_eq!(
+            response.header("hx-redirect"),
+            Some(format!("{list}?{filter}&order=desc").as_str())
+        );
+        assert!(response.body.is_empty(), "{uri}");
+
+        for htmx in [true, false] {
+            let app = App::scripted();
+            let refusal = || {
+                BusinessError::validation(
+                    "The filter is invalid.",
+                    ["from", "to"]
+                        .map(|field| {
+                            FieldError::new(field, FieldCode::EndBeforeStart, "FR-AUD-024")
+                                .with_value("2026-12-01")
+                        })
+                        .to_vec(),
+                )
+            };
+            app.services.audit().project_audit.push_err(refusal());
+            app.services.audit().platform_audit.push_err(refusal());
+            let uri = format!("{list}?from=2026-12-07&to=2026-12-01");
+            let request = Req::get(&uri).session();
+            let request = if htmx { request.htmx() } else { request };
+            let response = app.send(request).await;
+            assert_html(&response, StatusCode::BAD_REQUEST, &uri);
+            assert_eq!(response.is_page(), !htmx, "{uri}");
+            assert_eq!(
+                field_entries(response.text()),
+                ["from", "to"].map(|field| (
+                    field.to_owned(),
+                    "END_BEFORE_START".to_owned(),
+                    "FR-AUD-024".to_owned()
+                )),
+                "{uri}"
+            );
+            assert!(
+                response
+                    .text()
+                    .contains("The day of From must not be later than the day of To."),
+                "{uri}: {}",
+                response.text()
+            );
+        }
+    }
+}
+
+/// BR-PRJ-002, FR-PRJ-024: the administration pages show the refusal of the business layer to a caller
+/// that is no administrator, and nothing of the list.
+#[tokio::test]
+async fn the_administration_lists_are_refused_to_others() {
+    for path in ["/admin/projects", "/admin/users", "/admin/audit"] {
+        let app = App::scripted();
+        let refused = || error(ErrorKind::Forbidden, Code::Forbidden);
+        app.services
+            .projects()
+            .administered_projects
+            .push_err(refused());
+        app.services.identity().list_users.push_err(refused());
+        app.services.audit().platform_audit.push_err(refused());
+        let response = app.send(Req::get(path).session()).await;
+        assert_html(&response, StatusCode::FORBIDDEN, path);
+        assert!(response.is_page(), "{path}");
+        assert!(!response.text().contains("data-plan-list"), "{path}");
+        assert_eq!(app.services.projects().list_projects.call_count(), 0);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Administration page of a project (FR-PRJ-036…041; architecture.md)
+// ---------------------------------------------------------------------------------------------
+
+/// FR-PRJ-036: the business layer says who opens the page, before anything of the project is read and
+/// whatever else the address has; its refusal is shown, and no list.
+#[tokio::test]
+async fn fr_prj_036_the_page_asks_first_who_may_open_it() {
+    for (kind, code, status) in [
+        (ErrorKind::Forbidden, Code::Forbidden, StatusCode::FORBIDDEN),
+        (ErrorKind::NotFound, Code::NotFound, StatusCode::NOT_FOUND),
+    ] {
+        for uri in [
+            "/admin/projects/demo",
+            "/admin/projects/demo?role=Owner&bogus=1",
+            "/admin/projects/demo?limit=0&page=2",
+            "/admin/projects/Bad%20Name",
+        ] {
+            let app = App::scripted();
+            app.services
+                .projects()
+                .administered_project
+                .push_err(error(kind, code));
+            let response = app.send(Req::get(uri).session()).await;
+            assert_html(&response, status, uri);
+            assert!(response.is_page(), "{uri}");
+            assert!(!response.text().contains("data-plan-list"), "{uri}");
+            assert_eq!(app.services.access().list_members.call_count(), 0, "{uri}");
+            assert_eq!(app.services.projects().get_settings.call_count(), 0);
+        }
+    }
+    let app = App::scripted();
+    let response = app
+        .send(Req::get("/admin/projects/new?role=viewer&search=x").session())
+        .await;
+    assert_eq!(response.status, StatusCode::SEE_OTHER, "as applied: none");
+    let calls = app.services.projects().administered_project.calls();
+    assert_eq!(calls[0].1, "new");
+    let calls = app.services.access().list_members.calls();
+    assert_eq!(calls[0].1, "new");
+    assert_eq!(
+        calls[0].2.filter.pairs,
+        [("role", "viewer"), ("search", "x")]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+    );
+}
+
+/// FR-PRJ-038, FR-PRJ-039, FR-VIEW-115: the description and the members are those of the project's own
+/// pages, by the same operations. The page that sends the request chooses only what is shown: the
+/// administration page gets a dialog, the block of three lines and itself again.
+#[tokio::test]
+async fn fr_prj_038_039_the_answers_follow_the_page_that_asks() {
+    for (current, administration) in [
+        (Some("/admin/projects/demo"), true),
+        (Some("/admin/projects/demo?role=owner&page=2"), true),
+        (Some("/admin/projects/other"), false),
+        (Some("/admin/projects"), false),
+        (Some("/projects/demo"), false),
+        (None, false),
+    ] {
+        let from = |request: Req| match current {
+            Some(path) => request.header("hx-current-url", &format!("{ORIGIN}{path}")),
+            None => request,
+        };
+        let app = App::scripted();
+        let response = app
+            .send(from(Req::get("/projects/demo/edit").session().htmx()))
+            .await;
+        assert_html(&response, StatusCode::OK, "the form");
+        let shown = response.text();
+        assert_eq!(
+            shown.contains("id=\"project-desc-dialog\""),
+            administration,
+            "{current:?}"
+        );
+        assert_eq!(app.services.projects().settings_context.call_count(), 1);
+
+        let app = App::scripted();
+        let mut project = common::World::new(common::Variant::Typical).project;
+        project.can_manage_settings = true;
+        app.services.projects().project_context.push_ok(project);
+        let save = Req::new(Method::PATCH, "/projects/demo")
+            .web_write()
+            .form("desc=D");
+        let response = app.send(from(save)).await;
+        assert_html(&response, StatusCode::OK, "the block");
+        let shown = response.text();
+        assert_eq!(
+            (
+                shown.contains("planner-long-3"),
+                shown.contains("planner-long-6"),
+                shown.contains("hx-target=\"#project-dialog-slot\""),
+            ),
+            (administration, !administration, administration),
+            "{current:?}"
+        );
+        assert!(shown.contains(" autofocus>Edit description"), "{current:?}");
+        let calls = app.services.projects().update_settings.calls();
+        assert_eq!((calls.len(), calls[0].1.as_str()), (1, "demo"));
+        assert_eq!(calls[0].2.desc, Some(Some("D".to_owned())));
+
+        let app = App::scripted();
+        let remove = Req::new(Method::DELETE, "/projects/demo/members/3")
+            .web_write()
+            .header("x-csrf-token", CSRF);
+        let response = app.send(from(remove)).await;
+        assert_eq!(response.status, StatusCode::OK, "{current:?}");
+        assert_eq!(
+            response.header("hx-refresh"),
+            (administration || current.is_none()).then_some("true"),
+            "{current:?}"
+        );
+    }
+}
+
+/// FR-PRJ-039, FR-ACC-014: the refusal of the last owner is shown and the page stays.
+#[tokio::test]
+async fn fr_prj_039_the_last_owner_is_refused_on_the_page() {
+    let current = format!("{ORIGIN}/admin/projects/demo");
+    for (method, form) in [(Method::PATCH, "role=viewer"), (Method::DELETE, "")] {
+        let app = App::scripted();
+        let refusal = || error(ErrorKind::Conflict, Code::AccLastOwner);
+        app.services.access().update_member.push_err(refusal());
+        app.services.access().remove_member.push_err(refusal());
+        let mut request = Req::new(method.clone(), "/projects/demo/members/3")
+            .web_write()
+            .header("x-csrf-token", CSRF)
+            .header("hx-current-url", &current);
+        if method == Method::PATCH {
+            request = request.form(form);
+        }
+        let response = app.send(request).await;
+        assert_html(&response, StatusCode::CONFLICT, method.as_str());
+        assert_eq!(response.header("hx-refresh"), None, "{method}");
+        assert!(
+            response.text().contains(
+                "A project must keep at least one owner. Make another member an owner first."
+            ),
+            "{method}: {}",
+            response.text()
+        );
+    }
+}
+
+/// FR-PRJ-031, FR-PRJ-040: a project deleted in the list shows the list again; one deleted on its own
+/// administration page, which is gone, opens the list without a filter; a refusal does neither.
+#[tokio::test]
+async fn fr_prj_040_a_project_deleted_on_its_page_opens_the_list() {
+    for project in ["demo", "new"] {
+        for (current, refresh, redirect) in [
+            ("/admin/projects?search=d&page=2", Some("true"), None),
+            (
+                "/admin/projects/demo?role=owner",
+                None,
+                Some("/admin/projects"),
+            ),
+        ] {
+            let request = || {
+                Req::new(Method::DELETE, &format!("/admin/projects/{project}"))
+                    .web_write()
+                    .header("x-csrf-token", CSRF)
+                    .header("hx-current-url", &format!("{ORIGIN}{current}"))
+            };
+            let app = App::scripted();
+            let response = app.send(request()).await;
+            assert_eq!(response.status, StatusCode::OK, "{project} {current}");
+            assert_eq!(response.header("hx-refresh"), refresh, "{current}");
+            assert_eq!(response.header("hx-redirect"), redirect, "{current}");
+            assert!(response.body.is_empty(), "{current}");
+            let calls = app.services.projects().delete_project.calls();
+            assert_eq!(calls[0].1, project);
+
+            let app = App::scripted();
+            app.services
+                .projects()
+                .delete_project
+                .push_err(error(ErrorKind::NotFound, Code::NotFound));
+            let response = app.send(request()).await;
+            assert_html(&response, StatusCode::NOT_FOUND, current);
+            assert_eq!(response.header("hx-refresh"), None, "{current}");
+            assert_eq!(response.header("hx-redirect"), None, "{current}");
+        }
+    }
 }

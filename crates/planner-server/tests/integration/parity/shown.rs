@@ -411,8 +411,8 @@ fn work_item(html: &str) -> String {
     with_details(&title.unwrap_or_default(), &[line("fields", &fields)])
 }
 
-/// The rows of the list of Sprints, Releases, tags or members (FR-SPR-045, FR-REL-033, FR-TAG-024,
-/// FR-ACC-030).
+/// The rows of the list of Sprints, Releases, tags, members, boards or projects (FR-SPR-045,
+/// FR-REL-033, FR-TAG-024, FR-ACC-030, FR-KBN-087, FR-PRJ-034).
 fn planning_rows(html: &str) -> impl Iterator<Item = &str> {
     pieces(html, "<li class=\"wi-row\" data-plan-row ", "</li>")
 }
@@ -600,19 +600,48 @@ fn comments(html: &str) -> Vec<Record> {
         .collect()
 }
 
-/// A row of the audit log: date, user, device, description with the changes.
-fn audit_row(cells: &[&str]) -> Record {
-    let cell = |at: usize| cells.get(at).copied().unwrap_or_default();
-    let (what, changes) = cell(3).split_once("<ul").unwrap_or((cell(3), ""));
-    let changes: Vec<String> = pieces(changes, "<li>", "</li>")
-        .map(|change| one_line(&text(change)))
+/// A row of the list of boards: the name, `#id`.
+fn listed_board(row: &str) -> Record {
+    Record {
+        id: planning_id(row),
+        fields: vec![("name", planning_name(row))],
+    }
+}
+
+/// A row of the list of projects: the name, the role of the user.
+fn listed_project(row: &str) -> Record {
+    Record {
+        id: planning_name(row).unwrap_or_default(),
+        fields: vec![("role", planning_badge(row))],
+    }
+}
+
+/// The rows of an audit log (FR-AUD-026), each up to the next one: the changes of an entry are a
+/// list inside it.
+fn audit_rows(html: &str) -> impl Iterator<Item = &str> {
+    pieces(html, "<li class=\"wi-row\" data-plan-row ", "</section>")
+}
+
+/// A row of the audit log: the description, the date-time, the user, the device and the changes.
+fn audit_row(row: &str) -> Record {
+    let changes: Vec<String> = pieces(row, "<li>", "</li>")
+        // The arrow of a change, in a word for a screen reader.
+        .map(|change| change.replace(" <span class=\"visually-hidden\">to</span>", ""))
+        .map(|change| one_line(&text(&change)))
         .collect();
     Record {
-        id: instant_in(cell(0)).unwrap_or_default(),
+        id: instant_in(row).unwrap_or_default(),
         fields: vec![
-            ("user", user_in(cell(1))),
-            ("device", some(text(cell(2)))),
-            ("what", some(text(what).trim().to_owned())),
+            ("user", user_in(row)),
+            (
+                "device",
+                text_between(row, "<span class=\"wi-row-item\">Device ", "</span>"),
+            ),
+            (
+                "what",
+                between(row, "data-card-title>", "</h2>")
+                    .and_then(|title| some(text(title).trim().to_owned())),
+            ),
             ("changes", some(changes.join("; "))),
         ],
     }
@@ -763,37 +792,12 @@ impl Shown {
             Self::Sprint => told(&of_rows(sprint_row), None),
             Self::Releases => list(planning_rows(html).map(listed_release).collect()),
             Self::Release => told(&of_rows(release_row), None),
-            Self::Boards => {
-                let boards = pieces(html, "<a href=\"/projects/p/boards/", "</a>");
-                list(
-                    boards
-                        .filter_map(|board| {
-                            let (_, name) = board.split_once('>')?;
-                            Some(Record {
-                                id: number(board)?,
-                                fields: vec![("name", some(text(name)))],
-                            })
-                        })
-                        .collect(),
-                )
-            }
+            Self::Boards => list(planning_rows(html).map(listed_board).collect()),
             Self::Members => list(planning_rows(html).map(listed_member).collect()),
             Self::Comments => list(comments(html)),
             Self::Comment => told(&comments(html), None),
-            Self::Audit => list(of_rows(audit_row)),
-            Self::Projects => told(
-                &of_rows(|cells| Record {
-                    id: cells.first().map_or_default(|cell| text(cell)),
-                    fields: vec![(
-                        "role",
-                        cells
-                            .get(1)
-                            .map(|cell| text(cell))
-                            .filter(|role| role != "none"),
-                    )],
-                }),
-                None,
-            ),
+            Self::Audit => list(audit_rows(html).map(audit_row).collect()),
+            Self::Projects => list(planning_rows(html).map(listed_project).collect()),
             Self::Project => {
                 // The goal of the current Sprint, before the description, is such a text too.
                 let (_, block) = html.split_once("project-desc\">").unwrap_or_default();
@@ -1179,13 +1183,10 @@ impl Shown {
             Self::Comments => list(comment_of),
             Self::Comment => told(&[comment_of(json)], None),
             Self::Audit => list(audit_of),
-            Self::Projects => told(
-                &records(|project| Record {
-                    id: plain(&project["name"]),
-                    fields: members(project, ["role"]),
-                }),
-                None,
-            ),
+            Self::Projects => list(|project| Record {
+                id: plain(&project["name"]),
+                fields: members(project, ["role"]),
+            }),
             Self::Project => {
                 let name = (json["name"] == "q").to_string();
                 with_details(

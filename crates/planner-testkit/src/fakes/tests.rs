@@ -13,26 +13,29 @@ use planner_data::migrator::{
 use planner_data::page::{LockMode, Order, PageRequest};
 use planner_data::photo_store::{IPhotoStore, PhotoFileName};
 use planner_data::provisioner::IProjectProvisioner;
-use planner_data::query::{Condition, NameSearch, WorkItemQuery};
+use planner_data::query::{AuditQuery, AuditSearch, Condition, NameSearch, WorkItemQuery};
 use planner_data::repositories::{
-    IAuthCodeRepository, IBlockingRepository, IBoardCardRepository, IProjectRoleRepository,
-    IRefreshCredentialRepository, IReleaseRepository, ISprintRepository, ITagRepository,
-    ITokenRepository, IUserRepository, IWorkItemRepository, IWorkItemTagRepository, MemberCounts,
-    MemberFilter, ProjectFilter, ReleaseCounts, ReleaseFilter, SprintCounts, SprintFilter,
-    TagCounts, TagFilter, UserFound, UserSearch,
+    IAuthCodeRepository, IBlockingRepository, IBoardCardRepository, ICentralAuditLogRepository,
+    IProjectRepository, IProjectRoleRepository, IRefreshCredentialRepository, IReleaseRepository,
+    ISprintRepository, ITagRepository, ITokenRepository, IUserRepository, IWorkItemRepository,
+    IWorkItemTagRepository, MemberCounts, MemberFilter, ProjectFilter, ProjectListFilter,
+    ReleaseCounts, ReleaseFilter, SprintCounts, SprintFilter, TagCounts, TagFilter, UserFound,
+    UserListFilter, UserSearch,
 };
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
-    Blocking, NewAuthCode, NewBoard, NewComment, NewProject, NewProjectRole, NewRefreshCredential,
-    NewRelease, NewSprint, NewTag, NewToken, NewUser, NewWorkItem, ParentRef, WorkItemTag,
+    Blocking, NewAuditEntry, NewAuthCode, NewBoard, NewComment, NewProject, NewProjectRole,
+    NewRefreshCredential, NewRelease, NewSprint, NewTag, NewToken, NewUser, NewWorkItem, ParentRef,
+    WorkItemTag,
 };
 use planner_domain::enums::{
-    CommentKind, ProjectState, ReleaseState, Role, SprintState, TagType, TokenKind, WorkItemKind,
+    AuditAction, CommentKind, PlatformAuditEntity, ProjectState, ReleaseState, Role, SprintState,
+    TagType, TokenKind, UserState, WorkItemKind,
 };
 use planner_domain::ids::{ProjectId, UserId, WorkItemId};
-use planner_domain::time::UtcDateTime;
+use planner_domain::time::{UtcDate, UtcDateTime, UtcDateTimeMs};
 use planner_domain::values::{
-    CliDeviceId, CredentialHash, IdpSubject, LongText, Name200, PhotoKey, PkceChallenge,
+    CliDeviceId, CredentialHash, DeviceId, IdpSubject, LongText, Name200, PhotoKey, PkceChallenge,
     ProjectName, RedirectTarget, TagName, TagValue, Title,
 };
 
@@ -1158,5 +1161,155 @@ async fn tags_and_members_are_filtered_and_counted() {
             .await
             .expect("list");
         assert_eq!(listed.total, owner + viewer, "{filter:?}");
+    }
+}
+
+/// BR-IDN-002, BR-PRJ-002: the fakes filter and count users and projects as the data layer does.
+#[tokio::test]
+async fn users_and_projects_are_filtered_and_counted() {
+    let data = FakeData::new();
+    let users = FakeUserRepository::new(&data);
+    let mut ids = Vec::new();
+    for (subject, name, email) in [
+        ("s1", Some("José"), None),
+        ("s2", None, Some("x@example.com")),
+        ("s3", Some("ana"), None),
+    ] {
+        let subject = IdpSubject::new(subject).expect("subject");
+        let new = NewUser::from_idp(subject, name, email, false);
+        ids.push(
+            users
+                .create(None, &CentralScope, &new)
+                .await
+                .expect("create"),
+        );
+    }
+    let mut gone = users
+        .get(None, &CentralScope, &ids[0])
+        .await
+        .expect("get")
+        .expect("exists");
+    gone.deactivate().expect("deactivate");
+    users
+        .update(None, &CentralScope, &gone)
+        .await
+        .expect("update");
+    for (state, search, found, deactivated) in [
+        (None, None, vec![ids[2], ids[0], ids[1]], 1),
+        (Some(UserState::Active), None, vec![ids[2], ids[1]], 0),
+        (None, Some(NameSearch::Name("JOSE".into())), vec![ids[0]], 1),
+        (
+            None,
+            Some(NameSearch::Name("Example".into())),
+            vec![ids[1]],
+            0,
+        ),
+        (None, Some(NameSearch::Id(ids[2])), vec![ids[2]], 0),
+        (None, Some(NameSearch::Nothing), vec![], 0),
+    ] {
+        let filter = UserListFilter { state, search };
+        let listed = users
+            .list_by_display_name(None, &filter, "User #", &page(0, 10, Order::Asc))
+            .await
+            .expect("list");
+        let listed: Vec<_> = listed.items.iter().map(|user| user.id).collect();
+        assert_eq!(listed, found, "{filter:?}");
+        let counts = users.count_by_state(None, &filter).await.expect("counts");
+        assert_eq!(counts.deactivated, deactivated, "{filter:?}");
+        assert_eq!((counts.active + deactivated) as usize, found.len());
+    }
+    let named = users.ids_by_display_name(None, "JOSE").await.expect("ids");
+    assert_eq!(named, [ids[0]]);
+    let by_email = users.ids_by_display_name(None, "example").await;
+    assert_eq!(by_email.expect("ids"), []);
+
+    let projects = FakeProjectRepository::new(&data);
+    for name in ["web_a", "web"] {
+        let name = ProjectName::new(name).expect("name");
+        projects
+            .create(None, &CentralScope, &NewProject::new(name))
+            .await
+            .expect("project");
+    }
+    let filter = ProjectListFilter {
+        state: None,
+        search: Some(NameSearch::Name("WEB".into())),
+    };
+    let listed = projects
+        .list_by_name(None, &filter, &page(0, 10, Order::Desc))
+        .await
+        .expect("list");
+    let found: Vec<_> = listed.items.iter().map(|p| p.name().as_str()).collect();
+    assert_eq!(found, ["web_a", "web"]);
+}
+
+/// BR-AUD-003: the fakes filter and count audit entries as the data layer does.
+#[tokio::test]
+async fn audit_entries_are_filtered_and_counted() {
+    let data = FakeData::new();
+    let ids = [1, 2].map(|id| UserId::new(id).expect("id"));
+    let log = FakeCentralAuditLogRepository::new(&data);
+    for (at, action, user) in [
+        ("2026-12-28T23:59:59.999Z", AuditAction::Create, ids[0]),
+        ("2026-12-29T00:00:00.000Z", AuditAction::Delete, ids[1]),
+    ] {
+        let new = NewAuditEntry::new(
+            UtcDateTimeMs::parse(at).expect("instant"),
+            user,
+            DeviceId::new("GUI").expect("device"),
+            action,
+            PlatformAuditEntity::User,
+            5,
+            None,
+        )
+        .expect("entry");
+        log.create(None, &CentralScope, &new).await.expect("create");
+    }
+    let day = |text: &str| Some(UtcDate::parse(text).expect("date"));
+    for (query, total, counts) in [
+        (AuditQuery::default(), 2, (1, 1)),
+        (
+            AuditQuery {
+                action: Some(AuditAction::Delete),
+                ..AuditQuery::default()
+            },
+            1,
+            (1, 1),
+        ),
+        (
+            AuditQuery {
+                to: day("2026-12-28"),
+                ..AuditQuery::default()
+            },
+            1,
+            (1, 0),
+        ),
+        (
+            AuditQuery {
+                search: Some(AuditSearch::Users(vec![ids[1]])),
+                ..AuditQuery::default()
+            },
+            1,
+            (0, 1),
+        ),
+        (
+            AuditQuery {
+                search: Some(AuditSearch::Object(6)),
+                ..AuditQuery::default()
+            },
+            0,
+            (0, 0),
+        ),
+    ] {
+        let found = log
+            .page(None, &query, &page(0, 10, Order::Asc))
+            .await
+            .expect("page");
+        assert_eq!(found.page.total, total, "{query:?}");
+        assert_eq!(
+            (found.counts.create, found.counts.delete),
+            counts,
+            "{query:?}"
+        );
     }
 }

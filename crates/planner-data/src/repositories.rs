@@ -18,7 +18,7 @@ use planner_domain::entities::{
 };
 use planner_domain::enums::{
     PlatformAuditEntity, ProjectAuditEntity, ProjectState, ReleaseState, Role, SprintState,
-    TagType, WorkItemKind,
+    TagType, UserState, WorkItemKind,
 };
 use planner_domain::ids::{
     AuditEntryId, BoardColumnId, BoardId, CommentId, ProjectId, ProjectRoleId, RefreshCredentialId,
@@ -37,7 +37,7 @@ use crate::capabilities::{
 };
 use crate::error::DataError;
 use crate::page::{LockMode, Page, PageRequest};
-use crate::query::{NameSearch, WorkItemQuery};
+use crate::query::{AuditQuery, NameSearch, WorkItemQuery};
 
 // =============================================================================================
 // Central database `planner`
@@ -74,6 +74,26 @@ pub struct UserFound {
     pub displayname: Option<String>,
 }
 
+/// The users that the list of the administrators wants, its conditions combined by AND; the default
+/// has none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UserListFilter {
+    /// Only users in this state.
+    pub state: Option<UserState>,
+    /// Only the users that this free text finds.
+    pub search: Option<NameSearch<UserId>>,
+}
+
+/// How many users are in each state, as [`IUserRepository::count_by_state`] counts them: a fact row
+/// (R4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UserCounts {
+    /// `active`.
+    pub active: u32,
+    /// `deactivated`.
+    pub deactivated: u32,
+}
+
 /// Repository of `planner`.`users` (R C U).
 pub trait IUserRepository<B: IDataBackend>:
     IRepository<Scope = CentralScope, Id = UserId, Entity = User, Filter = UserFilter>
@@ -108,6 +128,35 @@ pub trait IUserRepository<B: IDataBackend>:
         search: &UserSearch<'_>,
     ) -> impl Future<Output = Result<Vec<UserFound>, DataError>> + Send;
 
+    /// A page of the users matching `filter`, with the exact total (R1), in the order of
+    /// [`IUserRepository::search_by_display_name`]: `displayname`, `name` in its absence, else
+    /// `nameless_prefix` followed by the id, without letter case and accents, then the id; `desc` is
+    /// its exact reverse. The free text is compared with `displayname`, with `name` in its absence,
+    /// and with `email`. A scan of `users`. Plain read. Refuses `limit` = 0 (LA19).
+    fn list_by_display_name(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        filter: &UserListFilter,
+        nameless_prefix: &str,
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<Page<User>, DataError>> + Send;
+
+    /// The users matching `filter` counted by state, in one statement. Plain read.
+    fn count_by_state(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        filter: &UserListFilter,
+    ) -> impl Future<Output = Result<UserCounts, DataError>> + Send;
+
+    /// The ids of the users, active or not, whose `displayname`, or `name` in its absence, contains
+    /// `text`, ignoring letter case and accents, in ascending id. `email` is not searched: the
+    /// caller may show the answer to who may not see it. A scan of `users`. Plain read.
+    fn ids_by_display_name(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        text: &str,
+    ) -> impl Future<Output = Result<Vec<UserId>, DataError>> + Send;
+
     /// The id and `email` of every active user (`is_deactivated = 0`) whose `email` is not
     /// NULL, in ascending id: the candidates of a membership operation that designates the user
     /// by `email` (web-api.md Member designation, step 2; FR-CLI-018). The comparison is the
@@ -141,6 +190,15 @@ pub struct ProjectFilter {
     pub state: Option<ProjectState>,
 }
 
+/// The projects that a list by name wants, its conditions combined by AND; the default has none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectListFilter {
+    /// Only projects in this state.
+    pub state: Option<ProjectState>,
+    /// Only the projects that this free text finds.
+    pub search: Option<NameSearch<ProjectId>>,
+}
+
 /// Repository of `planner`.`projects` (R C U D).
 pub trait IProjectRepository<B: IDataBackend>:
     IRepository<Scope = CentralScope, Id = ProjectId, Entity = Project, Filter = ProjectFilter>
@@ -164,6 +222,15 @@ pub trait IProjectRepository<B: IDataBackend>:
         tx: &mut B::Tx<'_>,
         id: ProjectId,
     ) -> impl Future<Output = Result<bool, DataError>> + Send;
+
+    /// A page of the projects matching `filter`, with the exact total (R1), by name in code point
+    /// order, or that order reversed. Plain read. Refuses `limit` = 0 (LA19).
+    fn list_by_name(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        filter: &ProjectListFilter,
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<Page<Project>, DataError>> + Send;
 
     /// Every project in `state`, in ascending id.
     fn list_by_state(
@@ -264,6 +331,22 @@ pub trait IProjectRoleRepository<B: IDataBackend>:
         tx: Option<&mut B::Tx<'_>>,
         filter: &MemberFilter,
     ) -> impl Future<Output = Result<MemberCounts, DataError>> + Send;
+
+    /// The number of members of each project of `projects` that has one, in ascending project id, in
+    /// one statement whatever their number. Plain read.
+    fn count_members_of(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        projects: &[ProjectId],
+    ) -> impl Future<Output = Result<Vec<(ProjectId, u32)>, DataError>> + Send;
+
+    /// The owners of the projects of `projects`, in ascending project id, then user id, in one
+    /// statement whatever their number. Plain read.
+    fn list_owners_of(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        projects: &[ProjectId],
+    ) -> impl Future<Output = Result<Vec<(ProjectId, UserId)>, DataError>> + Send;
 
     /// The projects where `user` has role `owner`, in ascending project id (FR-IDN-018).
     fn list_owned_projects(
@@ -464,6 +547,30 @@ pub trait ISessionRepository<B: IDataBackend>:
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CentralAuditLogFilter {}
 
+/// How many entries of an audit log have each action: a fact row (R4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ActionCounts {
+    /// `create`.
+    pub create: u32,
+    /// `modify`.
+    pub modify: u32,
+    /// `delete`.
+    pub delete: u32,
+}
+
+/// One page of an audit log, read by [`ICentralAuditLogRepository::page`] and
+/// [`IProjectAuditLogRepository::page`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditPage<E> {
+    /// The page, with the exact total of the entries that the query wants (FR-PLT-025).
+    pub page: Page<AuditEntry<E>>,
+    /// The entries that the query finds without its action, by action.
+    pub counts: ActionCounts,
+    /// The entries that the counts of a whole project log had to read one by one: those after the
+    /// stored counts ([`IProjectAuditLogRepository::store_count`]); 0 with a free text or a date.
+    pub counted: u32,
+}
+
 /// Repository of `planner`.`audit_log` (R C). No update or delete exists (FR-AUD-006).
 pub trait ICentralAuditLogRepository<B: IDataBackend>:
     IRepository<
@@ -481,6 +588,16 @@ pub trait ICentralAuditLogRepository<B: IDataBackend>:
         tx: Option<&mut B::Tx<'_>>,
         entries: &[NewAuditEntry<PlatformAuditEntity>],
     ) -> impl Future<Output = Result<(), DataError>> + Send;
+
+    /// A page of the entries matching `query`, by id, with its exact total and the counts by
+    /// action, on one snapshot (R1). The log stores no count, so `counted` is 0. Plain read.
+    /// Refuses `limit` = 0 (LA19).
+    fn page(
+        &self,
+        tx: Option<&mut B::Tx<'_>>,
+        query: &AuditQuery,
+        page: &PageRequest,
+    ) -> impl Future<Output = Result<AuditPage<PlatformAuditEntity>, DataError>> + Send;
 }
 
 // =============================================================================================
@@ -1330,16 +1447,6 @@ pub struct WorkItemEnds {
     pub newest: Option<AuditEntry<ProjectAuditEntity>>,
 }
 
-/// One page of a project audit log, read by [`IProjectAuditLogRepository::page`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuditPage {
-    /// The page, with the exact total of the log (FR-PLT-025).
-    pub page: Page<AuditEntry<ProjectAuditEntity>>,
-    /// The entries that the total had to count one by one: those after the stored count
-    /// ([`IProjectAuditLogRepository::store_count`]); 0 when the page itself gave the total.
-    pub counted: u32,
-}
-
 /// Repository of `planner_<project>`.`audit_log` (R C). No update or delete exists
 /// (FR-AUD-006). The number of its oldest entries is stored in `audit_checkpoint` (D34), so that
 /// a total does not count the whole log.
@@ -1361,14 +1468,16 @@ pub trait IProjectAuditLogRepository<B: IDataBackend>:
         entries: &[NewAuditEntry<ProjectAuditEntity>],
     ) -> impl Future<Output = Result<(), DataError>> + Send;
 
-    /// A page of the log and its exact total, as `list` (R1), with how many entries the total
-    /// counted. Refuses `limit` = 0 (LA19).
+    /// A page of the entries matching `query`, by id, with its exact total and the counts by
+    /// action, on one snapshot (R1), and how many entries the counts read. Plain read. Refuses
+    /// `limit` = 0 (LA19).
     fn page(
         &self,
         tx: Option<&mut B::Tx<'_>>,
         project: &ProjectName,
+        query: &AuditQuery,
         page: &PageRequest,
-    ) -> impl Future<Output = Result<AuditPage, DataError>> + Send;
+    ) -> impl Future<Output = Result<AuditPage<ProjectAuditEntity>, DataError>> + Send;
 
     /// The highest id in the log, `None` when it is empty. Plain read.
     fn last_id(
@@ -1377,7 +1486,7 @@ pub trait IProjectAuditLogRepository<B: IDataBackend>:
         project: &ProjectName,
     ) -> impl Future<Output = Result<Option<AuditEntryId>, DataError>> + Send;
 
-    /// Stores the number of entries up to `upto`, counting only those after the point stored
+    /// Stores the number of entries of each action up to `upto`, counting only those after the point stored
     /// before; false when that point is not before `upto`, or when another call moved it meanwhile.
     /// No transaction may still insert an entry with an id up to `upto`: the caller makes sure of
     /// it (data-integrity-and-concurrency.md, Total of the audit log), and no entry is ever deleted.

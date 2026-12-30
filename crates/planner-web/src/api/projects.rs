@@ -13,7 +13,6 @@ use planner_api_types::dto::{
     Member, MemberCreateRequest, MemberListResponse, MemberPatchRequest, ProjectItem,
     ProjectListResponse, ProjectPatchRequest, ProjectResponse, UserSearchQuery, UserSearchResponse,
 };
-use planner_api_types::pagination::PageQuery;
 use planner_business_contracts::dto::{
     MemberPatch, NewMemberInput, ProjectMember, ProjectSettingsPatch, ProjectSettingsView,
     ReadableProject, UserInput,
@@ -24,7 +23,7 @@ use planner_business_contracts::services::registry::IServices;
 
 use super::convert;
 use super::extract::{
-    Api, ApiFilterQuery, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT, page_input,
+    Api, ApiFilterQuery, ApiJson, ApiPath, ApiQuery, ApiResult, Created, NO_CONTENT,
 };
 
 /// The routes of this module, relative to `/api/v1`.
@@ -68,20 +67,20 @@ fn member(member: ProjectMember) -> Member {
     }
 }
 
-/// `GET /projects` (`limit`, `offset`, `order`): the projects the token can read, by name
-/// (FR-PRJ-001, FR-PRJ-011; web-api.md Project listing).
+/// `GET /projects` (`search`, `limit`, `offset`, `order`): the projects the token can read, by name
+/// (FR-PRJ-001, FR-PRJ-011, FR-PRJ-032; web-api.md Project listing).
 async fn list_projects<S: IServices>(
     api: Api<S>,
-    ApiQuery(query): ApiQuery<PageQuery>,
+    query: ApiFilterQuery,
 ) -> ApiResult<Json<ProjectListResponse>> {
-    let page = page_input(query);
-    let projects = api
+    let input = api.planning_list(query)?;
+    let list = api
         .services
         .projects()
-        .list_projects(&api.caller, &page)
+        .list_projects(&api.caller, &input)
         .await
         .map_err(api.refused())?;
-    Ok(Json(convert::page(projects, |project| {
+    Ok(Json(convert::page(list.page, |project| {
         project_item(&project)
     })))
 }

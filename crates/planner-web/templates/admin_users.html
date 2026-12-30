@@ -1,32 +1,89 @@
 {%- extends "layout.html" -%}
 {%- import "macros.html" as m -%}
 {%- block title %}Users (administration) - planner{% endblock -%}
-{%- block header %}
-<div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">Administration</div>
-<h1 class="page-title">Users</h1>
-</div>
-</div>
-</div>
-</div>
-{%- endblock -%}
+{%- block nav %}{% let section = "users" %}{% include "nav_admin.html" %}{% endblock -%}
+{%- block container %}container-fluid{% endblock -%}
 {%- block content %}
-{%- let csrf_token = caller.csrf_token.as_str() %}
-<div class="card">
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>User</th><th>Administrator</th><th>State</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
-<tbody>
-{%- for view in page.items %}
-{% include "fragments/admin_user_row.html" %}
-{%- endfor %}
-</tbody>
-</table>
+{#- Every user profile, as the Sprint list (FR-IDN-036 to FR-IDN-040; architecture.md, Administration
+    lists). -#}
+<h1 class="visually-hidden">Users</h1>
+{%- let selector = "State" %}
+{%- let (ascending, descending) = ("name A to Z", "name Z to A") +%}
+<div class="board-topbar wi-list-topbar">
+{%+ include "fragments/list_states.html" %}
+{%- let bar = self.bar() %}
+{% include "fragments/filter_bar.html" %}
+<div class="btn-list">
+{%- include "fragments/list_order.html" %}
 </div>
+</div>
+{% include "fragments/field_values.html" %}
+<section class="card wi-list" data-plan-list aria-label="Users">
+<ul class="wi-rows" id="user-rows">
+{%- for view in list.page.items %}
+{%- let id = view.user.id.get() %}
+<li class="wi-row" data-plan-row tabindex="0" aria-labelledby="user-row-{{ id }}-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="user-row-{{ id }}-title" data-card-title>{% call m::avatar(view.user.id, view.has_photo, "avatar-xs") %}{% endcall %}<a href="/admin/users/{{ id }}">{% call m::user(view.user) %}{% endcall %}</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#{{ id }}</span>
+{%- if let Some(email) = view.email %}
+<span class="plan-row-whole">{{ email }}</span>
+{%- endif %}
+</div>
+</div>
+<div class="wi-row-meta">
+<span class="wi-row-item">{% if view.is_admin %}<span class="badge bg-purple-lt">administrator</span>{% endif %}{% if view.is_deactivated %}<span class="badge bg-red-lt">deactivated</span>{% else %}<span class="badge bg-green-lt">active</span>{% endif %}</span>
+<div class="btn-list plan-row-actions">
+{%- if view.can_grant_admin %}
+<button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-admin-grant-{{ id }}" aria-label="Make administrator: {%+ call m::user_name(view.user) %}{% endcall %}">Make administrator</button>
+{%- endif %}
+{%- if view.can_remove_admin %}
+<button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-admin-remove-{{ id }}" aria-label="Remove administrator: {%+ call m::user_name(view.user) %}{% endcall %}">Remove administrator</button>
+{%- endif %}
+{%- if view.can_deactivate %}
+<button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-user-deactivate-{{ id }}" aria-label="Deactivate {%+ call m::user_name(view.user) %}{% endcall %}">Deactivate</button>
+{%- endif %}
+{%- if view.can_reactivate %}
+<button type="button" class="btn btn-sm" data-bs-toggle="modal" data-bs-target="#confirm-user-reactivate-{{ id }}" aria-label="Reactivate {%+ call m::user_name(view.user) %}{% endcall %}">Reactivate</button>
+{%- endif %}
+</div>
+</div>
+</div>
+</li>
+{%- endfor %}
+</ul>
+{#- The administrator who reads the list is in it, so only a filter can leave it empty (FR-IDN-036). -#}
+{%- if let Some(planner_business_contracts::dto::EmptyPlanningList::Filter) = self.empty() %}
+<div class="empty" data-wi-empty>
+<p class="empty-title">No users match this filter</p>
+<div class="empty-action"><a class="btn" href="{{ bar.clear() }}">Clear filter</a></div>
+</div>
+{%- endif %}
 {%- let block = self.block() %}
 {% call m::pagination(block) %}{% endcall %}
-</div>
+</section>
+{#- The confirm dialogs of the rows, outside the list, which is a container and would clip them. -#}
+{%- for view in list.page.items %}
+{%- let id = view.user.id.get() %}
+{%- if view.can_grant_admin %}
+{% call m::dialog("admin-grant", id, "Make this user an administrator?", "The user can manage every project and every user.", "Make administrator", "btn-primary") %}<p class="confirm-item">{% call m::user_name(view.user) %}{% endcall +%} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-admin-grant-{{ id }}-form" hx-put="/admin/users/{{ id }}/admin" hx-swap="none"><input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}"></form>{% endcall %}
+{%- endif %}
+{%- if view.can_remove_admin %}
+{% call m::dialog("admin-remove", id, "Remove administrator status?", "The user keeps their project roles.", "Remove", "btn-danger") %}<p class="confirm-item">{% call m::user_name(view.user) %}{% endcall +%} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-admin-remove-{{ id }}-form" hx-delete="/admin/users/{{ id }}/admin" hx-swap="none"></form>{% endcall %}
+{%- endif %}
+{%- if view.can_deactivate %}
+{% call m::dialog("user-deactivate", id, "Deactivate this user?", "The user can no longer sign in. Their CLI tokens are revoked and their project roles are removed. Reactivating the user does not restore them.", "Deactivate", "btn-danger") %}<p class="confirm-item">{% call m::user_name(view.user) %}{% endcall +%} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-user-deactivate-{{ id }}-form" hx-post="/admin/users/{{ id }}/deactivate" hx-swap="none"><input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}"></form>{% endcall %}
+{%- endif %}
+{%- if view.can_reactivate %}
+{% call m::dialog("user-reactivate", id, "Reactivate this user?", "The user can sign in again. Their previous project roles and tokens are not restored.", "Reactivate", "btn-primary") %}<p class="confirm-item">{% call m::user_name(view.user) %}{% endcall +%} <span class="text-secondary">#{{ id }}</span></p>
+<form novalidate id="confirm-user-reactivate-{{ id }}-form" hx-post="/admin/users/{{ id }}/reactivate" hx-swap="none"><input type="hidden" name="csrf_token" value="{{ caller.csrf_token }}"></form>{% endcall %}
+{%- endif %}
+{%- endfor %}
 {%- endblock %}
+{#- No drawer of a Work Item on this page. -#}
+{%- block drawer %}{% endblock %}

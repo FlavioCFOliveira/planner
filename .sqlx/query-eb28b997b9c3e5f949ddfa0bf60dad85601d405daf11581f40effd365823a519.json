@@ -1,0 +1,43 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT t.`project_id`, CAST(COUNT(*) AS UNSIGNED) AS `members!: u64` FROM `planner`.`project_roles` AS t WHERE t.`project_id` IN (SELECT l.`id` FROM JSON_TABLE(?, '$[*]' COLUMNS (`id` INT UNSIGNED PATH '$')) AS l) GROUP BY t.`project_id` ORDER BY t.`project_id` ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "project_id",
+        "type_info": {
+          "type": "Short",
+          "flags": "NOT_NULL | MULTIPLE_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 5
+        },
+        "origin": {
+          "Table": {
+            "table": "planner.project_roles",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "members!: u64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | UNSIGNED | BINARY",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "eb28b997b9c3e5f949ddfa0bf60dad85601d405daf11581f40effd365823a519"
+}

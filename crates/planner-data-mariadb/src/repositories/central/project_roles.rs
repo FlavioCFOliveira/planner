@@ -496,6 +496,51 @@ impl IProjectRoleRepository<MariaDb> for ProjectRoleRepository {
         })
     }
 
+    async fn count_members_of(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        projects: &[ProjectId],
+    ) -> Result<Vec<(ProjectId, u32)>, DataError> {
+        if projects.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Each project is one range of `uq_project_roles`.
+        let list = mapping::ids_json(projects.iter().map(|id| id.get().into()));
+        let query = sqlx::query!(
+            "SELECT t.`project_id`, CAST(COUNT(*) AS UNSIGNED) AS `members!: u64` \
+             FROM `planner`.`project_roles` AS t WHERE t.`project_id` IN \
+             (SELECT l.`id` FROM JSON_TABLE(?, '$[*]' COLUMNS (`id` INT UNSIGNED PATH '$')) AS l) \
+             GROUP BY t.`project_id` ORDER BY t.`project_id` ASC",
+            list
+        );
+        run!(query, tx, self.pool, fetch_all)?
+            .into_iter()
+            .map(|row| Ok((ProjectId::new(row.project_id), total(row.members)?)))
+            .collect()
+    }
+
+    async fn list_owners_of(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        projects: &[ProjectId],
+    ) -> Result<Vec<(ProjectId, UserId)>, DataError> {
+        if projects.is_empty() {
+            return Ok(Vec::new());
+        }
+        let list = mapping::ids_json(projects.iter().map(|id| id.get().into()));
+        let query = sqlx::query!(
+            "SELECT t.`project_id`, t.`user_id` AS `user_id: u32` \
+             FROM `planner`.`project_roles` AS t WHERE t.`role` = 'owner' AND t.`project_id` IN \
+             (SELECT l.`id` FROM JSON_TABLE(?, '$[*]' COLUMNS (`id` INT UNSIGNED PATH '$')) AS l) \
+             ORDER BY t.`project_id` ASC, t.`user_id` ASC",
+            list
+        );
+        run!(query, tx, self.pool, fetch_all)?
+            .into_iter()
+            .map(|row| Ok((ProjectId::new(row.project_id), user_id(row.user_id)?)))
+            .collect()
+    }
+
     async fn list_owned_projects(
         &self,
         tx: Option<&mut Tx<'_>>,

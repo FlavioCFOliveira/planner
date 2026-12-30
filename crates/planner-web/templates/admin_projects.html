@@ -1,43 +1,69 @@
 {%- extends "layout.html" -%}
 {%- import "macros.html" as m -%}
 {%- block title %}Projects (administration) - planner{% endblock -%}
-{%- block header %}
-<div class="page-header d-print-none">
-<div class="container-xl">
-<div class="row g-2 align-items-center">
-<div class="col">
-<div class="page-pretitle">Administration</div>
-<h1 class="page-title">Projects</h1>
-</div>
-<div class="col-auto ms-auto d-print-none">
-<div class="btn-list">
-<button type="button" class="btn btn-primary" hx-get="/admin/projects/new" hx-target="#admin-project-form-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New project</button>
-</div>
-</div>
-</div>
-</div>
-</div>
-{%- endblock -%}
+{%- block nav %}{% let section = "projects" %}{% include "nav_admin.html" %}{% endblock -%}
+{%- block container %}container-fluid{% endblock -%}
 {%- block content %}
-<div id="admin-project-form-slot" data-form-slot></div>
-<div class="card">
-<div class="table-responsive">
-<table class="table table-vcenter card-table">
-<thead><tr><th>Project</th><th>Your role</th><th class="w-1"><span class="visually-hidden">Actions</span></th></tr></thead>
-<tbody id="admin-project-rows">
-{%- for item in page.items %}
-<tr>
-<td><a href="/projects/{{ item.name.as_str() }}">{{ item.name.as_str() }}</a></td>
-<td class="text-secondary">{% if let Some(role) = item.role %}{{ role.as_str() }}{% else %}none{% endif %}</td>
-<td>
-{% call m::confirm("project", item.name.as_str(), "Delete", "Delete this project?", "Deleting the project drops its database and removes every role and token permission on it.") %}<button type="button" data-bs-dismiss="modal" class="btn btn-danger w-100" hx-delete="/admin/projects/{{ item.name.as_str() }}" hx-target="closest tr" hx-swap="outerHTML">Delete {{+ item.name.as_str() }}</button>{% endcall %}
-</td>
-</tr>
-{%- endfor %}
-</tbody>
-</table>
+{#- Every project of the platform, as the Sprint list (FR-PRJ-026 to FR-PRJ-031; architecture.md,
+    Administration lists). -#}
+<h1 class="visually-hidden">Projects</h1>
+{%- let (ascending, descending) = ("name A to Z", "name Z to A") +%}
+<div class="board-topbar wi-list-topbar">
+{%- let bar = self.bar() %}
+{% include "fragments/filter_bar.html" %}
+<div class="btn-list">
+{%- include "fragments/list_order.html" %}
+<button type="button" class="btn btn-primary" hx-get="/admin/new-project" hx-target="#project-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New project</button>
 </div>
+</div>
+<div id="project-dialog-slot" data-dialog-slot></div>
+<section class="card wi-list" data-plan-list aria-label="Projects">
+<ul class="wi-rows" id="admin-project-rows">
+{%- for project in list.page.items %}
+{%- let id = project.id.get() %}
+<li class="wi-row" data-plan-row tabindex="0" aria-labelledby="admin-project-row-{{ id }}-title">
+<div class="wi-row-body plan-row-body">
+<div class="wi-row-main">
+<h2 class="wi-row-title" id="admin-project-row-{{ id }}-title" data-card-title>{% call m::icon("folders", "") %}{% endcall %}<a href="/admin/projects/{{ project.name.as_str() }}">{{ project.name.as_str() }}</a></h2>
+<div class="wi-row-info">
+<span class="wi-row-item">#{{ id }}</span>
+<span class="wi-row-item">{% call m::icon("users", "") %}{% endcall %}{{ project.members +}} {%+ if project.members == 1 %}member{% else %}members{% endif %}</span>
+<span class="plan-row-text">Owners: {%+ for owner in project.owners %}{% if !loop.first %}, {%+ endif %}{% call m::user_name(owner) %}{% endcall %}{% endfor %}</span>
+</div>
+</div>
+<div class="wi-row-meta">
+{%- if let Some(role) = project.role %}
+<span class="wi-row-item">Your role <span class="badge {{+ crate::templates::projects::role_badge(role) }}">{{ role.as_str() }}</span></span>
+{%- endif %}
+<div class="btn-list plan-row-actions">
+<button type="button" class="btn btn-sm btn-ghost-danger" data-bs-toggle="modal" data-bs-target="#confirm-project-delete-{{ id }}" aria-label="Delete {{+ project.name.as_str() }}">Delete</button>
+</div>
+</div>
+</div>
+</li>
+{%- endfor %}
+</ul>
+{%- if let Some(why) = self.empty() %}
+<div class="empty" data-wi-empty>
+{%- match why %}
+{%- when planner_business_contracts::dto::EmptyPlanningList::Project %}
+<p class="empty-title">No projects yet</p>
+<div class="empty-action"><button type="button" class="btn btn-primary" hx-get="/admin/new-project" hx-target="#project-dialog-slot" hx-swap="innerHTML">{% call m::icon("plus", "") %}{% endcall %}New project</button></div>
+{%- when planner_business_contracts::dto::EmptyPlanningList::Filter %}
+<p class="empty-title">No projects match this filter</p>
+<div class="empty-action"><a class="btn" href="{{ bar.clear() }}">Clear filter</a></div>
+{%- endmatch %}
+</div>
+{%- endif %}
 {%- let block = self.block() %}
 {% call m::pagination(block) %}{% endcall %}
-</div>
+</section>
+{#- The confirm dialogs of the rows, outside the list, which is a container and would clip them. -#}
+{%- for project in list.page.items %}
+{%- let id = project.id.get() %}
+{%- let name = project.name.as_str() %}
+{% include "fragments/project_delete.html" %}
+{%- endfor %}
 {%- endblock %}
+{#- No drawer of a Work Item on this page. -#}
+{%- block drawer %}{% endblock %}

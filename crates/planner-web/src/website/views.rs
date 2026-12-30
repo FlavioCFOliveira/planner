@@ -1,19 +1,21 @@
 //! WEBSITE pages of the Gantt chart and the project audit log, and the searches of the filter bar
-//! and of the lists of tags (FR-VIEW-003…018, FR-AUD-010, FR-AUD-012; web-api.md WEBSITE routes).
+//! and of the lists of tags (FR-VIEW-003…018, FR-AUD-010, FR-AUD-012, FR-AUD-023…031;
+//! web-api.md WEBSITE routes).
 //!
 //! | Route | Methods | Response |
 //! |-------|---------|----------|
 //! | `/projects/{p}/gantt` | GET (`sprint`, `release`) | page: `GanttView` |
-//! | `/projects/{p}/audit` | GET (`page`, `limit`, `order`) | page (paged) |
+//! | `/projects/{p}/audit` | GET (the filter, `order`, `limit`, `page`) | page: list and filter bar (paged), 303 to the canonical address; to an htmx request, 200 with `HX-Redirect` to it |
 //! | `/projects/{p}/filter-values` | GET (`view`, `field`, `op`, `q`) | fragment: the filter bar's suggestions |
 //! | `/projects/{p}/tag-search` | GET (`q`) | fragment: the tags that a list of tags shows |
 //!
 //! The Gantt template only scales the day offsets of the business view model to pixels; the
 //! audit description is built by the template from the structured entry (LA30). Both audit pages
-//! page as every list (web-api.md List pages); `order` is passed to the business layer as sent.
+//! filter and page as every list (web-api.md List pages); the filter and `order` are passed to the
+//! business layer as sent, and so is an absent `order`.
 
 use axum::Router;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, Uri};
 use axum::routing::get;
 use planner_business_contracts::dto::{FilterView, GanttFilterInput};
 use planner_business_contracts::services::audit::IAuditService;
@@ -22,9 +24,11 @@ use planner_business_contracts::services::views::IViewService;
 
 use planner_domain::ids::{ReleaseId, SprintId};
 
+use super::boards::redirect_to;
 use super::extract::{Web, WebPath, WebQuery, WebResult, WebState};
+use super::planning::planning_request;
 use super::render::{fragment, page};
-use crate::templates::audit::ProjectAuditPage;
+use crate::templates::audit::{ProjectAuditPage, audit_query};
 use crate::templates::filter_bar::FilterValues;
 use crate::templates::gantt::{GanttFilters, GanttPage};
 use crate::templates::tags::TagMatches;
@@ -72,22 +76,27 @@ async fn gantt<S: IServices>(
     ))
 }
 
-/// `GET /projects/{p}/audit` (`page`, `limit`, `order`): a page of the project audit log.
+/// `GET /projects/{p}/audit`: the project audit log under the filter of the address (FR-AUD-023…031;
+/// web-api.md List pages). An address that is not in canonical form is answered with 303 to the
+/// canonical one. An htmx request comes from the filter bar, which asks before it leaves the page: an
+/// accepted filter is answered with 200 and `HX-Redirect` to the canonical address, a refused one as
+/// any refusal (FR-AUD-031).
 async fn audit<S: IServices>(
     mut web: Web<S>,
     WebPath(p): WebPath<String>,
     WebQuery(query): WebQuery,
+    uri: Uri,
 ) -> WebResult {
-    let request = web.list(&query)?;
-    let entries = web
-        .run(
-            web.services
-                .audit()
-                .project_audit(&web.caller, &p, &request.input),
-        )
+    let (request, input) = planning_request(&web, query)?;
+    let list = web
+        .run(web.services.audit().project_audit(&web.caller, &p, &input))
         .await?;
-    if let Some(last) = request.beyond(&web.in_project(&p, "/audit")?, "", &entries) {
-        return Ok(last);
+    let (path, filter) = (web.in_project(&p, "/audit")?, audit_query(&list));
+    if web.htmx {
+        return Ok(redirect_to(&request.address(&path, filter, &list.page)));
+    }
+    if let Some(canonical) = request.canonical(&uri, &path, filter, &list.page) {
+        return Ok(canonical);
     }
     let project = web.project(&p).await?;
     web.load_switcher().await?;
@@ -96,8 +105,8 @@ async fn audit<S: IServices>(
         &ProjectAuditPage {
             caller: &web.ctx,
             project: Some(&project),
-            page: &entries,
-            at: request.at(&entries),
+            list: &list,
+            at: request.at(&list.page),
         },
     ))
 }

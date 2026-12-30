@@ -5,8 +5,9 @@ use planner_data::capabilities::{
     IUpdateRepository,
 };
 use planner_data::error::DataError;
-use planner_data::page::{LockMode, Page, PageRequest};
-use planner_data::repositories::{IProjectRepository, ProjectFilter};
+use planner_data::page::{LockMode, Order, Page, PageRequest};
+use planner_data::query::NameSearch;
+use planner_data::repositories::{IProjectRepository, ProjectFilter, ProjectListFilter};
 use planner_domain::entities::{NewProject, Project};
 use planner_domain::enums::ProjectState;
 use planner_domain::ids::ProjectId;
@@ -15,8 +16,10 @@ use planner_domain::values::ProjectName;
 use super::Tx;
 use super::mapping::{self, known, stored};
 use crate::backend::MariaDb;
+use crate::error_map::map_error;
 use crate::pool::RuntimePool;
 use crate::repositories::base::central::projects::{self as base, Key, NewRef, Row, RowRef};
+use crate::repositories::base::{in_snapshot, known_total, name_pattern, total};
 use crate::validation::{self, Value, central::PROJECTS};
 
 /// The MariaDB repository of `planner`.`projects`.
@@ -53,6 +56,76 @@ fn filter(filter: &ProjectFilter) -> base::Filter<'static> {
     base::Filter {
         state: filter.state.map(ProjectState::as_str),
     }
+}
+
+/// The statements of `list_by_name` (R1): the interval, in the order of `uq_projects_name`, whose
+/// collation is that of the code points, then the count unless the interval gives the total. The
+/// text is searched as in the other lists by name (FR-VIEW-041, BR-PRJ-002).
+async fn listed(
+    tx: &mut Tx<'_>,
+    filter: &ProjectListFilter,
+    page: &PageRequest,
+) -> Result<Page<Project>, DataError> {
+    let state = filter.state.map(ProjectState::as_str);
+    let id = match filter.search {
+        Some(NameSearch::Id(id)) => Some(id.get()),
+        _ => None,
+    };
+    let nothing = matches!(filter.search, Some(NameSearch::Nothing));
+    let pattern = name_pattern(filter.search.as_ref());
+    let pattern = pattern.as_deref();
+    macro_rules! interval {
+        ($order:tt) => {
+            sqlx::query_as!(
+                Row,
+                "SELECT t.`id`, t.`name`, t.`state` FROM `planner`.`projects` AS t \
+                 WHERE (? IS NULL OR t.`state` = ?) AND (? IS NULL OR t.`id` = ?) \
+                 AND (? IS NULL OR CONVERT(t.`name` USING utf8mb4) COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!') \
+                 AND NOT ? ORDER BY t.`name` "
+                    + $order,
+                state,
+                state,
+                id,
+                id,
+                pattern,
+                pattern,
+                nothing,
+                page.limit,
+                page.offset
+            )
+            .fetch_all(&mut **tx)
+            .await
+        };
+    }
+    let rows = match page.order {
+        Order::Asc => interval!("ASC LIMIT ? OFFSET ?"),
+        Order::Desc => interval!("DESC LIMIT ? OFFSET ?"),
+    }
+    .map_err(map_error)?;
+    let count = if let Some(count) = known_total(page, rows.len()) {
+        count
+    } else {
+        sqlx::query_scalar!(
+            "SELECT CAST(COUNT(*) AS UNSIGNED) AS `total!: u64` FROM `planner`.`projects` AS t \
+             WHERE (? IS NULL OR t.`state` = ?) AND (? IS NULL OR t.`id` = ?) \
+             AND (? IS NULL OR CONVERT(t.`name` USING utf8mb4) COLLATE utf8mb4_uca1400_nopad_as_ci LIKE ? ESCAPE '!') \
+             AND NOT ?",
+            state,
+            state,
+            id,
+            id,
+            pattern,
+            pattern,
+            nothing
+        )
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(map_error)?
+    };
+    Ok(Page {
+        items: rows.iter().map(entity).collect::<Result<_, _>>()?,
+        total: total(count)?,
+    })
 }
 
 impl IRepository for ProjectRepository {
@@ -211,8 +284,18 @@ impl IProjectRepository<MariaDb> for ProjectRepository {
         match found {
             Ok(row) => Ok(row.is_some()),
             Err(error) if crate::error_map::is_lock_not_free(&error) => Ok(false),
-            Err(error) => Err(crate::error_map::map_error(error)),
+            Err(error) => Err(map_error(error)),
         }
+    }
+
+    async fn list_by_name(
+        &self,
+        tx: Option<&mut Tx<'_>>,
+        filter: &ProjectListFilter,
+        page: &PageRequest,
+    ) -> Result<Page<Project>, DataError> {
+        validation::check_limit(&PROJECTS, page.limit)?;
+        in_snapshot!(tx, self.pool, |tx| listed(tx, filter, page).await)
     }
 
     async fn list_by_state(

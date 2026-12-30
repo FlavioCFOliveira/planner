@@ -31,13 +31,14 @@ use http_body::{Frame, SizeHint};
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
     AuthorizeInput, AuthorizeOutcome, CallerContext, CodeExchangeInput, ConsentOutcome,
-    IssuedToken, MeView, PageInput, RefreshInput, ResultPage, TagApplication, TokenView,
+    IssuedToken, MeView, PageInput, ProjectAdministration, RefreshInput, ResultPage,
+    TagApplication, TokenView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::authentication::IAuthenticationService;
 use planner_business_contracts::services::registry::IServices;
 use planner_domain::enums::TokenKind;
-use planner_domain::ids::{TokenId, UserId};
+use planner_domain::ids::{ProjectId, TokenId, UserId};
 use planner_domain::values::{CliDeviceId, SessionIdHash};
 use planner_testkit::services::{
     FakeAccessService, FakeAuditService, FakeAuthenticationService, FakeBoardService,
@@ -512,6 +513,13 @@ pub fn script_all(s: &FakeServices, w: &World) {
 
     let p = s.projects();
     p.list_projects.set_default(Ok(w.projects.clone()));
+    p.administered_projects
+        .set_default(Ok(w.administered.clone()));
+    p.administered_project
+        .set_default(Ok(ProjectAdministration {
+            id: ProjectId::new(5),
+            settings: w.settings.clone(),
+        }));
     p.project_switcher
         .set_default(Ok(w.caller.switcher.clone().expect("switcher").list));
     p.project_context.set_default(Ok(w.project.clone()));

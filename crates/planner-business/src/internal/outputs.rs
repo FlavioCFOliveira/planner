@@ -58,6 +58,8 @@ pub fn found_user_ref(found: UserFound) -> UserRef {
 pub fn admin_user_view(user: &User) -> AdminUserView {
     AdminUserView {
         user: user_ref(user),
+        email: user.email().map(str::to_owned),
+        has_photo: user.photo.is_some(),
         is_admin: user.is_admin(),
         is_deactivated: user.is_deactivated(),
         can_deactivate: !user.is_deactivated(),

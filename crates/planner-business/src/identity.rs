@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use planner_business_contracts::caller::Caller;
 use planner_business_contracts::dto::{
-    AdminUserView, LoginCallbackInput, LoginRedirect, LoginSession, PageInput, PhotoInput,
-    ProfilePatch, ProfileView, ResultPage, UserCard,
+    AdminUserView, LoginCallbackInput, LoginRedirect, LoginSession, PhotoInput, PlanningListInput,
+    ProfilePatch, ProfileView, UserCard, UserListView,
 };
 use planner_business_contracts::error::{BusinessError, Code, ErrorKind};
 use planner_business_contracts::services::identity::IIdentityService;
@@ -18,12 +18,12 @@ use planner_data::backend::IDataBackend;
 use planner_data::error::DataError;
 use planner_data::page::LockMode;
 use planner_data::photo_store::IPhotoStore;
-use planner_data::repositories::{ProjectRoleFilter, UserFilter};
+use planner_data::repositories::{ProjectRoleFilter, UserListFilter};
 use planner_data::source::IDataSource;
 use planner_domain::entities::{
     AuditChange, AuditValue, EntityError, NewUser, ProjectRole, Session, User,
 };
-use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role};
+use planner_domain::enums::{AuditAction, PlatformAuditEntity, Role, UserState};
 use planner_domain::ids::{ProjectId, UserId};
 use planner_domain::time::UtcDateTime;
 use planner_domain::values::{
@@ -37,6 +37,7 @@ use crate::internal::calls;
 use crate::internal::changes;
 use crate::internal::clock::IClock;
 use crate::internal::consumed_prelogins::ConsumedPrelogins;
+use crate::internal::filter::PlanningFilter;
 use crate::internal::identity_provider::{IIdentityProvider, IdpError, IdpIdentity};
 use crate::internal::input::{Fields, page_request, user_path};
 use crate::internal::last_holders::{self, Leaving};
@@ -49,6 +50,7 @@ use crate::internal::refusal::{
 use crate::internal::repositories::ICentralRepositories;
 use crate::internal::secrets::{base64url, constant_time_eq, random_32, sha256};
 use crate::internal::tx_runner::{OpError, TxRunner, map_data_error};
+use crate::internal::unit::result_page;
 
 /// The lifetime of the pre-login cookie and of its content, 10 minutes in seconds (security.md,
 /// Pre-login cookie).
@@ -904,19 +906,46 @@ where
     async fn list_users(
         &self,
         caller: &Caller,
-        page: &PageInput,
-    ) -> Result<ResultPage<AdminUserView>, BusinessError> {
-        actor::admin_session::<B, R::Users>(self.central.users(), caller).await?;
-        let request = page_request(page)?;
-        let page = users::list::<B, R::Users>(self.central.users(), None, &UserFilter {}, &request)
-            .await
-            .map_err(from_op)?;
-        Ok(ResultPage {
-            items: page.items.iter().map(admin_user_view).collect(),
-            total: page.total,
-            limit: request.limit,
-            offset: request.offset,
-            order: request.given,
+        input: &PlanningListInput,
+    ) -> Result<UserListView, BusinessError> {
+        let users = self.central.users();
+        actor::admin_session::<B, R::Users>(users, caller).await?;
+        let request = page_request(&input.page)?;
+        let asked = PlanningFilter::<UserState>::parse(&input.filter, "state", "FR-IDN-035")?;
+        let filter = UserListFilter {
+            state: asked.value,
+            search: asked.name_search(|id| UserId::new(id).ok()),
+        };
+        let any_state = UserListFilter {
+            state: None,
+            ..filter.clone()
+        };
+        let (filter, any_state, asked_page) = (&filter, &any_state, &request);
+        // The page and the counts, with plain reads, see one snapshot.
+        let (page, counts) = TxRunner::<B, D>::new(&*self.source)
+            .run(|mut tx| async move {
+                let result = async {
+                    let page =
+                        calls::users_by_name::<B, R::Users>(users, &mut tx, filter, asked_page)
+                            .await?;
+                    let counts =
+                        calls::users_by_state::<B, R::Users>(users, &mut tx, any_state).await?;
+                    Ok((page, counts))
+                }
+                .await;
+                (tx, result)
+            })
+            .await?;
+        let all = counts.active.saturating_add(counts.deactivated);
+        let empty = page.items.is_empty().then(|| asked.why_empty(all));
+        Ok(UserListView {
+            page: result_page(page, &request, |user| admin_user_view(&user)),
+            state: asked.value,
+            search: asked.search,
+            active: counts.active,
+            deactivated: counts.deactivated,
+            all,
+            empty,
         })
     }
 
